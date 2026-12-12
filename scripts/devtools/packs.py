@@ -117,7 +117,7 @@ def tools_dir(tree):
     return os.path.join(common.dev_path("tools-store"), tools_lock_key(tree))
 
 
-# (mise.toml's, of the same version, is a developer's: tests/test_mise_build.py)
+# (mise.toml's, of the same version, is a developer's: tests/py/test_mise_build.py)
 NOT_INSTALLED = ("rust",)
 
 

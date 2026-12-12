@@ -216,7 +216,7 @@ setting).
 
 | Mode | For | Runs beside |
 |---|---|---|
-| `build` | `longshot-builder`, `dev.py rt`'s build, `dev.py packs base` / `pack`, the test suites (`mise run test`, `tests/run_all.py`) and any compile-and-run check | 2 at once; never a timed run |
+| `build` | `longshot-builder`, `dev.py rt`'s build, `dev.py packs base` / `pack`, the test suite (`mise run test`) and any compile-and-run check | 2 at once; never a timed run |
 | `light` | Small game-free work: a copy, one quick check, `dev.py vk` | 4 at once; never a timed run |
 | `shared` | A game run that is not a number: screenshots, logs, checks; `dev.py rt`'s shader preparation | 3 at once, each with its own game and data folder (1 with `LONGSHOT_QUEUE_ONE_GAME`) |
 | `gpu` | The game alone on the GPU, not a measurement | Builds |
@@ -277,72 +277,37 @@ called fresh while another's edits go unseen.
 
 ## Run the checks
 
-The game-free checks need no dump:
+The game-free checks need no dump. [tests/README.md](../../tests/README.md) is the whole story: where a check lives,
+how to write one, cuts, mutants and coverage.
 
 ```sh
-mise run test                                   # every check, --strict (a missing tool fails instead of skipping)
-python -I -B tests/run_all.py ub_               # only the checks whose path contains "ub_"
-mise run test-changed                           # only the crates and checks your change reaches, one queue job (dev.py test-changed)
+mise run test                                   # every check: C/C++, Python, Rust, the mods
+mise run test -- renderer -R present            # one part, by name (ctest's -R)
+mise run test-changed                           # only what your change reaches, one queue job (dev.py test-changed)
+mise run test -- --mutants                      # every check's must-fail variants
+mise run test -- --coverage                     # which lines the checks run (build/coverage/)
+mise run test -- --container                    # Linux: the same in a container with CI's tools (Podman or Docker)
 mise run lint                                   # pre-commit and ruff on what the branch changed, and actionlint
-mise run test --container                       # Linux: the same in a container with CI's tools (Podman or Docker)
 mise run ci                                     # what CI checks: the pinned test tools, every check and the website
 ```
 
-A check whose tool this PC lacks (clang, spirv-val, glslang, a sanitizer) fails in `mise run test`. Install the tool,
-or use `--container`: `scripts/linux/checks.sh` builds an image with the tools and versions of CI's job (Ubuntu 24.04,
-~3 GB, once) and runs the checks in it as your user, with no network and only the checkout to write.
-With `--container`, a `--junit` report must be inside the checkout; relative paths are resolved from the directory
-where you invoked the command. Other destinations are rejected before the image is built.
+Run them through the queue as a `--mode build` job. A tool this PC lacks (clang, spirv-val, glslang) skips its checks
+and says so, and a check that can't run on this machine says `SKIP:` and is listed as skipped; `--strict` (CI) makes
+both a failure (a skip only for a check not labelled `may_skip`), and `--container` brings CI's tools. **A skip is not a
+pass**: read the summary. A C/C++ check is rebuilt only when what it compiles changed, so a second run is seconds.
 
-`tests/run_all.py` runs every `tests/test_*.py` in its own process, the C++ unit tests under
-`gpu/vk/tests` and a byte-compile of every tracked Python file. It keeps going after a failure and ends with a table and
-every failure's output. `mise run test-changed` (`dev.py test-changed [--base REV] [--dry-run]`) runs, as one build job
-of the queue, `cargo test -p` of every crate a file changed since `REV` (default: where the checkout left `main`, the
-working copy included) lies in and of every workspace crate that depends on one of those, and the Python checks
-`run_all.py --changed` picks for those files. A change to the workspace's `Cargo.toml` or `Cargo.lock` tests every
-crate. It is a quick check while you work, never the whole suite's stand-in. Ruff (`ruff.toml`: pyflakes and a few error rules, 120 columns, no formatting) runs from
-`mise run lint` on the Python files a branch changes. Its docstring has every option: `--exact`, `--changed [BASE]` (default: the Longshot remote's
-`main`, else `origin/main`), `--strict`, `--no-skip` (also the checks a test skips on this OS), `--list`. **A skip is not a pass**: read the table. C++ checks
-compile with `-Werror`; when you change C++ that a check compiles, run them with both compilers (`CXX=g++ ...`, then
-`CXX=clang++ ...`). Before a pull request, run the whole suite.
-
-The checks' compiles are cached by what they compile (the preprocessed source, the flags, the compiler), in one folder
-every clone and worktree on the PC shares, so a second run, or a run in another worktree, compiles only what changed;
-the run's last lines count the hits. `LONGSHOT_CHECK_CACHE=<dir>` moves the cache, and `LONGSHOT_CHECK_CACHE=0` turns
-it off (`tests/check_cache.py` says what it keys on and what it leaves alone).
-
-The sources many checks share are built once a run, as libraries (`tests/check_libs.py`: the shader recompiler, its
-IR alone, Sirit), before the checks start, and kept in the cache's `libs/` by a key of the compiler, the flags and the
-files, so a run whose tree did not change them builds none. `--build-libs [--libs-out DIR]` builds every library the
-checks need into `DIR` and prints their paths, and fails when one is not there in the end (a missing tool, such as
-the SPIR-V headers, too; one found in `LONGSHOT_TEST_LIBS` is copied in); `LONGSHOT_TEST_LIBS=DIR` takes them from
-there, as CI's parts take its build job's.
-Each check gets `LONGSHOT_CHECK_JOBS`, its share of the CPUs, for the compilers it runs at once.
-
-Run controls, for CI and for a quick pass:
-
-| Option | What it does |
-|---|---|
-| `--budget S` | Leaves out the checks that took longer than `S` seconds by the times (a check with no time: 1 s) |
-| `--skip-alone` | Leaves out the `RUN_ALL_ALONE` checks (they measure time or CPU) |
-| `--deadline S` | `S` seconds from the start: the preparation (gen-shaders, the libraries) is stopped at it with every process it started, no check starts after it, the running ones are stopped at it, the summary is printed whole and says what it stopped, and the run fails |
-| `--times FILE` | The checks' times from `FILE` instead of `tests/run_all_times.json` (again for more: merged, a later file wins). Times order the checks, slowest first, and split `--shard` |
-| `--times-out FILE` | Writes this run's times (2 s or more) for this OS to `FILE` (`--write-times` writes the committed file, after a full run) |
-
-A failure's name and first error line are printed as soon as it ends, its whole output again at the end. A check that
-took more than 60 s is named in the run's last lines and in CI's summary: keep checks to seconds.
-
-`tests/run_vulkan_fixtures.py` runs write-back, copy and aspect/crop cases on Mesa's software Vulkan driver (lavapipe)
-with validation. It needs the loader, headers, `vulkaninfo`, lavapipe and the validation layer, and is CPU Vulkan, not
-a GPU or a game run:
+The checks labelled `gpu` (write-back, copy, present aspect, the GPU ASTC decoder) need a Vulkan device and run only
+with `LS_GPU=1`; without it `tests/test.py` leaves them out (and `-L gpu` selects nothing, a failure). CI runs them on Mesa's software driver (lavapipe) with the
+validation layer, which needs the loader, headers, lavapipe and the layer, and is CPU Vulkan, not a GPU or a game run:
 
 ```sh
 VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
-  python3 -I -B tests/run_vulkan_fixtures.py --cxx g++ --headers /usr/include --device llvmpipe
+  VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation LS_GPU=1 python3 -I -B tests/test.py renderer -L gpu --strict
 ```
 
 The lifter's semantics are checked without the game, every instruction form against Unicorn
-(`tests/test_lifter_semantics.py`, [the builder](reference/builder.md#building-and-checking-the-builder)). Checks that
+(`tests/py/test_lifter_semantics.py`, [the builder](reference/builder.md#building-and-checking-the-builder); part of every
+`tests/test.py py` run, about 5 s warm). Checks that
 need your dump read your work folder, on your PC only:
 
 | Command | What it checks |
@@ -359,57 +324,12 @@ must pass, need two games: `python -I scripts/parity_gates.py ab --a main=<game>
 ### Write a check
 
 A fix comes with a game-free test that fails on `main` for the bug's reason ([standards](standards.md#fixes-and-checks);
-the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with-test/SKILL.md)).
-
-- Name it `tests/test_<topic>.py` (a check of the builder's own code is a Rust test in its crate), standard library only where it can be (declare any package in
-  `RUN_ALL_MODULES`), with a docstring that says what it
-  checks and how to run it. `tests/run_all.py` picks it up.
-- Declare what it needs as plain literals at the top level, after the docstring and imports; the runner reads them
-  without importing the test:
-
-  ```python
-  RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{vulkan_headers}"]   # {cc}, {cxx}, {clang}, {vulkan_headers},
-                                                                        # {spirv_headers}, {spirv_val}, {glslang},
-                                                                        # {dav1d}, {cargo}, {llvm_mc}
-  RUN_ALL_MODULES = ["zstandard"]                                       # packages it imports
-  RUN_ALL_SKIP = {"windows": "POSIX signals: the Linux guard"}          # OS -> why it can't run there
-  RUN_ALL_READS = ["gpu/vk/eden/**"]                                    # files it reads but does not name
-  ```
-
-  `--changed` picks a test whose text names a changed file; `RUN_ALL_READS` adds globs (`*` within a folder, `**`
-  across) for what it reads without naming it.
-- **Link a library rather than compile its sources.** A check of the shader recompiler or of Sirit links the library
-  `tests/check_libs.py` builds (`recompiler`, `recompiler_maxwell`, `recompiler_ir`, `sirit`) and compiles only its
-  own fixture: `{lib:NAME}` in `RUN_ALL_ARGS` is the archive's path (and declares the library, as `RUN_ALL_LIBS` does),
-  and `tests/fixture_build.py` compiles and links. Run alone, with no `--lib`, the test builds the library itself;
-  where there is no archive (Windows, no `ar`), `check_libs.inputs()` gives the sources and the test compiles them as
-  before. `tests/test_depth_sample_types.py` is one to start from:
-
-  ```python
-  RUN_ALL_ARGS = ["--cxx", "{cxx}", "--headers", "{spirv_headers}", "--lib", "{lib:recompiler}"]
-  lib = check_libs.inputs("recompiler", args.cxx, args.headers, given=args.lib)    # [archive], or its sources
-  fixture_build.build_fixture(args.cxx, flags, [ROOT / "tests/x_ir.cpp"], exe, libs=lib)
-  ```
-
-- **Cut from the real source** with `tests/srccut.py`, and compile or run the cut with stand-ins. Never paste a copy of
-  the source into the test: it has to fail when the source goes back. Start from a check that already reads the same
-  file (`git grep -l <file> tests`).
-
-  ```python
-  sys.path.insert(0, str(Path(__file__).resolve().parent))   # (python -I leaves the test's folder off the path)
-  from srccut import block, between
-  body = block(text, "static int started_by_builder(")        # the marker to the brace that closes it
-  part = between(text, "// begin", "// end")                  # start up to, not including, end
-  ```
-
-- **A hook site's callback** is run behind the hook as the lift lowers it: `tests/sitehooks.py`'s `line(x)` in the
-  fixture, its `objects()` linked, `RUN_ALL_ARGS = ["--cc", "{clang}", "--cargo", "{cargo}"]`; the site itself from
-  `tests/sitecheck.py` (`site()`, `slot()`). `tests/test_mouse_native.py` is one to start from.
-  Host code that must know which guest call reached it is a site with a C callback, not an HLE that compares `x30`
-  ([the present's sites](reference/hooks.md#the-present-and-the-output-preview)); `tests/test_present_sites.py` cuts
-  such callbacks out of the host's C and runs them.
-- **Check the behaviour**, not the text of the new line: what the function returns, writes or calls. A fix behind a
-  switch is tested both ways. Keep it to seconds, on Linux and Windows where it can run.
+the order of the work is the [fix-with-test skill](../../.claude/skills/fix-with-test/SKILL.md)). Put it beside the
+code it checks ([tests/README.md](../../tests/README.md#where-checks-live)): a doctest case in the folder's
+`tests.cmake`, a Rust `#[test]` in the crate, a mod's `test/` file. Check the behaviour, not the text of the new line:
+what the function returns, writes or calls; a fix behind a switch is tested both ways. Prefer including a small header
+over a cut; a cut you can't avoid is declared in the folder's `cuts.toml`, with a mutant that proves the check fails
+when the fix goes. Keep it to seconds, on Linux and Windows where it can run.
 
 ## Run the game for a test
 
@@ -431,9 +351,10 @@ the queue (`--mode shared`, or `--mode timing` for numbers). Ways to drive a run
 - **Switches** in the environment, or in a test's own file named by `HOS_ENV_FILE` (read by the builder for its own
   switches too, [switches](reference/switches.md#how-the-game-gets-them)), with its settings in its own
   profile's `settings/settings.ini` (the control bridge makes one per run: `longshot_ctl.py launch --options FILE`), so the
-  player's files stay as they are. The game takes its settings, saves and start slot from a profile alone
-  ([profiles](reference/profiles.md#playing-a-profile-longshot_profile)): a run of your own plays one of its own. The switches for test runs (headless, window size, build
-  name, fixed time, no sound) are in [switches](reference/switches.md#switches-for-test-runs).
+  player's files stay as they are. The [profile](reference/profiles.md#playing-a-profile-longshot_profile)
+  supplies the settings. A [mod pack run](reference/control-bridge.md#testing-a-mod-pack) uses the pack's own
+  saves and start slot. See [switches for test runs](reference/switches.md#switches-for-test-runs) for headless
+  play, window size, build name, fixed time and sound.
 
 Screenshots and dumps reach gigabytes: look at them on your PC, then delete them.
 
@@ -755,7 +676,7 @@ switch in one run ([`host/hos_ab.c`](../../host/hos_ab.c)):
 Only switches whose reader calls `hos_ab_value` at each use take part (the renderer's through the host's table,
 `host->ab_value("NAME", ...)`): their rows in
 [`switches.def`](../../gpu/vk/switches.def) say "HOS_AB may flip it", and
-[`tests/test_hos_ab.py`](../../tests/test_hos_ab.py) lists them. Wire another only if it can change between two calls
+[`host/tests/ab`](../../host/tests/ab) lists them. Wire another only if it can change between two calls
 without breaking what the other value built.
 
 `dev.py ab` still runs the sides apart when one run can't stand for both: each side its own runtime (`--a-runtime`), a
@@ -767,7 +688,7 @@ frames of a side (`HOS_AB` refused) is refused, not reported.
 ### Benchmark the replay without the game
 
 A change to the replay's per-draw path (`gpu/vk/vk_replay.cpp`, `vk_draw.cpp`, the program pick, descriptors, the
-recording) can be measured and checked without the game. [`tests/replay_bench.cpp`](../../tests/replay_bench.cpp) loads
+recording) can be measured and checked without the game. [`gpu/vk/tests/replay/replay_bench.cpp`](../../gpu/vk/tests/replay/replay_bench.cpp) loads
 a built `longshot_vk.dll` (`.so`) with a host of its own, writes synthetic NVN work (a render target, textures, uniform,
 storage, index and vertex buffers, and programs of a few hand-encoded instructions that read them; no game code or data),
 and replays it on the real Vulkan device: the real `replay()`, `draw()` and `dispatch()`. It times each frame's replay
@@ -779,14 +700,14 @@ records, and reads back the picture (each draw covers most of the target: the la
 2. Run it (one job at a time on the PC, like any measurement):
 
    ```sh
-   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll                                  # one renderer
-   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll --dll-b change/longshot_vk.dll --census
-   python -I tests/test_replay_bench.py --dll change/longshot_vk.dll --env-b RX_VK_MY_SWITCH=0 --census   # a switch
-   python -I tests/test_replay_bench.py --dll main/longshot_vk.dll -- --scene dispatches --programs 32
+   python -I scripts/replay_bench.py --dll main/longshot_vk.dll                                  # one renderer
+   python -I scripts/replay_bench.py --dll main/longshot_vk.dll --dll-b change/longshot_vk.dll --census
+   python -I scripts/replay_bench.py --dll change/longshot_vk.dll --env-b RX_VK_MY_SWITCH=0 --census   # a switch
+   python -I scripts/replay_bench.py --dll main/longshot_vk.dll -- --scene dispatches --programs 32
    ```
 
    Each run is its own process from an empty folder, A and B alternated (`--runs`, 5 a side). `--cxx` and `--headers`
-   (Vulkan-Headers' `include`) default to what `tests/run_all.py` finds: a new worktree has neither `tools/headers`
+   (Vulkan-Headers' `include`) default to what `tests/test.py` finds: a new worktree has neither `tools/headers`
    (`mise run tools`) nor `_deps` (`mise run test-deps`), so there set `LONGSHOT_HEADERS` to a tools bundle's `headers`
    folder (the one holding `vulkanheaders/<version>/include`), or pass `--headers <Vulkan-Headers>/include`.
 3. Read it: each side's scene and empty-frame replay times, `us each` (the replay's time per draw or dispatch: scene
@@ -843,7 +764,7 @@ Where the renderer diffs its write-backs on the GPU (a mirrored pool), that pass
 enter the census too: if two runs of one renderer differ there, compare with `RX_VK_WB_DIFF=0` on both sides. The
 storage hash is each storage buffer's last dispatch's result. The bench measures the CPU's side of the replay: its
 shaders are a few instructions and its target 256 x 256, so the GPU's time is not the game's. A gain here still needs the game's A/B ([above](#measure-a-change)) before it is
-claimed. In `tests/run_all.py`, without a GPU, the bench's self-test runs: its streams, programs and census hashing.
+claimed. In `mise run test` (`renderer/replay_bench`), without a GPU, the bench's self-test runs: its streams, programs and census hashing.
 
 ### Measure the build time
 
@@ -983,8 +904,7 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 | `scripts/dev.py update` | A game folder you play kept on main's newest commit, `--gui` in a window ([keep a game on main](#keep-a-game-on-main)) |
 | `scripts/dev.py packs` | A base folder of your own, the Test Farm's: `base`, `pack`, `rt`, `warm` |
 | `scripts/dev.py paths`, `migrate` | The development folder and its parts; the once-per-PC move into it ([where dev data lives](reference/build.md#where-dev-data-lives)) |
-| `tests/run_all.py` (`mise run test`) | Every game-free check; `tests/srccut.py` cuts source for a check |
-| `tests/run_vulkan_fixtures.py` | Software-Vulkan fixture cases |
+| `tests/test.py` (`mise run test`) | Every game-free check ([tests/README.md](../../tests/README.md)) |
 | `scripts/longshot_ctl.py` | The control bridge's run harness (launch, runs); hands the bridge's commands to the builder's `mod` (its command line). Its client library is `scripts/longshot_bridge.py` ([control bridge](reference/control-bridge.md)) |
 | `scripts/memtour.py` | Memory tour |
 | `scripts/flash.py framelog\|probe` | Find a flash in a frame log; name the pass from a texel probe |

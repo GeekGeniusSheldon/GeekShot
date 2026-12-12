@@ -53,8 +53,9 @@ longshot-builder dev image | index | compile ...                 # one stage at 
 `dev`'s commands also take `--cache <dir>`, `--ngx-sdk <dir>` and `--builder-exe <file>` in place of their variables.
 `dev.py builder -- build --game ... --out ...` puts the `dev` in itself.
 
-`--game` is a .nup, or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
-hard-linked into the game folder, a copy across drives). A game folder built from a .nup reads its romfs from the .nup
+`--game` is a .nup, a .nx with an [executable tree](builder.md#the-romfs-read-in-place), or a folder with `romfs/` and `exefs/` in it (an unpacked dump: a developer's; its romfs is
+hard-linked into the game folder, or, where it can't be, as across drives, read from the dump in place, which then has
+to stay where it is: never copied, but from a Windows network share, which the game's sandbox can't read). A game folder built from a .nup reads its romfs from the .nup
 in place: **keep the .nup where it was**, or the game stops with `nup_moved`. The same .nup moved elsewhere is
 pointed at with `longshot-builder dev index --game <its new place> --out <the game folder>`: the index is made again for
 it and the folder's record names it, once its size and table of contents are found to be the ones the folder was built
@@ -698,7 +699,7 @@ process it builds is `builds/<build>/longshot-game` (`longshot-game.exe`), a nam
 game (`build_core::game_layout::program_name`). The game process runs only as the builder's child: started without the
 builder's channel (`LONGSHOT_BUILDER_CHANNEL`, below), it says "Start Longshot with Longshot.exe" (a message box on
 Windows; SDL's on Linux, stderr only with `HOS_HEADLESS`) and ends with 1, before anything of the game runs
-(`host/hos_main.c`'s `started_by_builder`, `tests/test_game_start.py`). `--version`, `--help` and `longshot mod` still
+(`host/hos_main.c`'s `started_by_builder`, `host/tests/game/start.cpp`). `--version`, `--help` and `longshot mod` still
 answer. On Windows the builder works the sandbox's plan out itself before it starts the game ([sandbox](sandbox.md#windows)):
 no run of the game's program comes first.
 
@@ -1319,7 +1320,8 @@ the build log, `build.log` in the work folder.
 
 | Code | What happened | What to do |
 |---|---|---|
-| `game_not_found`, `game_folder_incomplete`, `not_a_nup` | `--game` is not a .nup, nor a folder with `romfs/` and `exefs/` | Choose the .nup the dumper wrote |
+| `game_not_found`, `game_folder_incomplete`, `not_a_nup` | `--game` is neither a .nup or .nx package nor a folder with `romfs/` and `exefs/` | Choose the .nup the dumper wrote |
+| `nx_unsupported`, `nx_damaged` | Unsupported NX version or layout, or invalid archive metadata or block data | Use a tree made with NXConvert `pack-nup`, verify the archive, or choose the original .nup |
 | `nup_missing`, `nup_incomplete`, `nup_unreadable`, `nup_locked`, `nup_drive_error` | The .nup can't be opened, ends early, is locked by another program (Windows: a backup, sync or virus scan), or its drive failed a read | Close what holds it, copy it again, or build from a copy on another drive |
 | `nup_path_too_long`, `nup_path_not_unicode` | The .nup's path is longer than the game takes (1023 bytes), or not valid Unicode: the game reads the .nup from there | Move the .nup to a folder with a shorter, plain path |
 | `nup_damaged` | The .nup lists its files in a way the game would refuse at its start (a file's data past its end, two files sharing data of other sizes) | Copy the .nup again from the dumper, or dump again |
@@ -1330,6 +1332,8 @@ the build log, `build.log` in the work folder.
 | `work_folder_busy` | Another build holds the work folder | Wait for it, or stop it |
 | `game_folder_not_writable`, `game_folder_overlaps`, `game_files_overlap` | The game folder can't be written, or it and the builder's own folders or the game files are inside one another | Choose a folder of your own |
 | `romfs_folder_theirs` | A build from an unpacked dump, into a game folder that has a `romfs` folder the builder did not make | Move that folder out of the game folder, or choose another game folder |
+| `romfs_path_unreadable` | A build from an unpacked dump that can't be linked into the game folder, whose path is over 600 bytes or no UTF-8 text | Move or rename the folder, then build again |
+| `romfs_no_room` | A build from an unpacked dump on a Windows network share, which is copied, into a drive without room for it | Free some space, move the dump to a local drive, or build from the .nup |
 | `game_running`, `stage_failed` | The new files could not replace the old (the game is running from there) or could not be written; the old game is untouched | Close the game, free room, build again |
 | `disk_full`, `drive_error` | No room, or the drive could not read its own files | Free room; repair the drive (`chkdsk <drive> /f` on Windows) |
 | `not_built_here` | `verify` of a folder this builder did not build (no `longshot_build.json`) | `build` into it once |
@@ -1346,8 +1350,9 @@ the build log, `build.log` in the work folder.
 | `bad_jobs`, `bad_language`, `bad_upscaler`, `bad_compile_shaders` | An option's value | The text names what it takes |
 
 Warnings do not stop a build: `slow_disk`, `low_disk_space`, `asset_not_made` (the game shows its own text, prompts or
-shaders without it), `shaders_not_prepared` (the game prepares them at its first start), `romfs_copied` (an unpacked
-dump's romfs copied, not linked: another drive), `no_npdm`, and the button prompts' (`prompts_*`, `prompt_picture_*`);
+shaders without it), `shaders_not_prepared` (the game prepares them at its first start), `romfs_in_place` (an unpacked
+dump's romfs can't be linked into the game folder, so the game reads it from the dump), `romfs_copied` (one on a Windows
+network share, copied into the game folder), `no_npdm`, and the button prompts' (`prompts_*`, `prompt_picture_*`);
 [the events](build-events.md#codes) list them all.
 
 A [hook site](hooks.md#why-a-build-stops-here) that does not resolve stops the lift with its own message, naming the

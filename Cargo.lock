@@ -131,12 +131,14 @@ dependencies = [
  "named-enum",
  "profile-mods",
  "progress",
+ "regex",
  "schema",
  "serde",
  "serde_json",
  "site-table",
  "strict-json",
  "thiserror 2.0.21",
+ "toml 1.2.2+spec-1.1.0",
  "ts-transform",
 ]
 
@@ -1024,6 +1026,7 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "mod-archive",
  "mod-manifest",
+ "ruzstd 0.8.3",
  "serde",
  "serde_json",
  "sha2",
@@ -2010,6 +2013,7 @@ dependencies = [
  "guest",
  "host-sys",
  "occ-raster",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -2020,6 +2024,7 @@ dependencies = [
  "a64",
  "build-core",
  "code-mods",
+ "crc",
  "host-sys",
  "libc",
  "lz4_flex",
@@ -2039,6 +2044,7 @@ version = "0.1.0"
 dependencies = [
  "guest",
  "host-sys",
+ "regex",
  "site-table",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
@@ -2066,6 +2072,7 @@ dependencies = [
 name = "gen-shaders"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "serde",
  "sha2",
  "toml 1.2.2+spec-1.1.0",
@@ -2360,6 +2367,10 @@ name = "hmac-sha1-compact"
 version = "1.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5286b48a73829e3541cd9f533359c01150f7879e2716796eda0631ad5fe7e668"
+
+[[package]]
+name = "hos-audio-dsp"
+version = "0.1.0"
 
 [[package]]
 name = "hos-sync"
@@ -3125,6 +3136,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "toml 1.2.2+spec-1.1.0",
 ]
 
 [[package]]
@@ -3325,8 +3337,11 @@ dependencies = [
  "serde_json",
  "sysmod-camera-centering",
  "sysmod-cheats",
+ "sysmod-controls",
+ "sysmod-detail",
  "sysmod-grass",
  "sysmod-hdr",
+ "sysmod-heart-alert",
  "sysmod-prompts",
  "sysmod-save-slots",
  "sysmod-scene",
@@ -3359,6 +3374,7 @@ name = "longshot-rs"
 version = "0.1.0"
 dependencies = [
  "game-core",
+ "hos-audio-dsp",
  "hos-sync",
  "longshot-game",
  "renhdrum",
@@ -3566,6 +3582,7 @@ dependencies = [
  "base64 0.23.1",
  "build-assets",
  "build-core",
+ "cfg",
  "code-mods",
  "content",
  "ed25519-dalek",
@@ -3595,6 +3612,7 @@ dependencies = [
  "oxc_syntax",
  "profile-mods",
  "progress",
+ "regex",
  "script",
  "serde",
  "serde_json",
@@ -3603,6 +3621,7 @@ dependencies = [
  "tar",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
+ "toml_edit",
 ]
 
 [[package]]
@@ -5447,6 +5466,7 @@ version = "0.1.0"
 dependencies = [
  "build-core",
  "p256",
+ "regex",
  "ruzstd 0.8.3",
  "serde_json",
  "sha2",
@@ -5461,6 +5481,17 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 [[package]]
 name = "renhdrum"
 version = "0.7.1"
+
+[[package]]
+name = "repo-checks"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "toml 1.2.2+spec-1.1.0",
+]
 
 [[package]]
 name = "resvg"
@@ -5776,6 +5807,7 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
+ "mod-store",
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
@@ -6559,6 +6591,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "sysmod-controls"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+]
+
+[[package]]
+name = "sysmod-detail"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
+ "guest",
+ "host-sys",
+]
+
+[[package]]
 name = "sysmod-grass"
 version = "0.1.0"
 dependencies = [
@@ -6574,6 +6625,16 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "host-sys",
+]
+
+[[package]]
+name = "sysmod-heart-alert"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
  "host-sys",
 ]
 

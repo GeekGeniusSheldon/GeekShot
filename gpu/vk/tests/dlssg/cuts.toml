@@ -1,0 +1,213 @@
+# Pieces of the renderer's sources the DLSS Frame Generation (Streamline and NGX) checks compile (tests/README.md, "Cuts").
+# Each is debt: a function a check needs belongs in a small header it can include.
+
+[hud_ui_unpack_layer]
+source = "gpu/vk/shaders/fg_hud_ui.comp"
+block = "vec4 unpack_layer("
+
+[hud_ui_hud_ui]
+source = "gpu/vk/shaders/fg_hud_ui.comp"
+block = "vec4 hud_ui("
+
+[hud_ui_pack_layer]
+source = "gpu/vk/shaders/fg_hud_layer.comp"
+block = "vec4 pack_layer("
+
+[hudless_pq_pq1]
+source = "gpu/vk/shaders/fg_hudless_pq.comp"
+block = "float pq1("
+
+[hudless_pq_rec2020]
+source = "gpu/vk/shaders/fg_hudless_pq.comp"
+block = "vec3 rec2020("
+
+[hudless_pq_encode]
+source = "gpu/vk/shaders/fg_hudless_pq.comp"
+block = "vec3 pq_encode("
+
+[dlssg_folder_load]
+source = "gpu/vk/vk_dlssg.cpp"
+between = ["// (what each plugin resolves", "if (!s.module)"]
+
+[replay_fatal]
+source = "gpu/vk/vk_replay.cpp"
+block = "[[noreturn]] void replay_fatal(const char* why) {"
+
+[hold_decls]
+source = "gpu/vk/vk_replay.cpp"
+between = ["// (longshot) The present do_present makes on this thread", "struct PendingShot {"]
+
+[hold_take]
+source = "gpu/vk/vk_replay.cpp"
+between = ["const int64_t game_at = present_game_at;", "rec_value_now = value;"]
+
+[hold_render_at]
+source = "gpu/vk/vk_replay.cpp"
+between = ["present_game_at = j.game_at;", "\n"]
+
+[hold_render_wait]
+source = "gpu/vk/vk_replay.cpp"
+between = ["present_game_wait = j.game_wait;", "\n"]
+
+[hold_game]
+source = "gpu/vk/vk_replay.cpp"
+between = ["present_game_at = game_at;", "\n"]
+
+[frame_limit_us]
+source = "gpu/vk/vk_dlssg.cpp"
+block = "uint32_t frame_limit_us(bool on) {"
+
+[sl_log]
+source = "gpu/vk/vk_dlssg.cpp"
+block = "void sl_log(sl::LogType type, const char* msg) {"
+
+[dlssg_marker_enum]
+source = "gpu/vk/vk_dlssg.h"
+block = "enum DlssgMarker {"
+
+[dlssg_state_struct]
+source = "gpu/vk/vk_dlssg.cpp"
+block = "struct State {"
+
+[temporal_chain]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["namespace {\nint env_dlss()", "bool temporal_full_scale()"]
+
+[hl_fg_skip]
+source = "gpu/vk/vk_dlss.h"
+block = "enum FgSkip {"
+
+[hl_dlss_fg_hud]
+source = "gpu/vk/vk_dlss.h"
+block = "struct DlssFgHud {"
+
+[hl_dlss_state]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["struct FgImage {", "/// Whether DLSS-G may run in this process at all"]
+
+[hl_fg_structs]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct Img {", "int64_t now_ns()"]
+
+[hl_fg_hud_state]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct HudState {", "void hud_retire("]
+
+[dlssg_folder_check]
+source = "gpu/vk/vk_dlssg.cpp"
+parts = [
+  { block = "std::string log_name(const std::wstring& name) {" },
+  { between = ["enum class Resolve {", "\n"] },
+  { block = "Resolve resolve_one(const std::wstring& path) {" },
+  { block = "bool folder_resolves(const wchar_t* folder) {" },
+]
+
+[hold_scope]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "trial.generation = output_trial_generation.load(std::memory_order_acquire);\n",
+  "#ifdef TRACY_ENABLE",
+]
+end_first = true
+replace = [
+  ["trial.generation = output_trial_generation.load(std::memory_order_acquire);\n", ""],
+]
+
+[hold_hold]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "present_defer_into->swapchain_generation = dev.swapchain_generation;\n        return;\n    }\n",
+  "    dlssg_before_present(src != VK_NULL_HANDLE);",
+]
+replace = [
+  ["present_defer_into->swapchain_generation = dev.swapchain_generation;\n        return;\n    }\n", ""],
+]
+
+[dlssg_state]
+source = "gpu/vk/vk_dlssg.cpp"
+parts = [
+  { block = "State& st() {" },
+  { block = "bool runs(const State& s) {" },
+  { block = "dlssg_rules::Start rows_now(const State& s) {" },
+  { block = "void give_up(State& s, const char* why, int result) {" },
+]
+
+[dlssg_exit]
+source = "gpu/vk/vk_dlssg.cpp"
+parts = [
+  { block = "template <class M>\nbool lock_within(M& m) {" },
+  { block = "sl::FrameToken* token() {" },
+  { block = "sl::Result set_dlssg(State& s, sl::DLSSGMode mode, uint32_t frames) {" },
+  { block = "void dlssg_marker(DlssgMarker m) {" },
+  { block = "void dlssg_sleep() {", unique = false },
+  { block = "bool dlssg_shutdown() {", unique = false },
+  { block = "void dlssg_before_present(bool game_frame) {" },
+]
+
+[dlssg_loaded_active]
+source = "gpu/vk/vk_dlssg.cpp"
+parts = [
+  { block = "bool dlssg_loaded() {", unique = false },
+  { block = "bool dlssg_active() {", unique = false },
+  { between = ["int dlssg_frames_most() {", "int dlssg_restart_needed() {"], end_first = true, unique = false },
+]
+
+[fsr3_choice]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [
+  { block = "bool fsr3_chosen() {" },
+  { block = "bool fsr3_on_chain() {" },
+  { block = "bool fsr3_wanted() {" },
+]
+
+[hl_dlss_frames]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "bool dlss_fg_hudless_wanted(" },
+  { block = "bool dlss_fg_uir(" },
+  { block = "bool fg_possible()" },
+  { block = "bool fg_chosen()" },
+  { block = "bool fg_asked()" },
+  { block = "int skip(int why)" },
+  { block = "int dlss_fg_frames(VkCommandBuffer cmd," },
+]
+
+[hl_fg_gate]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "bool dlss_fg_takes_hud(" },
+  { block = "bool dlssg_takes_hud(" },
+  { block = "bool framegen_hud_wanted(" },
+  { between = ["struct AutoGuardState {", "bool auto_guard_enabled() {"] },
+  { block = "bool auto_guard_enabled() {" },
+]
+
+[hl_fg_hud]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void hud_retire(" },
+  { block = "void hud_free_dead(" },
+  { block = "bool hud_image(" },
+  { block = "bool hud_layer_wanted(" },
+  { block = "bool hudless_wanted(" },
+  { block = "VkFormat hud_layer_format(" },
+  { block = "bool hud_layer(" },
+  { block = "VkSampler hud_nearest(" },
+  { block = "bool hud_ui(" },
+  { block = "bool hudless_pq(" },
+  { block = "const DlssFgHud* hud_for_dlss_fg(" },
+  { block = "bool hud_source(" },
+  { block = "void framegen_hud_before(" },
+  { block = "bool framegen_hudless_for_dlssg(" },
+]
+
+[hl_fg_record]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void fixed_dues(" },
+  { block = "ClockPlace fixed_clock(" },
+  { block = "int64_t pace_lead(" },
+  { block = "int64_t fixed_hand_due(" },
+  { block = "int pick_frame_ring(" },
+  { block = "bool framegen_record(" },
+]

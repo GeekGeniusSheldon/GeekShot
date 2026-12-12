@@ -1,0 +1,48 @@
+# The host's game side's wiring (tests/README.md).
+
+# (test_game_call: game_call_more copies the context around poll, which only its atomic load reads)
+[[rule]]
+file = "host/game_call.c"
+has = ["memcpy(&saved, c, at)", "memcpy((char *)&saved + past, (const char *)c + past, sizeof saved - past)"]
+lacks = ["memcpy(&saved, c, sizeof saved)"]
+why = "another thread stores poll at any time: a plain copy of it races that store"
+
+# (test_game_phases: the phases' exports and includes; the empty run is checked by game_text)
+[[rule]]
+file = "game/crates/game-sites/src/ffi.rs"
+has = ['pub extern "C" fn game_phase_run(phase: c_int, frame: u64) {']
+why = "game-sites exports game_phase_run"
+
+[[rule]]
+file = "host/nn_vi.c"
+has = ['#include "../game/game.h"']
+why = "nn_vi.c runs the acquire phase through game.h"
+
+[[rule]]
+file = "game/game.h"
+has = ['#include "phases.h"']
+why = "game.h gives game_phase_run"
+
+# (test_game_start: the folders and the settings file are the builder's; the profile's names are launcher-profile's)
+[[rule]]
+file = "host/hos_main.c"
+has = ['game_builder_said("user", said, sizeof said)']
+lacks = ["hos_user_named", "longshot_profile_saves", "saves_dir("]
+why = "the user folder is the builder's choice alone (its hello's user)"
+
+[[rule]]
+file = "host/nn_fs.c"
+lacks = ["hos_user_named"]
+why = "the save folder is the builder's choice alone"
+
+[[rule]]
+file = "host/options_path.c"
+has = ['game_builder_said("settings", file, sizeof file)']
+lacks = ["HOS_OPTIONS_FILE", '"--user"']
+why = "the settings file is the builder's choice alone (its hello's)"
+
+[[rule]]
+file = "builder/crates/build-driver/src/play.rs"
+has = ["pub const PROFILE_VAR: &str = launcher_profile::SWITCH;", "pub const SAVES: &str = launcher_profile::SAVES;",
+       "pub const SETTINGS: &str = launcher_profile::SETTINGS;", "pub const PROFILE_FILE: &str = launcher_profile::FILE;"]
+why = "the profile's names are launcher-profile's"

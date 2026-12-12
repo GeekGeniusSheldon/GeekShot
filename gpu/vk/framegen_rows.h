@@ -1,6 +1,6 @@
 /* The Frame generation multiplier's top (settings/framegen.cpp: its lock and its value from the game's snapshot): 2x..8x,
    capped by dlss_fg_most(), and Auto's multiplier by NVIDIA DLSS Frame Generation. No Vulkan, no drawing:
-   tests/test_menu_stepped_sliders.py and tests/test_framegen_auto_dlss.py check them. */
+   gpu/vk/tests/menu/menu_stepped_sliders.cpp and gpu/vk/tests/framegen/framegen_auto_dlss.cpp check them. */
 #pragma once
 
 #include <algorithm>

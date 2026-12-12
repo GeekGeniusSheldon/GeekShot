@@ -1,0 +1,7 @@
+# The host's frame pacing wiring (tests/README.md): text a source must have (or lack).
+
+# (test_frame_rate_cap_30: the 30 cap is the host's alone)
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+lacks = ["next30", 'opts.fps_cap == -1 && !std::getenv("HOS_FPS_MAX")']
+why = "the 30 FPS cap adds no renderer limiter: the host's period is the only one"

@@ -1,0 +1,31 @@
+# The draw path's wiring (tests/README.md): text a source must have (or lack). Orders and the rules inside one function
+# are the checks' own.
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+lacks = ["if (!view && !dev.null_descriptor) view = VK_NULL_HANDLE;"]
+why = "a storage image that does not resolve is never written as VK_NULL_HANDLE without nullDescriptor (VUID-02997)"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["#include \"draw_key.h\""]
+why = "the bindings' comparisons draw_binds runs are draw_key.h's, which vk_draw.cpp includes"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "StatsQuery stats_query(cmd, p, d)",
+  "StatsQuery stats_query(cmd, p, indirect, x, y, z)",
+  "if (res == VK_SUCCESS) stats_code_keys(f, n);",
+]
+why = "draws and dispatches take a statistics query, and the report writes their native shader keys"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["#include \"draw_key.h\""]
+why = "draw_hazards' writes_sampled_target is draw_key.h's, the one pass_hazard runs"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_CLEAR_LOAD_OP,"]
+why = "RX_VK_CLEAR_LOAD_OP is a switch of the renderer's list (clear_load_op.cpp runs its reader)"

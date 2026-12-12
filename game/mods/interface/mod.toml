@@ -26,8 +26,9 @@ place = { tab = "gameplay", section = "interface", order = 301 }
 [[settings]]
 id = "menu_language"
 type = "choice"
-options = ["Auto (game's language)"]
-hints = ["Follows the game's language."]
+options = [
+  { label = "Auto (game's language)", hint = "Follows the game's language." },
+]
 choicesFrom = "menuLanguages"
 label = "Menu language"
 help = "The language of this menu."
@@ -39,10 +40,12 @@ place = { tab = "gameplay", section = "interface", order = 302 }
 [[settings]]
 id = "menu_size"
 type = "choice"
-options = ["Small", "Medium", "Large"]
-hints = ["Smaller, for a desk.", "The usual size.", "Larger, for a TV across the room."]
-default = 1
-first = 1
+options = [
+  { label = "Small", value = 1, hint = "Smaller, for a desk." },
+  { label = "Medium", value = 2, hint = "The usual size." },
+  { label = "Large", value = 3, hint = "Larger, for a TV across the room." },
+]
+default = 2
 label = "Menu size"
 help = "How large this menu, the FPS counter and the start-up screen are drawn."
 store = "options"
@@ -64,11 +67,14 @@ place = { tab = "gameplay", after = "menu_size", order = 0 }
 [[settings]]
 id = "menu_theme"
 type = "choice"
-options = ["Modern dark", "Classic", "Modern blue"]
+options = [
+  { label = "Modern dark", hint = "The Longshot Launcher's warm browns, cream and mustard." },
+  { label = "Classic", hint = "The game's own pause menu: tan and gold." },
+  { label = "Modern blue", hint = "Slate greys with a soft blue for the selection: the menu's look before the launcher's." },
+]
 # (then the themes the mods add, api::themes: docs/modding/themes.md)
 choicesFrom = "menuThemes"
 codec = "theme"
-hints = ["The Longshot Launcher's warm browns, cream and mustard.", "The game's own pause menu: tan and gold.", "Slate greys with a soft blue for the selection: the menu's look before the launcher's."]
 label = "Menu theme"
 help = "How this menu looks: Modern dark, the launcher's browns; Modern blue, slate greys and blue; or Classic, the game's own tan and gold. Mods can add themes; if one cannot be read, F10 in this menu, or Y five times, brings back Modern dark."
 store = "options"

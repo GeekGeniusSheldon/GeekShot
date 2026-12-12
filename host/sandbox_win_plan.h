@@ -3,7 +3,7 @@
    or is already confined, the path form the game's file layer asks the builder in (game/crates/longshot-game builder_link files.rs), and what the
    builder hands the confined game (the .nup's handle, the needs list, the note). The plan itself (which folders and files
    the container is given, and how) and the record of its grants are the builder's: build_core::sandbox_windows::plan,
-   ported one for one from what was here. tests/test_sandbox_windows.py builds this header alone on the host.
+   ported one for one from what was here. host/tests/sandbox/win_plan.c builds this header alone on the host.
 
    Paths here are UTF-8, as the game's are, with '\' as the separator ('/' is taken for one and made '\'). A path taken
    is absolute: a drive's ("C:\..."). A UNC path (\\server\share) is refused: a capability-free AppContainer has no way to

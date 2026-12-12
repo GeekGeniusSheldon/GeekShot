@@ -2,7 +2,7 @@
 // the camera drew and now does not, since out of its view they still cast. But one whose place is in the camera's view and
 // that the game has not drawn for kUnseen frames is no longer drawn there by the game, and is let go. Kokiri Forest's houses
 // and shop are rooms of the forest's own map, entered with no loading screen and no camera jump: the forest's models stayed
-// in the top level inside them, and every ray crossed them. Nothing of Vulkan here, so that tests/test_rt_remember.py can
+// in the top level inside them, and every ray crossed them. Nothing of Vulkan here, so that gpu/vk/tests/rt/rt_kept.cpp can
 // build and run it without the game.
 #pragma once
 

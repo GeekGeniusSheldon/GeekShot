@@ -1,0 +1,75 @@
+# The performance statistics' wiring (tests/README.md): text a source must have (or lack).
+
+# (perf_report: on with the tick, a frame at each present, the events where they happen)
+[[rule]]
+file = "gpu/vk/vk_fps.cpp"
+has = ["perf_report_init()", "perf_frame("]
+why = "vk_fps.cpp starts the summary and adds each frame"
+
+[[rule]]
+file = "gpu/vk/vk_fps.h"
+has = ["perf_measure"]
+why = "the Breakdown is measured while the summary is on"
+
+[[rule]]
+file = "gpu/vk/perf_report.cpp"
+lacks = ["CreateProcessW", "posix_spawn", "perf_curl", "since_sample"]
+has = ['"longshot_perf.ini"', '"send="', "settings_start().perf_summary_seconds", "pr::kPeriodMin, pr::kPeriodMax", "since_summary >= period",
+       '"perf_pending"', "rename(", "maps.size() >= (size_t)pr::kMaxMaps", "if (where_now()) summarize(false), since_summary = 0, where_now();",
+       "shaders_preparing() ? pr::kPreparingShaders : pr::kTitleAndIntro", "constexpr double kMapEvery = 1;"]
+why = "no process started (the builder sends); the tick from longshot_perf.ini, the setting's interval in summary_period's range, written whole into perf_pending, 16 maps at most, Preparing shaders then Title and intro, one clock for map and sample"
+
+[[rule]]
+file = "gpu/vk/perf_report.h"
+has = ["constexpr int kMaxMaps = 16;"]
+why = "a summary holds 16 maps at most, as the relay takes them"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["perf_report_final(perf_report::kDeviceLost)", "kVramOverBudget", "kMovieUpscalerDropped",
+       "call_once(once, [] {\n        perf_report_final(perf_report::kDeviceLost);"]
+why = "the replay reports a lost device (once), VRAM over budget and the movie upscaler dropped"
+
+[[rule]]
+file = "gpu/vk/vk_dlss.cpp"
+has = ["kDlssRecreated"]
+why = "DLSS reports its recreation"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["bool shaders_preparing()"]
+why = "the summary's map before the first one is Preparing shaders"
+
+[[rule]]
+file = "gpu/vk/vk_api.h"
+has = ["perf_info"]
+why = "the host gives the renderer the map and the movie totals"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = ["hos_perf_info"]
+why = "rx_backend.c fills perf_info"
+
+# (pass_timing_fallback: the kinds and their docs)
+[[rule]]
+file = "gpu/vk/vk_gprof.h"
+has = ['"fallback"', '"meshconv"']
+why = "vk_gprof.h says which work the fallback and meshconv kinds hold"
+
+[[rule]]
+file = "docs/dev/reference/profiling.md"
+has = ["- The pass-timing block's `by kind` lines", "`fallback prog <key>`", "`meshconv`"]
+why = "profiling.md's item on the by kind lines names the fallback and meshconv kinds"
+
+# (test_perf_schema: the summary's bucket lists are Longshot-api's generated schema, not copies)
+[[rule]]
+file = "gpu/vk/perf_report.h"
+has = ['#include "perf_report_schema.h"']
+lacks = ["constexpr double kFrameBuckets[]", "constexpr double kFineBuckets[]", "constexpr double kGpuBuckets[]"]
+why = "perf_report.h takes its bucket lists from the generated header, and declares none by hand"
+
+[[rule]]
+file = "gpu/vk/perf_report_schema.h"
+has = ["namespace mkwvk::perf_report", "constexpr double kFrameBuckets[]", "constexpr int kFrameBucketCount", "constexpr double kFineBuckets[]",
+       "constexpr int kFineBucketCount", "constexpr double kGpuBuckets[]", "constexpr int kGpuBucketCount"]
+why = "the generated header carries the three histograms the relay parses (Longshot-api's go run ./cmd/gen-game-schema)"

@@ -1,0 +1,673 @@
+# Pieces of the pipeline code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[pipe_builtin_compute]
+source = "gpu/vk/vk_draw.cpp"
+block = "VkResult extern_guarded_compute(VkPipelineCache cache, const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {"
+
+[[pipe_builtin_compute.mutant]]
+name = "no second build without the optimizer"
+replace = [["if (ci->flags & VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT) return r;", "return r;"]]
+
+[pipe_texture_compute]
+source = "gpu/vk/vk_texture.cpp"
+block = "VkResult texture_compute_pipeline(const VkComputePipelineCreateInfo& ci, VkPipeline& out) {"
+
+# (test_fallback_pipeline_state: build_graphics and the draw's pipeline and vertex binds, #mesh fallback)
+[pstate_targets]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct Targets {"
+
+[pstate_build]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "const Shader::Info* vertex_info("},
+         {block = "VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part, bool* cold) {"}]
+
+# (what the command buffer has bound: CmdBound's parts, as they are there)
+[pstate_bound_parts]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["struct LastVb {", "int64_t st_desc_reused;"]}, {between = ["struct DynState {", "// (cb: the thread's CmdBound"]},
+         {between = ["constexpr int kDynF", "/// What this thread's command buffer has bound"]},
+         {between = ["struct DescBound {", "int64_t st_desc_slotgen_saves;"]}]
+
+[pstate_cmd_bound]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct CmdBound {"
+
+[pstate_kept_vertex]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct KeptVertex {", "thread_local KeptVertex kept_vb[16];"]
+
+[pstate_bind_pipeline]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (pl != cb.pipeline) {"
+
+[pstate_bind_vertices]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    uint64_t vaddr[16]{};", "    if (g_fine) fine_ns[FT_VERTEX]"]
+
+# (the start's check of the driver's shader cache: tests pipeline_cold_cache_check)
+[notes_lost_by_driver]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool notes_lost_by_driver() {"
+
+[[notes_lost_by_driver.mutant]]
+name = "the sample asked of an empty scratch cache, not ours"
+replace = [["driver_cache_only = true, driver_ask_cache = pcache;", "driver_cache_only = true, driver_ask_cache = VK_NULL_HANDLE;"]]
+
+[cold_check_cache]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const VkPipelineCache cache = quick_build ? VK_NULL_HANDLE", ";"]
+
+# (test_note_refs_once: the notes' walk and the start's one walk of it; the check's stand-ins take the opens and seeks)
+[note_refs_types]
+source = "gpu/vk/vk_pipelines.h"
+block = "struct NoteRef {"
+
+[note_refs_targets]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool targets_ok(uint32_t n, uint32_t samples, uint32_t topo) {"
+
+[note_refs_walk]
+source = "gpu/vk/vk_draw.cpp"
+block = "std::vector<NoteRef> pipe_notes_refs(bool* whole) {"
+
+[[note_refs_walk.mutant]]
+name = "a read failing part way not seen by the walk"
+replace = [["if (whole) *whole = feof(f) && !ferror(f);", "if (whole) *whole = true;"]]
+
+[[note_refs_walk.mutant]]
+name = "a seek failing part way not seen by the walk"
+replace = [["if (whole) *whole = feof(f) && !ferror(f);", "if (whole) *whole = !ferror(f);"]]
+
+[note_refs_start]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct StartNoteRefs {", "/// (longshot, RX_VK_LOAD=create) The first start after a preparation"]
+replace = [["std::filesystem::file_size(path, ec)", "id_file_size(path, ec)"],
+           ["std::filesystem::last_write_time(path, ec_time)", "id_last_write_time(path, ec_time)"]]
+
+[[note_refs_start.mutant]]
+name = "the kept references used without the file's size and time compared"
+replace = [["if (!k.kept || k.size != size || k.time != time) {", "if (!k.kept) {"]]
+
+[[note_refs_start.mutant]]
+name = "the kept references used without the file's size compared (a file grown with its time put back)"
+replace = [["if (!k.kept || k.size != size || k.time != time) {", "if (!k.kept || k.time != time) {"]]
+
+[[note_refs_start.mutant]]
+name = "the kept references used without the file's time compared (rewritten at the same size)"
+replace = [["if (!k.kept || k.size != size || k.time != time) {", "if (!k.kept || k.size != size) {"]]
+
+[[note_refs_start.mutant]]
+name = "a failed walk kept"
+replace = [["k.kept = whole && size >= 0 && after == size && after_time == time;", "k.kept = size >= 0 && after == size && after_time == time;"]]
+
+[[note_refs_start.mutant]]
+name = "a walk kept while the file's size and time could not be read"
+replace = [["k.kept = whole && size >= 0 && after == size && after_time == time;", "k.kept = whole && after == size && after_time == time;"]]
+
+[[note_refs_start.mutant]]
+name = "a walk kept while the file's time could not be read"
+replace = [["*size = ec || ec_time || !reads ? -1 : (int64_t)n;", "*size = ec || !reads ? -1 : (int64_t)n;"]]
+
+[[note_refs_start.mutant]]
+name = "a file that no longer reads not seen"
+replace = [["*size = ec || ec_time || !reads ? -1 : (int64_t)n;", "*size = ec || ec_time ? -1 : (int64_t)n;"]]
+
+# (batch 11: Intel's Windows compiler gate)
+[intel_gate]
+source = "gpu/vk/vk_internal.h"
+between = ["inline bool intel_gate_on() {", "\n\n/// (longshot) Whether a stage of this many"]
+replace = [["#ifdef _WIN32", "#if 1"]]
+
+[[intel_gate.mutant]]
+name = "the preparation's graphics pipelines never pass side by side"
+replace = [["if (prepare_ok && intel_prepare_lane_on && intel_prepare_open()) return;", ""]]
+
+[intel_rows]
+source = "gpu/vk/settings/intel.cpp"
+parts = [{block = "bool intel_compiles_side_by_side() {"}, {block = "bool intel_prepare_side_by_side() {"}]
+
+[intel_cached]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool compiles_nothing(VkPipelineCreateFlags flags) {"},
+         {block = "VkResult cached_graphics(const VkGraphicsPipelineCreateInfo* ci, VkPipeline* pl) {"},
+         {block = "VkResult cached_compute(const VkComputePipelineCreateInfo* ci, VkPipeline* pl) {"}]
+
+# (gpl_libraries: gpl_part and gpl_build_cold, the stage libraries a draw asks for)
+[gpl_cold]
+source = "gpu/vk/vk_draw.cpp"
+between = ["bool gpl_ask_only() {", "/// cold: the keys of the pre-rasterization"]
+
+[[gpl_cold.mutant]]
+name = "a cold library compiled in the draw"
+replace = [["ask ? &cold : nullptr", "nullptr"]]
+
+# (batch 11: the job queues, and what a failed shader or pipeline job leaves behind)
+[jobs_queue]
+source = "gpu/vk/vk_jobs.cpp"
+between = ["namespace mkwvk {\nnamespace {", "} // namespace mkwvk"]
+
+[[jobs_queue.mutant]]
+name = "jobs_wait runs a queued job and leaves it in the queue for a worker"
+replace = [["q->erase(it);", ""]]
+
+[jobs_recover_mesh]
+source = "gpu/vk/vk_shader.cpp"
+block = "}, false, &raw->ready, [job]() noexcept {"
+replace = [["}, false, &raw->ready, ", ""]]
+
+[jobs_recover_translate]
+source = "gpu/vk/vk_shader.cpp"
+block = "              &raw->ready, [job]() noexcept {"
+replace = [["              &raw->ready, ", ""]]
+
+[jobs_recover_graphics]
+source = "gpu/vk/vk_draw.cpp"
+block = "    };\n    auto failed = [job]() noexcept {"
+replace = [["    };\n    auto failed = ", ""]]
+
+[jobs_recover_fallback]
+source = "gpu/vk/vk_draw.cpp"
+block = "static const bool serial = serial_builds_on();\n        auto failed = [job]() noexcept {"
+replace = [["static const bool serial = serial_builds_on();\n        auto failed = ", ""]]
+
+[jobs_recover_fallback_late]
+source = "gpu/vk/vk_draw.cpp"
+block = "auto failed = [job]() noexcept { job->compute_state.store(2, std::memory_order_release); };"
+replace = [["auto failed = ", ""]]
+
+[jobs_recover_compute]
+source = "gpu/vk/vk_draw.cpp"
+between = ["} else {\n                auto failed = [job]() noexcept {", "\n                // (first: a dispatch"]
+replace = [["} else {\n                auto failed = ", ""], ["                };", "                }"]]
+
+[fault_guard_linux]
+source = "gpu/vk/vk_draw.cpp"
+between = ["return (VkResult)-77;   // (a fault in the driver, told apart from what it returns)\n    }\n}\n#else\n", "\n#endif\nVkPipeline build_graphics"]
+replace = [["return (VkResult)-77;   // (a fault in the driver, told apart from what it returns)\n    }\n}\n#else\n", ""]]
+
+[[fault_guard_linux.mutant]]
+name = "the fault handler ignores the armed window: a fault in a guarded call ends the process"
+replace = [["if (fault_armed) {", "if (false) {"]]
+
+[load_wait_note]
+source = "gpu/vk/vk_programs.cpp"
+parts = [{between = ["constexpr uint64_t kLoadRamMbMask", "// The sampler lives"]},
+         {between = ["std::atomic<int64_t> wait_worst_ns", "void load_wait_note(int64_t ns) {"]}, {block = "void load_wait_note(int64_t ns) {"}]
+
+[load_marker_decide]
+source = "gpu/vk/vk_programs.cpp"
+parts = [{between = ["std::atomic<uint64_t> start_before_mb{0};", "}   // namespace"]}, {block = "void programs_load_decide(bool native_mesh) {"},
+         {block = "void programs_start_closed() {"}, {block = "bool programs_start_over() {"}, {block = "void programs_start_brake() {"},
+         {block = "void programs_start_measure(bool begin) {"},
+         {between = ["std::atomic<int64_t> wait_worst_ns", "void load_wait_note(int64_t ns) {"]}, {block = "void load_wait_note(int64_t ns) {"},
+         {block = "void programs_frames_note() {"}]
+
+# (gpl_libraries_off: the same, without pipelineCreationCacheControl, where gpl_cold's mutant changes nothing)
+[gpl_cold_off]
+source = "gpu/vk/vk_draw.cpp"
+between = ["bool gpl_ask_only() {", "/// cold: the keys of the pre-rasterization"]
+
+# (batch 15-16: pcache_header_read, pcache_fetch_lock)
+[pcache_file_read]
+source = "gpu/vk/vk_draw.cpp"
+block = "PipelineCacheFile pcache_file_read(const std::string& path)"
+
+[[pcache_file_read.mutant]]
+name = "another driver's cache read"
+replace = [["vendor == dev.props.vendorID && device == dev.props.deviceID &&", ""]]
+
+[pcache_fetch_lock]
+source = "gpu/vk/vk_draw.cpp"
+between = ["std::shared_timed_mutex pcache_fetch_mu;", "// ---- (longshot) What play makes goes into a cache of its own"]
+replace = [["constexpr int kFetchPollMs = 2000;", "constexpr int kFetchPollMs = 200;"],
+           ["constexpr int kFetchQueueMs = 10000;", "constexpr int kFetchQueueMs = 300;"]]
+
+[[pcache_fetch_lock.mutant]]
+name = "a build does not hold the cache from a fetch"
+replace = [["if (on) pcache_fetch_mu.lock_shared();", ""]]
+
+[pcache_own_save]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "size_t play_file_write("}, {block = "bool own_pipeline_cache_save("}]
+
+[[pcache_own_save.mutant]]
+name = "the save's fetch waits without a bound"
+replace = [["PcacheFetch fetch(wait_ms, true);", "PcacheFetch fetch(-1, true);"]]
+
+[pcache_ram_total_mb]
+source = "gpu/vk/vk_programs.cpp"
+block = "uint32_t ram_total_mb() {"
+
+[pcache_load_off]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static uint32_t pcache_file_mb() {"}, {block = "bool pcache_load_off() {"}]
+
+[[pcache_load_off.mutant]]
+name = "NVIDIA's cache limit not asked"
+replace = [["const nvidia_cache_limit::Limit limit = looked ? nvidia_limit() : nvidia_cache_limit::Limit{};", "const nvidia_cache_limit::Limit limit{};"]]
+
+# (pipelines_outlive_cache_format: the stamps, the notes' read and open, pcache_drop_stale)
+[outlive_format]
+source = "gpu/vk/vk_progcache.cpp"
+between = ["constexpr uint32_t kProgramCacheFormat = ", ";"]
+
+[outlive_progcache]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{block = "uint64_t program_cache_stamp_of(uint32_t format)"}, {block = "uint64_t program_cache_stamp()"},
+         {block = "bool pipelines_stamp_ok(uint64_t stamp)"}]
+
+[[outlive_progcache.mutant]]
+name = "an earlier format's files not kept"
+replace = [["if (stamp == earlier[format]) return true;", ""]]
+
+[outlive_notes]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["constexpr uint32_t kNotesFormat", "void notes_restamp(const std::string& path, uint64_t had)"]},
+         {block = "void notes_restamp(const std::string& path, uint64_t had)"}, {block = "static void notes_pack_locked()"},
+         {block = "static void notes_pack_file()"}, {block = "std::vector<std::unique_ptr<PipeNote>> pipe_notes_read()"}]
+
+[outlive_open]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool pcache_drop_stale()"}, {block = "void notes_open_locked(const std::vector<std::unique_ptr<PipeNote>>* known)"}]
+
+[[outlive_open.mutant]]
+name = "the files judged by the program cache's stamp alone"
+replace = [["pcache_stamp::check(dir, program_cache_stamp(), pipelines_stamp_ok)", "pcache_stamp::check(dir, program_cache_stamp())"]]
+
+[outlive_note_key]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void note_key_passed(uint64_t key)"}, {block = "bool note_new_locked(uint64_t key)"},
+         {block = "bool note_key_check(const Program& p, const PipeNote& n)"}]
+
+# (pipeline_cache_file: the file helper whole, for its mutants)
+[pcf_header]
+source = "gpu/vk/pipeline_cache_file.h"
+whole = true
+
+[[pcf_header.mutant]]
+name = "capacity instead of the actual length"
+replace = [["!resize(actual)", "!resize(size_)"]]
+
+[[pcf_header.mutant]]
+name = "the header unchecked"
+replace = [["        if (!valid(header, length)) return rejected_file();\n        result.size_ = (size_t)length;\n        if (!result.map(false)) return {};\n#endif",
+            "        if ((static_cast<void>(valid), false)) return rejected_file();\n        result.size_ = (size_t)length;\n        if (!result.map(false)) return {};\n#endif"]]
+
+[[pcf_header.mutant]]
+name = "an abandoned temporary leaked"
+replace = [["unlink(temporary_.c_str()) && errno != ENOENT", "false"]]
+
+# (pipeline_cache_save: the save, faulted)
+[pcache_save]
+source = "gpu/vk/vk_draw.cpp"
+block = "void pipeline_cache_save(bool force) {"
+
+# (pipeline_play_cache: the play caches, the fetch lock as it is, the start's read and pcache_saved_now)
+[play_cache]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct PlayCache {", "// ---- (end of the play caches) ----"]
+
+[[play_cache.mutant]]
+name = "a save does not wait for a build in the generation it takes away"
+replace = [["while (old->users.load() && (!bounded", "while (false && (!bounded"]]
+
+[play_fetch_lock]
+source = "gpu/vk/vk_draw.cpp"
+between = ["std::shared_timed_mutex pcache_fetch_mu;", "// ---- (longshot) What play makes goes into a cache of its own"]
+
+[play_init]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool pcache_load_off() {"}, {block = "bool pcache_drop_stale() {"}, {block = "void pcache_init() {"}]
+
+[play_saved_now]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool pcache_saved_now() {"
+
+# (pipeline_key_values: what a draw hands draw_key.h's key)
+[key_targets]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct Targets {"
+
+[key_draw]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "uint32_t target_write_mask(const Program& p, const NvnState& s, int i) {"}, {block = "const Shader::Info* vertex_info(const Program& p) {"},
+         {block = "KeyInputs key_inputs("}, {block = "uint64_t pipeline_key(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {"}]
+
+[[key_draw.mutant]]
+name = "an output the fragment stage does not store keeps its channel mask"
+replace = [["if (!fs || i >= 8 || !fs->info.stores_frag_color[i]) return 0;", "if (!fs || i >= 8) return 0;"]]
+
+# (pipeline_state_counts: the state list's records and reader)
+[state_targets_ok]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool targets_ok("}, {block = "bool formats_ok("}]
+
+# (the same, for pipeline_state_counts alone: the check that sees a format the device does not draw to)
+[state_counts_targets_ok]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool targets_ok("}, {block = "bool formats_ok("}]
+
+[[state_counts_targets_ok.mutant]]
+name = "a format the device does not draw to taken"
+replace = [["bool formats_ok(uint32_t n, const uint32_t color[8], uint32_t has_depth, uint32_t depth) {", "bool formats_ok(uint32_t n, const uint32_t color[8], uint32_t has_depth, uint32_t depth) {\n    return true;"]]
+
+[state_recs]
+source = "gpu/vk/vk_draw.cpp"
+between = ["constexpr char kStateMagic[8]", "std::string state_list_path(const char* name) {"]
+
+[state_list_read]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool scene_targets_rgba16f()"}, {block = "std::vector<StateRec> state_list_read("}]
+
+# (pipelines_drawn: the record of the pipelines play drew)
+[drawn_record]
+source = "gpu/vk/vk_draw.cpp"
+between = ["constexpr char kDrawnMagic[8]", "// ---- (longshot) The variants of compute programs"]
+
+# (pipeline_state_portable: the format, texture and answers rules a record is resolved by)
+[portable_astc]
+source = "gpu/vk/vk_formats.cpp"
+block = "namespace {\nconstexpr int kAstcBw"
+
+[portable_r5g5]
+source = "gpu/vk/vk_formats.cpp"
+block = "bool r5g5b5a1_sampled()"
+
+[portable_formats]
+source = "gpu/vk/vk_formats.cpp"
+parts = [{block = "VkFormatInfo vk_format(int nvn_format)"}, {block = "bool is_depth_format(VkFormat f)"}, {block = "bool has_stencil(VkFormat f)"}]
+
+[portable_scene_view]
+source = "gpu/vk/vk_texture.h"
+block = "inline int scene_view_format("
+
+[portable_texture]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool is_bc(VkFormat f)"}, {block = "bool is_astc(VkFormat f)"}, {block = "VkFormat linear_twin(VkFormat f)"},
+         {block = "VkFormat widened(VkFormat f, int* from_bpb)"}, {block = "VkFormat storage_view_format(VkFormat f)"},
+         {block = "VkFormat image_format_of("}, {block = "VkFormat view_format_of("}, {block = "VkFormat attachment_format("}]
+
+[portable_answers]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "uint64_t answers_hash(const Program& p)"}, {block = "uint64_t answers_hash_of("}]
+
+[portable_generated]
+source = "gpu/vk/vk_shader.cpp"
+block = "size_t generated_stage(const Program& p)"
+
+[portable_shaders]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "std::vector<Program::Answer> answers_portable(const Program& p)"}, {block = "std::vector<Program::Answer> answers_here("},
+         {block = "uint64_t portable_variant(const Program& p)"}]
+
+[portable_types]
+source = "gpu/vk/vk_draw.cpp"
+block = "void color_types_of("
+
+[portable_topology]
+source = "gpu/vk/vk_draw.cpp"
+block = "VkPrimitiveTopology pipeline_topology("
+
+[portable_states]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "Targets state_targets("}, {block = "bool state_v1_portable("}, {block = "bool state_v2_resolve("}]
+
+[[portable_states.mutant]]
+name = "a version 1 fallback record not renumbered"
+replace = [["if (stage > g) stage--, r.answers[i]", "if (false) stage--, r.answers[i]"]]
+
+# (quick_pipelines: a quick pipeline for a draw whose full build is not done)
+[quick_pipe_entry]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct PipeEntry {"
+
+[quick_pipe_code]
+source = "gpu/vk/vk_draw.cpp"
+between = ["/// (longshot) RX_VK_QUICK_MS, read once and logged", "\n// ---- samplers"]
+
+[[quick_pipe_code.mutant]]
+name = "the quick_build flag left set after the quick build"
+replace = [["const quick_pipe::Raise quick(quick_build);", "quick_build = true;"]]
+
+# (pipeline_state_computes: the compute records, their readers, the plan, the precompile's compute arm)
+[computes_read]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["constexpr char kComputesMagic[8]", "\n"]}, {block = "std::unordered_set<uint64_t> computes_read()"}]
+
+[computes_hash]
+source = "gpu/vk/vk_draw.cpp"
+block = "template <class R>\nuint64_t state_hash(const R& r)"
+
+[computes_lists]
+source = "gpu/vk/vk_draw.cpp"
+block = "std::vector<uint64_t> state_list_computes("
+
+[[computes_lists.mutant]]
+name = "a version 1 list read for programs"
+replace = [["kStateMagic2", "kStateMagic"]]
+
+[computes_mix]
+source = "gpu/vk/draw_key.h"
+block = "inline uint64_t mix("
+
+[computes_plan_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct ComputePlan {"
+
+[computes_plan]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "const char* precompile_computes_which()"}, {block = "ComputePlan computes_plan("}]
+replace = [['getenv("RX_VK_PRECOMPILE_COMPUTES")', 'fixture_getenv("RX_VK_PRECOMPILE_COMPUTES")']]
+
+[computes_record]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static void cut_part_record("}, {block = "void state_open_locked()"}, {block = "void state_record_compute(uint64_t key)"}]
+replace = [["env_on(\"RX_VK_NO_STATE_LIST\");\n    if (off || !key) return;", "fixture_env_on(\"RX_VK_NO_STATE_LIST\");\n    if (off || !key) return;"]]
+
+[[computes_record.mutant]]
+name = "a program written at every dispatch"
+replace = [["const uint64_t h = state_hash(r);\n    std::lock_guard lk(state_mu);", "const uint64_t h = state_hash(r);\n    std::lock_guard lk(state_mu); state_seen.clear();"]]
+
+[computes_arm_helpers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "VkComputePipelineCreateInfo compute_pipeline_info(const Program& q, bool noopt) {"},
+         {block = "VkPipeline compute_pipeline_cached(const Program& q, bool noopt) {"},
+         {block = "bool precompile_compute_quick(VkComputePipelineCreateInfo& ci) {"}]
+
+[computes_arm]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (i < computes.size()) {"
+
+# (precompile_pipeline_cleanup: the precompile's graphics build and publication)
+[precompile_pipe_entry]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct PipeEntry {", "\n};"]
+
+[precompile_graphics]
+source = "gpu/vk/vk_draw.cpp"
+between = ["                if (p && note_key_holds(*p, n)) {", "\n            }\n            pre->done++;"]
+
+# (precompile_compute_guard: the SEH wrapper and the arm, which checks the create info it is given)
+[guard_wrapper]
+source = "gpu/vk/vk_draw.cpp"
+block = "__declspec(noinline) VkResult guarded_compute("
+
+[guard_arm]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (i < computes.size()) {"
+replace = [["VkPipeline made = compute_pipeline_cached(p, false);", "VkPipeline made = compute_pipeline_cached(p, false); expected_ci=&ci; expected_out=&made;"]]
+
+# (precompile_warm_computes: what picks the warm's compute programs, and the .built marker)
+[warm_pick]
+source = "gpu/vk/vk_draw.cpp"
+between = ["std::vector<uint64_t> computes = program_cache_compute_keys();", "const size_t all_n"]
+
+[[warm_pick.mutant]]
+name = "every kept program warmed whatever the plan"
+replace = [["std::vector<uint64_t> computes = program_cache_compute_keys();", "std::vector<uint64_t> computes = program_cache_compute_keys(); return computes;"]]
+
+[warm_built]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]
+
+# (predict_types: a module's locations and types, the signature fallback's pick)
+[predict_locations]
+source = "gpu/vk/vk_predict.cpp"
+between = ["uint64_t fnv(", "struct Face {"]
+
+[predict_types_fit]
+source = "gpu/vk/vk_predict.cpp"
+block = "bool types_fit("
+
+[[predict_types_fit.mutant]]
+name = "the signedness not compared"
+replace = [["bool types_fit(const Locations& l, uint32_t locs, const uint8_t types[], int count) {", "bool types_fit(const Locations& l0, uint32_t locs, const uint8_t types[], int count) {\n    Locations l = l0;\n    l.sign = 0;"]]
+
+[predict_seen]
+source = "gpu/vk/vk_predict.cpp"
+parts = [{between = ["struct ClassHash {", "template <class Fits>"]}, {block = "template <class Fits>"}]
+
+# (batch 22) the state lists' programs given back: the cache's records, readers and give-back (and seed_types, prepare/)
+[give_back_given]
+source = "gpu/vk/vk_shader.h"
+block = "struct ProgramsGivenBack {"
+
+[give_back_disk_record]
+source = "gpu/vk/vk_progcache.h"
+block = "struct DiskRecord {"
+
+[give_back_reader]
+source = "gpu/vk/vk_progcache.h"
+block = "struct Reader {"
+
+[give_back_answers]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "uint64_t answers_hash("}, {block = "bool answers_fit("}]
+
+[give_back_cache]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{block = "void idx_put("}, {between = ["void put_bytes(", "void program_cache_save("]}, {block = "void program_cache_save("},
+         {block = "bool program_cache_payload("}, {block = "void program_cache_read("}, {block = "bool program_cache_variant("},
+         {block = "size_t program_cache_load_some("}, {block = "namespace module_remake {"}, {block = "bool program_modules_dropped("},
+         {block = "size_t program_cache_drop_loaded("}, {block = "bool give_back_record("}, {block = "ProgramsGivenBack program_cache_give_back("}]
+
+[give_back_decision]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    static const bool give_back = env_on_or(\"RX_VK_STATE_GIVE_BACK\", 1);", "    if (open_seed"]
+replace = [["const ProgramsGivenBack back =", "back ="]]
+
+[[give_back_decision.mutant]]
+name = "the programs kept after their notes"
+replace = [["if (give_back && programs_load_at_create()) {", "if (false) {"]]
+
+# (batch 22) a state list or the notes ending in part of a record
+[part_record_recs]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["constexpr char kStateMagic[8]", "\n"]}, {between = ["constexpr char kStateMagic2[8]", "\n"]},
+         {between = ["struct StateRec {", "\n};"]}, {between = ["struct StateRec2 {", "\n};"]}]
+replace = [["struct StateRec2 {", "};\nstruct StateRec2 {"]]
+
+[part_record_open]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static void cut_part_record("}, {block = "void notes_open_locked("}, {block = "void state_open_locked() {"}]
+
+[[part_record_open.mutant]]
+name = "a part record left at the state list's end"
+replace = [["if (keep) cut_part_record(path, 12, sizeof(StateRec2));", "(void)keep;"]]
+
+[[part_record_open.mutant]]
+name = "a part record left at the notes' end"
+replace = [["if (same && !packed) cut_part_record(path, sizeof head, sizeof(PipeNote));", "(void)packed;"]]
+
+# (test_undrawn_pipelines: the pipelines kept ready, their deferral and release)
+[undrawn_release]
+source = "gpu/vk/vk_draw.cpp"
+between = ["void pipeline_defer(uint64_t key) {", "std::string load_fallback_path() {"]
+
+# (test_vk_pipe_fast: the nvn state types, the key's inputs, and pipe_fast.h whole with the old check's broken variants)
+[pipe_fast_nvn_types]
+source = "gpu/render/rx_nvn.h"
+between = ["/* state objects (the game copies them by value): packed in place */", "/* ---- command records:"]
+
+[pipe_fast_key]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "uint32_t target_write_mask(const Program& p, const NvnState& s, int i) {"},
+         {block = "const Shader::Info* vertex_info(const Program& p) {"},
+         {block = "KeyInputs key_inputs(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {"},
+         {block = "uint64_t pipeline_key(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo) {"}]
+
+[pipe_fast_header]
+source = "gpu/vk/pipe_fast.h"
+whole = true
+
+[[pipe_fast_header.mutant]]
+name = "skip divisor check"
+replace = [["if (s.vstream[i].divisor != e.divisor[i]) return false;", "if (false && s.vstream[i].divisor != e.divisor[i]) return false;"]]
+
+[[pipe_fast_header.mutant]]
+name = "skip nvattr check"
+replace = [["if (nvattr_mask(s.nvattr, e.vloads_mask) != e.vattr_en_mask) return false;", "if (false && nvattr_mask(s.nvattr, e.vloads_mask) != e.vattr_en_mask) return false;"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore prog variant"
+replace = [["e.prog_ptr != prog_ptr || e.prog_key != prog_key || e.prog_variant != prog_variant ||", "e.prog_ptr != prog_ptr || e.prog_key != prog_key || false ||"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore eds3 blend in key"
+replace = [["const bool eds3_blend = (eds_mask & kEdsBlend) != 0;", "const bool eds3_blend = true;"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore blend en upper bits"
+replace = [["const uint32_t blend_en = (uint32_t)s.color.blend_en;", "const uint32_t blend_en = (uint32_t)s.color.blend_en & ((at.n >= 8 ? 0xFFu : ((1u << at.n) - 1u)));"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore write masks"
+replace = [["if ((s.chmask.mask & e.fs_write_mask & n_mask) != e.write_masks) return false;", "if (false && (s.chmask.mask & e.fs_write_mask & n_mask) != e.write_masks) return false;"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore depth format"
+replace = [["e.topo_c != topo_c || e.samples != samples || e.n != n || e.depth_format != depth_format ||", "e.topo_c != topo_c || e.samples != samples || e.n != n || false ||"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore poly mode in key"
+replace = [["if (!(eds_mask & kEdsPolygon)) key = key_mix(key, (uint64_t)s.poly.mode);", "if (false) key = key_mix(key, (uint64_t)s.poly.mode);"]]
+
+[[pipe_fast_header.mutant]]
+name = "ignore active vattr check"
+replace = [["if (s.vattr[i] != e.vattr[i]) return false;", "if (false && s.vattr[i] != e.vattr[i]) return false;"]]
+
+[[pipe_fast_header.mutant]]
+name = "broken mru evict mru"
+replace = [["uint8_t dst_w = w1;", "uint8_t dst_w = w0;"]]
+
+# (saveload_warm_cache: the draw's pipeline lookup, the play cache's start, the load marker's notes and the index)
+[warm_graphics_pipeline]
+source = "gpu/vk/vk_draw.cpp"
+block = "PipeEntry* graphics_pipeline("
+
+[warm_pipeline_cache_play]
+source = "gpu/vk/vk_draw.cpp"
+block = "void pipeline_cache_play() {"
+
+[warm_load_wait_note]
+source = "gpu/vk/vk_programs.cpp"
+block = "void load_wait_note(int64_t ns) {"
+
+[warm_programs_frames_note]
+source = "gpu/vk/vk_programs.cpp"
+block = "void programs_frames_note() {"
+
+[warm_programs_index]
+source = "gpu/vk/vk_programs.cpp"
+block = "void programs_index("
+
+# (test_warm_saves_as_it_goes: when a warm's next save is due)
+[warm_save_due]
+source = "gpu/vk/vk_draw.cpp"
+between = ["constexpr auto kWarmSaveEvery", "void warm_save_tick("]
+
+[[warm_save_due.mutant]]
+name = "a late tick counts on from the missed save, not from itself"
+replace = [["    next = now + kWarmSaveEvery;\n    return true;", "    next += kWarmSaveEvery;\n    return true;"]]

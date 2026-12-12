@@ -8,6 +8,8 @@ by hand for testing. Read first: `menu_font_scale()` in `gpu/vk/vk_menu.cpp`. Fi
 
 ## Testing
 
+**Affects:** GPU vendors and resolutions: the menu's font is scaled in the renderer.
+
 **Tested:** CachyOS, RX 6700 XT, Mesa 25.2 RADV: the pause, Insert and save menus at 3840x2160 and 1920x1080, every
 row read to its end; `mise run test`, with the new `tests/test_menu_font_scale.py` failing on main and passing here.
 

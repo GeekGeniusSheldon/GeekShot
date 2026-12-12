@@ -15,12 +15,16 @@ first (the [prior-work skill](../prior-work/SKILL.md)). Can't reproduce or expla
 
 ## 2. The test
 
-- `tests/test_<topic>.py`, standard library, its docstring saying what it checks and how to run it.
-- For C and C++, cut the function out of the real source (`tests/srccut.py`) and compile it with stand-ins; start from a
-  check that already reads the file (`git grep -l <file name> tests`). Never test a pasted copy.
+- Beside the code it checks ([tests/README.md](../../../tests/README.md)): a doctest case in that folder's
+  `tests.cmake` (C/C++), a `#[test]` in the crate (Rust), the mod's `test/` (a mod), `tests/py/` (a `scripts/` tool).
+- For C and C++, include the function's header; if it is stuck in a large source, cut it (the folder's `cuts.toml`)
+  and compile it with stand-ins, starting from a check that already reads the file (`git grep -l <file name> -- '*tests*'`).
+  Never test a pasted copy.
 - Check the behaviour the bug broke (what the function returns, writes or calls), not the text of the new line.
 - A fix behind a switch is tested both ways.
-- Fast, and on Linux and Windows where it can run; `RUN_ALL_SKIP` with the reason where it can't.
+- Fast, and on Linux and Windows where it can run; `NEEDS linux` (or `windows`) where it can't.
+- Where the check cuts the code, add a mutant (`[[<cut>.mutant]]`) that puts the bug back; `mise run test -- --mutants
+  -R <name>` must show it caught.
 
 ## 3. Two commits
 

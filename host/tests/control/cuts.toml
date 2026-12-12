@@ -1,0 +1,9 @@
+# Pieces of the control bridge's host side its checks compile (tests/README.md, "Cuts").
+
+# (picture.c: the native picture noted at the host's present dispatch)
+[control_picture]
+source = "host/rx_backend.c"
+parts = [{between = ["static volatile LONG presents;", "static void control_picture_note("]},
+         {block = "static void control_picture_note("}, {block = "int rx_control_picture("},
+         {block = "static void nvn_present_with_generation("}, {block = "void rx_nvn_present("},
+         {block = "void rx_nvn_present_trial("}]

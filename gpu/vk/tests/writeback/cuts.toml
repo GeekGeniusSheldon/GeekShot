@@ -1,0 +1,149 @@
+# The write-back code's cuts (tests/README.md).
+
+# (test_vk_wb_cpu_words_fast: the header whole, its mutants the old check's MUST_FAIL variants)
+[wb_cpu_words_fast]
+source = "gpu/vk/wb_cpu_words_fast.h"
+whole = true
+
+[[wb_cpu_words_fast.mutant]]
+name = "skip unaligned first"
+replace = [["const uint64_t first = (pool_lo + at) & ~7ull;", "const uint64_t first = (pool_lo + at + 7ull) & ~7ull;"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong reset threshold"
+replace = [["if (total_words > kMaxWords) clear();", "if (total_words >= kMaxWords) clear();"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "skip clear slots"
+replace = [["for (uint32_t idx : active_slots) slots[idx].page = kEmptyPage;", "for (uint32_t idx : active_slots) (void)idx;"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong min page bound"
+replace = [["if (((pool_hi - 1ull) >> 12) < min_page ||", "if (((pool_hi - 1ull) >> 12) <= min_page ||"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong max page bound"
+replace = [["(pool_lo >> 12) > max_page) return;", "(pool_lo >> 12) >= max_page) return;"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong bloom bit"
+replace = [["return ((bloom[b1 >> 6] >> (b1 & 63u)) & 1ull)", "return ((bloom[b1 >> 6] >> ((b1 ^ 1u) & 63u)) & 1ull)"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong qword offset"
+replace = [["w_guest = (pg << 12) + ((uint64_t)(q * 64u + b) * 8ull);", "w_guest = (pg << 12) + ((uint64_t)(q * 32u + b) * 8ull);"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "wrong hi mask"
+replace = [["63u;\n                    const uint64_t hi_mask = (b_hi == 63u) ? ~0ull : ((1ull << (b_hi + 1u)) - 1ull);", "63u;\n                    const uint64_t hi_mask = (b_hi == 63u) ? ~0ull : ((1ull << b_hi) - 1ull);"],
+           ["63u;\n                                const uint64_t hi_mask = (b_hi == 63u) ? ~0ull : ((1ull << (b_hi + 1u)) - 1ull);", "63u;\n                                const uint64_t hi_mask = (b_hi == 63u) ? ~0ull : ((1ull << b_hi) - 1ull);"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "skip run tail"
+replace = [["if (modified && end > at) scratch.push_back", "if (false && modified && end > at) scratch.push_back"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "sparse off by one"
+replace = [["const uint64_t b_hi = (r.srcOffset + r.size - 1ull) / block_size;", "const uint64_t b_hi = r.srcOffset / block_size;"]]
+
+[[wb_cpu_words_fast.mutant]]
+name = "ignore numeric check mode"
+replace = [["if ((size_t)(b - a) == 1 && a[0] == '2') return kCheck;", "if (false) return kCheck;"]]
+
+# (test_wb_diff_split)
+[wbd_split]
+source = "gpu/vk/vk_memory.cpp"
+block = "template <class F> void wbd_split("
+
+# (test_wb_shadow_follows_sync)
+[wb_shadow_follows]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["struct LateStats {", "void shadow_synced_known() {"]}, {block = "void shadow_synced_known() {"},
+         {block = "void shadow_synced_freed() {"}]
+
+# (test_wb_shadow_remake)
+[wb_shadow_remake]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void shadow_free(Pool& p) {"}, {block = "bool shadow_room(uint64_t n) {"}, {block = "bool shadow_make(Pool& p) {"},
+         {block = "void shadows_check_room() {"}]
+
+# (test_wb_diff_stale_shadow: the functions that tell the shadows of a CPU write)
+[wb_stale_reports]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}, {block = "void shadows_forget_written() {"},
+         {block = "void shadow_written_to(std::vector<uint32_t>& list, const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_written(const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
+         {block = "void memory_u8_patch("}, {block = "int guest_cpu_write(uint64_t gpu, const void* src, uint64_t n) {"}, {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
+
+[[wb_stale_reports.mutant]]
+name = "the replay's own write is not told to the shadows"
+replace = [["guest_cpu_wrote(gpu, n);", ""]]
+
+# (test_wb_pending_capture: the reports of a capture's and the collection's pages, the read-back refresh and its plan)
+[wbp_shadows]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void shadows_forget_written() {"}, {block = "void shadow_written_to(std::vector<uint32_t>& list, const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_written(const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_sync_copy(VkCommandBuffer up, VkBuffer src, Pool& p, const std::vector<VkBufferCopy>& rs) {"},
+         {block = "void shadow_synced_known() {"}]
+
+[wbp_plan]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["struct RbPlan {", "std::atomic<int64_t> st_rb_plan_made"]}, {between = ["std::atomic<int64_t> st_rb_plan_made", "\n"]},
+         {between = ["int64_t st_rb_plan_ns", "\n"]}, {block = "int rb_plan_mode() {"},
+         {block = "void rb_plan_make(RbPlan& plan, bool keep, bool runs = true) {"}, {block = "bool rb_plan_fresh(RbPlan& plan) {"},
+         {block = "bool rb_plan_same(const RbPlan& x, const RbPlan& y) {"},
+         {block = "const RbPlan& rb_plan_check(const RbPlan& kept, bool fresh, bool runs) {"}, {block = "void rb_plan_log() {"}]
+
+[wbp_refresh]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool memory_rb_refresh(VkCommandBuffer up) {"
+
+[wbp_collect]
+source = "gpu/vk/vk_memory.cpp"
+block = "void memory_collect_written() {"
+
+[wbp_take_report]
+source = "gpu/vk/vk_memory.cpp"
+between = ["if (!c->pages.empty()) shadow_written(", "\n"]
+
+# (test_wb_observation_lifetime: the observation tables; its mutants the old check's --mutations controls)
+[wb_observe]
+source = "gpu/vk/vk_memory.cpp"
+between = ["struct WbdChunk {", "void memory_end_submission("]
+
+[[wb_observe.mutant]]
+name = "pending completion ignored"
+replace = [["if (!t.observed_count || t.value > mem_completed) return;", "if (!t.observed_count) return;"]]
+
+[[wb_observe.mutant]]
+name = "result consumed repeatedly"
+replace = [["t.observed_count = 0; // Consume once", "/* lost one-shot reset */ // Consume once"]]
+
+[[wb_observe.mutant]]
+name = "missing GPU flag treated as valid"
+replace = [["flags[i] > 1 ||", "false ||"]]
+
+[[wb_observe.mutant]]
+name = "invalidation error ignored"
+replace = [["!invalidate_mapped_checked(t.alloc, offset + count * sizeof(uint32_t))", "false"]]
+
+[[wb_observe.mutant]]
+name = "shared switch parser bypassed"
+replace = [['static const bool on = env_on("RX_VK_WB_OBSERVE");', 'static const bool on = [] { const char* s = getenv("RX_VK_WB_OBSERVE"); return s && atoi(s) != 0; }();']]
+
+# (test_wb_pages)
+[wb_pages_table]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct WbPages {"
+
+# (test_wb_spans: the write-back's page values and their byte spans, through memory_writeback_value)
+[wb_spans_code]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::mutex wb_pages_mu;", "uint64_t memory_writeback_value("]}, {block = "uint64_t memory_writeback_value("}]
+
+[[wb_stale_reports.mutant]]
+name = "CPU write hidden by the capture"
+replace = [["if (ok) memory_u8_patch(gpu, src, n);", ""]]

@@ -23,6 +23,7 @@
 #include <thread>
 
 #ifdef __linux__
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -43,7 +44,7 @@ std::atomic<bool> gpu_clock_adapting{false};
 namespace {
 
 // The amdgpu context ioctl as the kernel's include/uapi/drm/amdgpu_drm.h has it (union drm_amdgpu_ctx, DRM_IOCTL_AMDGPU_CTX),
-// written out so that the build needs neither libdrm nor the kernel's headers; tests/test_gpu_clock.py compares it with the
+// written out so that the build needs neither libdrm nor the kernel's headers; gpu/vk/tests/device/gpu_clock.cpp compares it with the
 // system's header where there is one
 struct CtxIn {
     uint32_t op, flags, ctx_id;
@@ -84,6 +85,19 @@ struct Version {
     char* desc;
 };
 const unsigned long kIoctlVersion = _IOWR('d', 0x00, Version);
+// (struct drm_amdgpu_info and DRM_IOCTL_AMDGPU_INFO, DRM_IOW(DRM_COMMAND_BASE + DRM_AMDGPU_INFO 5, ...), asked for
+// AMDGPU_INFO_DEV_INFO: the answer is struct drm_amdgpu_info_device, of which three fields are read at their offsets in the
+// kernel's include/uapi/drm/amdgpu_drm.h, as host/hos_main.c reads ids_flags; the kernel copies as much as fits)
+struct Info {
+    uint64_t pointer;
+    uint32_t size, query;
+    uint32_t rest[4];
+};
+static_assert(sizeof(Info) == 32, "struct drm_amdgpu_info is 32 bytes");
+const unsigned long kIoctlAmdgpuInfo = _IOW('d', 0x40 + 0x05, Info);
+constexpr uint32_t kInfoDevice = 0x16;                                // (AMDGPU_INFO_DEV_INFO)
+constexpr size_t kCusAt = 48, kFlagsAt = 136, kBusAt = 180;           // (cu_active_number, ids_flags, vram_bit_width)
+constexpr uint64_t kFusion = 1;                                       // (AMDGPU_IDS_FLAGS_FUSION)
 
 bool read_line(const char* path, char* out, size_t n) {
     FILE* f = fopen(path, "r");
@@ -281,6 +295,108 @@ struct DrmStart {
         return now[0] ? gpu_clock::Readback::as_asked : gpu_clock::Readback::unread;
     }
     void adapt(int fd, uint32_t id, unsigned pstate, bool confirm) const { adapt_start(fd, id, path, pstate, confirm); }
+    // (RX_VK_GPU_CLOCK=adaptive off the Deck: gpu_clock.h Apu) amdgpu's device info on the render node, checked as for
+    // the context, the system's batteries and the card's power limit; all of it said, whatever the answer
+    bool handheld() const {
+        gpu_clock::Apu a;
+        const int fd = open();
+        if (fd >= 0) {
+            unsigned char info[kBusAt + 4] = {};
+            Info q{};
+            q.pointer = (uintptr_t)info, q.size = sizeof info, q.query = kInfoDevice;
+            if (ioctl(fd, kIoctlAmdgpuInfo, (void*)&q) == 0) {
+                uint64_t flags;
+                memcpy(&flags, info + kFlagsAt, sizeof flags);
+                memcpy(&a.cus, info + kCusAt, sizeof a.cus);
+                memcpy(&a.bus_bits, info + kBusAt, sizeof a.bus_bits);
+                a.read = true, a.fusion = (flags & kFusion) != 0;
+            }
+            ::close(fd);
+        }
+        a.battery = battery();
+        a.power_uw = power_cap();
+        const char* no = gpu_clock::not_handheld(a);
+        char bus[24] = "not said", watts[48] = "no power file";
+        if (a.bus_bits) snprintf(bus, sizeof bus, "%u bits", a.bus_bits);
+        if (a.power_uw >= 0) snprintf(watts, sizeof watts, "%.1f W by default", a.power_uw / 1e6);
+        else if (a.power_uw == -2) snprintf(watts, sizeof watts, "unavailable");
+        logf("vk: GPU clock: RX_VK_GPU_CLOCK=adaptive off the Steam Deck: %s%s (amdgpu's device info: %s, %u compute units, "
+             "memory bus %s; a battery: %s; the power limit: %s)", no ? "not a handheld-class AMD APU: " : "a handheld-class AMD APU",
+             no ? no : "", !a.read ? "not read" : a.fusion ? "an APU" : "not an APU", a.cus, bus, a.battery ? "yes" : "no", watts);
+        return !no;
+    }
+    // (a supply's scope file: 1 it says the system's, 0 it says Device or cannot be read (a device going away: its read
+    // answers ENODEV) or opened, -1 there is none (ENOENT))
+    static int system_scope(const char* path, char* scope, size_t n) {
+        FILE* s = fopen(path, "r");
+        if (!s) return errno == ENOENT ? -1 : 0;
+        const bool read = fgets(scope, (int)n, s) != nullptr;
+        fclose(s);
+        if (!read) return 0;
+        scope[strcspn(scope, "\r\n")] = 0;
+        return strcmp(scope, "Device") != 0;
+    }
+    // (a power supply of type Battery that runs the system: a controller's, a mouse's or a headset's says scope Device.
+    // A system battery may have no scope file, as the Deck's has none. A supply being added has its type before its scope,
+    // and one being removed may lose its scope first: so with no scope file the supply's power folder must be there, which
+    // the kernel makes after a device's attributes and removes before them (drivers/base/core.c device_add, device_del);
+    // then the scope is asked again (the supply may have finished being added since), and with still none its type is
+    // read again. Every supply is asked until one is the system's: a controller may be listed before the battery.
+    // Its limits, as the switch is the player's own choice: a kernel without CONFIG_PM gives no power folder, so a
+    // system battery with no scope is refused there (Adaptive stays off: the driver's own); and a controller unplugged
+    // and plugged again within the check, at the same path, can still be taken for one (Adaptive on a desktop APU, as
+    // asked for))
+    static bool battery() {
+        DIR* d = opendir("/sys/class/power_supply");
+        if (!d) return false;
+        bool found = false;
+        for (const dirent* e; !found && (e = readdir(d));) {
+            if (e->d_name[0] == '.') continue;
+            char p[320], q[320], w[320], type[32] = "", scope[32] = "";
+            snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
+            if (!read_line(p, type, sizeof type) || strcmp(type, "Battery")) continue;
+            snprintf(q, sizeof q, "/sys/class/power_supply/%s/scope", e->d_name);
+            int says = system_scope(q, scope, sizeof scope);
+            if (says < 0) {
+                snprintf(w, sizeof w, "/sys/class/power_supply/%s/power", e->d_name);
+                DIR* added = opendir(w);
+                if (added) closedir(added);
+                says = added ? system_scope(q, scope, sizeof scope) : 0;
+                if (says < 0) says = read_line(p, type, sizeof type) && !strcmp(type, "Battery");
+            }
+            found = says > 0;
+        }
+        closedir(d);
+        return found;
+    }
+    // (the card's hwmon power1_cap_default, the firmware's limit rather than one a tool set; -1: none, as on every APU
+    // but Van Gogh; -2: one there that could not be opened or read, or that is not a number, and none other read, or the
+    // hwmon folder there but not listed to its end)
+    int64_t power_cap() const {
+        char dir[96];
+        snprintf(dir, sizeof dir, "/sys/dev/char/%lld:%lld/device/hwmon", (long long)props.renderMajor, (long long)props.renderMinor);
+        DIR* d = opendir(dir);
+        if (!d) return errno == ENOENT ? -1 : -2;   // (a folder there but not listed, as when refused: unavailable)
+        int64_t uw = -1;
+        bool there = false;   // (a power file seen but not read as a number, or a listing cut short: unavailable)
+        for (const dirent* e; uw < 0 && (errno = 0, e = readdir(d));) {
+            if (strncmp(e->d_name, "hwmon", 5)) continue;
+            char p[384], text[32] = "";
+            snprintf(p, sizeof p, "%s/%s/power1_cap_default", dir, e->d_name);
+            char* end = nullptr;
+            errno = 0;   // (an empty file's fgets ends at once, errno as it was)
+            if (read_line(p, text, sizeof text)) {
+                const long long v = strtoll(text, &end, 10);
+                if (end != text && *end == 0 && v >= 0) uw = v;
+                else there = true;
+            } else if (errno != ENOENT) {
+                there = true;
+            }
+        }
+        if (uw < 0 && errno) there = true;   // (readdir's end with errno set: the listing failed before a power file)
+        closedir(d);
+        return uw >= 0 ? uw : there ? -2 : -1;
+    }
 };
 
 } // namespace

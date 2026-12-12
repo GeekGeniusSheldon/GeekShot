@@ -1,0 +1,12 @@
+# Pieces of host/hos_main.c its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+# (driver_env: the Linux main's driver environment)
+[driver_env]
+source = "host/hos_main.c"
+parts = [{block = "static void driver_cache_folder(void) {"}, {block = "static void driver_cache_room(void) {"},
+         {block = "static void driver_env_choose(void) {"}]
+
+# (win_steam_shader_env: Windows' main drops Steam's shader-cache environment)
+[win_steam_env]
+source = "host/hos_main.c"
+parts = [{block = "static void win_unset_env(const char *name) {"}, {block = "static void win_steam_driver_env_choose(void) {"}]

@@ -1,0 +1,196 @@
+# Pieces of host/display.c its checks compile (tests/README.md, "Cuts"): each is debt.
+
+# (cursor_play: the cursor's state, the capture, the Insert menu's click; the window timer's last lines)
+[cursor_play]
+source = "host/display.c"
+parts = [{between = ["static volatile LONG gm_shown", "static int gm_move_counts("]}, {block = "static int gm_move_counts("},
+         {block = "static void gm_mouse_moved(HWND w)"}, {block = "static void mouse_capture(HWND w, int on) {"},
+         {block = "static void menu_press(HWND w, LPARAM lp, LONG bit) {"},
+         {block = "static void menus_mouse(HWND w, int insert_open, int game_open) {"}]
+
+[cursor_timer]
+source = "host/display.c"
+between = ["        /* (hidden by the pads or keys, or by the idle delay", "    case WM_SYSCOMMAND:"]
+end_first = true
+
+# (cursor_linux: the SDL window's cursor and its capture)
+[cursor_linux]
+source = "host/posix/display_sdl.c"
+between = ["int64_t hos_player_input_ns(void);\nstatic int gm_shown", "\n/* ---- keys:"]
+
+[cursor_linux_capture]
+source = "host/posix/display_sdl.c"
+block = "static void mouse_capture(int on) {"
+
+# (pointer: the mailbox, the UI's hit block, both hosts' pointer functions and their mouse messages' cases)
+[dp_win]
+source = "host/display.c"
+parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* Publish client coordinates"]},
+         {block = "static void pointer_publish_to("},
+         {block = "static void pointer_publish_at("},
+         {block = "static void pointer_update_to("},
+         {block = "static void pointer_update("},
+         {block = "static void mouse_capture("},
+         {block = "int hos_mouse_game_pointer("},
+         {block = "static uint32_t button_bit("},
+         {block = "static void game_menu_press("},
+         {block = "static void menu_press("},
+         {block = "static void pointer_release("},
+         {block = "static void menus_mouse("},
+         {block = "static void menu_mouse("}]
+
+[dp_sdl]
+source = "host/posix/display_sdl.c"
+parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* SDL's window/mouse queries"]},
+         {block = "static void pointer_publish_with("},
+         {block = "static void pointer_publish_at("},
+         {block = "static void pointer_update("},
+         {block = "static void drawable_size("},
+         {block = "static uint32_t sdl_button_bit("},
+         {block = "void hos_posix_post_message("},
+         {block = "int hos_mouse_screen_buttons("},
+         {block = "static void screen_buttons_tell("},
+         {block = "static void menu_mouse("},
+         {block = "static void game_menu_mouse("},
+         {block = "void hos_mouse_game_menu(void)"},
+         {block = "void hos_mouse_game_menu_gone(void)"},
+         {block = "static void game_menu_take("}]
+
+[dp_move]
+source = "host/display.c"
+between = ["    case WM_MOUSEMOVE: {", "    case WM_MOUSEWHEEL: {   /* (the UI's"]
+
+[dp_wheel]
+source = "host/display.c"
+between = ["    case WM_MOUSEWHEEL: {   /* (the UI's", "    case WM_RBUTTONDOWN:"]
+
+[dp_buttons]
+source = "host/display.c"
+between = ["    case WM_RBUTTONDOWN:", "    case WM_APP + 8:"]
+
+[dp_left]
+source = "host/display.c"
+between = ["    case WM_LBUTTONDOWN: {", "    case WM_KEYDOWN: {"]
+
+[dp_sdl_down]
+source = "host/posix/display_sdl.c"
+between = ["                case HOS_SDL_EV_MOUSE_DOWN:", "                case HOS_SDL_EV_MOUSE_UP:"]
+
+[dp_sdl_up]
+source = "host/posix/display_sdl.c"
+between = ["                case HOS_SDL_EV_MOUSE_UP:", "                case HOS_SDL_EV_MOUSE_WHEEL:"]
+
+[dp_sdl_wheel]
+source = "host/posix/display_sdl.c"
+between = ["                case HOS_SDL_EV_MOUSE_WHEEL:", "                case HOS_SDL_EV_MOUSE_MOTION:"]
+
+[dp_sdl_motion]
+source = "host/posix/display_sdl.c"
+between = ["                case HOS_SDL_EV_MOUSE_MOTION:", "                case HOS_SDL_EV_"]
+end_first = true
+
+[dp_sdl_focus]
+source = "host/posix/display_sdl.c"
+between = ["                case HOS_SDL_EV_FOCUS_LOST:", "                case HOS_SDL_EV_"]
+end_first = true
+
+[dp_tell_hits]
+source = "gpu/vk/vk_ui.cpp"
+block = "static void tell_hits("
+
+[dp_sdl_adapter]
+source = "host/hos_sdl.c"
+block = "void hos_sdl_mouse_position("
+
+# (startup_failure: the SDL display's start up to its first window, and the game's main as app_main)
+[ds_display]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static int hos_env_set("}, {block = "static const char *window_title("}, {block = "int hos_display_init(void)"},
+         {block = "static DWORD WINAPI headless_renderer_main("}, {block = "static void headless_renderer_start("},
+         {block = "void hos_display_start(void)"}, {block = "void hos_display_wait_windowless(HANDLE game)"}]
+
+[ds_loop]
+source = "host/posix/display_sdl.c"
+between = ["void hos_display_loop(void)", "    vk_window.window = window;"]
+
+[ds_main]
+source = "host/hos_main.c"
+block = "    fprintf(stderr, \"%s\\n\", driver_env_said);\n}\nint main(int argc, char **argv) {"
+replace = [["    fprintf(stderr, \"%s\\n\", driver_env_said);\n}\nint main(", "int app_main("]]
+
+# (fullscreen_*: the monitor policy whole, Windows' and SDL's fullscreen, the Linux request)
+[fsm_common]
+source = "host/fullscreen_monitor.c"
+parts = [{whole = true}]
+replace = [["#include \"hos.h\"", ""], ["#include <windows.h>", ""]]
+
+[fsm_windows]
+source = "host/display.c"
+parts = [{block = "static HMONITOR fullscreen_target("}, {block = "static void set_fullscreen("}]
+
+[[fsm_windows.mutant]]
+name = "the plain style in place of hos_fullscreen_style"
+replace = [["(LONG)hos_fullscreen_style(style,WS_OVERLAPPEDWINDOW,framed)", "(style&~WS_OVERLAPPEDWINDOW)"]]
+
+[fsm_sdl]
+source = "host/hos_sdl.c"
+block = "int hos_sdl_fullscreen_target("
+
+[fsm_request]
+source = "host/posix/display_sdl.c"
+block = "static void set_fullscreen("
+
+# (game_menu_mouse: the game menu's mouse state and the one place both menus' states change)
+[gm_mouse]
+source = "host/display.c"
+parts = [{between = ["static volatile LONG game_menu_mouse;", "int hos_mouse_in_game_menu(void)"]},
+         {block = "int hos_mouse_in_game_menu(void)"}, {block = "static void menus_mouse(HWND w,"}]
+
+# (headless_sigterm: SDL's load and its subsystems' start)
+[sdl_load_init]
+source = "host/hos_sdl.c"
+parts = [{block = "int hos_sdl_load(void) {"}, {block = "int hos_sdl_init(uint32_t subsystems) {"}]
+
+# (batch 31-32: Windows' monitor friendly names)
+[monitor_names]
+source = "host/display.c"
+parts = [{block = "static int monitor_friendly_name("}, {block = "static BOOL CALLBACK collect_monitor("}]
+
+[[monitor_names.mutant]]
+name = "a hotplug race not retried"
+replace = [["for (int attempt=0;attempt<3;attempt++) {", "for (int attempt=0;attempt<1;attempt++) {"]]
+
+# (batch 31-32: a start where Vulkan lists no GPU ends at once and says why)
+[ng_renderer_main]
+source = "host/posix/display_sdl.c"
+block = "static DWORD WINAPI renderer_main(void *p)"
+
+[ng_windows_start]
+source = "host/display.c"
+between = ["    renderer = rx_start(hwnd);", "    SetTimer(hwnd, 1, 250, NULL);"]
+
+[ng_pick_device]
+source = "gpu/vk/vk_main.cpp"
+block = "bool pick_device() {"
+
+# (wayland_libdecor_hint: hos_display_init and what it calls of its own)
+[display_init]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static int hos_env_set("}, {block = "static const char *window_title("}, {block = "int hos_display_init(void)"}]
+
+[[display_init.mutant]]
+name = "libdecor not asked for before SDL_Init"
+replace = [['"SDL_VIDEO_WAYLAND_PREFER_LIBDECOR"', '"SDL_VIDEO_WAYLAND_PREFER_LIBDECOR_NOT"']]
+
+# (batch 40, restart_foreground: the window procedure's Restart now, through WM_CLOSE's end)
+[restart_foreground]
+source = "host/display.c"
+between = ["    case WM_APP + 9:", "\n    }\n    return DefWindowProcA(w, msg, wp, lp);"]
+
+[[restart_foreground.mutant]]
+name = "the grant passed though the game lost the foreground during the request"
+replace = [["if (builder && foreground && foreground_pid() == GetCurrentProcessId())", "if (builder && foreground)"]]
+
+[[restart_foreground.mutant]]
+name = "Restart now does not wait for Enter's key-up"
+replace = [["restart_waiting_for_enter = 1;\n            return 0;", "return 0;"]]

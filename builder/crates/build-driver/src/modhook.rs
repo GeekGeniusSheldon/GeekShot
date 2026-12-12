@@ -7,6 +7,7 @@
 //! untouched: `longshot-builder mod --output json check ./my-mod --types`.
 
 use build_core::report::Format;
+pub use modtool::packs;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

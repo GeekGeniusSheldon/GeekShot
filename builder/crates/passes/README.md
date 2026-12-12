@@ -39,7 +39,7 @@ cargo test -p passes
 [`src/tests.rs`](src/tests.rs) runs the passes on functions lowered from assembled instructions (none from the game):
 which stores share a mark and what ends a run, what forwarding and dead writes keep across blocks and calls, the
 float instructions' shared FPCR reads, a small function not split and a big one split into a trampoline and pieces.
-`tests/test_lifter_semantics.py` lifts every word through the passes too.
+`tests/py/test_lifter_semantics.py` lifts every word through the passes too.
 
 See [the parts](../../../docs/dev/reference/builder.md#the-parts) and
 [the whole lift](../../../docs/dev/reference/builder.md#the-whole-lift) (step 3, the units).

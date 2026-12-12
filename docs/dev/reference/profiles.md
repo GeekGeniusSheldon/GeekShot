@@ -170,7 +170,7 @@ neither read nor written; its `trust.json` is read for the unsafe tier and never
 The profile needs no rule of its own ([the sandbox](sandbox.md)): `mods/` is read, `saves/`'s `save/`, `save-work/` and
 `modstore/` are written (the folder listed), `settings/` is written (its file replaced whole, never left cut short), `profile.json` is written in place, and `trust.json`
 is read (the builder takes a grant back in it). The settings file is written by the builder for a confined game (`settings_write`). Each `LONGSHOT_DEV_MODS` folder is read (on Windows, up to 4). Nothing
-else of the folder is granted, on Linux and on Windows (`tests/test_sandbox_profile.py`). Without a profile there is no
+else of the folder is granted, on Linux and on Windows (`host/tests/sandbox/folders_text.cpp`). Without a profile there is no
 list, trust file or mods folder to grant. The builder cache's `mods/` (the source mods' store) has no switch naming it
 yet, so the sandbox grants it nothing. The sandbox grants the settings file the builder chose (and tells the game in
 `hello`, `host/options_path.c`) and the save folder the host chooses from `LONGSHOT_PROFILE` (`host/nn_fs.c`), which the
@@ -213,7 +213,7 @@ memory_budget = 3
 ```
 
 - **By mod id.** Each setting under the mod that declares it, by its id (its key never changes:
-  `tests/test_menu_ini_keys.py`). A script mod's under its id too; the lines no mod declares (the controls' `pad_` and
+  `game/crates/api/tests/settings_keys.rs`). A script mod's under its id too; the lines no mod declares (the controls' `pad_` and
   `key_` lines, the renderer's own: the devices' ids, Auto (this PC)'s record) under `[lines]`.
 - **Only what differs.** A setting at its default has no line, nor one at the value the Quality preset chosen sets it
   to: a default changed in a later Longshot reaches every player who never chose it.

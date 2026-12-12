@@ -14,6 +14,13 @@ A change must not break a higher tier to help a lower one.
 | 2 | AMD APUs and handhelds (ROG Ally, Legion Go, 780M/890M/8060S), Intel Arc | Fixed when reported, tested when someone with the hardware can |
 | 3 | Cards without mesh shaders (GTX 10/16, RX 5000 and older) | Best effort through the fallback, never at a Tier 1 cost |
 
+"Tier 1 hardware it can affect" is where the change can behave differently. A change the game runs the same on
+every platform (game logic, data, a mod) runs on any one Tier 1 PC, each of its scenarios once. A change with a path of
+its own for an OS, a GPU vendor or driver, an upscaler or a build is tested on each it changes. A change to nothing the
+game runs (docs, tools, tests) is tested as it is used, like any check. The pull request says which in its Testing
+section's **Affects** line; `.forgejo/review-bot.toml`'s `[[testing]]` rules name the files that always
+need a particular run, whatever the line says.
+
 ## Switches
 
 A switch is an environment variable the game reads ([how switches work](reference/switches.md)).
@@ -21,7 +28,7 @@ A switch is an environment variable the game reads ([how switches work](referenc
 - **Add one only for an A/B, or as a kill switch for a risky change.** Not for a setting we can decide ourselves: no
   player-facing knob for something the team can measure and settle.
 - **Every switch has its row** in [`gpu/vk/switches.def`](../../gpu/vk/switches.def): `RX_` names in the renderer,
-  `HOS_` in the host runtime, `LONGSHOT_` for the few others (`tests/test_switch_table.py`).
+  `HOS_` in the host runtime, `LONGSHOT_` for the few others (`tests/repo/tests/switch_table.rs`).
 - **Its default is right for everyone**, and is chosen per platform (GPU vendor, driver, OS) from measurements. A
   default that depends on the PC is a `hw` rule in [device policy](reference/architecture.md#device-policy). Where a
   platform is unmeasured or unclear, ask the Test Farm (`@Beanstalk` on the pull request) to run it rather than guess.
@@ -67,19 +74,19 @@ A switch is an environment variable the game reads ([how switches work](referenc
 
 | Rule | Check |
 |---|---|
-| **Tests read the source.** Many checks cut a function out of a source file by its text (`tests/srccut.py`'s `block` and `between`) and compile it with stand-ins. Renaming or reshaping a function can break a check far from your change: update the check in the same pull request rather than weaken it | the check that reads the file (`git grep -l <file> tests`) |
-| **A `doc:` comment names a rule.** `// doc: docs/<file>.md#<anchor>` (`# doc:` in Python) above a function says where the rule it keeps is written. Read the rule before you simplify a capture, a wait or a pass split away; a renamed heading is fixed in the same change | `tests/test_doc_anchors.py` |
+| **Tests read the source.** A check that can't include a header cuts a function out of a source file by its text (a `cuts.toml` beside the check) and compiles it with stand-ins. Renaming or reshaping a function can break a check far from your change: the build names the cut and its marker. Update the check in the same pull request rather than weaken it, or better, move the function into a small header both include | the cut that reads the file (`git grep -l <file> -- '*cuts.toml'`) |
+| **A `doc:` comment names a rule.** `// doc: docs/<file>.md#<anchor>` (`# doc:` in Python) above a function says where the rule it keeps is written. Read the rule before you simplify a capture, a wait or a pass split away; a renamed heading is fixed in the same change | `tests/repo/tests/doc_anchors.rs` |
 | **The renderer's interface is versioned.** A change to `MkwVkHost` or `MkwVkRenderer` in `gpu/vk/vk_api.h` bumps `MKWVK_API_VERSION` | ([architecture](reference/architecture.md#the-renderer)) |
-| **A switch has a row** in `gpu/vk/switches.def`; a removed one is a `GONE(...)` row | `tests/test_switch_table.py` |
-| **Nothing compiled is checked in.** The SPIR-V headers in `gpu/vk/shaders/` and `gpu/vk/host_shaders/` (`*_spv.h`) and the built-in mods' compiled effects (`gen/shaders/mods`) are build outputs (.gitignore), made by `mise run shaders` (the `gen-shaders` crate, the pinned glslang) before every build: dev.py, CI and the release run it, and the builder refuses a tree whose `gen/shaders/STAMP` is out of date. A new built-in shader is a row of `builtin` in `gpu/vk/shaders/recipes.toml` | `tests/test_fsr3_shaders.py`, `test_host_shaders.py`, `test_crt_shaders.py`, and each shader's own test (`tests/test_dlss_actor.py` ...) |
+| **A switch has a row** in `gpu/vk/switches.def`; a removed one is a `GONE(...)` row | `tests/repo/tests/switch_table.rs` |
+| **Nothing compiled is checked in.** The SPIR-V headers in `gpu/vk/shaders/` and `gpu/vk/host_shaders/` (`*_spv.h`) and the built-in mods' compiled effects (`gen/shaders/mods`) are build outputs (.gitignore), made by `mise run shaders` (the `gen-shaders` crate, the pinned glslang) before every build: dev.py, CI and the release run it, and the builder refuses a tree whose `gen/shaders/STAMP` is out of date. A new built-in shader is a row of `builtin` in `gpu/vk/shaders/recipes.toml` | `builder/crates/gen-shaders/tests/compile_twice.rs`, `builder/crates/gen-shaders/tests/crt_shaders.rs`, and each shader's own test (`gpu/vk/tests/dlss/actor.cpp` ...) |
 | **`third_party/` matches** the `tree-sha256` in each part's `PROVENANCE.md` | `python -I scripts/check_third_party.py` |
-| **Crates come from crates.io**, with a checksum in Cargo.lock, or are a path in the tree; never from git. A crate not published there is copied into `third_party/` with its `PROVENANCE.md` (`third_party/oxc-formatter`) | `tests/test_cargo_lock_sources.py` |
-| **Paths are UTF-8** (no `CP_ACP`) | `tests/test_utf8_paths.py` |
+| **Crates come from crates.io**, with a checksum in Cargo.lock, or are a path in the tree; never from git. A crate not published there is copied into `third_party/` with its `PROVENANCE.md` (`third_party/oxc-formatter`) | `tests/repo/tests/cargo_lock_sources.rs` |
+| **Paths are UTF-8** (no `CP_ACP`) | `host/tests/fs/utf8_text.cpp` |
 | **A cache key holds exactly what changes its output**, and no path, builder version or build-wide option: a lifted unit's, an object's, an asset's ([the builder](reference/builder.md#the-lifts-cache)) | the crates' own tests (`cargo test -p lift`, `-p build-compile`, `-p build-assets`) |
-| A switch the shader translator reads is in the program cache's stamp | `tests/test_program_stamp_knobs.py` |
+| A switch the shader translator reads is in the program cache's stamp | `gpu/vk/tests/program/stamp_knobs.cpp` |
 | A new Graphics, Audio, Gameplay, Controls or NFC row has its line in the settings table (`docs/user/graphics-and-controls.md`), in the menu's order | `game/mods/menu/test/menu.test.ts` (`cargo test -p modtool`) |
-| Log lines carry the right level tag | `tests/test_log_levels.py` |
-| **Thread-local state links under COFF ThinLTO.** An inline `thread_local` at namespace scope is `constinit` (no dynamic initializer); the recorder's `Arena`, which has one, is reached only through `rec::t_arena()` (`gpu/vk/vk_recorder.h`) | `tests/test_thinlto_tls.py` |
+| Log lines carry the right level tag | `gpu/vk/tests/framelog/log_levels.cpp` |
+| **Thread-local state links under COFF ThinLTO.** An inline `thread_local` at namespace scope is `constinit` (no dynamic initializer); the recorder's `Arena`, which has one, is reached only through `rec::t_arena()` (`gpu/vk/vk_recorder.h`) | `gpu/vk/tests/prof/thinlto/` |
 
 ## Fixes and checks
 
@@ -154,7 +161,7 @@ from. It has four sections and a checklist:
 | Section | What goes in it |
 |---|---|
 | Summary | What was wrong or missing, what this changes, the result, in plain words; for a fix, how to see the bug on `main`; the files to read first; `Fixes #N` / `See #N` |
-| Testing | **Tested:** where you ran it and what you saw. **Still to test:** what hasn't run, each item with where, what to expect and who runs it (`@Beanstalk ...` or by hand), or None |
+| Testing | **Affects:** nothing the game runs, any platform, or what behaves differently ([hardware tiers](#hardware-tiers)). **Tested:** where you ran it and what you saw. **Still to test:** what hasn't run, each item with where, what to expect and who runs it (`@Beanstalk ...` or by hand), or None |
 | Measurements | A **Verdict:**, the setup and a table of `main` against this PR ([below](#measurements)), or one line saying why there is nothing to measure |
 | Risks | What could break, how to turn it off, what a player notices after updating |
 | Checklist | *Ready for review*: all ticked. *When it applies*: only the boxes that apply, ticked. *Ready to merge*: ticked during review |

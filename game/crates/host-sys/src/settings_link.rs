@@ -119,6 +119,11 @@ pub const ROW_DLSS_SMALL_VRAM: u32 = 1 << 5;
 pub const ROW_HANDHELD: u32 = 1 << 6;
 /// Frame generation holds NVIDIA Reflex at On over the row's Off.
 pub const ROW_REFLEX_FG: u32 = 1 << 7;
+/// MFG Unlocker (a community mod, NVIDIA GPU only) is loaded beside the game's program while DLSS FG can run on an RTX 20
+/// or 30: the Frame gen. multiplier's 2x and up are tagged experimental.
+pub const ROW_MFG_UNLOCKER_FROM_2X: u32 = 1 << 8;
+/// The same on an RTX 40, whose own DLSS FG makes 2x: its 3x and up are tagged experimental.
+pub const ROW_MFG_UNLOCKER_FROM_3X: u32 = 1 << 9;
 
 /// `LsCapabilities` (`game/settings_caps.h`): what this PC can run.
 #[repr(C)]
@@ -1446,6 +1451,8 @@ mod tests {
             ("LS_ROW_DLSS_SMALL_VRAM", ROW_DLSS_SMALL_VRAM),
             ("LS_ROW_HANDHELD", ROW_HANDHELD),
             ("LS_ROW_REFLEX_FG", ROW_REFLEX_FG),
+            ("LS_ROW_MFG_UNLOCKER_FROM_2X", ROW_MFG_UNLOCKER_FROM_2X),
+            ("LS_ROW_MFG_UNLOCKER_FROM_3X", ROW_MFG_UNLOCKER_FROM_3X),
         ] {
             assert!(CAPS_H.contains(&format!("{name} = 1u << {}", bit.trailing_zeros())), "{name}: the header's bit");
         }

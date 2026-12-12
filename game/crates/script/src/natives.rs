@@ -151,6 +151,15 @@ pub static NATIVES: &[NativeSpec] = &[
     ui(NativeGroup::Ui, "showGameHud", 1, show_game_hud),
     NativeSpec {
         group: NativeGroup::Ui,
+        name: "setHudVisibility",
+        length: 2,
+        call: set_hud_visibility,
+        undo: Some("releaseHudVisibility"),
+        rejects: false,
+    },
+    ui(NativeGroup::Ui, "releaseHudVisibility", 1, release_hud_visibility),
+    NativeSpec {
+        group: NativeGroup::Ui,
         name: "showActionPrompt",
         length: 2,
         call: show_action_prompt,
@@ -361,6 +370,24 @@ fn hide_game_hud(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResul
         return Err(ApiError::not_available("ui.hideGameHud"));
     }
     s.hud_hide(cx.main()?, cx.mod_id).map(Value::Handle)
+}
+
+fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    require(s, cx, "ui.hud")?;
+    let [Value::String(name), Value::Bool(visible)] = args else {
+        return Err(ApiError::argument("setHudVisibility(element, visible): expected a string and a boolean"));
+    };
+    let element = match name.as_str() {
+        "minimap" => api::services::camera::HudElement::Minimap,
+        _ => return Err(ApiError::argument("unknown HUD element")),
+    };
+    s.hud_element(cx.main()?, cx.mod_id, element, *visible).map(Value::Handle)
+}
+
+fn release_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    let Some(Value::Handle(h)) = args.first() else { return Err(ApiError::argument("expected a HUD handle")) };
+    s.hud_element_release(cx.mod_id, *h);
+    Ok(Value::Null)
 }
 
 /// `showGameHud(hide)`: a hide given back (a stale one does nothing).
@@ -801,6 +828,8 @@ mod tests {
             "screen",
             "hideGameHud",
             "showGameHud",
+            "setHudVisibility",
+            "releaseHudVisibility",
         ] {
             assert!(ui.contains(&name), "{name}");
         }
@@ -946,6 +975,7 @@ mod tests {
         // (without the permissions: refused)
         let origin = [Value::Int(0), Value::Int(0), Value::Int(0)];
         assert_eq!(project(&s, &mut cx, &origin).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert_eq!(set_hud_visibility(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
         assert_eq!(hide_game_hud(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
     }
 }

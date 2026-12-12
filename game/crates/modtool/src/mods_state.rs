@@ -69,11 +69,12 @@ impl Places {
             }
             None => (cx.cache_dir.join("no-game-folder"), false),
         };
-        let (options, options_old) = match &profile {
+        let parent = profile.as_deref().map(|p| crate::packs::parent(p).unwrap_or(p));
+        let (options, options_old) = match parent {
             Some(p) => (profile_mods::Layout::new(p).settings(), profile_mods::Layout::new(p).settings_old()),
             None => (game_dir.join("settings.toml"), game_dir.join("longshot_options.ini")),
         };
-        let game_named = profile.as_deref().is_none_or(names_game);
+        let game_named = parent.is_none_or(names_game);
         Places {
             profile,
             version_dir: cx.version_dir.clone(),
@@ -446,6 +447,7 @@ const LINES: &str = "lines";
 #[derive(Debug)]
 pub(crate) struct TomlFile {
     path: PathBuf,
+    pub(crate) pack: Option<api::settings::pack::PackSettings>,
     tables: Mutex<toml::Table>,
     owners: Mutex<std::collections::BTreeMap<String, String>>,
     /// The built-in mods' settings kept in the file, by line: their mod and declaration, the game's form of each
@@ -496,6 +498,7 @@ impl TomlFile {
         };
         TomlFile {
             path: path.to_path_buf(),
+            pack: None,
             tables: Mutex::new(tables),
             owners: Mutex::default(),
             native: native_lines().clone(),
@@ -507,8 +510,17 @@ impl TomlFile {
     /// The file written again when a line changed, in place (a file the sandbox's rule names: a move over it would
     /// lose the rule). A file that is not TOML is left as it is: an error.
     pub(crate) fn save(&self) -> std::io::Result<bool> {
+        let mut pack_written = false;
+        if let Some(pack) = &self.pack {
+            pack_written = pack.flush(|path, text| {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                launcher_profile::write_in_place(path, text.as_bytes())
+            })?;
+        }
         if !*self.changed.lock().unwrap_or_else(PoisonError::into_inner) {
-            return Ok(false);
+            return Ok(pack_written);
         }
         if self.broken {
             return Err(std::io::Error::new(
@@ -586,9 +598,17 @@ fn decode_name(d: &api::settings::SettingDecl, v: &toml::Value) -> Option<String
 }
 
 impl OptionsFile for TomlFile {
+    fn pack(&self) -> Option<&api::settings::pack::PackSettings> {
+        self.pack.as_ref()
+    }
+
     fn line(&self, key: &str) -> Option<String> {
         let tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        let v = tables.values().filter_map(toml::Value::as_table).find_map(|t| t.get(key))?;
+        let v = tables
+            .iter()
+            .filter(|(id, _)| self.pack.is_none() || api::settings::pack::shared(id))
+            .filter_map(|(_, t)| t.as_table())
+            .find_map(|t| t.get(key))?;
         self.native.get(key).and_then(|(_, d)| decode_name(d, v)).or_else(|| unraw(v))
     }
 
@@ -598,8 +618,11 @@ impl OptionsFile for TomlFile {
 
     fn set_line(&self, key: &str, text: &str) {
         let mut tables = self.tables.lock().unwrap_or_else(PoisonError::into_inner);
-        let held =
-            tables.iter().find(|(_, t)| t.as_table().is_some_and(|t| t.contains_key(key))).map(|(n, _)| n.clone());
+        let held = tables
+            .iter()
+            .filter(|(id, _)| self.pack.is_none() || api::settings::pack::shared(id))
+            .find(|(_, t)| t.as_table().is_some_and(|t| t.contains_key(key)))
+            .map(|(n, _)| n.clone());
         let table = held.unwrap_or_else(|| {
             self.owners
                 .lock()

@@ -1,6 +1,6 @@
 // (longshot) A depth bias for the see-through effects the game lays on a surface, while the temporal upscalers' camera
 // jitter is on (vk_draw.cpp dynamic_state; RX_VK_JITTER_TIE_BIAS=0 turns it off). Plain code with no Vulkan calls:
-// tests/test_jitter_tie_bias.py compiles it alone.
+// gpu/vk/tests/draw/jitter_tie_bias.cpp compiles it alone.
 //
 // The game draws some effects onto a surface with no depth bias of their own: the light wall in the Master Sword cutscene
 // stands on the platform's rim, blended, testing the scene's depth LESS_OR_EQUAL without writing it (its draws' polygon

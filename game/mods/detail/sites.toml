@@ -1,0 +1,113 @@
+format = 1
+
+# Level of detail (mods/detail): the scene's model LOD start coefficient, docked and handheld.
+[[site]]
+name = "lod.modelStartCoefDocked"
+doc = "The scene's model LOD start coefficient for docked (LodStartDistCoefForConsole) is in s0, before its store at scene+0xd90"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:scene", "s0:f32:coef"]
+# e0f3ccfa: f_831f3200 picks the docked or handheld coefficient by the operation mode and stores it at scene+0xd90; its
+# readers only multiply by it (the LOD level is capped), and it is read again from the param at each call.
+signature_offset = 0x2f8
+signature = "7100051f 54000001/ff00001f f946aa88 f940a900 94000000/fc000000 bd400000 1e2e1001 bd0d9280"
+# (cmp w8, #1; b.ne; ldr x8, [x20, #0xd50]; ldr x0, [x8, #0x150]; bl getter; ldr s0, [x0]; fmov s1, #1.0; str s0, [x20, #0xd90])
+guards = [{ offset = 0x31c, signature = "1400002f" }]   # (b +0x3d8: the docked path's jump to the join)
+builds.e0f3ccfa = { fn = "f_831f3200", offset = 0x30c }  # (after ldr s0, [x0])
+
+[[site]]
+name = "lod.modelStartCoefHandheld"
+doc = "The scene's model LOD start coefficient for handheld (LodStartDistCoefForHandheld) is in s0, before its store at scene+0xd90"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x20:ptr:scene", "s0:f32:coef"]
+signature_offset = 0x3b8
+signature = "bd404f00 52a88688 b9151288 90000008/9f00001f bd0d9280"   # (ldr s0, [x24, #0x4c]; mov w8, #720.0; str w8, [x20, #0x1510]; adrp; str s0, [x20, #0xd90])
+guards = [{ offset = 0x344, signature = "39417808" }]   # (ldrb w8, [x0, #0x5e]: the handheld field's flag)
+builds.e0f3ccfa = { fn = "f_831f3200", offset = 0x3b8 }
+
+# Tree and bush distance (mods/detail): the foliage view's LOD distances, before they reach its constants.
+[[site]]
+name = "foliage.lodDistances"
+doc = "The foliage view's tree/ornament LOD distances are in registers (s8 ornament, s9 shoot-leaf, s11 low tree, s12 tree shadow, s13/s0 LOD0-1/1-2 ranges), before their clamp and store into the view's constants"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["s8:f32:ornament", "s9:f32:shootLeaf", "s11:f32:lowTree", "s12:f32:lowTreeShadow", "s13:f32:range01", "s0:f32:range12"]
+# e0f3ccfa: f_80587c80, per view per frame: the normal, handheld, timeline and debug paths join here; all six are scaled
+# by one factor, which keeps the order the clamp after it expects.
+signature_offset = 0x1670
+signature = "37c80008/fff8001f 52816418 37d00008/fff8001f 529ae148 72a78468 1e270101 1e212921 1e212160"
+# (tbnz w8, #25, *; mov w24, #0xb20; tbnz w8, #26, *; mov w8, #0xd70a; movk w8, #0x3c23, lsl #16; fmov s1, w8; fadd s1, s9, s1; fcmp s11, s1)
+guards = [
+    { offset = 0x15a8, signature = "bd404668" },   # (ldr s8, [x19, #0x44]  Dist_Ornament)
+    { offset = 0x15c4, signature = "bd404269" },   # (ldr s9, [x19, #0x40]  Dist_LowTreeShootLeaf)
+    { offset = 0x15e0, signature = "bd403a6b" },   # (ldr s11, [x19, #0x38] Dist_LowTree)
+    { offset = 0x15fc, signature = "bd403e6c" },   # (ldr s12, [x19, #0x3c] Dist_LowTreeShadow)
+    { offset = 0x1618, signature = "bd40526d" },   # (ldr s13, [x19, #0x50] Range_LowTree01)
+    { offset = 0x1634, signature = "bd405660" },   # (ldr s0, [x19, #0x54]  Range_LowTree12)
+    { offset = 0x3924, signature = "17fff756" },   # (b +0x167c: debug path into the join)
+    { offset = 0x3944, signature = "17fff74e" },   # (b +0x167c)
+    { offset = 0x3954, signature = "17fff74a" },   # (b +0x167c)
+    { offset = 0x1694, signature = "bd02efe0" },   # (str s0, [sp, #0x2ec]: range12 stored)
+    { offset = 0x16a0, signature = "bd02dbe8" },   # (str s8, [sp, #0x2d8]: ornament stored)
+]
+builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x167c }
+
+[[site]]
+name = "foliage.undergrowthDistances"
+doc = "The foliage view's undergrowth (bush) distances are in s8 (Dist_Undergrowth0) and s0 (Dist_Undergrowth1), before their store"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["s8:f32:near", "s0:f32:far"]
+# e0f3ccfa: the parent-chain paths rejoin at the load of s0; a reader divides by near^2 - far^2, so the factor is kept at
+# 0.25 or more.
+signature_offset = 0xf68
+signature = "bd404a68 aa1403e0 39417408 aa0003f3 37000008/fff8001f f9400a68 b5000008/ff00001f bd404e60"
+# (ldr s8, [x19, #0x48]; mov x0, x20; ldrb w8, [x0, #0x5d]; mov x19, x0; tbnz w8, #0, *; ldr x8, [x19, #0x10]; cbnz x8, *; ldr s0, [x19, #0x4c])
+guards = [{ offset = 0xf98, signature = "bd0163e0" }]   # (str s0, [sp, #0x160])
+builds.e0f3ccfa = { fn = "f_80587c80", offset = 0xf84 }  # (after ldr s0, [x19, #0x4c])
+
+# Ground detail, adapted from Jiro113's #1784. The two stack fields are written afresh for every view.
+[[site]]
+name = "foliage.groundDetail"
+doc = "The foliage view has stored its squared ground fade distance in the scene constants"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["s0:f32:squared"]
+signature_offset = 0x14f4
+signature = "90023ec0 9107a000"
+guards = [{offset = 0x106c, signature = "b0023ec8 bd41ed04"}, {offset = 0x10ac, signature = "bd016fe4"}, {offset = 0x1508, signature = "bd02b3e0"}]
+builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x1508 }
+
+[[site]]
+name = "bloom.resolutionScale"
+doc = "The bloom draw has made its resolution scale (s10 = work+0x5b8 * work+0x5bc, 0.25), before the chain's base size"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["s10:f32:scale"]
+# e0f3ccfa: the chain's levels are shifts of the base size made from s10; under 16 pixels the engine takes its own small
+# path. Only lowered (never above 1.0x: the target heap's headroom is not known).
+signature_offset = 0x128
+signature = "52800034 910603f5 91010261 52800502 1e21080a 52800517"   # (mov w20, #1; add x21, sp, #0x180; add x1, x19, #0x40; mov w2, #0x28; fmul s10, s0, s1; mov w23, #0x28)
+builds.e0f3ccfa = { fn = "f_8026a9e0", offset = 0x138 }
+
+# Volumetric fog (mods/detail): this frame's resolution scale, after the renderer stored it.
+[[site]]
+name = "volumeFog.resScale"
+doc = "The volume fog has stored this frame's resolution scale (Console or Handheld vec3) at +0x1168..+0x1170; x19 the fog renderer"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:volumeFog"]
+# e0f3ccfa: f_80491580 each frame picks the Console (+0x1180) or Handheld (+0x118c) scale by the operation mode and
+# stores it at +0x1168; the change test uses the unscaled copy, the constant buffer is written from +0x1168 later. The
+# host lowers the three floats in memory, never above the game's (the volumes are allocated 128x72x96 at init).
+signature_offset = 0xa04
+signature = "52823188 9a880128 8b080268 f9400109 f908b669 b9400909 bd516a61 b9117269"   # (mov w8, #0x118c; csel x8, x9, x8, eq; add x8, x19, x8; ldr x9, [x8]; str x9, [x19, #0x1168]; ldr w9, [x8, #8]; ldr s1, [x19, #0x1168]; str w9, [x19, #0x1170])
+builds.e0f3ccfa = { fn = "f_80491580", offset = 0xa20 }

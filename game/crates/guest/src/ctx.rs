@@ -299,6 +299,21 @@ pub fn call_own_thread_with(f: GameFn, opts: CallOpts, args: &[u64]) -> Result<h
     unsafe { host_sys::call::game_call_more(own, f.0, opts.sp, args, opts.x8, opts.lr) }.ok_or(CallError::Refused(f.0))
 }
 
+/// [`call_own_thread`] with every argument register given, running on the stack at `sp` (0: the thread's own): x0
+/// and v0 to v3 after the call.
+pub fn call_own_thread_regs(
+    f: GameFn,
+    sp: u64,
+    regs: &host_sys::call::Registers,
+) -> Result<host_sys::call::Returned, CallError> {
+    let own = host_sys::call::current_ctx();
+    if own.is_null() {
+        return Err(CallError::NotGuestThread(f.0));
+    }
+    // SAFETY: as in call_own_thread_with.
+    unsafe { host_sys::call::game_call_regs(own, f.0, sp, regs) }.ok_or(CallError::Refused(f.0))
+}
+
 /// The calling guest thread's own stack pointer, `None` on a thread that is no guest thread: for code outside a hook
 /// that puts what a call reads below the stack (with [`CallOpts::sp`] under it).
 #[must_use]

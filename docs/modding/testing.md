@@ -166,7 +166,7 @@ than counting on the one before. They play the game for real: use a save you can
 ### What a test run grants
 
 A test run grants each mod it tests the permissions its manifest lists, with no prompt, but of the unsafe tier
-(`native`, `memory.read`, `memory.write`, `hooks.unsafe`, `exefs`) only those the player's trust file grants that mod: running
+(`native`, `memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`, `exefs`) only those the player's trust file grants that mod: running
 someone else's tests never gives their mod your PC. The trust file is the `trust.json` of the profile the game was started
 with (`LONGSHOT_PROFILE`); a test run reads it and never writes it. Without a profile there is none, and no unsafe
 permission is granted.

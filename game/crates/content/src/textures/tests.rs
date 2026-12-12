@@ -1,5 +1,5 @@
 //! Texture packs' and recipes' rules, game-free (ported from tests/test_texture_packs_host.py's and
-//! tests/test_texture_pack.py's checks of the numbers, the index and the recipes): BNTX files made here by
+//! gpu/vk/tests/texture/texture_pack.cpp's checks of the numbers, the index and the recipes): BNTX files made here by
 //! [`crate::assets::bntx`], never the game's.
 
 use super::recipe::{self, Recipes, Upscale};

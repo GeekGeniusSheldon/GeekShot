@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
-use mod_store::ModFiles as _;
+use mod_store::{ModFiles as _, RecordFiles};
 use serde_json::{Value, json};
 
 use crate::cx::BuilderCx;
+use crate::download::{DOWNLOAD_MAX, ScratchDir};
 use crate::net::{Net, Watch};
 use crate::ops::{
     Caller, DetailsArgs, Event, GcArgs, IdArgs, InstalledArgs, Op, OpError, OrderArgs, PathArgs, Pick, PinArgs,
@@ -62,9 +63,14 @@ impl Env<'_, '_> {
 
     /// A fetch's tools, its progress reported as `text`.
     fn with_fetcher<T>(&self, text: &str, f: impl FnOnce(&Fetcher<'_>) -> T) -> T {
+        self.with_fetcher_in(text, self.place().scratch(), f)
+    }
+
+    /// [`Self::with_fetcher`] with the scratch folder given.
+    fn with_fetcher_in<T>(&self, text: &str, scratch: PathBuf, f: impl FnOnce(&Fetcher<'_>) -> T) -> T {
         let progress = |done, total| self.progress(text, done, total);
         let watch = Watch { cancelled: self.cancelled, progress: &progress };
-        let fetcher = Fetcher { net: &*self.net, scratch: self.place().scratch(), watch: &watch };
+        let fetcher = Fetcher { net: &*self.net, scratch, watch: &watch };
         f(&fetcher)
     }
 }
@@ -214,7 +220,7 @@ fn sources_list(env: &Env<'_, '_>) -> Result<Value, OpError> {
 
 /// Fetches one source again: its listing replaced; a failure kept in its `error` (the listing before it stays).
 /// A note when an `.lsmod`'s content changed.
-fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpError> {
+pub(crate) fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpError> {
     let place = env.place();
     let before = place.listing(s);
     let origin = sources::origin(&s.url, s.path.as_deref())?;
@@ -250,7 +256,7 @@ fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<String>, OpEr
     }
 }
 
-fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
+pub(crate) fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
     let place = env.place();
     let mut list = place.read()?;
     let mut notes = Vec::new();
@@ -264,7 +270,7 @@ fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
 
 /// Fetches the sources never fetched (a default repo, added without a fetch), once: a failure is kept in its
 /// `error`, as a refresh's.
-fn fetch_new(env: &Env<'_, '_>) -> Result<(), OpError> {
+pub(crate) fn fetch_new(env: &Env<'_, '_>) -> Result<(), OpError> {
     let place = env.place();
     let mut list = place.read()?;
     if !list.sources.iter().any(|s| s.fetched.is_none() && s.error.is_none()) {
@@ -349,6 +355,8 @@ fn source_add(a: &SourceAdd, env: &Env<'_, '_>) -> Result<Value, OpError> {
     } else {
         list.sources.push(source.clone());
     }
+    // (cancelled while the source was read: nothing of it is kept)
+    env.check()?;
     place.write_listing(&source, &found.listing)?;
     place.write(&list)?;
     out["added"] = Value::Bool(true);
@@ -503,6 +511,7 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     } as usize;
     let total = hits.len();
     let entries = entries_or_none(env);
+    let store = env.store();
     let page: Vec<Value> = hits
         .iter()
         .skip((a.page as usize).saturating_mul(per))
@@ -513,9 +522,16 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 Some(Pin::Source { version, .. }) => Value::String(version),
                 _ => Value::String("manual".into()),
             });
+            // (the index's icon, else the installed copy's own: the version and content hash the profile pins)
+            let icon = Some(media(env, o.m.icon.as_deref())).filter(|i| !i.is_null()).or_else(|| {
+                let (v, hash) = pinned(&entries, &o.m.id)?;
+                let copy = stored_copy(&store, &o.m.id, &v, &hash)?;
+                let man = copy_file(&copy, api::manifest::file::NAME).and_then(|b| api::manifest::file::to_value(&b).ok())?;
+                Some(listing_paths(&man, stored_listing_file(&copy))["icon"].clone()).filter(|i| !i.is_null())
+            });
             json!({
                 "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
-                "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": media(env, o.m.icon.as_deref()), "source": o.source.spec(),
+                "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": icon, "source": o.source.spec(),
                 "from_repo": o.source.kind == Kind::Repo,
                 "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size})),
                 "risk": latest.map(|r| crate::tier::of(r).0), "unsafe": latest.is_some_and(crate::tier::is_unsafe),
@@ -576,16 +592,65 @@ fn stored_file(store: &mod_store::Store, id: &str, version: &str, rel: &str, max
     files.read(rel, max).ok()
 }
 
+/// A stored version's files, as the loader opens a pin (`Store::check_pin`): when the store holds `version` of `id`
+/// whole, with the content hash `hash` (a pin's, or the release's the index gives), never another copy of the same
+/// version. Its record is read once, and every file of the answer is read through it.
+pub(crate) fn stored_copy(store: &mod_store::Store, id: &str, version: &str, hash: &str) -> Option<RecordFiles> {
+    match store.check_pin(id, version, hash).ok()? {
+        mod_store::PinState::Ready(record) => RecordFiles::new(record, store.blobs().clone()).ok(),
+        _ => None,
+    }
+}
+
+/// A file of a stored copy, of at most 1 MiB (the manifest, the readme, the vendor file).
+fn copy_file(files: &RecordFiles, rel: &str) -> Option<Vec<u8>> {
+    files.has(rel).then(|| files.read(rel, 1 << 20).ok()).flatten()
+}
+
+/// A stored copy's listing files for [`listing_paths`]: a file's blob and its first bytes.
+pub(crate) fn stored_listing_file(files: &RecordFiles) -> impl Fn(&str, u64) -> Option<(PathBuf, Vec<u8>)> + '_ {
+    move |rel, limit| {
+        if !files.has(rel) {
+            return None;
+        }
+        Some((files.disk_path(rel).ok()?, files.read(rel, limit).ok()?))
+    }
+}
+
+/// A copy's listing (docs/modding/manifest.md#the-mods-listing) as absolute paths of its files: `{"icon", "images",
+/// "long_description"}`, `null` (`[]`) for what it does not have. `manifest` is its `mod.toml` as JSON; `file` gives a
+/// file's path and its bytes, read up to a limit (`None`: not there, or not one to hand out). Each file is judged as
+/// `mod check` judges it ([`api::manifest::listing`]) whether or not the mod was checked: one that fails is left out.
+pub(crate) fn listing_paths(manifest: &Value, file: impl Fn(&str, u64) -> Option<(PathBuf, Vec<u8>)>) -> Value {
+    use api::manifest::listing as l;
+    // (one byte over the limit read: a file longer than it fails its check)
+    let judged = |rel: &str, limit: u64, ok: &dyn Fn(&[u8]) -> bool| {
+        let (path, bytes) = file(rel, limit + 1)?;
+        ok(&bytes).then(|| std::path::absolute(&path).ok()).flatten().map(|p| p.to_string_lossy().into_owned())
+    };
+    let picture = |rel: &str| judged(rel, l::IMAGE_BYTES_MAX, &|b| l::check_picture(b).is_ok());
+    let images: Vec<String> = manifest
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).filter_map(picture).collect())
+        .unwrap_or_default();
+    json!({
+        "icon": manifest.get("icon").and_then(Value::as_str).and_then(picture),
+        "images": images,
+        "long_description": manifest.get("longDescription").and_then(Value::as_str)
+            .and_then(|rel| judged(rel, l::LONG_DESCRIPTION_MAX, &|b| l::check_long_description(b).is_ok())),
+    })
+}
+
 fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let o = find(env, &a.id, a.source.as_deref())?;
     let store = env.store();
-    // (what is known of its files: the version the profile pins, else the newest one the store holds)
-    let have = pinned(&entries_or_none(env), &a.id)
-        .map(|(v, _)| v)
-        .into_iter()
-        .chain(o.m.releases.iter().map(|r| r.version.clone()))
-        .find(|v| store.record(&a.id, v).ok().flatten().is_some());
-    let file = |rel: &str| have.as_deref().and_then(|v| stored_file(&store, &a.id, v, rel, 1 << 20));
+    // (what is known of its files: the copy the profile pins, else the newest release the store holds, each by its
+    // content hash too: a store record of the same version with other files is not it)
+    let copy = pinned(&entries_or_none(env), &a.id)
+        .and_then(|(v, hash)| stored_copy(&store, &a.id, &v, &hash))
+        .or_else(|| o.m.releases.iter().find_map(|r| stored_copy(&store, &a.id, &r.version, &r.sha256)));
+    let file = |rel: &str| copy.as_ref().and_then(|f| copy_file(f, rel));
     let manifest: Value =
         file(api::manifest::file::NAME).and_then(|b| api::manifest::file::to_value(&b).ok()).unwrap_or(Value::Null);
     let readme = file("README.md").map(|b| String::from_utf8_lossy(&b).into_owned());
@@ -616,9 +681,15 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let screenshots: Vec<Value> =
         o.m.screenshots.iter().map(|u| media(env, Some(u))).filter(|v| !v.is_null()).collect();
     let newest = sources::newest(&o.m, &o.source);
+    let own = copy
+        .as_ref()
+        .map_or_else(|| listing_paths(&Value::Null, |_, _| None), |f| listing_paths(&manifest, stored_listing_file(f)));
+    // (the index's icon first: a submission can override the mod's own)
+    let icon = Some(media(env, o.m.icon.as_deref())).filter(|i| !i.is_null()).unwrap_or_else(|| own["icon"].clone());
     Ok(json!({
         "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
-        "description": o.m.description, "source_code": o.m.source_code, "manifest": manifest, "readme": readme, "icon": media(env, o.m.icon.as_deref()), "screenshots": screenshots,
+        "description": o.m.description, "source_code": o.m.source_code, "manifest": manifest, "readme": readme, "icon": icon, "screenshots": screenshots,
+        "images": own["images"], "long_description": own["long_description"],
         "source": o.source.spec(), "from_repo": o.source.kind == Kind::Repo, "licences": licences,
         "vendored": vendored, "versions": versions, "clash": o.clash,
         "risk": newest.map(|r| crate::tier::of(r).0), "unsafe": newest.is_some_and(crate::tier::is_unsafe),
@@ -801,7 +872,8 @@ fn emulator_folder(dir: &Path, e: &profile::Entry) -> bool {
         _ => return false,
     };
     let at = dir.join(rel);
-    !at.join(api::manifest::file::NAME).exists() && ["romfs", "exefs", "cheats"].iter().any(|p| at.join(p).is_dir())
+    !at.join(api::manifest::file::NAME).exists()
+        && ["romfs", "romfslite", "romfs_ext", "exefs", "cheats"].iter().any(|p| at.join(p).is_dir())
 }
 
 /// A mod's switch set in profile.json, in place under its edit lock. Whether it changes code: a code mod's
@@ -908,8 +980,10 @@ fn check_updates(a: &SourcesArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
 
 /// A release's files fetched from wherever it has them (a git release from its host's archive of the commit, else with
 /// git; then each package URL in turn), their content hash checked against the release's before anything is kept.
-/// `hash_mismatch` when files were found but none had the release's hash.
-fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, OpError> {
+/// `hash_mismatch` when files were found but none had the release's hash. Each try downloads (at most
+/// [`DOWNLOAD_MAX`]) and unpacks into a folder of `scratch`, removed when it fails; the bundle's files are in the one
+/// that did, which `scratch`'s owner removes once they are put.
+fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release, scratch: &Path) -> Result<ModBundle, OpError> {
     let mut last: Option<OpError> = None;
     let mut mismatch = None;
     let text = format!("downloading {id} {}", r.version);
@@ -920,10 +994,18 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
     {
         // (the host's archive of the commit first: no git needed; one that is not the commit's files, or none, and git
         // fetches it below)
-        let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
-            let bytes = f.net.get(&url, sources::MOD_MAX, f.watch).map_err(sources::net_error)?;
-            ModBundle::of(crate::archive::read(&bytes, g.path.as_deref(), f.watch.cancelled)?)
+        let dir = scratch.join("archive");
+        let got = env.with_fetcher_in(&text, dir.clone(), |f| -> Result<ModBundle, OpError> {
+            let into = f.scratch.join("mod");
+            let file = f.net.download(&url, DOWNLOAD_MAX, &f.scratch, f.watch).map_err(sources::net_error)?;
+            let src = std::fs::File::open(&file.path)
+                .map_err(|e| OpError::new("failed", format!("{}: {e}", file.path.display())))?;
+            let files =
+                crate::archive::read(std::io::BufReader::new(src), g.path.as_deref(), &into, f.watch.cancelled)?;
+            let files = files.into_iter().map(|(rel, p)| (rel, mod_store::Data::File(p))).collect();
+            ModBundle::of_watched(files, f.watch.cancelled)
         });
+        drop_unless_wanted(&got, &r.sha256, &dir);
         match got {
             Ok(m) if m.sha256 == r.sha256 => return Ok(m),
             Ok(m) => archive_mismatch = Some(format!("{url} has the content hash {}", m.sha256)),
@@ -932,15 +1014,21 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
         }
     }
     if let Some(g) = &r.git {
-        let got = env.with_fetcher(&text, |f| -> Result<ModBundle, OpError> {
-            let dir = f.scratch.join("git");
-            let res =
-                f.net.git_fetch(&g.url, &g.commit, &dir, f.watch).map_err(sources::net_error).and_then(|_| {
-                    sources::read_folder(&g.path.as_deref().map_or_else(|| dir.clone(), |p| dir.join(p)))
-                });
-            let _ = std::fs::remove_dir_all(&f.scratch);
-            res
+        let dir = scratch.join("git");
+        let got = env.with_fetcher_in(&text, dir.clone(), |f| -> Result<ModBundle, OpError> {
+            let dir = &f.scratch;
+            f.net.git_fetch(&g.url, &g.commit, dir, f.watch).map_err(sources::net_error).and_then(|_| {
+                sources::read_folder(
+                    &g.path.as_deref().map_or_else(|| dir.clone(), |p| dir.join(p)),
+                    Some(DOWNLOAD_MAX),
+                    f.watch.cancelled,
+                )
+            })
         });
+        if !got.as_ref().is_ok_and(|m| m.sha256 == r.sha256) {
+            writable(&dir);
+        }
+        drop_unless_wanted(&got, &r.sha256, &dir);
         match got {
             Ok(m) if m.sha256 == r.sha256 => return Ok(m),
             Ok(m) => mismatch = Some(format!("{} at {} has the content hash {}", g.url, g.commit, m.sha256)),
@@ -948,10 +1036,21 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
             Err(e) => last = Some(e),
         }
     }
-    for file in &r.files {
+    for (n, file) in r.files.iter().enumerate() {
         env.check()?;
-        let got = env.with_fetcher(&text, |f| f.net.get(&file.url, sources::MOD_MAX, f.watch));
-        match got.map_err(sources::net_error).and_then(|b| sources::read_package(&b)) {
+        let dir = scratch.join(format!("file{n}"));
+        let got = env.with_fetcher_in(&text, dir.clone(), |f| -> Result<ModBundle, OpError> {
+            let got = f.net.download(&file.url, DOWNLOAD_MAX, &f.scratch, f.watch).map_err(sources::net_error)?;
+            sources::read_package_file(
+                &got.path,
+                &f.scratch,
+                &sources::download_limits(),
+                Some(DOWNLOAD_MAX),
+                f.watch.cancelled,
+            )
+        });
+        drop_unless_wanted(&got, &r.sha256, &dir);
+        match got {
             Ok(m) if m.sha256 == r.sha256 => return Ok(m),
             Ok(m) => mismatch = Some(format!("{} has the content hash {}", file.url, m.sha256)),
             Err(e) if e.code == "cancelled" => return Err(e),
@@ -975,6 +1074,14 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release) -> Result<ModBundle, 
     }
 }
 
+/// A try's folder of the scratch removed unless it holds the files wanted (`sha256`'s): a try that failed, or found
+/// other files, takes no room from the next one.
+fn drop_unless_wanted(got: &Result<ModBundle, OpError>, sha256: &str, dir: &Path) {
+    if !got.as_ref().is_ok_and(|m| m.sha256 == sha256) {
+        let _ = build_core::fsx::remove_tree(dir);
+    }
+}
+
 /// A store error as an op's.
 fn store_error(e: &mod_store::Error) -> OpError {
     OpError::new(e.code(), e.to_string())
@@ -982,7 +1089,7 @@ fn store_error(e: &mod_store::Error) -> OpError {
 
 /// The release's files in the store: nothing fetched when the store has them whole with its hash; else fetched,
 /// checked and put. Whether the mod changes code.
-fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Result<bool, OpError> {
+pub(crate) fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Result<bool, OpError> {
     let store = env.store();
     if let Ok(mod_store::PinState::Ready(_)) = store.check_pin(id, &r.version, &r.sha256) {
         let manifest = stored_file(&store, id, &r.version, api::manifest::file::NAME, 1 << 20)
@@ -993,7 +1100,8 @@ fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Resu
         let _ = store.touch(id, &r.version, SystemTime::now());
         return Ok(manifest.is_some_and(|m| m.sites > 0) || exefs);
     }
-    let m = fetch_release(env, id, r)?;
+    let scratch = ScratchDir::new(env.place().scratch())?;
+    let m = fetch_release(env, id, r, scratch.path())?;
     if m.id != id {
         return Err(OpError::new("failed", format!("{id}: its files are the mod {}", m.id)));
     }
@@ -1018,8 +1126,10 @@ fn into_store(env: &Env<'_, '_>, id: &str, source: &Source, r: &Release) -> Resu
         },
         expected: Some(r.sha256.clone()),
     };
-    let inputs = m.files.into_iter().map(|(path, b)| mod_store::Input { path, data: mod_store::Data::Bytes(b) });
+    let inputs = m.files.into_iter().map(|(path, data)| mod_store::Input { path, data });
     store.put(&meta, inputs.collect(), SystemTime::now()).map_err(|e| store_error(&e))?;
+    // (the downloads and what was unpacked from them go now, the store holding the files)
+    drop(scratch);
     Ok(m.code)
 }
 
@@ -1450,19 +1560,93 @@ fn folder_name(id: &str) -> String {
     id.replace('/', "~")
 }
 
-fn write_files(files: &[(String, Vec<u8>)], to: &Path) -> Result<(), OpError> {
+/// A mod's files written as the folder `to`, each copied in parts from its file: into a folder beside it first, read
+/// back there as the profile reads a manual mod's folder (its content hash must be `sha256`: a folder the profile can't
+/// open, or reads as other files, is refused, `to` left as it was), which then takes `to`'s place ([`swap_in`]: what
+/// was there kept until the new folder is in, and put back if it fails). A mod added again from its own folder in the
+/// profile is read whole before that folder moves. Nothing is left of the new folder on an error.
+fn write_files(files: &[(String, mod_store::Data)], to: &Path, sha256: &str) -> Result<(), OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
-    if to.exists() {
-        build_core::fsx::remove_tree(to).map_err(|e| fail(to, &e))?;
-    }
-    for (rel, bytes) in files {
-        let p = to.join(rel);
-        if let Some(parent) = p.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| fail(parent, &e))?;
+    let tmp = build_core::fsx::temporary(to);
+    let filled = (|| -> Result<(), OpError> {
+        for (rel, data) in files {
+            let p = tmp.join(rel);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| fail(parent, &e))?;
+            }
+            match data {
+                mod_store::Data::Bytes(b) => std::fs::write(&p, b).map_err(|e| fail(&p, &e))?,
+                mod_store::Data::File(from) => {
+                    let mut src = std::fs::File::open(from).map_err(|e| fail(from, &e))?;
+                    let mut out = std::fs::File::create(&p).map_err(|e| fail(&p, &e))?;
+                    std::io::copy(&mut src, &mut out).map_err(|e| {
+                        if e.kind() == std::io::ErrorKind::StorageFull {
+                            OpError::new("no_space", format!("{}: {e}", p.display()))
+                        } else {
+                            fail(&p, &e)
+                        }
+                    })?;
+                }
+            }
         }
-        std::fs::write(&p, bytes).map_err(|e| fail(&p, &e))?;
+        std::fs::create_dir_all(&tmp).map_err(|e| fail(&tmp, &e))?;
+        // (the folder as the profile will open it: the same reader, the same files, the same hash)
+        let back = mod_store::FolderFiles::open_with(&tmp, crate::files::ships).map_err(|e| {
+            OpError::new("failed", format!("{}: the profile can't read the mod's folder: {e}", to.display()))
+        })?;
+        if mod_store::ModFiles::hash(&back) != sha256 {
+            return Err(OpError::new(
+                "failed",
+                format!(
+                    "{}: the folder written reads as other files ({}, not {sha256})",
+                    to.display(),
+                    mod_store::ModFiles::hash(&back)
+                ),
+            ));
+        }
+        drop(back);
+        swap_in(&tmp, to, &|a, b| build_core::fsx::rename(a, b))
+    })();
+    if filled.is_err() {
+        writable(&tmp);
+        let _ = build_core::fsx::remove_tree(&tmp);
+    }
+    filled
+}
+
+/// The folder `new` put at `to`: what was at `to` moved aside first (never removed before the new one is in), `new`
+/// renamed into its place, then the old one removed. When the second rename fails the old one is moved back, and the
+/// error said: the profile keeps the mod it had. `rename` is the renaming (a test's, to fail it).
+fn swap_in(new: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), OpError> {
+    let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
+    let aside = std::fs::symlink_metadata(to).is_ok().then(|| build_core::fsx::temporary(to));
+    if let Some(old) = &aside {
+        rename(to, old).map_err(|e| fail(to, &e))?;
+    }
+    if let Err(e) = rename(new, to) {
+        if let Some(old) = &aside
+            && let Err(back) = rename(old, to)
+        {
+            return Err(fail(to, &format!("{e}; the mod that was there is at {} ({back})", old.display())));
+        }
+        return Err(fail(to, &e));
+    }
+    if let Some(old) = &aside {
+        writable(old);
+        let _ = build_core::fsx::remove_tree(old);
+        let _ = std::fs::remove_file(old);
     }
     Ok(())
+}
+
+/// Refused (`no_space`) when `dir`'s disk has not room for `size` more bytes.
+fn room_for(dir: &Path, size: u64) -> Result<(), OpError> {
+    match game_files::disk::free_bytes(dir).filter(|&f| f < size) {
+        Some(free) => {
+            Err(OpError::new("no_space", format!("{}: {size} bytes to write, {free} free on its disk", dir.display())))
+        }
+        None => Ok(()),
+    }
 }
 
 /// A manual mod into the profile: added, or its path changed when the profile has it. Added (no entry of that id),
@@ -1500,19 +1684,33 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let path = Path::new(&a.path);
     let dir = env.profile_dir()?;
     let mods = dir.join("mods");
-    let package = if path.is_dir() {
-        None
+    // (a .zip is unpacked into a folder of the profile's: its files may sit in a top folder, which a package may not)
+    let zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    // (the player's own disk: no limit of bytes but its room. A package is copied into a scratch folder of the cache
+    // once, and that copy is what is read, checked and kept: the file given may change meanwhile, a download or a
+    // build writing it again. Kept as a package only when the game's own reader takes it (its limits: entries, bytes
+    // unpacked); one past them is unpacked into a folder of the profile, as a .zip is. The scratch folder goes when
+    // the add is done)
+    let scratch = ScratchDir::new(env.place().scratch())?;
+    let (m, keep) = if path.is_dir() {
+        (sources::read_folder(path, None, env.cancelled)?, None)
     } else {
-        let len =
-            std::fs::metadata(path).map_err(|e| OpError::new("failed", format!("{}: {e}", path.display())))?.len();
-        if len > sources::MOD_MAX {
-            return Err(OpError::new("failed", format!("{}: larger than {} bytes", path.display(), sources::MOD_MAX)));
-        }
-        Some(std::fs::read(path).map_err(|e| OpError::new("failed", format!("{}: {e}", path.display())))?)
-    };
-    let m = match &package {
-        None => sources::read_folder(path)?,
-        Some(bytes) => sources::read_package(bytes)?,
+        let staged = scratch.path().join("package");
+        copy_package(path, &staged)?;
+        let m = sources::read_package_file(
+            &staged,
+            &scratch.path().join("files"),
+            &own_package_limits(),
+            None,
+            env.cancelled,
+        )?;
+        // (kept as a package only when the profile's own reader of a package reads it as this mod: its content hash
+        // the same. A package in a top folder, or with files a mod never ships (tests, dot files), reads otherwise
+        // there, and one past the game's limits not at all: those are added as the folder, checked as it is written)
+        let as_package = !zip
+            && mod_store::PackageFiles::open(&staged, None)
+                .is_ok_and(|p| mod_store::ModFiles::hash(&p) == m.sha256.as_str());
+        (m, as_package.then_some(staged))
     };
     // (one only written down is not in the profile to the player: added with no --replace)
     let copied = Profile::read(&dir)?.entry(&m.id).is_some_and(profile::Entry::copied);
@@ -1529,26 +1727,21 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
             m.id
         )));
     }
-    // (a .zip is unpacked into a folder of the profile's: its files may sit in a top folder, which a package may not)
-    let zip = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
-    let rel = match &package {
-        _ if zip => {
-            let name = folder_name(&m.id);
-            write_files(&m.files, &mods.join(&name))?;
+    env.check()?;
+    let rel = match &keep {
+        Some(staged) => {
+            let name = format!("{}.lsmod", folder_name(&m.id));
+            copy_package(staged, &mods.join(&name))?;
             format!("mods/{name}")
         }
         None => {
             let name = folder_name(&m.id);
-            write_files(&m.files, &mods.join(&name))?;
-            format!("mods/{name}")
-        }
-        Some(bytes) => {
-            let name = format!("{}.lsmod", folder_name(&m.id));
-            build_core::fsx::write_atomic(&mods.join(&name), bytes)
-                .map_err(|e| OpError::new("failed", e.to_string()))?;
+            room_for(&mods, m.size)?;
+            write_files(&m.files, &mods.join(&name), &m.sha256)?;
             format!("mods/{name}")
         }
     };
+    drop(scratch);
     add_manual(&dir, &m.id, &rel)?;
     // (a replace with other files: what the player granted the old mod is not the new one's)
     let forgot = replaces && !same;
@@ -1558,6 +1751,36 @@ fn add_file(a: &PathArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     (env.events)(Event::ProfileChanged { code_changed: m.code });
     Ok(json!({"id": m.id, "version": m.version, "sha256": m.sha256, "replaced": replaces, "grants_dropped": forgot,
               "code": m.code, "restart": m.code}))
+}
+
+/// What the player's own package given to `mod add` may hold: as [`import_zip_limits`] (any number of bytes its disk
+/// has room for, each file at most `mod_store::FILE_MAX`, the ratio and the names checked).
+fn own_package_limits() -> content::archive::Limits {
+    import_zip_limits()
+}
+
+/// The package `from` copied to `to` in parts: to a file beside it, then renamed over it (refused first when its disk
+/// has no room; the copy removed when it fails).
+fn copy_package(from: &Path, to: &Path) -> Result<(), OpError> {
+    let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
+    let dir = to.parent().ok_or_else(|| fail(to, &"no folder above it"))?;
+    std::fs::create_dir_all(dir).map_err(|e| fail(dir, &e))?;
+    let len = std::fs::metadata(from).map_err(|e| fail(from, &e))?.len();
+    room_for(dir, len)?;
+    let tmp = build_core::fsx::temporary(to);
+    let copied = (|| -> std::io::Result<()> {
+        let mut src = std::fs::File::open(from)?;
+        let mut out = std::fs::File::create_new(&tmp)?;
+        std::io::copy(&mut src, &mut out)?;
+        out.sync_all()
+    })();
+    match copied.and_then(|()| build_core::fsx::rename(&tmp, to)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(fail(to, &e))
+        }
+    }
 }
 
 /// The trust file's acceptance, unsafe grants and confirmed origins of `id` dropped (its profile entry is gone or new).

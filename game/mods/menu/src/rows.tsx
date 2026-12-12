@@ -18,6 +18,15 @@ import { BIND, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RE
 import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
+// A mod row must distinguish Reset from choosing a value equal to today's default.
+// Built-in settings keep their own reset actions, including device and renderer choices.
+function resetRow(d: SettingsHostDecl) {
+  if (d.mod && d.mod !== "lines" && !d.mod.startsWith("system/"))
+    settle(d.key, host.reset(d.key));
+  else
+    set(d, d.default);
+}
+
 /** A binding's Toggle cell's help, by its key (English, the strings' keys): Sprint's says what its toggle does. */
 const TOGGLE_HELP: Readonly<Record<string, string>> = {
   bind_sprint: "Toggle for Sprint: On, a press of its key or button starts Sprint and the next ends it; Off, Link "
@@ -103,7 +112,7 @@ function UpscalerRow({ d, s, style, focus }: RowProps) {
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
         options={upscalerLabels(d, values, textsOf(d, values), t)} value={Math.max(values.indexOf(engine), 0)}
-        onReset={() => set(d, d.default)}
+        onReset={() => resetRow(d)}
         onChange={(i) => {
           const v = values[i];
           if (v === undefined || v === engine)
@@ -158,7 +167,7 @@ function OutputResRow({ d, s, style, focus, custom, customFocus }: RowProps) {
       <Field label={d.label} style={style}>
         <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
           options={shownOrder(d, values, texts)} value={index}
-          onReset={() => { setAskedAt(null); set(d, d.default); }}
+          onReset={() => { setAskedAt(null); resetRow(d); }}
           onChange={(i) => {
             const v = shown[i];
             if (v === undefined)
@@ -186,6 +195,61 @@ function OutputResRow({ d, s, style, focus, custom, customFocus }: RowProps) {
   );
 }
 
+/** A field under its row, set in a little (non-breaking spaces: the kit's label is plain text). */
+const INDENT = "\u00a0\u00a0\u00a0\u00a0";
+
+/** A slider with named values (`presets`: Dynamic res. target's Auto, 30, 40...): a Choice of them and Custom,
+ *  the slider itself under it while the value is none of them, or Custom was just picked (it keeps the value until a
+ *  number is set). One setting: a preset sets its number, the slider any other. */
+function PresetRow({ d, s, style, focus }: RowProps) {
+  const presets = d.presets;
+  // (Custom picked: its slider stays up while it is adjusted, though a step lands on a preset's number, and until a
+  // preset is picked; a value that is none of the presets shows it whatever was picked)
+  const [pinned, setPinned] = useState(false);
+  // (Custom just picked: the slider takes the focus, once)
+  const [pickedAt, setPickedAt] = useState<number | null>(null);
+  const at = presets.findIndex((p) => p.value === s.value);
+  const custom = at < 0 || pinned;
+  const disabled = s.fixed || s.locked !== "";
+  const help = fitHelp(d.help, [custom ? "" : presets[at]?.hint ?? "", s.hint, s.locked]);
+  const step = Math.max(d.step, 1);
+  return (
+    <>
+      <Field label={d.label} style={style}>
+        <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
+          options={[...presets.map((p) => p.label), t("Custom")]} value={custom ? presets.length : at}
+          onReset={() => { setPinned(false); setPickedAt(null); resetRow(d); }}
+          onChange={(i) => {
+            const preset = presets[i];
+            if (!preset) {
+              // (Custom: its slider; a value off the slider's range, a preset's such as Auto's 0, starts at its nearest end)
+              setPinned(true);
+              setPickedAt(s.value);
+              if (s.value < d.lo || s.value > d.hi)
+                set(d, Math.min(Math.max(s.value, d.lo), d.hi));
+              return;
+            }
+            setPinned(false);
+            setPickedAt(null);
+            if (preset.value !== s.value)
+              set(d, preset.value);
+          }} />
+      </Field>
+      {custom ? (
+        <Field label={`${INDENT}${t("Custom")}`}>
+          <Slider label={d.label} focusKey={`${d.key}:custom`} autoFocus={pickedAt !== null ? true : undefined} help={help}
+            disabled={disabled} value={Math.min(Math.max(s.value, d.lo), d.hi)} min={d.lo} max={d.hi} step={step}
+            unit={d.unit || undefined} displayScale={d.displayScale ?? undefined}
+            commitOnRelease={d.flags.commitOnRelease || undefined}
+            // (editing ends when the focus leaves: a number that is a preset's then shows as that preset)
+            onBlur={() => { setPinned(false); setPickedAt(null); }}
+            onChange={(v) => { setPinned(true); set(d, Math.round(v)); }} />
+        </Field>
+      ) : null}
+    </>
+  );
+}
+
 function ChoiceRow({ d, s, style, focus }: RowProps) {
   const values = valuesOf(d, choiceMost(d), s.value);
   const help = helpOf(d, s);
@@ -203,11 +267,13 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   }
   const shown = shownOrder(d, values);   // (its declaration's order; a limit's "no limit" first)
   const index = Math.max(shown.indexOf(s.value), 0);
-  const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));   // (Render resolution's sizes)
+  // Auto and Custom describe the closed control. The dropdown always names the preset it selects.
+  const valueText = d.page === "sim_turf_settings" && s.text ? s.text : undefined;
+  const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
-        options={shownOrder(d, values, texts)} value={index} onReset={() => set(d, d.default)}
+        options={shownOrder(d, values, texts)} value={index} valueText={valueText} onReset={() => resetRow(d)}
         onChange={(i) => { const v = shown[i]; if (v !== undefined) set(d, v); }} />
     </Field>
   );
@@ -316,7 +382,7 @@ function SettingLineOf(props: RowProps): UiNode {
     case "toggle":
       return <Checkbox label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
         value={s.value !== 0}
-        onReset={() => set(d, d.default)}
+        onReset={() => resetRow(d)}
         onChange={(on) => {
           if (on && d.confirm)
             go({ kind: "ask", asking: askingOf(d, { kind: "set", value: 1 }, t) });
@@ -339,11 +405,14 @@ function SettingLineOf(props: RowProps): UiNode {
       return <RowComp {...props} />;
     }
     case "slider": {
+      if ((d.presets ?? []).length > 0)
+        return <PresetRow {...props} />;
       const unit = d.unit;   // (the renderer's: its values' texts the number and it, or null: texts of their own)
       // (texts of its own (Native, Auto): a Slider showing them, when it has few enough values; else its numbers)
       const values = unit === null ? valuesOf(d, CHOICES) : null;
       if (unit === null && !values)
         return <ChoiceRow {...props} />;
+      // (an empty unit is a plain number, Gamma's 1.30: the Slider shows it, so `unit ?? undefined`, not `||`)
       const fog = d.page === "fog_settings";
       const step = Math.max(d.step, 1);
       const gamesValue = fog && s.value === d.default;
@@ -352,10 +421,10 @@ function SettingLineOf(props: RowProps): UiNode {
         <Slider label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
           value={gamesValue ? -step : s.value}
           style={fog ? st.fogSlider : undefined}
-          min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit || undefined)}
+          min={fog ? -step : d.lo} max={d.hi} step={step} unit={fog ? undefined : (unit ?? undefined)}
           displayScale={fog ? undefined : (d.displayScale ?? undefined)} options={values ? textsOf(d, values) : undefined}
           commitOnRelease={d.flags.commitOnRelease || undefined}
-          onReset={() => set(d, d.default)}
+          onReset={() => resetRow(d)}
           onChange={(v) => set(d, fog && v < 0 ? d.default : Math.round(v))} />
       );
       if (fog) {
@@ -393,12 +462,10 @@ function SettingLineOf(props: RowProps): UiNode {
         );
       }
       return (
-        <Field>
-          <Button variant="secondary" label={d.label} focusKey={d.key} autoFocus={focus} help={help || undefined}
-            disabled={s.locked !== ""} onPress={() => press(d, go)}>
-            <Text>{d.label}</Text>
-          </Button>
-        </Field>
+        <Button variant="row" label={d.label} focusKey={d.key} autoFocus={focus} help={help || undefined}
+          disabled={s.locked !== ""} onPress={() => press(d, go)}>
+          <Text>{d.label}</Text>
+        </Button>
       );
     case "text":
       return (
@@ -414,7 +481,7 @@ function SettingLineOf(props: RowProps): UiNode {
       return (
         <Field label={d.label}>
           <Keybind label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled} value={s.text}
-            onReset={() => set(d, d.default)}
+            onReset={() => resetRow(d)}
             onChange={(name) => settle(d.key, host.putText(d.key, name))} />
         </Field>
       );

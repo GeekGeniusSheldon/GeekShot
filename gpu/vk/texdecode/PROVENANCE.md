@@ -4,7 +4,7 @@
 integer-sequence, block-mode, endpoint and weight code; the GOB address function and the segment copy) comes from them. What is
 this repository's own: `texdecode.h` (the API and its documentation), the code around the ported core in the two `.cpp` files
 (argument, span and overflow checks, the size functions, depth slices, the error-block count; "Changes made here" lists it,
-the error colour as a parameter among it: the original's own colour, magenta, is the default), the tests (`tests/test_texdecode_*.py`, `tests/texdecode_*_test.cpp`) and the vector generator
+the error colour as a parameter among it: the original's own colour, magenta, is the default), the tests (`gpu/vk/tests/texture/texdecode.cpp`) and the vector generator
 (`scripts/gen_texdecode_astc_vectors.py`, `scripts/texdecode_astc_gen.cpp`). Licence of the ported code: MIT, text and holders
 in [LICENSE-MIT](LICENSE-MIT); the files keep their notices in their headers. MIT is compatible with this repository's
 GPL-3.0-or-later; the combined work is distributed under the GPL. What ocarina-recomp's own licence is, and what that does and

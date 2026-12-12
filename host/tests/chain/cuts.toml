@@ -1,0 +1,45 @@
+# hos_chain.c's recorder for its check (tests/README.md, "Cuts"); its mutants the old check's BROKEN variants.
+
+[chain_source]
+source = "host/hos_chain.c"
+parts = [{between = ["volatile int hos_chain_on;", "void hos_chain_start(void) {"]}, {block = "void hos_chain_start(void) {"}]
+
+[[chain_source.mutant]]
+name = "the writer's clamp left at the default size"
+replace = [["if (n > chain_cap) n = chain_cap;", "if (n > CHAIN_CAP_DEFAULT) n = CHAIN_CAP_DEFAULT;"]]
+
+[[chain_source.mutant]]
+name = "the recorder's full test left at the default size"
+replace = [["    if (i >= chain_cap) {\n", "    if (i >= CHAIN_CAP_DEFAULT) {\n"]]
+
+[[chain_source.mutant]]
+name = "HOS_CHAIN_RECORDS read before the HOS_CHAIN test"
+replace = [["    if (!path || !*path) return;\n    const char *v = getenv(\"HOS_CHAIN_RECORDS\");", "    const char *v = getenv(\"HOS_CHAIN_RECORDS\");\n    if (!path || !*path) return;"]]
+
+[[chain_source.mutant]]
+name = "the write's count not checked"
+replace = [["if (failed || !closed || put != (size_t)n) {", "if (failed || !closed) {"]]
+
+[[chain_source.mutant]]
+name = "the stream's error flag not checked"
+replace = [["const int failed = ferror(f);", "const int failed = 0 && ferror(f);"]]
+
+[[chain_source.mutant]]
+name = "the error flag of another stream checked"
+replace = [["const int failed = ferror(f);", "const int failed = ferror(stdout);"]]
+
+[[chain_source.mutant]]
+name = "the stop not waiting for notes under way"
+replace = [["            int waited = 0;\n            while (__atomic_load_n(&chain_writers, __ATOMIC_SEQ_CST) && waited++ < 100) Sleep(10);\n            const int quiet = __atomic_load_n(&chain_writers, __ATOMIC_SEQ_CST) == 0;", "            const int quiet = 1;"]]
+
+[[chain_source.mutant]]
+name = "the records never freed"
+replace = [["                free(recs);\n", ""]]
+
+[[chain_source.mutant]]
+name = "the stop's wait loop dropped"
+replace = [["            while (__atomic_load_n(&chain_writers, __ATOMIC_SEQ_CST) && waited++ < 100) Sleep(10);\n", "            (void)waited;\n"]]
+
+[[chain_source.mutant]]
+name = "the recorder polling on after its write"
+replace = [["            return 0;   /* (one recording a run) */\n", ""]]

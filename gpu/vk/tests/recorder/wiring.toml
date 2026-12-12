@@ -1,0 +1,15 @@
+# The recorder's and the Threaded rendering row's wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_RECORDER_FAST,", "SW(RX_VK_PART_ADAPTIVE, kill, enum,", "GONE(RX_VK_PARALLEL, "]
+why = "the recorder's fast packets and the part ramp have their rows; the segment workers' switch stays gone"
+[[rule]]
+file = "gpu/vk/settings/caps.cpp"
+has = ["render_thread_wanted() ? 1 : 0"]
+why = "the renderer's status says whether the render thread runs (render_thread bit 0), for the host's present poll"
+
+[[rule]]
+file = "host/nvn_native.c"
+has = ["nvn_present_nowait(e, e ? 0 : st ? (st->render_thread & 1) : -1);", 'getenv("HOS_PRESENT_NOWAIT")']
+why = "the present poll is HOS_PRESENT_NOWAIT when set, else the renderer status's render_thread"

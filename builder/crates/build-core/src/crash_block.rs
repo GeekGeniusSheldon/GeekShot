@@ -790,7 +790,7 @@ mod tests {
     }
 
     /// The game's stop seen by the builder's wait: a child that fills its block as the game does and stops itself is
-    /// read from outside, and goes on once let (host/hos_crash_record.c's own code: tests/test_crash_record.py builds
+    /// read from outside, and goes on once let (host/hos_crash_record.c's own code: host/tests/crash/record.cpp builds
     /// the real one).
     #[cfg(target_os = "linux")]
     #[test]

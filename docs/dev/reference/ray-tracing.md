@@ -362,7 +362,7 @@ the Market: `0xb`), the traced shadow goes into a and g and b are one. Where it 
 castle's drawbridge, `590952439f58fc96`, `0x3`: no static map), the area's lighting reads no a, so the traced shadow goes
 into g and a is left as it is; with the foliage not in the top level, g takes the darker of the game's and the traced (the
 cascades' foliage casters stay, and a shadow both have is not squared). Before, the shadow put in a was lost there and the
-stone floor under the castle gatehouse came out sunlit (`tests/test_rt_mask_static_channel.py`).
+stone floor under the castle gatehouse came out sunlit (`gpu/vk/tests/rt/rt_scene_rules.cpp`).
 
 The sun gate is a safety net for a broken structure, not a match for the game: every frame the sunlight of the
 picture's texels nearer than 80 m is summed with the game's shadow and with the traced one,
@@ -533,7 +533,7 @@ answer (or the game's own lookup, where the roughness is past the reflection's l
 - the irradiance E = pi times the light's colour times its attenuation (the units of the diffuse pass: a white surface has the light's colour where it faces it, `kInjectScale`), times
 - the mirror lobe D / 4 (`rt_lights_policy.h lobe`; the shader has the same arithmetic): GGX's D at the half angle between the reflection vector and the way to the light (cos^2 = (1 + r.l) / 2), with alpha = roughness^2 (at
   least 0.02) widened by the light's size over twice its distance (Karis: a mirror shows the light's disc, not a point) and the energy kept, (alpha / alpha')^2. This is what a prefiltered cube would hold in `r`'s
-  direction for a point light of irradiance E (the lobe integrates to 1 over the directions: `tests/test_rt_lights.cpp`), so the game's F0 (0.04 for a dielectric, the material's for armour and water) weighs it right,
+  direction for a point light of irradiance E (the lobe integrates to 1 over the directions: `gpu/vk/tests/rt/rt_lights.cpp`), so the game's F0 (0.04 for a dielectric, the material's for armour and water) weighs it right,
 - a soft horizon on the shading normal, taken as the half vector of the view and the reflection (so the normal map is in it): nothing from a light behind the surface,
 - one shadow ray (the diffuse pass' start and stop), for each light that gives more than 0.002 and at most three a pixel (a fourth gives none): a blocked light is taken out whole (`kLampBlocked`).
 
@@ -670,10 +670,10 @@ the game's own on Kakariko's guard), and a single-ray pixel takes the quad leade
 surface and its vector is within two pixels' angle of the leader's (more on a rough surface, by half its blur lobe), so
 rippled water traces every pixel instead of drawing 2 x 2 tiles. Only a live neighbour is shared with, as the quad's
 ballot says: the game's cut-outs demote and return before their lighting, and what a swap reads from such a lane is
-undefined (`tests/test_rt_refl_quad_live.py`). The lookup's globals have no initializers: glslang puts those in main(),
+undefined (`gpu/vk/tests/rt/rt_refl_quad_live.cpp`). The lookup's globals have no initializers: glslang puts those in main(),
 which the link leaves out, and `rt_refl_gem` read undefined in the game's modules let the driver's optimizer turn the
 cut-outs white, spread by the kept picture over the whole lit scene (castle-gate); the linker refuses a lookup whose main()
-does more than call (`tests/test_rt_refl_lookup_main.py`). A device without quad and ballot operations in fragment shaders gets no reflections (the log says so). Without opacity
+does more than call (`gpu/vk/tests/rt/rt_refl_lookup_main.cpp`). A device without quad and ballot operations in fragment shaders gets no reflections (the log says so). Without opacity
 micromaps the rays leave the cut classes out (mask `0x85` in place of `0x97`), as GI does.
 
 Shown: ten water surfaces (Lake Hylia, Zora's River, Zora's Fountain, Zora's Domain's pool, the Market's fountain,
@@ -709,7 +709,7 @@ the game's targets are made again; until then a target of the old format is stil
 off) left alone, the parts skipping that frame as for any target they do not know. What these passes write keeps the
 scene's alpha and is never below zero (B10G11R11 holds no negative; RGBA16F would). `RX_VK_RT_LOG=1` logs the format:
 `rt gi: the lit colour kept from a RGBA16F (Native HDR) scene`, `rt refl: status: ... kept: kept (RGBA16F scene)`,
-`rt lamps: frame N: WxH RGBA16F`. `tests/test_rt_scene_format.py` checks the choice and that no part asks for B10G11R11
+`rt lamps: frame N: WxH RGBA16F`. `gpu/vk/tests/rt/rt_scene_format.cpp` checks the choice and that no part asks for B10G11R11
 itself.
 
 The upscalers and frame generation take the RGBA16F scene as before ([the RGBA16F scene](upscalers.md#the-rgba16f-scene)): the parts
@@ -784,7 +784,7 @@ With `RX_VK_RT_ALPHA` on (the default), on a device without `VK_EXT_opacity_micr
 by that same shader into a buffer of ours (`vk_rt_hit.cpp`; 4^level bits a triangle, set: opaque) instead of a micromap. Their instances are
 `FORCE_NO_OPAQUE`, the rays of the `ALPHA` shader builds (`ALPHA` variants in `gpu/vk/shaders/recipes.toml`'s `builtin`, `rt_alpha.glsl`) have no Opaque flag, and each candidate hit is
 confirmed where the micro-triangle its barycentrics fall in is opaque (`rt_hit::micro_of`, the inverse of the micromap's order, proven in
-`tests/test_rt_hit.py`), passed over where it is not; past 64 candidates the rest are confirmed (a sun ray through a canopy of cards meets dozens: at 24
+`gpu/vk/tests/rt/rt_hit.cpp`), passed over where it is not; past 64 candidates the rest are confirmed (a sun ray through a canopy of cards meets dozens: at 24
 the canopy went dark where the cards lay thick). The instance's number in the top level keys a 16-byte
 table. The reflection lookup gets two more bindings (6, 7) in its set, and the lamp shadows' function two (2, 3) in its own.
 

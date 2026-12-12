@@ -1,0 +1,109 @@
+// The compute fallback's records area holds the floor grass at the Grass distance's 4x (#1877): the blades' program (records
+// of 22 words) draws every record its 7-word partner does, with the real MeshFallbackFit; and the real fallback_buffers_of
+// (vk_draw.cpp, cut) makes the records buffer that area needs, with the attribute pool and the shared warp's counters.
+#include "self_run.h"
+#include "std_all.h"
+#include <stdexcept>
+#include "shader_recompiler/backend/spirv/emit_spirv.h"
+namespace SPV = Shader::Backend::SPIRV;
+
+// (stand-ins for what fallback_buffers_of calls: a buffer is a number, its size remembered)
+using VkBuffer = uint64_t;
+using VkBufferUsageFlags = uint32_t;
+struct Allocation { unsigned id = 0; };
+using VmaAllocation = Allocation*;
+constexpr VkBuffer VK_NULL_HANDLE = 0;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_STORAGE_BUFFER_BIT = 1;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_TRANSFER_DST_BIT = 2;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT = 4;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT = 8;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 16;
+constexpr int VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO = 1;
+struct VkBufferDeviceAddressInfo { int sType; VkBuffer buffer = 0; };
+struct { int device = 1; } dev;
+struct Program {
+    uint32_t fallback_vertices_per_workgroup = 96 * 3;
+    uint32_t fallback_record_words = 22;
+    uint32_t fallback_payload_words = 32;
+    uint32_t fallback_task_threads = 32;
+    bool fallback_task = true;
+};
+static std::vector<uint64_t> made;   // (each buffer's size, in the order made)
+static bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool, VkBuffer& buffer, VmaAllocation& allocation, void**,
+                          bool = false, uint64_t min_align = 0) {
+    static Allocation allocations[16];
+    if (made.size() >= 15) return false;
+    // (the records buffer is the one carrying the indirect header: its allocation must keep demanding 16, the base half of
+    // the packed4 vectors' Aligned-16 promise; the payload keeps the header's default of no request)
+    if ((usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT) && min_align != 16) throw std::runtime_error("records base alignment");
+    made.push_back(size);
+    buffer = made.size();
+    allocation = &allocations[made.size()];
+    return true;
+}
+[[maybe_unused]] static void logf(const char*, ...) {}   // (the rejected-base note; the fixture reads outcome through the returns)
+[[maybe_unused]] static void destroy_buffer(VkBuffer, VmaAllocation) {}
+static uint64_t vkGetBufferDeviceAddress(int, const VkBufferDeviceAddressInfo* info) { return info->buffer << 32; }
+#include "cut/fallback_capacity_buffers.inc"
+namespace {
+void Require(bool condition, const std::string& message) {
+    if (!condition) throw std::runtime_error(message);
+}
+/// The records a program's draw counts after workgroups taking `taken` records each, up to `load` in all (the last one what
+/// is left), take theirs from the area one after another: a workgroup's are written and drawn only where all of them fit, as
+/// MeshFallbackEpilogue's atomic add and its test (base <= fit && taken <= fit - base)
+uint64_t Drawn(uint32_t words, uint64_t load, uint32_t taken) {
+    const uint32_t fit{SPV::MeshFallbackFit(words)};
+    uint64_t alloc{0}, drawn{0};
+    for (uint64_t left = load; left; ) {
+        const uint32_t t{static_cast<uint32_t>(left < taken ? left : taken)};
+        left -= t;
+        const uint64_t base{alloc};
+        alloc += t;
+        if (base <= fit && t <= fit - base) drawn += t;
+    }
+    return drawn;
+}
+constexpr uint32_t kBladeWords = 22;     // (739acd678ae08655: 21 vertex lines and the record's valid word)
+constexpr uint32_t kPartnerWords = 7;    // (a6a688bae3c9b80c: 6 vertex lines and the valid word)
+constexpr uint32_t kWorkgroup = 96 * 3;  // (a full meshlet: 96 triangles, a record a corner)
+void GrassPair(uint64_t load) {
+    const uint64_t blades{Drawn(kBladeWords, load, kWorkgroup)}, partner{Drawn(kPartnerWords, load, kWorkgroup)};
+    Require(partner == load, "the 7-word program dropped records");
+    Require(blades == partner, "the 22-word program draws fewer records than its partner: the blades are drawn white");
+}
+void Buffers(bool pool, bool warp) {
+    SPV::mesh_fallback_global_attributes = pool;
+    SPV::mesh_fallback_shared_warp = warp;
+    for (const uint32_t words : {kBladeWords, kPartnerWords}) {
+        Program p;
+        p.fallback_record_words = words;
+        FallbackBuffers* out = nullptr;
+        Require(fallback_buffers_of(p, out) && out && out->records_address, "fallback_buffers_of refused the records buffer");
+        const uint64_t area{(uint64_t{SPV::MESH_FALLBACK_HEADER_WORDS} + uint64_t{SPV::MeshFallbackFit(words)} * words) * 4};
+        Require(out->records_bytes >= area, "the records buffer is smaller than the area the programs write");
+        const uint64_t counters{SPV::MeshFallbackCounters() ? SPV::WARP_COUNTER_BYTES : 0u};
+        Require(out->records_bytes >= SPV::MeshFallbackRecordsBytes() + counters,
+                "the records buffer has no room for the pool or the counters past the records");
+    }
+}
+} // namespace
+static int run_case(const std::string& name) {
+    try {
+        if (name == "grass_pair_measured") GrassPair(1023009);   // (a6a6's most a frame at 4x, standing in the field)
+        else if (name == "grass_pair_cap") GrassPair(1290000);   // (the most #1877's caps let through: extrapolated)
+        else Buffers(name.find("pool") != std::string::npos, name.find("warp") != std::string::npos);
+        return 0;
+    } catch (const std::exception& e) {
+        std::printf("%s", e.what());
+        return 1;
+    }
+}
+
+TEST_CASE("the grass pair, and the records buffer with the pool and the counters off and on") {   // (one process a case)
+    for (const char* c : {"grass_pair_measured", "grass_pair_cap", "buffers", "buffers_pool", "buffers_warp", "buffers_pool_warp"}) {
+        const SelfRun r = run_self(c);
+        CHECK_MESSAGE(r.status == 0, c, ": ", r.out);
+    }
+}
+LS_SELF_MAIN(run_case)

@@ -734,12 +734,12 @@ pub fn check(op: &str, args: &Value, releases: &HashSet<Release>) -> Result<(), 
             return refused("bug_report takes version, gpu, options (and on Windows handle) alone".into());
         }
         "settings_write"
-            if a.len() != 1
+            if a.len() != 1 + usize::from(a.get("pack").and_then(Value::as_bool) == Some(true))
                 || !(a.get("text").and_then(Value::as_str).is_some_and(|t| t.len() <= SETTINGS_MAX)
                     || a.get("keep").and_then(Value::as_str) == Some("unreadable")) =>
         {
             return refused(format!(
-                "settings_write takes text alone, at most {SETTINGS_MAX} bytes, or keep: unreadable"
+                "settings_write takes text (at most {SETTINGS_MAX} bytes) or keep: unreadable, and optionally pack: true"
             ));
         }
         "message_box"
@@ -1299,7 +1299,7 @@ fn said_path(l: &Link) -> Option<std::path::PathBuf> {
 /// The most bytes of the settings file the builder writes (`settings_write`, build_driver::channel).
 pub const SETTINGS_MAX: usize = 512 << 10;
 
-/// The settings file's `text` written by the builder (its `settings_write`: the profile's `settings/settings.toml`,
+/// The settings file's `text` written by the builder (its `settings_write`: the profile or pack's settings file,
 /// whole and durably), when the game's file is that one and the builder serves it: `None` when the game writes it
 /// itself (no builder, or another file: `--options`, a game folder's own), else whether it was written.
 #[must_use]
@@ -1309,10 +1309,14 @@ pub fn settings_write(path: &std::path::Path, text: &str) -> Option<std::io::Res
     let same = |a: &std::path::Path, b: &std::path::Path| {
         a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
     };
-    if !same(path, &theirs) {
+    // Only this start's two fixed destinations. Never send the game-supplied path to the builder.
+    let mut args = json!({ "text": text });
+    if host_sys::paths::modpack().is_some_and(|p| p.join("settings/settings.toml") == path) {
+        args["pack"] = true.into();
+    } else if !same(path, &theirs) {
         return None;
     }
-    Some(l.call("settings_write", json!({ "text": text })).map(|_| ()).map_err(|r| std::io::Error::other(r.text)))
+    Some(l.call("settings_write", args).map(|_| ()).map_err(|r| std::io::Error::other(r.text)))
 }
 
 /// The settings file the game cannot read kept beside itself as `settings.toml.unreadable` by the builder (its

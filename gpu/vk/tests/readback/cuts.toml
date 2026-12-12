@@ -1,0 +1,184 @@
+# Pieces of the read-back code its checks compile (tests/README.md, "Cuts").
+
+# (readback_texture: vk_texture.cpp's read-back, its write-back batches and the eviction's end)
+[rb_dead]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct Dead {"
+
+[rb_state]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["// (a command buffer of its own for the read-backs", "bool readback_submit_wait()"]},
+         {block = "bool readback_submit_wait()"}]
+
+[[rb_state.mutant]]
+name = "a timed-out read-back is not remembered as still on the GPU"
+replace = [["rb_pending = r == VK_TIMEOUT,", "rb_pending = false,"]]
+
+[[rb_state.mutant]]
+name = "a pool whose command buffer failed is kept half made"
+replace = [["rb_pool = VK_NULL_HANDLE, rb_cmd = VK_NULL_HANDLE, rb_fence = VK_NULL_HANDLE;", "rb_cmd = VK_NULL_HANDLE, rb_fence = VK_NULL_HANDLE;"]]
+
+[rb_flush]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct Flush {"
+
+[rb_flush_textures]
+source = "gpu/vk/vk_texture.cpp"
+block = "void flush_textures(std::vector<Flush>& fs)"
+
+[[rb_flush_textures.mutant]]
+name = "the image a timed-out copy reads is not held for it"
+replace = [["f.t->last_value = std::max(f.t->last_value, rec_value + 1);", ""]]
+
+[[rb_flush_textures.mutant]]
+name = "a write-back behind a pending read-back is not tried again later"
+replace = [["f.busy = busy && !f.ok;", "f.busy = false;"]]
+
+[rb_gone]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["constexpr uint32_t kGoneLog", "void gone_note(uint32_t id) {"]}, {block = "void gone_note(uint32_t id) {"}]
+
+[rb_destroy_later]
+source = "gpu/vk/vk_texture.cpp"
+block = "void destroy_later(Texture& tex, uint64_t completed)"
+
+[rb_dead_loop]
+source = "gpu/vk/vk_texture.cpp"
+block = "    for (auto it = dead.begin(); it != dead.end();)"
+
+[rb_evict_struct]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    struct Evict { Texture* tex; bool flush, shifted, overwritten; };", "\n"]
+
+[rb_evict_tail]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    evict_reason::Tally tally;                     // (why", "    if (n_dead && frame_no >= dead_logged_at"]
+replace = [["destroy_later(*tex, completed);", "evict_destroyed(*tex);"]]
+
+# (readback_part: invalidate's choice of a wait, the recordings' timeline and the look at the stopped queues; the pages are
+# replay/cuts.toml's quick_wb)
+[rb_map_recording]
+source = "gpu/vk/vk_replay.cpp"
+block = "const auto map_recording = [&] {"
+
+[[rb_map_recording.mutant]]
+name = "a value maps to its first part's recording"
+replace = [["else if (it->second < seq) it->second = seq;", ""]]
+
+[rb_waits]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {"},
+         {block = "bool wait_recorded(uint64_t f, uint64_t timeout_ns, int* ok) {"}, {block = "bool wait_recorded_part("}]
+strip = ["tracy"]
+
+[[rb_waits.mutant]]
+name = "the wait on the recordings' timeline sends no held batch first"
+replace = [["queue_flush_for(FR_WAIT);", ""]]
+
+[[rb_waits.mutant]]
+name = "a part not submitted yet is not waited for"
+replace = [["if (!rec_map_cv.wait_for(mk, std::chrono::milliseconds(250), known)) return false;", "return false;"]]
+
+[rb_wait_value]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool readback_wait_value(uint64_t v) {"
+
+[[rb_wait_value.mutant]]
+name = "the readback's wait has no limit"
+replace = [[": 250;", ": 0;"]]
+
+[rb_choice]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["const bool pending = v > completed()", "if (pending && !late) {\n                int ok = 0;"]},
+         {block = "if (pending && !late) {\n                int ok = 0;"}]
+replace = [["readback_wait_value(v);", "whole_wait(v);"]]
+
+[[rb_choice.mutant]]
+name = "the read waits for its submission's last part, not its pages' part"
+replace = [["wait_recorded_part(part, UINT64_MAX, &ok)", "false"]]
+
+[[rb_choice.mutant]]
+name = "the part wait taken though guest memory is read in place after it"
+replace = [["!in_place_after &&", ""]]
+
+[rb_counters]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::atomic<uint64_t> ev_cpu_signals{0}, ev_cpu_settled{0};", "std::unordered_set<uint64_t> cpu_events;"]
+
+[rb_look]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool waits_on_memory_event() {"}, {block = "void schedule() {"}, {block = "void burst_end() {"}]
+
+[[rb_look.mutant]]
+name = "a look in a burst counts before the burst's recording is finished"
+replace = [["if (burst_open) ev_looked = signals, ev_looked_any = true;", "if (false) {}"]]
+
+[[rb_look.mutant]]
+name = "the signals counted after the look, not before it"
+replace = [["const uint64_t signals = ev_cpu_signals.load(std::memory_order_acquire);", "uint64_t signals = 0;"],
+           ["    if (burst_open) ev_looked", "    signals = ev_cpu_signals.load();\n    if (burst_open) ev_looked"]]
+
+[rb_settle]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool sync_settle_met() {"
+
+[[rb_settle.mutant]]
+name = "a look though no CPU signal is new"
+replace = [["ev_cpu_settled.load(std::memory_order_acquire) == ev_cpu_signals.load(std::memory_order_acquire)", "false"]]
+
+# (test_readback_early: RX_VK_READBACK_EARLY's pieces, each program's)
+[re_pages]
+source = "gpu/vk/vk_memory.cpp"
+between = ["std::mutex wb_pages_mu;", "} // namespace\n/// (longshot) Whether any page of"]
+
+[re_rec_part]
+source = "gpu/vk/vk_memory.cpp"
+between = ["std::atomic<uint64_t> mem_rec_part{0}, mem_in_place_part{0};", "void note_in_place_read("]
+
+[re_writers]
+source = "gpu/vk/vk_memory.cpp"
+between = ["namespace {\nthread_local uint32_t wr_what = 0;", "/// (RX_VK_LOG_RB_WRITERS) the writers of a range's pages"]
+
+[re_early]
+source = "gpu/vk/vk_replay.cpp"
+between = ["bool early_done = false;", "if (early_done) {"]
+
+[re_diag_target]
+source = "gpu/vk/vk_replay.cpp"
+block = "uint64_t rb_diag_early_part("
+
+[re_diag_finish]
+source = "gpu/vk/vk_replay.cpp"
+block = "void rb_diag_finish("
+
+[re_rec_open]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::atomic<uint64_t> rec_open_tag{0};", "void rec_close();"]
+
+[re_rec_close]
+source = "gpu/vk/vk_replay.cpp"
+between = ["void rb_release_close(uint64_t value);   // (RX_VK_LOG_RB_WRITERS", "static void wait_rec_seq("]
+
+[re_probe]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct RbRelease {", "/// (longshot) invalidate's wait for a write-back's value"]
+
+[re_ec_compare]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct EcDiff {", "int early_check_every() {"]
+
+[re_ec_struct]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct EarlyCheck {", "std::mutex ec_mu;"]
+
+[re_ec_cpu_pages]
+source = "gpu/vk/vk_replay.cpp"
+block = "void early_check_cpu_pages(const uint32_t* pages, int64_t n, bool full, uint32_t gen) {"
+
+[re_spans]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct SubSpan {", "const char* rb_what_name("]
+
+[re_burst_end]
+source = "gpu/vk/vk_replay.cpp"
+block = "void burst_end() {"

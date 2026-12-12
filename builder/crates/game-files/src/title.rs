@@ -20,10 +20,12 @@ pub const SUFFIX: &str = " (Longshot)";
 const ICON: u32 = 3;
 const NAME: u32 = 5;
 
+pub(crate) const GAME_ID: u64 = 0x0400_4860_24DE_C000;
+
 /// The names as the games write them, by title id: a .nup's names are fit for a file name (its dumper drops what
 /// Windows refuses in one, so the colon of the name the game shows is gone).
 fn known_name(id: u64) -> Option<&'static str> {
-    (id == 0x0400_4860_24DE_C000).then_some("The Legend of Zelda: Ocarina of Time")
+    (id == GAME_ID).then_some("The Legend of Zelda: Ocarina of Time")
 }
 
 /// A title's metadata records, by kind (the first of each); what does not parse ends the list.
@@ -49,6 +51,11 @@ pub fn clean(name: &str) -> String {
 /// The game's name and icon (a JPEG), from the newest title of the .nup; `None` when it has neither.
 pub fn from_nup(nup: &Nup) -> Result<Option<(String, Option<Vec<u8>>)>> {
     let t = nup.pick_title(None)?;
+    if let Some(map) = &nup.nx {
+        let name = known_name(t.id).unwrap_or(&nup.nx_name).to_owned();
+        let icon = crate::nup::nx::icon(nup, &map.header)?;
+        return Ok((!name.is_empty() || icon.is_some()).then_some((name, icon)));
+    }
     let (offset, size) = t.meta;
     if size == 0 || size > 16 << 20 || offset.saturating_add(size) > nup.len {
         return Ok(None);

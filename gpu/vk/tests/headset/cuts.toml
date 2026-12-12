@@ -1,0 +1,108 @@
+# Pieces the headset's checks compile (tests/README.md, "Cuts").
+
+[headset_life]
+source = "gpu/vk/vk_headset.cpp"
+between = ["std::mutex life;", "#define XR_CALLS"]
+
+[headset_rules]
+source = "gpu/vk/headset_rules.h"
+whole = true
+
+[[headset_rules.mutant]]
+name = "the screen not at the head's height"
+replace = [
+  ["head.place.y, head.place.z + ahead.z", "head.place.y + ahead.y, head.place.z - ahead.z"],
+]
+
+[[headset_rules.mutant]]
+name = "straight up or down not handled"
+replace = [
+  ["if (flat < 0.05f) {", "if (false) {"],
+]
+
+[[headset_rules.mutant]]
+name = "the screen's yaw turned the other way"
+replace = [
+  ["const float yaw = std::atan2(-ahead.x, -ahead.z);", "const float yaw = std::atan2(ahead.x, -ahead.z);"],
+]
+
+[[headset_rules.mutant]]
+name = "a canted eye by its sign"
+replace = [
+  ["std::fabs(eye.w) < 0.99996f", "eye.w < 0.99996f"],
+]
+
+[[headset_rules.mutant]]
+name = "the picture's shape upside down"
+replace = [
+  ["width * (float)h / (float)w", "width * (float)w / (float)h"],
+]
+
+[[headset_rules.mutant]]
+name = "a slot still pending written"
+replace = [
+  ["values[i] <= done && (k < 0", "(k < 0"],
+]
+
+[[headset_rules.mutant]]
+name = "the slot being read written"
+replace = [
+  ["i != reading && i != newest", "i != newest"],
+]
+
+[[headset_rules.mutant]]
+name = "the newest slot written"
+replace = [
+  ["i != reading && i != newest", "i != reading"],
+]
+
+[[headset_rules.mutant]]
+name = "a slot still on the GPU taken"
+replace = [
+  ["i != newest && values[i] <= done) return i;", "i != newest) return i;"],
+]
+
+[[headset_rules.mutant]]
+name = "END never ends"
+replace = [
+  ["case 6: return Act::End;", "case 6: return Act::None;"],
+]
+
+[[headset_rules.mutant]]
+name = "LOSS_PENDING not quit"
+replace = [
+  ["case 7:                      // LOSS_PENDING", ""],
+]
+
+[[headset_rules.mutant]]
+name = "placed in the wrong state"
+replace = [
+  ["return state == 3;", "return state == 4;"],
+]
+
+[[headset_rules.mutant]]
+name = "an extension list's NUL kept"
+replace = [
+  ["list[end] != ' ' && list[end]", "list[end] != ' '"],
+]
+
+[headset_close_gpu]
+source = "gpu/vk/vk_headset.cpp"
+parts = [
+  { block = "void let_go() {" },
+  { block = "bool submit_and_wait() {" },
+  { block = "void run() {" },
+]
+
+[headset_start_close]
+source = "gpu/vk/vk_headset.cpp"
+parts = [
+  { block = "void start() {" },
+  { block = "void close() {" },
+]
+
+[[headset_start_close.mutant]]
+name = "a thread started after the close"
+replace = [
+  ["close_asked = true;", ""],
+]

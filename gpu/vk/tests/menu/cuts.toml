@@ -1,0 +1,128 @@
+# Pieces of the menu and overlay code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+# (test_fps_overlay_order: the overlays over the window's image and a headless shot's)
+[menu_record_overlays]
+source = "gpu/vk/settings/tick.cpp"
+parts = [{block = "void record_overlays("}, {block = "void record_overlays_image("}]
+
+
+# (batch 12: a Debug row read before the menu loads)
+[menu_env_on]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool switch_env_on(const char* env_name, int start_value) {"},
+         {between = ["std::atomic<int> desc_reuse_row{-1}", "int desc_reuse_level() {"]}, {block = "int desc_reuse_level() {"},
+         {block = "bool sampler_cache_on() {"}]
+replace = [["} // namespace\n", ""], ["namespace {\n", ""]]
+
+# (paint_image_colour: the painter's list and its vertex staging in draw)
+[paint_srgb]
+source = "gpu/vk/vk_paint.cpp"
+block = "float srgb_to_linear("
+
+[paint_types]
+source = "gpu/vk/vk_paint.h"
+between = ["struct Vec2 {", "\nclass Font;"]
+
+[paint_list_head]
+source = "gpu/vk/vk_paint.h"
+between = ["class List {", "\n    // ---- shapes:"]
+
+[paint_list]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "bool same("}, {block = "void List::reset("}, {block = "void List::header("}, {block = "void List::PushTexture("},
+         {block = "void List::PopTexture("}, {block = "void List::PrimReserve("}]
+
+[paint_colours]
+source = "gpu/vk/vk_paint.cpp"
+between = ["Col linear_of(", "\n    /// paint_gradient.frag"]
+
+[paint_stage]
+source = "gpu/vk/vk_paint.cpp"
+between = ["    Vertex* vout = ", "    memcpy("]
+end_first = true
+replace = [["(Vertex*)r.map", "(Vertex*)mapped"]]
+
+[[paint_stage.mutant]]
+name = "HDR image tints converted as colours"
+replace = [["colours.image_tint(vout[v].col)", "colours(vout[v].col)"]]
+
+# (batch 23-24: the keys UI takes from the window's queue, and what it drops)
+[ui_take_keys]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{block = "static bool menu_pointer_moved(bool reset, int x, int y)"}, {block = "static uint32_t nav_of(int vk)"}, {block = "static bool reserved(int vk)"}, {block = "static bool ui_hears(int vk, bool listens)"},
+         {block = "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk)"},
+         {block = "static void take_keys(MkwUiInput& in, std::vector<uint16_t>& keys)"}, {block = "static void drop_untaken_keys()"}]
+
+[[ui_take_keys.mutant]]
+name = "the game's reserved keys taken by the page"
+replace = [["static bool reserved(int vk) {", "static bool reserved(int vk) {\n    return (void)vk, false;"]]
+
+# (batch 23-24: the overlays' render pass over the window's image, and the capture's viewport)
+[uir_offscreen]
+source = "gpu/vk/vk_paint.cpp"
+between = ["struct Offscreen {", "void draw_offscreen("]
+
+[uir_record]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "void layout(VkCommandBuffer cmd,"}, {block = "static bool record_target(VkCommandBuffer cmd,"},
+         {block = "void record_to(VkCommandBuffer cmd,"}, {block = "bool record_capture(VkCommandBuffer cmd,"}, {block = "void record(VkCommandBuffer cmd,"}]
+
+[uiv_paint]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "bool same(const Vec4&"}, {block = "void List::reset("}, {block = "void List::set_full_clip("}, {block = "void List::header("},
+         {block = "void List::PushClipRect("}, {block = "void List::PushClipRectFullScreen("}, {block = "void List::PopClipRect("}]
+
+[uiv_capture]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{block = "void transform_since("}, {block = "void ui_draw_capture("}]
+
+# (batch 23-24: the painter's texture uploads and what it lets go)
+[uit_texture]
+source = "gpu/vk/vk_paint.cpp"
+block = "struct Texture {"
+
+[uit_state]
+source = "gpu/vk/vk_paint.cpp"
+between = ["uint64_t retired_value()", "void reap(bool all)"]
+
+[uit_uploader]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "void pixels("}, {block = "bool give_set("}, {block = "bool upload("}, {block = "void reap(bool all)"}]
+
+[[uit_uploader.mutant]]
+name = "the staging buffer let go at once"
+replace = [["if (!all && (presents - d.at < kFramesLater ||", "if (!all && (false ||"]]
+
+[uit_ring]
+source = "gpu/vk/vk_replay.cpp"
+block = "int present_slots_for("
+
+# (ui_renderer: hos_sdl.c's always-on-top ask and display_sdl.c's pop-out on-top bookkeeping)
+[ui_sdl_on_top]
+source = "host/hos_sdl.c"
+parts = [{block = "const char *hos_sdl_video_driver(void) {"}, {block = "int hos_sdl_window_on_top(void *window, int on) {"}]
+
+[ui_pop_top]
+source = "host/posix/display_sdl.c"
+parts = [{between = ["enum { POP_MAX = ", "\n"]}, {between = ["typedef struct PopTop {", "/* (pop_lock) its mod's ask this present"]},
+         {block = "static void pop_top_ask(PopTop *t, int on) {"}, {block = "static int pop_top_take(PopTop *t, int *on, uint32_t *gen, int *was) {"},
+         {block = "static int pop_top_refused(PopTop *t, uint32_t gen, int was) {"}]
+
+[[ui_pop_top.mutant]]
+name = "an older ask's refusal counts against the newer one"
+replace = [["return t->gen == gen ? ++t->tries : 0;", "return ++t->tries;"]]
+
+[ui_round_fill]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{between = ["struct Pt {", "Pt lerp("]}, {block = "int arc_segments("}, {block = "void round_rect("},
+         {between = ["Vec2 iv(", "/// A convex polygon of the texture"]}]
+
+[paint_convex]
+source = "gpu/vk/vk_paint.cpp"
+block = "void List::AddConvexPolyFilled("
+
+[[ui_round_fill.mutant]]
+name = "coincident arc endpoints fold the fill fan"
+replace = [["!same_point(pts.back(), iv(p))", "true"]]
+output = "folded == 0"

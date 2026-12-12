@@ -39,7 +39,7 @@ def host_commands(plan_json, dirs=DIRS, root=ROOT):
     """[(source, argv)] of the plan's units (its --json lines) whose source is in one of dirs under root (by default
     the host's C and the game's, game/: its C and C++; gpu/ adds the renderer's own files, not its third-party parts)"""
     out = []
-    dirs = tuple(os.path.join(root, d) + os.sep for d in dirs)
+    dirs = tuple(os.path.join(os.path.normpath(os.path.join(root, d)), "") for d in dirs)   # (normalised as the sources are)
     for line in plan_json.splitlines():
         if not line.strip():
             continue

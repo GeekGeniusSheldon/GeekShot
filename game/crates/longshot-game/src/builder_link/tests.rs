@@ -327,19 +327,28 @@ fn the_settings_file_written_before_game_init_goes_through_the_builder() {
         // (the file the builder chose and writes: the one its hello said)
         let start = json!({"settings": "/l87-no-such-profile/settings/settings.toml"});
         b.say(&json!({"id": 1, "ok": true, "result": {"v": 2, "builder": "test", "ops": all_ops(), "start": start}}));
-        let w = b.next();
-        b.say(&json!({"id": w["id"], "ok": true, "result": {}}));
-        w
+        let mut write = || {
+            let w = b.next();
+            b.say(&json!({"id": w["id"], "ok": true, "result": {}}));
+            w
+        };
+        (write(), write())
     });
     let file = std::path::Path::new("/l87-no-such-profile/settings/settings.toml");
+    host_sys::fake::set_switch("LONGSHOT_MODPACK", "/l87-no-such-profile/modpacks/local.test");
     assert!(
         settings_write(std::path::Path::new("/l87-other/settings.toml"), "x").is_none(),
         "another file: the game's"
     );
     let got = settings_write(file, "vsync = 1\n");
     assert!(matches!(got, Some(Ok(()))), "written by the game itself, not the builder: {got:?}");
-    let w = builder.join().unwrap();
-    assert_eq!((w["op"].as_str(), w["args"]["text"].as_str()), (Some("settings_write"), Some("vsync = 1\n")));
+    let path = std::path::Path::new("/l87-no-such-profile/modpacks/local.test/settings/settings.toml");
+    assert!(matches!(settings_write(path, "private"), Some(Ok(()))));
+    let (w, pack) = builder.join().unwrap();
+    assert_eq!(w["op"], "settings_write");
+    assert_eq!(w["args"], json!({"text": "vsync = 1\n"}));
+    assert_eq!(pack["op"], "settings_write");
+    assert_eq!(pack["args"], json!({"text": "private", "pack": true}));
 }
 
 /// The control bridge's hand-over end to end (dev.py ab's wait for ready=present): the real builder's channel

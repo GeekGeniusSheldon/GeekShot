@@ -562,6 +562,18 @@ fn numbers_of(r: &MenuRow, n: usize) -> (i64, i64, i64, i64) {
     }
 }
 
+/// A slider's presets as the menu reads them (`"presets"`): each its label's, its value and its hint's text, as `text`
+/// gives a text.
+fn presets_json(r: &MenuRow, text: impl Fn(&str) -> J) -> J {
+    J::Array(
+        r.native
+            .presets
+            .iter()
+            .map(|p| json!({ "label": text(&p.label), "value": p.value, "hint": text(&p.hint) }))
+            .collect(),
+    )
+}
+
 /// A settings service's row as the mod reads its declaration (`caps`: the lists its choices go on with).
 #[must_use]
 pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
@@ -594,6 +606,7 @@ pub fn service_decl_json(r: &MenuRow, caps: Option<&LsCapabilities>) -> J {
         "mod": r.mod_id, "after": r.section.after, "before": r.section.before, "order": r.section.order,
         "notPickable": not_pickable(r, caps),
         "shownOrder": shown_order(r, caps),
+        "presets": presets_json(r, text_json),
         "flags": {
             "restart": r.restart, "presetExempt": r.preset_exempt, "stopsAtEnds": r.native.stops_at_ends,
             "wraps": r.native.wraps, "commitOnRelease": r.native.commit_on_release, "hints": hints,
@@ -786,6 +799,7 @@ fn service_decl_said(
         ("order", serde_json::to_value(r.section.order).unwrap_or(J::Null)),
         ("notPickable", serde_json::to_value(not_pickable(r, caps)).unwrap_or(J::Null)),
         ("shownOrder", J::Array(shown_order)),
+        ("presets", presets_json(r, |t| J::String(say_lit(t)))),
         ("flags", flags),
     ])
 }
@@ -1425,7 +1439,10 @@ impl Services {
         }
         let value = int_of(&j["value"]).map_or(0, i64::from);
         self.with_facts_in(rows, index, value, j["hint"].clone(), missing, status, caps, gyro, |ctx| {
-            if let Some(v) = n.value_from.as_deref().and_then(|f| ctx.get(f)) {
+            // The row already carries its run-only value. Auto still applies to the other grass sliders.
+            let forced_turf = crate::settings::sim_turf::ROWS.contains(&r.key.as_str())
+                && r.locked == crate::settings::options::SET_BY_RUN;
+            if !forced_turf && let Some(v) = n.value_from.as_deref().and_then(|f| ctx.get(f)) {
                 let v = match v {
                     Val::Int(i) => i,
                     Val::Str(_) => 0,
@@ -1498,7 +1515,7 @@ impl Services {
         if !(0..i64::try_from(n).unwrap_or(0)).contains(&i) {
             return false;
         }
-        self.settings.borrow().menu().set_sampled(&row.mod_id, &row.key, SettingValue::Int(i), sampled);
+        self.settings.borrow().menu().set_sampled(&row.mod_id, &row.key, Some(SettingValue::Int(i)), sampled);
         true
     }
 
@@ -1649,9 +1666,9 @@ impl Services {
         // (a mod's permission prompt waits: the menu shows the Mods tab, which draws it, whatever tab was chosen; the
         //  menu opens for it once, menu_input.rs PromptOpens)
         j["prompt"] = json!(self.perms.borrow().menu().waiting() != 0);
-        // (the power menu's Save: which request, and how it went)
-        let (run, state) = game_core::save_now::status();
-        j["save"] = json!({ "run": run, "state": state });
+        // (the power menu's Save: which request, how it went, and why when it failed)
+        let (run, state, why) = game_core::save_now::status();
+        j["save"] = json!({ "run": run, "state": state, "why": why });
         j
     }
 
@@ -1687,6 +1704,18 @@ impl Services {
         for f in fields {
             let Some(v) = j.get_mut(*f) else { continue };
             let said = match &*v {
+                // (a slider's presets: each one's label and hint, its value as it is)
+                J::Array(list) if *f == "presets" => J::Array(
+                    list.iter()
+                        .map(|p| {
+                            let mut p = p.clone();
+                            for k in ["label", "hint"] {
+                                p[k] = J::String(self.say(id, &p[k]));
+                            }
+                            p
+                        })
+                        .collect(),
+                ),
                 J::Array(list) => J::Array(list.iter().map(|t| J::String(self.say(id, t))).collect()),
                 J::Null => J::Null,
                 t => J::String(self.say(id, t)),
@@ -1777,7 +1806,7 @@ impl SettingsHostApi for Services {
             sampled.as_deref(),
             |s| self.text_for(cx.mod_id, s, None),
             |j| self.say(cx.mod_id, j),
-            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices", "choiceHints"]),
+            |d| self.said(cx.mod_id, d, &["label", "help", "verb", "confirm", "choices", "choiceHints", "presets"]),
         );
         // (built as it is: `json!` would copy each declaration again, a third of the call)
         let out = Json::tree(J::Object(serde_json::Map::from_iter([
@@ -1929,6 +1958,18 @@ impl SettingsHostApi for Services {
         Ok(())
     }
 
+    fn reset(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
+        match self.service_row(key) {
+            Some(row) if !row.locked.is_empty() => promise.reject(locked(&row)),
+            Some(row) if !crate::settings::pack::shared(&row.mod_id) && row.kind != SettingKind::Button => {
+                self.settings.borrow().menu().reset(&row.mod_id, &row.key);
+                promise.resolve(Value::Bool(true));
+            }
+            _ => promise.reject(ApiError::settings_host("unknown_row", format!("No player mod setting named {key}."))),
+        }
+        Ok(())
+    }
+
     fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
         let lock = self.service_row(key).filter(|r| !r.locked.is_empty());
         if let Some(row) = lock {
@@ -1944,7 +1985,7 @@ impl SettingsHostApi for Services {
             // (the Controls page's Reset to defaults: the game owns the bindings)
             self.binds_moved();
             promise.resolve(Value::Bool(true));
-        } else if self.hosts().at_start.is_some_and(|a| a.reset_fog_layer(key)) {
+        } else if self.hosts().at_start.is_some_and(|a| a.reset_view_distance(key) || a.reset_fog_layer(key)) {
             self.refresh_menu_settings();
             promise.resolve(Value::Bool(true));
         } else if let Some((row, button)) = self
@@ -2936,7 +2977,7 @@ mod tests {
         assert_eq!(after["decls"][0]["hi"], 0);
     }
 
-    /// `decls` hands the menu each setting's `wraps` and `stopsAtEnds` (tests/test_menu_slider_ends.py checks which
+    /// `decls` hands the menu each setting's `wraps` and `stopsAtEnds` (game/crates/api/tests/menu_slider_ends.rs checks which
     /// settings declare them): Sharpness goes round, a stopping slider says it stops.
     #[test]
     fn decls_hand_the_menu_wraps_and_stops_at_ends() {

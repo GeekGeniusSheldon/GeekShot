@@ -1,7 +1,7 @@
 // (longshot, #1280) Every function the renderer gives the host (MkwVkRenderer, vk_api.h) behind cxx_escape's Entry: a C++
 // exception out of one is said, with the function's name, and stops the game (cxx_escape.h escaped), where it went on into the
 // host's C and ended the game with exception 0x20474343. One more call a function, which cannot be inlined across the table anyway.
-// tests/test_cxx_escape.py checks that this list is every member of MkwVkRenderer but version.
+// gpu/vk/tests/fatal/cxx_escape.cpp checks that this list is every member of MkwVkRenderer but version.
 #pragma once
 #include "cxx_escape.h"
 #include "vk_api.h"

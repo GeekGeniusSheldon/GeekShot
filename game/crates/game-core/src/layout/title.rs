@@ -19,8 +19,17 @@ pub const RECORD: GameFn = GameFn(0x833c_d490);
 pub const FIND_STRUCT: GameFn = GameFn(0x809d_3eb0);
 /// The blackboard's int setter (`blackboard, value, &struct, field hash`).
 pub const SET_INT: GameFn = GameFn(0x809d_39e0);
-/// The caption manager's records (CaptionMgr_Construct makes six).
-pub const RECORDS: u64 = 6;
+/// The manager's state byte: 4 once it and every record of both arrays are read (the save slots mod's
+/// `MGR_STATE`/`MGR_READY`).
+pub const MANAGER_STATE: u64 = 140;
+/// The state of a manager whose records are read.
+pub const MANAGER_READY: u8 = 4;
+/// The manager's byte that says which array its records are read from: 1 in Master Quest mode.
+pub const MANAGER_MQ: u64 = 145;
+/// A record's state byte: 5 once the record is read (the save slots mod's `REC_STATE`/`REC_READY`).
+pub const RECORD_READ: Field<u8> = Field::new(0);
+/// The state of a record that is read.
+pub const RECORD_READY: u8 = 5;
 /// A record's slot number.
 pub const RECORD_SLOT: Field<u32> = Field::new(4);
 /// A record's state: bit 1 when its save is usable.

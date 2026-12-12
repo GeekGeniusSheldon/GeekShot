@@ -9,7 +9,7 @@
      on when Steam's layout leaves them off (HOS_STEAM_CONTROLLER_IMU_ON=0 leaves them), never off again (Steam's).
    - The DualSense (and Edge) (HID_IMU_DUALSENSE): read only.
 
-   Pure (no I/O): tests/test_hid_imu.py compiles it as it is. */
+   Pure (no I/O): host/tests/input/hid_imu.c compiles it as it is. */
 
 #pragma once
 #include <stdint.h>

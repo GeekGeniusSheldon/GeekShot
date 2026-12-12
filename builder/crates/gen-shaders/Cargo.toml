@@ -11,5 +11,9 @@ serde.workspace = true
 sha2.workspace = true
 toml.workspace = true
 
+[dev-dependencies]
+# (the CRT ports read against their pinned upstream: tests/crt_shaders.rs)
+regex.workspace = true
+
 [lints]
 workspace = true

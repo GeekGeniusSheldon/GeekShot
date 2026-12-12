@@ -12,13 +12,15 @@ import {
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
 
-/** Every input's well: sunken, a fine edge, the room it is given across; dimmed while disabled, as a Button is */
-const WELL = {
+// Choices and sliders sit directly on their row. Editors and bindings have their own edge.
+const INPUT = {
   flexDirection: "row", alignItems: "center", size: { width: "100%" }, minSize: { width: 0, height: "$row" },
-  background: "$surfaceSunken", border: 2, borderColor: "$border", borderRadius: "$radius", color: "$ink",
+  color: "$ink", disabled: { opacity: 0.45 },
+} as const;
+const WELL = {
+  ...INPUT, background: "$surfaceSunken", border: 2, borderColor: "$border", borderRadius: "$radius",
   hover: { borderColor: "$focus" },
   focus: { borderColor: "$focus" },
-  disabled: { opacity: 0.45 },
 } as const;
 
 const s = styles({
@@ -73,8 +75,7 @@ const s = styles({
     flexDirection: "column", gap: "$space.1",
     padding: { left: "$space.4", right: "$space.4", top: 24, bottom: "$space.4" },
   },
-  // (a link to a page: a row-wide cell drawn as the inputs' wells are (their fill, edge, corners and height, by the
-  //  same tokens), its name at the start and a chevron at the end, where a Choice's is: (60 - 24) / 2 less the edge)
+  // (a link to a page: its Field supplies the background unless the link stands alone)
   link: {
     flexDirection: "row", alignItems: "center", gap: "$space.3", minSize: { height: "$row" },
     padding: { left: "$space.4", right: 16 },
@@ -84,11 +85,12 @@ const s = styles({
     press: { background: "$hover" },
     disabled: { opacity: 0.45 },
   },
+  linkInRow: { padding: { left: 0, right: 18 }, background: "transparent", border: 0 },
   linkName: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   linkValue: { color: "$muted", textWrapMode: "noWrap" },
-  // (a sub-page's header: its Back button, where the links' wells start, then its title, on one line)
+  // (a sub-page's header: its Back button, aligned with the row edge, then its title, on one line)
   pageHead: {
-    flexDirection: "row", alignItems: "center", gap: "$space.5", padding: { left: 14, right: 14 },
+    flexDirection: "row", alignItems: "center", gap: "$space.5",
     margin: { bottom: "$space.2" },
   },
   pageBack: {
@@ -133,7 +135,7 @@ const s = styles({
     press: { background: "$accent", color: "$accentInk" },
     disabled: { opacity: 0.45 },
   },
-  // (secondary: the inputs' well, as a Choice's (fill, edge, corners, height), across its room, its text at the start)
+  // (secondary: a button across its room, its text at the start)
   buttonSecondary: {
     alignSelf: "stretch", justifyContent: "start", padding: { left: "$space.4", right: "$space.4" },
     background: "$surfaceSunken", borderColor: "$border",
@@ -141,6 +143,7 @@ const s = styles({
   },
   // (ghost: no cell of its own until the focus or the pointer is on it)
   buttonGhost: { background: "transparent", borderColor: "transparent" },
+  buttonRow: { alignSelf: "stretch", disabled: { opacity: 0.45 }, press: { background: "$hover" } },
   // (primary: an important action, the accent's fill)
   buttonPrimary: { background: "$accent", borderColor: "$accent", color: "$accentInk", hover: { background: "$accent" } },
   label: { textWrapMode: "noWrap" },
@@ -156,27 +159,17 @@ const s = styles({
   },
   // (always there, shown when on: a change of the value restyles it, nothing created or removed)
   checkMark: { color: "$accentInk", fontSize: "$icon", opacity: 0, selected: { opacity: 1 } },
-  // (a Choice: the inputs' well (the engine lights its edge with the focus's or the pointer's highlight). The pointer's
-  //  look is a dropdown: its value from the start, one chevron (down) at the end; the keys' and the pad's (`keys`): an
-  //  arrow at each end in a square as tall as the well, the value centred between them. Each square sits over the
-  //  well's 2 px edge, so it is the well's height across)
-  //  It takes the room it is given: all of its row's, shared with the controls beside it
   well: WELL,
+  choice: INPUT,
   choiceEnd: {
     alignSelf: "stretch", alignItems: "center", justifyContent: "center", flexShrink: 0, size: { width: "$row" },
-    margin: { right: -2 },
+    maxSize: { width: "25%" },
   },
-  choiceBack: { display: "none", margin: { left: -2, right: 0 }, keys: { display: "flex" } },
   choiceMark: { color: "$sand", fontSize: "$icon" },
-  choiceNext: { display: "none", keys: { display: "flex" } },
-  choiceOpen: { keys: { display: "none" } },
-  choiceValue: {
-    flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, textWrapMode: "noWrap", padding: { left: 14 },
-    keys: { padding: { left: 0 }, textAlign: "center" },
-  },
+  choiceValue: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, textWrapMode: "noWrap", textAlign: "center" },
   // (a Slider: its track from 24 px in to where its value's text starts, the text at its end; the fill its value's
   //  share of the track (the engine sizes it, as dragged), the thumb a disc on its end, over it on either side)
-  slider: { ...WELL, gap: "$space.5", padding: { left: 22, right: 22 } },
+  slider: { ...INPUT, gap: "$space.5", padding: { left: 24, right: 24 } },
   sliderTrack: {
     flexGrow: 7, flexBasis: 0, flexDirection: "row", alignItems: "center", size: { height: 12 }, background: "$border",
     borderRadius: 6,
@@ -187,7 +180,7 @@ const s = styles({
   },
   sliderThumbAt: { alignItems: "center", justifyContent: "center", flexShrink: 0, size: { width: 0, height: 0 } },
   sliderThumb: { flexShrink: 0, size: { width: 26, height: 26 }, borderRadius: 13, background: "$accent" },
-  sliderValue: { flexGrow: 3, flexBasis: 0, minSize: { width: 0 }, textAlign: "end", textWrapMode: "noWrap" },
+  sliderValue: { flexShrink: 1, flexBasis: 128, maxSize: { width: "42%" }, minSize: { width: 0 }, textAlign: "end", textWrapMode: "noWrap" },
   // (a HelpLine: from where the rows' labels start, its label over its help)
   helpLine: { flexDirection: "column", gap: "$space.1", padding: { left: 14, right: 14 }, minSize: { height: "$row" } },
   helpLabel: { color: "$inkBright", fontWeight: "bold" },
@@ -203,12 +196,9 @@ const s = styles({
   // (a row: its label and its control; in the keys' and the pad's mode the focus lights it whole (focusRow))
   field: {
     flexDirection: "row", alignItems: "center", gap: "$space.4", minSize: { height: "$row" },
-    // (no room after the control: it ends at the row's edge as it meets its top and bottom, so the focus's highlight
-    //  on the row hugs it there; the label's room is at the start)
-    padding: { left: "$space.3" }, border: 2, borderColor: "transparent", borderRadius: "$radius",
+    padding: { left: "$space.3" }, background: "$surfaceSunken", border: 2, borderColor: "transparent",
+    borderRadius: "$radius",
   },
-  // (a row that is itself the control (a labelled checkbox): the pointer shows by its fill, no edge (focusRow on it))
-  fieldPress: { hover: { background: "$hover" } },
   // (a Field's: its text in the room its control leaves (wrapping a word a line past it))
   fieldLabel: { flexShrink: 1, flexGrow: 1, minSize: { width: 0 }, color: "$ink" },
   // (the row's end: one width for every control, 55% of the row and at least 280, so every row's control starts and
@@ -531,7 +521,7 @@ export function Link(p: {
   focusKey?: string; autoFocus?: boolean; disabled?: boolean; style?: StyleRef; children?: UiNode;
 }): UiNode {
   const well = (
-    <Pressable style={withStyle(s.link, p.style)} label={p.label} help={p.help}
+    <Pressable style={withStyle(p.inline ? s.link : [s.link, s.linkInRow], p.style)} label={p.label} help={p.help}
       focusKey={p.focusKey} autoFocus={p.autoFocus} disabled={p.disabled} onPress={p.onPress}>
       <Text style={s.linkName} maxLines={1}>{p.label}</Text>
       {p.children ?? null}
@@ -578,18 +568,19 @@ export function Progress(p: {
 export function Button(p: {
   onPress?: () => void; disabled?: boolean; label?: string; help?: string; focusKey?: string; autoFocus?: boolean;
   onFocus?: () => void; onBlur?: () => void; onReset?: () => void; style?: StyleRef; children?: UiNode;
-  /** "secondary": the inputs' well across its room (a settings row's action); "primary": an important action;
-   *  "ghost": no cell until the focus or the pointer is on it (a small action beside something else). */
-  variant?: "default" | "secondary" | "primary" | "ghost";
+  /** "row" fills a settings row, "secondary" fills the space beside a label, "primary" marks an important
+   *  action and "ghost" stays clear until hovered or focused. */
+  variant?: "default" | "secondary" | "primary" | "ghost" | "row";
 }): UiNode {
   const label = typeof p.children === "string" || typeof p.children === "number"
     ? <Text style={s.label}>{p.children}</Text> : p.children;
   return (
-    <Pressable style={withStyle(p.variant === "secondary" ? [s.button, s.buttonSecondary]
+    <Pressable style={withStyle(p.variant === "row" ? [s.field, s.buttonRow]
+      : p.variant === "secondary" ? [s.button, s.buttonSecondary]
       : p.variant === "primary" ? [s.button, s.buttonPrimary]
       : p.variant === "ghost" ? [s.button, s.buttonGhost] : s.button, p.style)} onPress={p.onPress} disabled={p.disabled} label={p.label}
       help={p.help} focusKey={p.focusKey} autoFocus={p.autoFocus} onFocus={p.onFocus} onBlur={p.onBlur}
-      onReset={p.onReset}>
+      onReset={p.onReset} focusRow={p.variant === "row"}>
       {label}
     </Pressable>
   );
@@ -612,9 +603,9 @@ export function Checkbox(p: {
     );
   }
   // (labelled: the whole row is the control, so a click anywhere on it (its label, the room between, the box) checks
-  //  it once, and the pointer's highlight is the row's, a fill with no edge; the box inside takes the row's states)
+  //  it once. The box inside takes the row's states)
   return (
-    <Pressable style={withStyle([s.field, s.fieldPress], p.style)} focusRow selected={p.value} disabled={p.disabled} label={p.label}
+    <Pressable style={withStyle(s.field, p.style)} focusRow selected={p.value} disabled={p.disabled} label={p.label}
       help={p.help} focusKey={p.focusKey} autoFocus={p.autoFocus} onReset={p.onReset} onPress={press}>
       <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>
       <Box style={s.fieldCompact}><Box style={s.check}><Icon name="check" style={s.checkMark} /></Box></Box>
@@ -623,12 +614,13 @@ export function Checkbox(p: {
 }
 
 /** One of `options`, by its index `value` (-1: none); onChange(index) as the player picks. With the keys and the pad
- *  Left and Right step through them (round at the ends) and A opens the list; with the pointer it is a dropdown. Its
+ *  Left and Right step through them (round at the ends) and A opens the list; click an arrow to step or the value to open the list. Its
  *  look is the kit's, over longshot/ui's ChoiceBase (its behaviour and its list over everything) */
-export function Choice(p: InputProps & { options: readonly string[]; value: number;
+export function Choice(p: InputProps & { options: readonly string[]; value: number; valueText?: string;
   onChange?: (index: number) => void }): UiNode {
+  const { valueText, ...input } = p;
   return (
-    <ChoiceBase {...p} style={withStyle(s.well, p.style)}><ChoiceFace text={p.options[p.value] ?? ""} /></ChoiceBase>
+    <ChoiceBase {...input} style={withStyle(s.choice, p.style)}><ChoiceFace text={valueText ?? p.options[p.value] ?? ""} /></ChoiceBase>
   );
 }
 
@@ -636,12 +628,9 @@ export function Choice(p: InputProps & { options: readonly string[]; value: numb
 const ChoiceFace = memo(function ChoiceFace(p: { text: string }): UiNode {
   return (
     <>
-      <Box style={[s.choiceEnd, s.choiceBack]}><Icon name="chevron-left" style={s.choiceMark} /></Box>
-      <Text style={s.choiceValue} maxLines={1}>{p.text}</Text>
-      <Box style={s.choiceEnd}>
-        <Icon name="chevron-right" style={[s.choiceMark, s.choiceNext]} />
-        <Icon name="chevron-down" style={[s.choiceMark, s.choiceOpen]} />
-      </Box>
+      <Box style={s.choiceEnd} part="step"><Icon name="chevron-left" style={s.choiceMark} /></Box>
+      <Text part="value" style={s.choiceValue} maxLines={1}>{p.text}</Text>
+      <Box style={s.choiceEnd} part="step"><Icon name="chevron-right" style={s.choiceMark} /></Box>
     </>
   );
 });
@@ -651,7 +640,7 @@ const SliderFace = memo(function SliderFace(p: { text: boolean }): UiNode {
     <>
       <Box style={s.sliderTrack} part="track">
         <Box style={s.sliderFill} part="fill">
-          <Box style={s.sliderThumbAt}><Box style={s.sliderThumb} /></Box>
+          <Box style={s.sliderThumbAt}><Box style={s.sliderThumb} part="thumb" /></Box>
         </Box>
       </Box>
       {p.text ? <Text style={s.sliderValue} part="value" maxLines={1}>{""}</Text> : null}
@@ -720,7 +709,7 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
  *  spans the row: from where the other rows' labels start to where their controls end */
 export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; children?: UiNode }): UiNode {
   if (p.label === undefined)
-    return <Box style={withStyle(s.field, p.style)}><Box style={s.fieldWhole}>{p.children}</Box></Box>;
+    return <Box style={withStyle(s.field, p.style)} focusRow><Box style={s.fieldWhole}>{p.children}</Box></Box>;
   return (
     <Box style={withStyle(s.field, p.style)} focusRow>
       <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>

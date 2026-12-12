@@ -1,5 +1,5 @@
 // (longshot) STWeaver-inspired (EuroSys 2025/2026) size-class VRAM pool segregation for sampled textures.
-// Pure logic, no Vulkan, tested by tests/test_sieve_and_size_class.cpp.
+// Pure logic, no Vulkan, tested by gpu/vk/tests/texture/sieve_and_size_class.cpp.
 //
 // Mixing 16-256 KB UI/material textures and 4-16 MB terrain ASTC arrays inside one VMA block pool causes Swiss-cheese
 // fragmentation where tiny long-lived textures pin whole blocks after large neighbors are evicted. Segregating small/medium

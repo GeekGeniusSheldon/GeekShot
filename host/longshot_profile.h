@@ -9,11 +9,12 @@
                               profile's top) is moved into settings/ by the builder, and read once into it by the game
                               (build_core::settings_folder, which chooses the file and says it: host/options_path.c)
      <profile>/saves/         the saves alone, save/<uid>/ and save-work/ (host/save_dir.h, host/nn_fs.c)
-   These three come from the profile alone: no switch and no command line names another place (a developer's or a
-   test's run plays a profile of its own, scripts/longshot_bridge.py). Everything else of the game's stays where it is
+   A mod pack (LONGSHOT_MODPACK) takes its slot from modpack.json and keeps its own saves, list, trust and mod
+   settings. The parent still supplies the engine's settings. The host takes both paths from the builder's hello
+   (build_core::channel::Start). Everything else of the game's stays where it is
    without a profile: the user folder (the recordings, the mouse's sensitivity, the game's cache storage; --user names
    another), the game folder's logs/ and cache/ (longshot-game's layout.rs).
-   Plain C, no system call: tests/test_game_start.py builds it alone. The Mod API's sandbox takes the same paths from
+   Plain C, no system call: host/tests/game/start.cpp builds it alone. The Mod API's sandbox takes the same paths from
    here. */
 #pragma once
 
@@ -40,7 +41,7 @@ static inline int longshot_profile_path(const char *profile, char sep, const cha
     memcpy(out + n + 1, name, k + 1);
     return 1;
 }
-/* The profile's saves/ (getenv(LONGSHOT_PROFILE) as profile) */
+/* The profile's saves/ (profile is the active pack when playing one) */
 static inline int longshot_profile_saves(const char *profile, char sep, char *out, size_t cap) {
     return longshot_profile_path(profile, sep, LONGSHOT_PROFILE_SAVES, out, cap);
 }

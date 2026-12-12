@@ -160,8 +160,8 @@ static uint8_t *read_all(const char *path, const char *magic, long *n) {   /* (t
 }
 
 /* the RomFS's size table (System/Resource/ResourceSizeTable.*.rsizetable.zs) whose path in lower case is key; with key NULL,
-   the one whose name sorts first (the game has opened none yet: the font asked first). Its RomFS path into out; 0 none */
-typedef struct { const char *key; char name[HOS_ROMFS_PATH]; } TableHunt;
+   prefer the supported update over the base table in a converted NX archive. Its RomFS path into out; 0 none */
+typedef struct { const char *key; char name[HOS_ROMFS_PATH]; int supported; } TableHunt;
 static void table_of(void *arg, const char *name, int is_dir, uint64_t size) {
     (void)size;
     TableHunt *h = (TableHunt *)arg;
@@ -170,10 +170,14 @@ static void table_of(void *arg, const char *name, int is_dir, uint64_t size) {
     if (is_dir || n < 32 || (size_t)snprintf(low, sizeof low, "system/resource/%s", name) >= sizeof low) return;
     for (char *p = low; *p; p++) *p = (char)hos_romfs_fold((unsigned char)*p);
     if (strncmp(low + 16, "resourcesizetable.", 18) || strcmp(low + strlen(low) - 14, ".rsizetable.zs")) return;
-    if (h->key ? !strcmp(low, h->key) : !h->name[0] || strcmp(name, h->name) < 0) snprintf(h->name, sizeof h->name, "%s", name);
+    const int supported = !strcmp(low + 16, "resourcesizetable.product.111.nin_ounce_nvn2.rsizetable.zs");
+    if (h->key ? !strcmp(low, h->key) : !h->supported && (supported || !h->name[0] || strcmp(name, h->name) < 0)) {
+        snprintf(h->name, sizeof h->name, "%s", name);
+        h->supported = supported;
+    }
 }
 static int game_table(const char *key, char *out, size_t cap) {
-    TableHunt h = {key, ""};
+    TableHunt h = {key, "", 0};
     if (hos_romfs_list("System/Resource", table_of, &h) < 0 || !h.name[0]) return 0;
     snprintf(out, cap, "System/Resource/%s", h.name);
     return 1;
@@ -1070,7 +1074,7 @@ static int build(char *out, size_t cap) {
     if (!setup(dir, sizeof dir, &face)) return 0;
     /* The font only where the size table the game opens has room for it: the game's own with the font's entry raised
        (own_sizes), or a mod's with that merged in (sizes). The table the game opened; when the font is opened first, the
-       RomFS's whose name sorts first. A table that cannot take ours cannot hold the font, which is larger than the game's */
+       RomFS's supported version. A table that cannot take ours cannot hold the font, which is larger than the game's */
     char table[MAX_PATH], mod[MAX_PATH];
     if (opened_table[0]) {
         snprintf(table, sizeof table, "%s", opened_table);

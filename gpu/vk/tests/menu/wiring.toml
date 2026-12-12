@@ -1,0 +1,32 @@
+# The Insert menu's wiring (tests/README.md): text a source must have (or lack). Orders, patterns and the rules inside one
+# function are bug_report.cpp's.
+
+# (test_bug_report: the Gameplay tab's Bug report row, Restart and Quit after it, #2434)
+[[rule]]
+file = "game/mods/gameplay/mod.toml"
+has = ["id = \"bug_report\"\ntype = \"button\"", 'verb = "Save"', "report.txt", "logs", "picture", "user name", "No saves",
+       "nothing is sent", 'place = { tab = "gameplay", after = "bug_report", order = 10 }',
+       'place = { tab = "gameplay", after = "bug_report", order = 20 }']
+why = "system/gameplay's Bug report button says Save, its help what goes in and that nothing is sent; Restart and Quit follow it"
+
+[[rule]]
+file = "gpu/vk/settings/bug_report.cpp"
+has = ['RENDERER_ACTION(bug_report, "bug_report", false) { bug_report_save(); }']
+why = "a press of the row (the game's typed press, by key) saves the report"
+
+[[rule]]
+file = "game/crates/game-core/src/travel.rs"
+has = ['log::info(&format!("map: {line}"));', "m.text(layout::SEQ_CURRENT_BANC)"]
+why = "the host logs the map (Sequence_CurrentBanc) the report's place comes from"
+
+[[rule]]
+file = "builder/crates/build-driver/src/bug_report.rs"
+has = ['"https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml"']
+why = "the report's link opens the game problem form"
+
+# (test_fps_overlay_order: the headless shot path ticks the menu and UI and draws the overlays with the window's mode)
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["if ((shot_menu || test_hud_enabled()) && dev.offscreen) renderer_tick();",
+       "record_overlays_image(r.cmd, shot_image, shot_view, kShotW, kShotH,\n                                      fx_output_ran_of(\"system/colour-vision\") ? colour_vision_mode() : 0);"]
+why = "a headless shot ticks UI and draws its overlays with the window's Colour vision mode"

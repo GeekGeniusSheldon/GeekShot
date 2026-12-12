@@ -15,32 +15,30 @@ id = "shadow_resolution"
 type = "choice"
 label = "Shadow resolution"
 help = "The size of the sun's shadow maps: higher keeps the shadows of thin things near you, such as chains, fences and leaves, smooth instead of stair-stepped, for more video memory and a little GPU time. Highest also makes them shimmer less while the camera moves. Applies at once."
-options = ["Auto", "Game's", "High", "Highest"]
+options = [
+  { label = "Auto", hint = "Chosen from the graphics card's memory: the game's size on 4 and 6 GB, High on 8 GB, Highest on 12 GB or more." },
+  { label = "Game's", hint = "1600 pixels a side, the console's. About 31 MB of video memory." },
+  { label = "High", hint = "2200 pixels a side. About 58 MB of video memory." },
+  { label = "Highest", hint = "3072 pixels a side at 16:9, the game's own highest, and larger on a wider picture (4512 at 21:9, 5120 at 32:9), so the shadows stay as sharp; the shadows near you shimmer less while the camera moves. About 113 MB of video memory at 16:9, 315 MB at 32:9." },
+]
 default = 0
 place = { tab = "graphics", section = "detail", after = "anisotropic_filtering", order = 0 }
 store = "options"
-hints = [
-  "Chosen from the graphics card's memory: the game's size on 4 and 6 GB, High on 8 GB, Highest on 12 GB or more.",
-  "1600 pixels a side, the console's. About 31 MB of video memory.",
-  "2200 pixels a side. About 58 MB of video memory.",
-  "3072 pixels a side at 16:9, the game's own highest, and larger on a wider picture (4512 at 21:9, 5120 at 32:9), so the shadows stay as sharp; the shadows near you shimmer less while the camera moves. About 113 MB of video memory at 16:9, 315 MB at 32:9.",
-]
 
 [[settings]]
 id = "shadow_steady_fit"
 type = "choice"
 label = "Steady sun shadows"
 help = "Keeps the sun's nearest shadow map fixed in the world, so the edges of thin shadows near you (fences, chains, ivy, grass) no longer shimmer and crawl as the camera moves. Applies at once."
-options = ["Off", "With Highest", "Always"]
+options = [
+  { label = "Off", hint = "The game's own fit at every size, as on the console: the shadows near you crawl while the camera turns." },
+  { label = "With Highest", hint = "Kept steady when the shadow map is 3072 pixels or more (Shadow resolution Highest); the game's own fit below it." },
+  { label = "Always", hint = "Kept steady at every size. Below Highest thin shadows near you are softer standing still." },
+]
 default = 1
 place = { tab = "graphics", section = "detail", after = "shadow_resolution", order = 10 }
 store = "options"
 presetExempt = true
-hints = [
-  "The game's own fit at every size, as on the console: the shadows near you crawl while the camera turns.",
-  "Kept steady when the shadow map is 3072 pixels or more (Shadow resolution Highest); the game's own fit below it.",
-  "Kept steady at every size. Below Highest thin shadows near you are softer standing still.",
-]
 
 [[settings]]
 id = "tree_shadow_smoothing"
@@ -90,3 +88,20 @@ help = "A depth bias <units>,<slope> added to the sun's shadow cascades (square,
 store = "run"
 presetExempt = true
 place = { tab = "graphics", section = "detail", after = "character_shadow_bias", order = 50 }
+
+[[settings]]
+id = "shadow_distance"
+textWhen = [
+  { when = "value == 0 && (view.tier == 0)", text = "Auto (75%)" },
+  { when = "value == 0 && (view.tier == 1 || view.tier == 2)", text = "Auto (100%)" },
+  { when = "value == 0 && (view.tier == 3)", text = "Auto (125%)" },
+  { when = "value == 0 && (view.tier == 4 || view.tier == 5)", text = "Auto (150%)" },
+]
+type = "choice"
+options = ["Auto", "75%", "100%", "125%", "150%"]
+default = 0
+label = "Sun shadow distance"
+help = "How far sun shadow maps reach. Extending them can soften distant shadows."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "sun", order = 20 }

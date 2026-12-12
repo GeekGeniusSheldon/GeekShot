@@ -17,6 +17,7 @@
 //! Native mods are gone: a manifest that asks for the permission `native`, or
 //! has a `native` block, is refused with [`permission::NATIVE_GONE`].
 
+pub mod listing;
 pub mod native;
 pub mod normal;
 pub mod permission;
@@ -173,6 +174,13 @@ pub struct ModManifest {
     pub description: Option<String>,
     /// Where its source can be read (`"sourceCode"`, an https:// address), `None` when not given.
     pub source_code: Option<String>,
+    /// Its icon (`"icon"`), a PNG or JPEG inside the mod, `None` when not given.
+    pub icon: Option<String>,
+    /// Its pictures (`"images"`), each a PNG or JPEG inside the mod, the first one its cover; at most
+    /// [`listing::IMAGES_MAX`].
+    pub images: Vec<String>,
+    /// Its page's text (`"longDescription"`), a UTF-8 Markdown file inside the mod, `None` when not given.
+    pub long_description: Option<String>,
     /// Its runtime, `None` for a mod of files alone.
     pub runtime: Option<Runtime>,
     /// Its entry module, a path inside the mod.
@@ -481,6 +489,23 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         Some(s) if source_url_ok(s) => Some(s.to_owned()),
         Some(s) => return bad("sourceCode", format!("\"{}\" is not an https:// address", short(s, 80))),
     };
+    // (the mod's listing: files inside it, judged by `mod check` against what it ships: listing.rs)
+    let inside = |field: &'static str| -> Result<Option<String>, ManifestError> {
+        match opt_str(root, field)? {
+            None => Ok(None),
+            Some(s) if path_ok(s) => Ok(Some(s.to_owned())),
+            Some(s) => bad(field, format!("\"{}\" is not a path inside the mod", short(s, 80))),
+        }
+    };
+    let icon = inside("icon")?;
+    let long_description = inside("longDescription")?;
+    let images = match root.get("images") {
+        None => Vec::new(),
+        Some(v) => strings("images", v, path_ok, "a path inside the mod")?,
+    };
+    if images.len() > listing::IMAGES_MAX {
+        return bad("images", format!("{} pictures, more than {}", images.len(), listing::IMAGES_MAX));
+    }
     let runtime = match opt_str(root, "runtime")? {
         None => None,
         Some("js") => Some(Runtime::Js),
@@ -826,6 +851,9 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         author,
         description,
         source_code,
+        icon,
+        images,
+        long_description,
         runtime,
         entry,
         content,
@@ -1039,6 +1067,33 @@ fn read_save_flags(v: &J, storage: bool) -> Result<Vec<SaveFlag>, ManifestError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The listing's keys: paths inside the mod, at most `IMAGES_MAX` pictures; their files are `mod check`'s.
+    #[test]
+    fn the_listing_is_paths_inside_the_mod() {
+        let m = |more: &str| {
+            parse(format!(r#"{{"id":"a/b","name":"B","version":"1.0.0"{more}}}"#).as_bytes(), Reader::Player)
+        };
+        let got = m(r#","icon":"media/icon.png","images":["media/a.png","b.jpg"],"longDescription":"DESCRIPTION.md""#)
+            .unwrap();
+        assert_eq!(got.icon.as_deref(), Some("media/icon.png"));
+        assert_eq!(got.images, ["media/a.png", "b.jpg"]);
+        assert_eq!(got.long_description.as_deref(), Some("DESCRIPTION.md"));
+        let none = m("").unwrap();
+        assert_eq!((none.icon, none.images.len(), none.long_description), (None, 0, None));
+        for (more, field, says) in [
+            (r#","icon":"../x.png""#, "icon", "not a path inside the mod"),
+            (r#","icon":"/x.png""#, "icon", "not a path inside the mod"),
+            (r#","longDescription":"a/./b.md""#, "longDescription", "not a path inside the mod"),
+            (r#","images":["a.png","c:/x.png"]"#, "images", "not a path inside the mod"),
+            (r#","images":["a.png","a.png"]"#, "images", "twice"),
+            (r#","images":["1","2","3","4","5","6","7","8","9"]"#, "images", "9 pictures, more than 8"),
+        ] {
+            let e = m(more).unwrap_err();
+            assert_eq!(e.field, field, "{more}");
+            assert!(e.to_string().contains(says), "{more}: {e}");
+        }
+    }
 
     /// Every case of `game/crates/api/vectors/manifest.json`, the launcher's too: taken, or refused naming its field.
     #[test]

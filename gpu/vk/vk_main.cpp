@@ -518,7 +518,8 @@ bool create_device() {
     optional(VK_EXT_EXTENDED_DYNAMIC_STATE_3_EXTENSION_NAME, dev.dynamic_state3);
     optional(VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME, dev.depth_clip_control);
     optional(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME, dev.null_descriptor);
-    optional(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, dev.index_uint8);
+    // (RX_VK_INDEX_UINT8=0, a test: 8-bit index buffers not asked for, as on RADV on GFX6 and GFX7; their indices are widened instead)
+    if (const char* u8 = getenv("RX_VK_INDEX_UINT8"); !u8 || !env_value_off(u8)) optional(VK_EXT_INDEX_TYPE_UINT8_EXTENSION_NAME, dev.index_uint8);
     optional(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, dev.push_descriptor);
     optional(VK_EXT_CONDITIONAL_RENDERING_EXTENSION_NAME, dev.conditional_rendering);
     optional(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, dev.provoking_vertex);
@@ -966,7 +967,7 @@ bool create_device() {
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
     // it), the presents' own queue's (RX_VK_PRESENT_QUEUE=1)
     // RX_VK_PRESENT_QUEUE_PRIORITY's, for a diagnosis: low, medium, high or realtime, unset none. A level the queue's family
-    // does not list is not asked (device_policy.h's queue_priority_listed, tests/test_queue_priority.py), and a device not
+    // does not list is not asked (device_policy.h's queue_priority_listed, gpu/vk/tests/device/queue_priority.cpp), and a device not
     // made with them is made again without them (said refused only for the spec's refusals, its queue_priority_refused); the
     // log says what was asked and what the device was made with, and the policy's level is 0 where none was (the policy's
     // log block, after the device, shows the level the replay's queue has).
@@ -1593,7 +1594,7 @@ namespace {
 HWND main_window = nullptr;
 #ifdef _WIN32
 // (longshot) Windows 11 24H2's advanced colour info (DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 and the names of its numbers in
-// the Windows SDK), written out for headers that lack it or keep it behind NTDDI_VERSION. tests/test_hdr_sdr_why.py holds
+// the Windows SDK), written out for headers that lack it or keep it behind NTDDI_VERSION. gpu/vk/tests/present/hdr_sdr_why.cpp holds
 // the layout and the numbers against the SDK's own
 struct AdvancedColorInfo2 {
     DISPLAYCONFIG_DEVICE_INFO_HEADER header;
@@ -1610,7 +1611,7 @@ enum : UINT32 {
 // (activeColorMode). An older one only tells "advanced colour", which is HDR or the wide colour an SDR display is given:
 // off is off, on without "wide colour enforced" is HDR, and on with it is not told apart here (not known, so the old
 // question and no wrong word). Elsewhere not known (a Linux compositor lists HDR10 when it has HDR on).
-// Asked at each swapchain while HDR is on and the surface SDR: a few hundredths of a millisecond (tests/test_hdr_sdr_why.py
+// Asked at each swapchain while HDR is on and the surface SDR: a few hundredths of a millisecond (gpu/vk/tests/present/hdr_sdr_why.cpp
 // prints it), beside a swapchain's tens, and an answer kept could outlive Windows' setting
 int system_hdr_on(std::string* display) {
 #ifdef _WIN32

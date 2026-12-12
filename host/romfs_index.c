@@ -2,6 +2,9 @@
    format and writes it. */
 #include "romfs_index.h"
 #include "romfs.h"   /* (HOS_ROMFS_PATH, hos_romfs_fold: declarations only) */
+#if defined(__SSE4_2__) && defined(__x86_64__)
+#include <nmmintrin.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +25,8 @@
 
 struct HosRomfsIndex {
     uint8_t *raw;
+    const uint8_t *nx, *blocks, *checks;
+    uint64_t block_count;
     const uint8_t *table;
     const char *names;
     uint32_t count, names_n;
@@ -139,6 +144,109 @@ static int compare_folded(const char *a, size_t an, const char *b, size_t bn) {
     return (an > bn) - (an < bn);
 }
 
+/* NX index tail: the selected header, the block descriptors in file order (shared blocks can appear
+   more than once), then the archive's CRC-32C table. All three live in ix->raw. */
+#define NX_BLOCK 24
+#define NX_SLICE 16384
+size_t hos_zs_frame(void *dst, size_t cap, const void *src, size_t n);
+
+static uint32_t nx_crc(const uint8_t *p, size_t n) {
+    uint32_t crc = UINT32_MAX;
+#if defined(__SSE4_2__) && defined(__x86_64__)
+    while (n >= 8) {
+        uint64_t word;
+        memcpy(&word, p, 8);
+        crc = (uint32_t)_mm_crc32_u64(crc, word);
+        p += 8;
+        n -= 8;
+    }
+#endif
+    while (n--) {
+        crc ^= *p++;
+        for (int bit = 0; bit < 8; bit++) crc = (crc >> 1) ^ ((crc & 1) ? 0x82f63b78u : 0);
+    }
+    return ~crc;
+}
+
+static int nx_tail(HosRomfsIndex *ix, const uint8_t *tail, uint64_t n, uint64_t len) {
+    if (n < 256 || memcmp(tail, "NXAR", 4) || rd64(tail + 16) != len) return 0;
+    const uint64_t checks = rd64(tail + 112);
+    if (checks > n - 256 || checks % 4 || (n - 256 - checks) % NX_BLOCK) return 0;
+    ix->nx = tail;
+    ix->blocks = tail + 256;
+    ix->checks = tail + n - checks;
+    ix->block_count = (n - 256 - checks) / NX_BLOCK;
+    for (const uint8_t *b = ix->blocks; b < ix->checks; b += NX_BLOCK) {
+        const uint64_t at = rd64(b), stored = rd32(b + 8), size = rd32(b + 12);
+        if (at < 8192 || at % 16 || at > len || !stored || stored > len - at || stored > 1114112 ||
+            !size || size > 1048576 || rd32(b + 16) > 1 || (!b[16] && stored != size) ||
+            rd32(b + 20) + (size + NX_SLICE - 1) / NX_SLICE > checks / 4) return 0;
+    }
+    return 1;
+}
+
+/* A raw read needs only the 16 KiB slices it touches. A compressed block is one frame of at most 1 MiB. */
+static int nx_block(RomfsFile file, const uint8_t *b, const uint8_t *checks, size_t off, uint8_t *dst, size_t n) {
+    const size_t size = rd32(b + 12);
+    const size_t start = b[16] ? 0 : off / NX_SLICE * NX_SLICE;
+    const size_t after = (off + n + NX_SLICE - 1) / NX_SLICE * NX_SLICE;
+    const size_t len = (b[16] || after > size ? size : after) - start;
+    const size_t stored = b[16] ? rd32(b + 8) : len;
+    const int direct = off == start && n == len;
+    const size_t scratch = (direct ? 0 : len) + (b[16] ? stored : 0);
+    uint8_t *tmp = scratch ? (uint8_t *)malloc(scratch) : NULL;
+    if (scratch && !tmp) return 0;
+    uint8_t *data = direct ? dst : tmp;
+    uint8_t *src = b[16] ? tmp + (direct ? 0 : len) : data;
+    int ok = romfs_os_read(file, rd64(b) + start, src, stored) == (int64_t)stored &&
+             (!b[16] || hos_zs_frame(data, len, src, stored) == len);
+    for (size_t i = 0; ok && i < len; i += NX_SLICE) {
+        const uint32_t expected = rd32(checks + 4 * (rd32(b + 20) + (start + i) / NX_SLICE));
+        ok = nx_crc(data + i, len - i < NX_SLICE ? len - i : NX_SLICE) == expected;
+    }
+    if (ok && !direct) memcpy(dst, data + (off - start), n);
+    free(tmp);
+    return ok;
+}
+
+static int64_t nx_read(const HosRomfsIndex *ix, const HosRomfsEntry *e, uint64_t off, uint8_t *dst, uint64_t n) {
+    if (!n) return 0;
+    if (!e->stored || e->offset > ix->block_count || e->stored > ix->block_count - e->offset) return -1;
+    /* entries_sane checks that all blocks except possibly the last have this length. */
+    const uint32_t chunk = rd32(ix->blocks + e->offset * NX_BLOCK + 12);
+    uint64_t i = off / chunk, done = 0;
+    off %= chunk;
+    for (; i < e->stored && done < n; i++) {
+        const uint8_t *b = ix->blocks + (e->offset + i) * NX_BLOCK;
+        const size_t size = rd32(b + 12);
+        if (off >= size) return -1;
+        const size_t take = n - done < size - off ? n - done : size - off;
+        if (!nx_block(ix->file, b, ix->checks, off, dst + done, take)) return -1;
+        done += take;
+        off = 0;
+    }
+    return done == n ? (int64_t)done : -1;
+}
+
+static int same_package(const HosRomfsIndex *ix) {
+    const int64_t size = romfs_os_size(ix->file);
+    const uint64_t indexed = rd64(ix->raw + 0x10);
+    if (size < 0 || (uint64_t)size < indexed) return 0;
+    uint8_t head[4096];
+    if (!ix->nx) return (uint64_t)size == indexed && romfs_os_read(ix->file, 0, head, 128) == 128 &&
+        !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, ix->raw + 0x18, 32);
+    /* An NX edit appends data before committing a header page. Only the selected page counts. */
+    static const uint8_t padding[4096 - 256] = {0};
+    int found = 0;
+    for (int slot = 0; slot < 2; slot++) {
+        if (romfs_os_read(ix->file, slot * 4096, head, 4096) != 4096 || memcmp(head, "NXAR", 4) ||
+            memcmp(head + 256, padding, sizeof padding) || nx_crc(head, 252) != rd32(head + 252)) continue;
+        if (!memcmp(head, ix->nx, 256)) found = 1;
+        else if (rd64(head + 216) >= rd64(ix->nx + 216)) return 0;
+    }
+    return found;
+}
+
 /* Every entry within the index and the .nup (of nup_size bytes), of a sane size, the names in strict order (a lookup
    is a binary search): what a damaged or a hand-made index would break */
 static const HosRomfsIndex *sorting;   /* (qsort has no context argument: the index being checked or folded, at open only) */
@@ -154,12 +262,25 @@ static int entries_sane(const HosRomfsIndex *ix, uint64_t nup_size) {
         const uint8_t *e = ix->table + (size_t)k * ENTRY;
         const uint64_t off = rd64(e), size = rd64(e + 8), stored = rd64(e + 16);
         const size_t name_n = (size_t)(e[28] | e[29] << 8);
-        if ((uint64_t)rd32(e + 24) + name_n > ix->names_n || !name_n || e[30] > 1 || e[31]) return 0;
+        if ((uint64_t)rd32(e + 24) + name_n > ix->names_n || !name_n || name_n >= PATH_CAP ||
+            (ix->nx ? e[30] != 2 : e[30] > 1) || e[31]) return 0;
         /* (a raw file is its bytes; a zstd one is decoded whole in memory, at most 1 GB, its frame at most a little
            larger than its content: raw blocks of 128 KB take 3 bytes each, the header 18) */
         const uint64_t extent = e[30] ? stored : size;
-        if (e[30] && (size > (1ull << 30) || stored > size + (size >> 15) + 64)) return 0;
-        if (extent > nup_size || off > nup_size - extent) return 0;
+        if (e[30] == 1 && (size > (1ull << 30) || stored > size + (size >> 15) + 64)) return 0;
+        if (ix->nx) {
+            if (off > ix->block_count || stored > ix->block_count - off) return 0;
+            if (!stored) {
+                if (size) return 0;
+            } else {
+                const uint8_t *run = ix->blocks + off * NX_BLOCK;
+                const uint32_t chunk = rd32(run + 12), tail = rd32(run + (stored - 1) * NX_BLOCK + 12);
+                if (stored > 1 && (chunk < 65536 || (chunk & (chunk - 1)))) return 0;
+                if (tail > chunk || size != (stored - 1) * chunk + tail) return 0;
+                for (uint64_t i = 1; i + 1 < stored; i++)
+                    if (rd32(run + i * NX_BLOCK + 12) != chunk) return 0;
+            }
+        } else if (extent > nup_size || off > nup_size - extent) return 0;
         const char *name = ix->names + rd32(e + 24);
         if (prev && compare(prev, prev_n, name, name_n) >= 0) return 0;
         prev = name, prev_n = name_n;
@@ -248,7 +369,9 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
     const uint32_t path_n = rd32(r + 0x38);
     ix->names_n = rd32(r + 0x3c);
     const uint64_t table_at = (HEADER + (uint64_t)path_n + 7) / 8 * 8, names_at = table_at + (uint64_t)ix->count * ENTRY;
-    if (path_n >= PATH_CAP || names_at + ix->names_n != (uint64_t)n) {
+    const uint64_t tail = names_at + ix->names_n;
+    if (path_n >= PATH_CAP || tail > (uint64_t)n || rd32(r + 12) > 1 ||
+        (rd32(r + 12) ? !nx_tail(ix, r + tail, (uint64_t)n - tail, rd64(r + 16)) : tail != (uint64_t)n)) {
         fail(why, cap, "romfs_index_bad: %s is damaged: build the game again", index_path);
         goto bad;
     }
@@ -268,31 +391,28 @@ HosRomfsIndex *hos_romfs_index_open(const char *index_path, char *why, size_t ca
     int denied = 0, passed = 0;
     ix->file = nup_open(ix->nup, &denied, &passed);
     if (ix->file == ROMFS_NO_FILE && denied) {
-        fail(why, cap, "nup_denied: the game reads its files from your .nup %s, which is there but may not be read by the game "
+        fail(why, cap, "nup_denied: the game reads its files from your game file %s, which is there but may not be read by the game "
                        "(Windows: the sandbox could not grant it, see the log's sandbox lines; HOS_SANDBOX=0 starts the game "
                        "without the sandbox)", ix->nup);
         goto bad;
     }
     if (ix->file == ROMFS_NO_FILE) {
-        fail(why, cap, "nup_moved: the game reads its files from your .nup %s, which is not there: build the game again from the .nup where it is now", ix->nup);
+        fail(why, cap, "nup_moved: the game reads its files from your game file %s, which is not there: build the game again from the file where it is now", ix->nup);
         goto bad;
     }
-    uint8_t head[0x80];
-    int same = romfs_os_size(ix->file) == (int64_t)rd64(r + 0x10) && romfs_os_read(ix->file, 0, head, sizeof head) == (int64_t)sizeof head &&
-               !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, r + 0x18, 32);
+    int same = same_package(ix);
     if (!same && passed) {   /* (a handle's value that was not the .nup's after all: left as it is, the .nup opened by its path) */
         ix->file = nup_open(ix->nup, &denied, &passed);
         if (ix->file == ROMFS_NO_FILE) {
-            fail(why, cap, denied ? "nup_denied: the game reads its files from your .nup %s, which is there but may not be read by the game"
-                                  : "nup_moved: the game reads its files from your .nup %s, which is not there: build the game again from the .nup where it is now",
+            fail(why, cap, denied ? "nup_denied: the game reads its files from your game file %s, which is there but may not be read by the game"
+                                  : "nup_moved: the game reads its files from your game file %s, which is not there: build the game again from the file where it is now",
                  ix->nup);
             goto bad;
         }
-        same = romfs_os_size(ix->file) == (int64_t)rd64(r + 0x10) && romfs_os_read(ix->file, 0, head, sizeof head) == (int64_t)sizeof head &&
-               !memcmp(head, "NUP\x01", 4) && !memcmp(head + 0x18, r + 0x18, 32);
+        same = same_package(ix);
     }
     if (!same) {
-        fail(why, cap, "nup_moved: the game reads its files from your .nup %s, which is not the one it was built from: build the game again from your .nup", ix->nup);
+        fail(why, cap, "nup_moved: the game reads its files from your game file %s, which is not the one it was built from: build the game again from your game file", ix->nup);
         goto bad;
     }
     return ix;
@@ -389,6 +509,7 @@ int64_t hos_romfs_index_read(const HosRomfsIndex *ix, const HosRomfsEntry *e, ui
     if (e->zstd) return -1;
     if (off >= e->size) return 0;
     if (n > e->size - off) n = e->size - off;
+    if (ix->nx) return nx_read(ix, e, off, buf, n);
     return romfs_os_read(ix->file, e->offset + off, buf, n);
 }
 

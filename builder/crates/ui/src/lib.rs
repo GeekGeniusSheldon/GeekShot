@@ -815,8 +815,7 @@ fn choose(p: &SetupWindow, path: PathBuf) {
     }
     if path.is_dir() && !(path.join("romfs").is_dir() && path.join("exefs").is_dir()) {
         p.set_note(
-            "That folder has no romfs and exefs folders in it. Choose the folder of your copy, or its .nup file."
-                .into(),
+            "That folder has no romfs and exefs folders in it. Choose your game folder, .nup or .nx file.".into(),
         );
         return;
     }

@@ -455,7 +455,7 @@ Some things stay yours, whatever the agent does:
   game (or in the builder's own window for `mod allow`). No command or agent can answer them. A good agent tells you
   before one comes.
 - **New permissions.** Approve each one the agent wants to add. Refuse the unsafe ones (`native`, `memory.read`,
-  `memory.write`, `hooks.unsafe`, `exefs`) unless you really need them ([permissions](permissions.md)).
+  `memory.write`, `hooks.unsafe`, `hooks.call`, `exefs`) unless you really need them ([permissions](permissions.md)).
 - **Playing it.** The agent sees the game through its log, its status and screenshots; you see how it actually plays.
   Tell it what you saw.
 - **Your saves.** Tests in the real game play your newest save: tell the agent which save it may use, or keep it to

@@ -202,7 +202,7 @@ On Linux, Tracy's sampler runs at 10 kHz; `TRACY_SAMPLING_HZ=<n>` sets the rate,
 On Windows, `longshot_vk.dll` links against the executable's import library (`longshot_tracy.lib` in the work folder's
 `build/`), and the renderer's zones reach the capture through it. Tracy's client asks for its system libraries by
 `#pragma comment(lib, ...)` lines under `_MSC_VER`, which llvm-mingw's clang doesn't define, so the game's link adds
-`ws2_32` and `secur32` itself ([`tests/test_tracy_win_libs.py`](../../../tests/test_tracy_win_libs.py) checks every
+`ws2_32` and `secur32` itself ([`tests/repo/tests/tracy_win_libs.rs`](../../../tests/repo/tests/tracy_win_libs.rs) checks every
 library those lines ask for is linked). Sampling and context switches on Windows go through Event Tracing for Windows,
 which Tracy's manual says needs an administrator: untried; run as a user with `TRACY_NO_SAMPLING=1`.
 

@@ -87,7 +87,7 @@ QUIET_S, WARM_MAX_S = 5, 120
 AB_PERIOD_S = 3
 NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 # (a reader's hos_ab_value("NAME", ...) in C or C++, the renderer's host->ab_value("NAME", ...) through MkwVkHost (as
-# tests/test_hos_ab.py counts them), host_sys's ab_value(c"NAME", ...) in the game side's Rust)
+# host/tests/ab/hos_ab. counts them), host_sys's ab_value(c"NAME", ...) in the game side's Rust)
 WIRED = re.compile(r'(?:\bhos_ab_value\(|->ab_value\(|\bab_value\(c)"([A-Z0-9_]+)"')
 INT = re.compile(r"-?\d+")
 AB_MAX = 1000000000   # (host/hos_ab.c ab_parse: a value of at most 23 characters, from -1e9 to 1e9)
@@ -163,7 +163,9 @@ def wired_switches(root=common.ROOT):
             for f in files:
                 if f.endswith((".c", ".cpp", ".h", ".rs")):
                     with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
-                        names.update(WIRED.findall(fh.read()))
+                        text = fh.read()
+                    if "ab_value(" in text:   # (in every match: the regex only on the files that can hold one)
+                        names.update(WIRED.findall(text))
     return names
 
 
@@ -174,7 +176,9 @@ def renderer_switches(root=common.ROOT):
         for f in files:
             if f.endswith((".c", ".cpp", ".h")):
                 with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
-                    names.update(RENDERER.findall(fh.read()))
+                    text = fh.read()
+                if "->ab_value(" in text:   # (in every match: as wired_switches)
+                    names.update(RENDERER.findall(text))
     return names
 
 

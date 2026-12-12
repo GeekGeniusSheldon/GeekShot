@@ -1,0 +1,486 @@
+# Pieces of the texture code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[tex_3d_view_flags]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    if (x.type == VK_IMAGE_TYPE_3D) {\n        flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;", "    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};\n    ci.flags = flags;"]
+
+[[tex_3d_view_flags.mutant]]
+name = "the 2D view flag is never set"
+replace = [["if (dev.view_2d_of_3d) flags |=", "if (false) flags |="]]
+
+[policy_astc_on_cpu]
+source = "gpu/vk/device_policy.h"
+between = ["\n    p.astc_on_cpu = ", ";"]
+
+[[policy_astc_on_cpu.mutant]]
+name = "ASTC on the CPU by default"
+replace = [["p.astc_on_cpu = false", "p.astc_on_cpu = true"]]
+
+[tex_astc_nvn_srgb]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool astc_nvn_srgb("
+
+[[tex_astc_nvn_srgb.mutant]]
+name = "the first sRGB ASTC format read as linear"
+replace = [["nvn >= 0x87", "nvn >= 0x88"]]
+
+[tex_astc_cpu_call]
+source = "gpu/vk/vk_texture.cpp"
+between = ["const int64_t bad = texdecode::astc_decode(", "                    if (bad < 0) {"]
+
+[[tex_astc_cpu_call.mutant]]
+name = "illegal blocks in texdecode's magenta"
+replace = [["texdecode::Rgba8{0, 0, 0, 0}", "texdecode::Rgba8{255, 0, 255, 255}"]]
+
+[tex_astc_error_log]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void texdecode_refused("}, {block = "void astc_error_blocks_told("}]
+
+[[tex_astc_error_log.mutant]]
+name = "a 17th texture told"
+replace = [["told.size() >= 16", "told.size() >= 17"]]
+
+[tex_staging_struct]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct Staging {"
+
+[tex_astc_push]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct AstcPush {"
+
+[tex_bc_push]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct BcPush {"
+
+[tex_upload_state]
+source = "gpu/vk/vk_texture.cpp"
+between = ["// ---- the recording's upload command buffer ----", "// ---- staging: host-visible arenas"]
+
+[tex_upload_hooks]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void texture_begin_recording(VkCommandBuffer upload, uint64_t value) {"}, {block = "bool texture_uploads_recorded() {"}]
+
+[[tex_upload_hooks.mutant]]
+name = "the decoded texels are not counted afresh a recording"
+replace = [["up_astc_texels = 0;", ""]]
+
+[tex_chunk_helpers]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool upload_never_put_off(const Texture& tex) {"}, {block = "uint64_t astc_chunk_texels("}]
+
+[tex_bc_layers]
+source = "gpu/vk/vk_texture.cpp"
+block = "uint32_t bc_layers() {"
+
+[[tex_bc_layers.mutant]]
+name = "the scratch keeps 8 layers whatever RX_VK_BC_LAYERS says"
+replace = [["bc_layers, 1u, kBcLayers) : 1u;", "bc_layers, 1u, kBcLayers) : kBcLayers;"]]
+
+[tex_bc_encode]
+source = "gpu/vk/vk_texture.cpp"
+between = ["/// (longshot-amd) scratch [0, w) x [0, h), layers [0, n), blitted", "\n/// The scratch for the upload recording now:"]
+
+[tex_bc_encode_into]
+source = "gpu/vk/vk_texture.cpp"
+block = "void bc_encode_into(VkCommandBuffer cmd,"
+
+[[tex_bc_encode_into.mutant]]
+name = "no per-layer regions on AMD's Windows driver"
+replace = [["if (dev.policy.bc_copy_per_layer && n > 1 && ((w & 3) || (h & 3))) {", "if (false) {"]]
+
+[tex_level_geo_struct]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct LevelGeo {"
+
+[tex_level_geo]
+source = "gpu/vk/vk_texture.cpp"
+block = "LevelGeo level_geo("
+
+[tex_overlaps]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool overlaps("
+
+[tex_upload_astc_gpu]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uint64_t* moved = nullptr) {"
+
+[tex_copy_into_bc]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_copy_into_bc("
+
+[[tex_copy_into_bc.mutant]]
+name = "a copy's run is the whole request, larger than the scratch"
+replace = [["std::min(bc_layers(), layers - l0)", "(layers - l0)"]]
+
+[tex_upload_run]
+source = "gpu/vk/vk_texture.cpp"
+between = ["const uint32_t run = tex.bc ? bc_run", "            const uint32_t n = (uint32_t)(k1 - k0);"]
+
+[[tex_upload_run.mutant]]
+name = "a run goes past a gap in the dirty layers"
+replace = [["&&\n                   layers[k1] == layers[k1 - 1] + 1) ++k1;", ") ++k1;"]]
+
+[tex_bc_small_layers]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "uint32_t bc_small_layers() {"}, {block = "bool bc_levels_on() {"}]
+
+[[tex_bc_small_layers.mutant]]
+name = "runs of 8 on every driver"
+replace = [[": dev.policy.bc_small_runs ? kBcLayers : 1u;", ": kBcLayers;"]]
+
+[tex_bc_view_flags]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    const VkFormatProperties fp = format_props(x.format);", "    {   // (cube_compat.h: dev.policy.bc_array_no_cube"]
+
+[tex_bc_view_helpers]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool is_bc(VkFormat f) {"}, {block = "bool is_astc(VkFormat f) {"}, {block = "VkImageView make_view("}]
+
+# (astc_upload_chunking's copy: it needs the rule only to compile, and checks no sRGB answer)
+[tex_astc_nvn_srgb_chunk]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool astc_nvn_srgb("
+
+# (texture_touch's upload decision, to the end of its log's block: tests compressed_over_rt, which closes it)
+[tex_compressed_decision]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    const bool compressed = tex->astc || tex->bc ||", "\n    }\n"]
+
+[[tex_compressed_decision.mutant]]
+name = "a compressed texture over render targets' storage skipped as the GPU's"
+replace = [["const bool compressed = tex->astc || tex->bc ||", "const bool compressed = false && (tex->astc || tex->bc) &&"]]
+
+[tex_gpu_owned_since]
+source = "gpu/vk/vk_texture.cpp"
+block = "uint64_t gpu_owned_since(uint64_t gpu, uint64_t n) {"
+
+# ---- drawn_page_map.cpp: a texture the GPU writes in a virtual pool keeps its texels when the game finalizes it ----
+[dpm_mix]
+source = "gpu/vk/vk_texture.cpp"
+block = "uint64_t mix(uint64_t h, uint64_t v) {"
+
+[dpm_dirty]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_dirty(Texture& tex, uint64_t gen, Ranges& out) {"
+
+[dpm_declaration]
+source = "gpu/vk/vk_texture.h"
+between = ["void texture_written(", ";"]
+replace = [["const char* why = \"?\")", "const char* why = \"?\");"]]
+
+[dpm_written]
+source = "gpu/vk/vk_texture.cpp"
+block = "void texture_written(Texture* tex, const char* why) {"
+
+[dpm_released]
+source = "gpu/vk/vk_texture.cpp"
+block = "void texture_released(const nvn_tex* t) {"
+
+[dpm_seed]
+source = "gpu/vk/vk_texture.cpp"
+block = "    if (!tex->uploaded && tex->gpu >= (1ull << 40) && tex->page_map.empty()) {"
+
+[dpm_since]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    const uint64_t since = ", "\n"]
+
+[dpm_check]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    if (tex->uploaded && !gpu_dirty && !tex->image_empty && !texture_dirty(*tex, since, dirty)) return tex;", "\n"]
+
+[dpm_live]
+source = "gpu/vk/vk_texture.cpp"
+between = ["if (!texture_dirty(*tex, std::max(tex->upload_gen, tex->gpu_gen), cpu)) return tex;", "\n"]
+
+# (upload_all_zero: the all-zero upload check over the guest memfd's data extents)
+[upload_all_zero]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool upload_all_zero(Texture&"
+
+# (image_view_retry: the texture views' making and caching, and the unswizzle's view)
+[view_retry_texture]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "VkFormat widened("}, {block = "VkFormat storage_view_format("}, {block = "VkFormat view_format_of("},
+         {block = "VkComponentSwizzle component("}, {block = "VkImageView make_view("},
+         {block = "template<class Make>\nVkImageView cached_image_view("}, {block = "VkImageView astc_target_view("},
+         {block = "VkImageView astc_level_view("}, {block = "unsigned view_level("}, {block = "unsigned image_level("},
+         {block = "unsigned view_layer("}, {block = "void sampled_swizzle("}, {block = "VkImageView texture_view("}]
+
+[view_retry_unswizzle]
+source = "gpu/vk/vk_texture.cpp"
+between = ["        const uint64_t key = mix(0x5B1Cu", "        if (!view) return false;"]
+
+# (test_native_astc_texture_count: what a texture costs, before create and after, in whole blocks)
+[astc_count_units]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool is_bc(VkFormat f)"}, {block = "bool is_astc(VkFormat f)"}, {block = "uint64_t texture_level_units("}]
+
+[astc_count_estimate]
+source = "gpu/vk/vk_texture.cpp"
+between = ["        const bool blocks = !astc && (is_bc(x.format) || is_astc(x.format));", "        // (decoded ASTC only by size"]
+
+[astc_count_create]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    // what it costs:", "    // into GENERAL"]
+
+# (batch 12: the sampled ASTC mip policy on small VRAM)
+[tex_mip_trim]
+source = "gpu/vk/vk_texture.cpp"
+block = "{   // huge textures leave out their top levels:"
+
+[tex_mip_policy]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool low_vram_texture_mips() {"}, {block = "bool six_gb_texture_mips() {"}]
+
+[tex_mip_helpers]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool is_bc(VkFormat f)"}, {block = "bool is_astc(VkFormat f)"}, {block = "uint64_t texture_level_units("}]
+
+[tex_memory_tier]
+source = "gpu/vk/settings/settings.cpp"
+block = "int memory_tier_now() {"
+
+# (batch 19-20, registration_host_copies.cpp: descriptor_ok over the native NVN layer's nvn_gpu_guest, issue 1117)
+[rhc_hos_defs]
+source = "host/hos.h"
+parts = [{between = ["#define HOS_SYSTEM_BASE ", "\n"]}, {between = ["#define HOS_GUEST_SPACE ", "\n"]},
+         {between = ["#define HOS_SPACE_END 0x", "\n"]}]
+
+[rhc_native_defs]
+source = "host/nvn_native.c"
+parts = [{between = ["#define VPAGE ", "\n"]}, {between = ["#define VBASE ", "\n"]}]
+
+[rhc_gpu_guest]
+source = "host/nvn_native.c"
+block = "uint64_t nvn_gpu_guest(uint64_t gpu) {"
+
+[rhc_descriptor_ok]
+source = "gpu/vk/vk_bank.cpp"
+block = "const void* descriptor_ok(const void* p, size_t n) {"
+
+[[rhc_descriptor_ok.mutant]]
+name = "a host copy asked of the host as a GPU address first (issue 1117)"
+replace = [["    MEMORY_BASIC_INFORMATION mi{};", "    uint64_t avail = 0;\n    if (host->gpu_ptr(q, &avail)) return nullptr;\n    MEMORY_BASIC_INFORMATION mi{};"]]
+
+[[rhc_descriptor_ok.mutant]]
+name = "a guard page read"
+replace = [["&& !(mi.Protect & PAGE_GUARD)", ""]]
+
+# (batch 21-22) the staging arenas: their structs, staging(), texture_frame's give-back loop
+[burst_arenas]
+source = "gpu/vk/vk_texture.cpp"
+between = ["struct Arena {", "uint64_t completed_value = 0;"]
+
+[burst_staging]
+source = "gpu/vk/vk_texture.cpp"
+block = "Staging staging(uint64_t n, uint64_t align = 256) {"
+
+[burst_give_back]
+source = "gpu/vk/vk_texture.cpp"
+between = ["        const int arena_mode = tex_btree_fast_cur_mode();", "        linux_entered_pressure = false;"]
+
+[[burst_give_back.mutant]]
+name = "the arenas staged into a moment ago not kept (one made every second frame)"
+replace = [["recent ? std::max<uint64_t>(keep, 256ull << 20) : keep", "keep"]]
+
+[[burst_give_back.mutant]]
+name = "no two kept warm against the idle cut"
+replace = [["(stale && kept + it->size > kArena * 2)", "stale"]]
+
+# (test_vk_tex_btree_get_fast: the header whole, its mutants the old check's MUST_FAIL variants)
+[tex_btree_header]
+source = "gpu/vk/tex_btree_get_fast.h"
+whole = true
+
+[[tex_btree_header.mutant]]
+name = "no split min lo"
+replace = [["std::memcpy(right.items, lf.items + kLeafHalf, kLeafHalf * sizeof(FinishedSpan));\n            right.min_lo = right.items[0].lo;", "std::memcpy(right.items, lf.items + kLeafHalf, kLeafHalf * sizeof(FinishedSpan));\n            right.min_lo = 0;"]]
+
+[[tex_btree_header.mutant]]
+name = "no prev split"
+replace = [["if (p.end > hi) {\n                if (p.value == value) return;", "if (false && p.end > hi) {\n                if (p.value == value) return;"]]
+
+[[tex_btree_header.mutant]]
+name = "bad clip right"
+replace = [["lf.items[j].lo = hi;", "lf.items[j].lo = lo;"]]
+
+[[tex_btree_header.mutant]]
+name = "wrong trim floor"
+replace = [["            if (excess >= front.count) {\n                for (uint16_t i = 0; i < front.count; ++i)\n                    finished_floor = std::max(finished_floor, front.items[i].value);\n                total_finished -= front.count;\n                leaves.erase(leaves.begin());\n            } else {\n                const uint16_t drop = static_cast<uint16_t>(excess);\n                for (uint16_t i = 0; i < drop; ++i)\n                    finished_floor = std::max(finished_floor, front.items[i].value);", "            if (excess >= front.count) {\n                total_finished -= front.count;\n                leaves.erase(leaves.begin());\n            } else {\n                const uint16_t drop = static_cast<uint16_t>(excess);"]]
+
+[[tex_btree_header.mutant]]
+name = "multi leaf erase skip"
+replace = [["while (end_li < leaves.size() && leaves[end_li].items[leaves[end_li].count - 1].end <= hi) {", "while (false && end_li < leaves.size() && leaves[end_li].items[leaves[end_li].count - 1].end <= hi) {"]]
+
+[[tex_btree_header.mutant]]
+name = "owned mru stale"
+replace = [["if (m.struct_gen == struct_gen && m.lo == lo && m.hi == hi) {\n                leaves[m.leaf_idx].items[m.item_idx].gen = gen;", "if (m.lo == lo && m.hi == hi) {\n                leaves[m.leaf_idx].items[m.item_idx].gen = gen;"]]
+
+[[tex_btree_header.mutant]]
+name = "owned erase no hi check"
+replace = [["if (lf.items[j].hi > hi) lf.items[write_j++] = lf.items[j];", "/* keep omitted */"]]
+
+[[tex_btree_header.mutant]]
+name = "owned evict skip"
+replace = [["while (total_entries > max_entries) {", "while (false && total_entries > max_entries) {"]]
+
+[[tex_btree_header.mutant]]
+name = "memo ignore destroy gen"
+replace = [["if (slot.tex && slot.destroy_gen == cur_destroy_gen && slot.key == k)", "if (slot.tex && slot.key == k)"]]
+
+[[tex_btree_header.mutant]]
+name = "memo no linear align key"
+replace = [["a.tile_d == b.tile_d && a.is_linear == b.is_linear;", "a.tile_d == b.tile_d;"]]
+
+[[tex_btree_header.mutant]]
+name = "memo lru wrong victim"
+replace = [["std::size_t victim = ((mru_bits >> s) & 1ull) ? 0 : 1;", "std::size_t victim = 0;"]]
+
+[[tex_btree_header.mutant]]
+name = "bridge no floor"
+replace = [["dst.finished_floor = src.*FinishedFloorPtr;", "dst.finished_floor = 0;"]]
+
+# (batch 23-24: the CPU upload's deswizzle, texture_tiles first)
+[tex_unswizzle_upload]
+source = "gpu/vk/vk_texture.cpp"
+block = "void unswizzle_upload(std::span<uint8_t> dest, std::span<const uint8_t> src, uint32_t bpb,"
+
+[[tex_unswizzle_upload.mutant]]
+name = "a refused level keeps the staging memory's bytes"
+replace = [["std::memset(dest.data(), 0, dest.size());", ""]]
+
+# (batch 23-24: texture packs' overrides, attached, detached, looked up again when the packs change)
+[tp_lifetime]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["enum { PACK_QUEUED", "\n"]}, {between = ["struct PackFormat {", "PackFormat pack_format(VkFormat f) {"]},
+         {block = "PackFormat pack_format(VkFormat f) {"}, {block = "VkComponentMapping pack_components(const unsigned sw[4], int channels) {"},
+         {block = "void pack_decode_queue(PackImage* img) {"}, {block = "void pack_detach(Texture& tex, const char* why) {"},
+         {block = "bool pack_attach(Texture& tex, const texture_pack::Wanted& w) {"}]
+
+[[tp_lifetime.mutant]]
+name = "a detach leaves the draws' resolved views in place"
+replace = [["    pack_generation.fetch_add(1, std::memory_order_acq_rel);   // (a draw's view resolved", "    // ("]]
+
+[tp_swap]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "const texture_pack::Table& pack_table() {"}, {block = "bool pack_load() {"}, {block = "void pack_reupload(Texture& tex, uint64_t total) {"},
+         {block = "bool pack_storage_unchanged(const Texture& tex) {"}, {block = "void pack_resweep(Texture& tex) {"},
+         {block = "void pack_sweep_start() {"}, {block = "void pack_sweep_step() {"}]
+
+# (batch 23-24: texture staging published to the device before a copy reads it, CPU and ASTC paths)
+[tsp_staging]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "struct Arena {"}, {block = "struct Staging {"}, {block = "Staging staging(uint64_t n, uint64_t align = 256) {"}]
+replace = [["struct Staging {", ";\nstd::vector<Arena> arenas;\nconstexpr uint64_t kArena = kModelArena;\nstruct Staging {"],
+           ["Staging staging(uint64_t n, uint64_t align = 256) {", ";\nStaging staging(uint64_t n, uint64_t align = 256) {"]]
+
+[tsp_flush]
+source = "gpu/vk/vk_vma.cpp"
+block = "void flush_mapped_range(VmaAllocation allocation, uint64_t offset, uint64_t size) {"
+
+[[tsp_flush.mutant]]
+name = "a non-coherent range never flushed"
+replace = [["void flush_mapped_range(VmaAllocation allocation, uint64_t offset, uint64_t size) {", "void flush_mapped_range(VmaAllocation allocation, uint64_t offset, uint64_t size) {\n    (void)allocation, (void)offset, (void)size;\n    return;"]]
+
+[tsp_astc_gather]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["thread_local const char* astc_fail =", ";"]}, {between = ["bool upload_astc_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uint64_t* moved = nullptr) {", "    const uint64_t limit ="]}]
+replace = [["bool upload_astc_gpu(", ";\nbool upload_astc_gpu("]]
+
+[tsp_cpu_slice]
+source = "gpu/vk/vk_texture.cpp"
+between = ["                    if (!some) continue;\n                }\n", "                copies.push_back(c);"]
+replace = [["                    if (!some) continue;\n                }\n", ""]]
+
+# (batch 23-24: texel buffer views owned by their import buffer, released before it is destroyed)
+[tbo_state]
+source = "gpu/vk/vk_texture.cpp"
+between = ["using TexelViewKey =", "} // namespace"]
+end_first = true
+replace = [["std::map<TexelViewKey, VkBufferView> views;", "FaultMap<TexelViewKey, VkBufferView> views;"],
+           ["std::map<VkBuffer, TexelViews> texel_views;", "FaultMap<VkBuffer, TexelViews> texel_views;"]]
+
+[tbo_texture_fns]
+source = "gpu/vk/vk_texture.cpp"
+block = "void release_texel_buffer_views("
+
+[tbo_view]
+source = "gpu/vk/vk_texture.cpp"
+block = "VkBufferView texel_buffer_view("
+
+[tbo_dead_import]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct DeadImport {"
+
+[tbo_memory_fns]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void destroy_import_buffer("}, {block = "BufferRef gpu_buffer("}]
+
+[tbo_reapers]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void reap_mirrors("}, {between = ["void imports_give_back() {", "    // (longshot) Default by OS and vendor"]}]
+
+[[tbo_memory_fns.mutant]]
+name = "an import buffer destroyed before its texel views"
+replace = [["    release_texel_buffer_views(buffer);\n    vkDestroyBuffer(dev.device, buffer, nullptr);", "    vkDestroyBuffer(dev.device, buffer, nullptr);\n    release_texel_buffer_views(buffer);"]]
+
+# (batch 23-24: a texture past the GPU's image limits is not made)
+[tex_size_ok]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool texture_size_ok("
+
+[[tex_size_ok.mutant]]
+name = "the array layers not checked"
+replace = [["maxImageArrayLayers", "maxImageArrayLayers * 2"]]
+
+# (test_vulkan_clear_mip, test_vulkan_copy_span: clears and copies of vk_xfer.cpp, with the texture's level helpers)
+[tex_view_levels]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "unsigned view_level("}, {block = "unsigned image_level("}, {block = "unsigned view_layer("}]
+
+[tex_copy_block_attachment]
+source = "gpu/vk/vk_texture.cpp"
+block = "void copy_block_attachment("
+
+[xfer_sub]
+source = "gpu/vk/vk_xfer.cpp"
+block = "struct Sub {"
+
+[xfer_clear]
+source = "gpu/vk/vk_xfer.cpp"
+parts = [{block = "bool resolve("}, {block = "void clear_tex("}]
+
+[xfer_copy_layout]
+source = "gpu/vk/vk_xfer.cpp"
+parts = [{block = "VkImageSubresourceLayers layers("}, {block = "VkOffset3D offset("}, {block = "VkExtent3D extent("}, {block = "bool buffer_side("}]
+
+# (test_widen_alpha)
+[tex_widen]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "uint32_t widen_alpha(VkFormat f) {"}, {block = "void widen_rows("}]
+
+[gpu_upload_rows]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["struct LevelGeo {", "LevelGeo level_geo("]}, {between = ["bool can_upload_part(", "/// The view of one level the ASTC decoder"]},
+         {between = ["struct UnswizzlePush {", "VkDescriptorSetLayout unsw_set"]}]
+
+[[gpu_upload_rows.mutant]]
+name = "ignore CPU dirt beside a GPU write"
+replace = [["into.insert(into.end(), more.begin(), more.end());", "(void)more;"]]
+
+[gpu_upload_limit]
+source = "gpu/vk/host_shaders/block_linear_unswizzle_2d.comp"
+between = ["    if (gl_GlobalInvocationID.y >= band_rows)", "    uvec3 pos ="]
+
+[[gpu_upload_limit.mutant]]
+name = "round the last band into the clean rows"
+replace = [["gl_GlobalInvocationID.y >= band_rows", "gl_GlobalInvocationID.y > band_rows"]]
+
+[[gpu_upload_rows.mutant]]
+name = "whole uploads read at the level height"
+replace = [["pc.origin[1] = first;", "pc.origin[1] = rows;"]]
+
+[[gpu_upload_rows.mutant]]
+name = "retry forgot remapped pages"
+replace = [[" && !tex.retry_frame;", ";"]]

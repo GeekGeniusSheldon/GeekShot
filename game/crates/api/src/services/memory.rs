@@ -27,6 +27,7 @@ use crate::journal::Write;
 use crate::value::INT_MAX;
 
 use super::Services;
+use super::calls::{CALLS, Pending};
 use super::host::MemPart;
 
 /// The most bytes one read or write takes.
@@ -110,13 +111,24 @@ fn load_run(j: Load) {
     }
 }
 
-struct Queued {
-    owner: ModId,
-    addr: u64,
-    data: Vec<u8>,
+/// One thing a mod asked of the running game, made at the frame's serial point in the order asked: a write of its
+/// memory, or a call of one of its functions (`longshot/hooks`' `call`, [`super::calls`]), so a call sees the writes
+/// before it.
+enum Queued {
+    Write { owner: ModId, addr: u64, data: Vec<u8> },
+    Call(Box<Pending>),
 }
 
-/// The memory service's state: the frame's queued writes, each mod's count of writes made.
+impl Queued {
+    fn owner(&self) -> &ModId {
+        match self {
+            Queued::Write { owner, .. } => owner,
+            Queued::Call(c) => &c.owner,
+        }
+    }
+}
+
+/// The memory service's state: the frame's queued writes and calls, each mod's count of writes made.
 #[derive(Default)]
 pub(crate) struct MemoryService {
     queue: Vec<Queued>,
@@ -203,42 +215,64 @@ impl Services {
         }
     }
 
-    /// After `update`, with the flags' writes: the queued writes made in the order of the calls, each checked again.
+    /// A checked call queued behind the writes made so far, at most [`CALLS`] a mod a frame.
+    pub(super) fn memory_queue_call(&self, call: Pending) -> ApiResult<()> {
+        let mut m = self.memory.borrow_mut();
+        let calls = m.queue.iter().filter(|q| matches!(q, Queued::Call(c) if c.owner == call.owner)).count();
+        if calls >= CALLS || m.queue.len() >= QUEUE {
+            return Err(ApiError::limit(format!(
+                "a mod calls the game at most {CALLS} times a frame (this frame's calls are made after update)"
+            )));
+        }
+        m.queue.push(Queued::Call(Box::new(call)));
+        Ok(())
+    }
+
+    /// After `update`, with the flags' writes: the queued writes and calls made in the order asked, each write checked
+    /// again.
     pub(crate) fn memory_step(&mut self, main: &MainThread) {
         let queue = std::mem::take(&mut self.memory.get_mut().queue);
-        let Some(mem) = self.hosts().memory else { return };
-        for w in queue {
-            if !self.runs(&w.owner) {
+        let mem = self.hosts().memory;
+        for q in queue {
+            if !self.runs(q.owner()) {
                 continue;
             }
-            let p = mem.part(w.addr, w.data.len() as u64);
+            let (owner, addr, data) = match q {
+                Queued::Write { owner, addr, data } => (owner, addr, data),
+                Queued::Call(c) => {
+                    self.call_now(*c);
+                    continue;
+                }
+            };
+            let Some(mem) = &mem else { continue };
+            let p = mem.part(addr, data.len() as u64);
             if !matches!(p, MemPart::Data | MemPart::Heap | MemPart::Region) {
                 host_sys::log::warn(&format!(
                     "mod runtime: {}: its write of {} bytes at 0x{:x} is dropped: the range is {} now",
-                    w.owner,
-                    w.data.len(),
-                    w.addr,
+                    owner,
+                    data.len(),
+                    addr,
                     p.name()
                 ));
                 continue;
             }
-            let mut was = vec![0; w.data.len()];
-            let had = mem.copy_out(w.addr, &mut was);
-            if !mem.copy_in(w.addr, &w.data) {
+            let mut was = vec![0; data.len()];
+            let had = mem.copy_out(addr, &mut was);
+            if !mem.copy_in(addr, &data) {
                 host_sys::log::warn(&format!(
                     "mod runtime: {}: its write of {} bytes at 0x{:x} is dropped: a page of it has no memory behind it now",
-                    w.owner,
-                    w.data.len(),
-                    w.addr
+                    owner,
+                    data.len(),
+                    addr
                 ));
                 continue;
             }
             if had {
-                self.journal.get_mut().write(main, &w.owner, Write::Memory { addr: w.addr, was, now: w.data.clone() });
+                self.journal.get_mut().write(main, &owner, Write::Memory { addr, was, now: data.clone() });
             }
-            let n = self.memory.get_mut().made.entry(w.owner.clone()).or_default();
+            let n = self.memory.get_mut().made.entry(owner.clone()).or_default();
             let line =
-                format!("mod runtime: {} changed the game's memory: {} bytes at 0x{:x}", w.owner, w.data.len(), w.addr);
+                format!("mod runtime: {} changed the game's memory: {} bytes at 0x{:x}", owner, data.len(), addr);
             if *n == 0 {
                 host_sys::log::info(&line)
             } else {
@@ -248,9 +282,9 @@ impl Services {
         }
     }
 
-    /// A stopped mod's queued writes dropped.
+    /// A stopped mod's queued writes and calls dropped.
     pub(crate) fn memory_gone(&self, id: &ModId) {
-        self.memory.borrow_mut().queue.retain(|w| &w.owner != id);
+        self.memory.borrow_mut().queue.retain(|q| q.owner() != id);
     }
 
     /// The file the game is served for a RomFS path, read from `offset`, at most `want` bytes; `Ok(None)` for none.
@@ -399,15 +433,17 @@ impl MemoryApi for Services {
     fn write(&self, cx: &mut CallCx<'_>, address: i64, data: &[u8]) -> ApiResult<()> {
         self.memory_check(address, i64::try_from(data.len()).unwrap_or(i64::MAX), true)?;
         let mut m = self.memory.borrow_mut();
-        let (writes, bytes) =
-            m.queue.iter().filter(|w| &w.owner == cx.mod_id).fold((0, 0), |(n, b), w| (n + 1, b + w.data.len()));
+        let (writes, bytes) = m.queue.iter().fold((0, 0), |(n, b), q| match q {
+            Queued::Write { owner, data, .. } if owner == cx.mod_id => (n + 1, b + data.len()),
+            _ => (n, b),
+        });
         if writes >= WRITES || bytes + data.len() > WRITE_BYTES || m.queue.len() >= QUEUE {
             return Err(ApiError::limit(format!(
                 "a mod writes at most {WRITES} times and {} KB a frame (this frame's are made after update)",
                 WRITE_BYTES >> 10
             )));
         }
-        m.queue.push(Queued { owner: cx.mod_id.clone(), addr: address as u64, data: data.to_vec() });
+        m.queue.push(Queued::Write { owner: cx.mod_id.clone(), addr: address as u64, data: data.to_vec() });
         Ok(())
     }
 

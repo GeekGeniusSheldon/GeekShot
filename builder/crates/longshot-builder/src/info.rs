@@ -36,7 +36,7 @@ pub const PROTOCOL: u32 = 2;
 /// `streamline`: `build --streamline on|off` writes the profile's choice of NVIDIA Streamline, and a build of a profile
 /// that takes it (its licenses' receipt at this builder's pin, DLSS, Windows) puts Streamline's runtime beside the game.
 /// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
-pub const BUILDER_CAPABILITIES: [&str; 13] = [
+pub const BUILDER_CAPABILITIES: [&str; 14] = [
     "play",
     "profiles",
     "fetch",
@@ -45,6 +45,7 @@ pub const BUILDER_CAPABILITIES: [&str; 13] = [
     "verify",
     "doctor",
     "mod",
+    "modpack",
     "channel",
     "storage",
     "streamline",
@@ -86,18 +87,21 @@ fn answer(
     get: &dyn Fn(&str) -> Option<String>,
 ) -> serde_json::Map<String, Value> {
     let version = me.exe.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let read = Profile::read(profile);
+    let read = Profile::read(build_driver::modhook::packs::parent(profile).unwrap_or(profile));
     let readable = read.is_ok();
     let mut p = read.ok().flatten();
     let file = p.as_ref().map(|p| &p.file);
     let s = |k: &str| file.and_then(|f| f.string(k));
+    let pack = build_driver::modhook::packs::parent(profile)
+        .and_then(|_| launcher_profile::Profile::read(&profile.join("modpack.json")).ok());
+    let active = pack.as_ref().or(file);
     let profile_json = json!({
         "dir": profile.display().to_string(),
         "exists": profile.join(play::PROFILE_FILE).is_file(),
         "readable": readable,
-        "name": s("name"), "color": s("color"), "version": s("version"), "game": s("game"),
-        "last_played": s("last_played"), "copy_of": s("copy_of"),
-        "start_slot": file.and_then(|f| f.start_slot()).and_then(Result::ok),
+        "name": active.and_then(|f|f.name()), "color": s("color"), "version": active.and_then(|f|f.version()), "game": s("game"),
+        "last_played": active.and_then(|f|f.string(if pack.is_some() {"played"} else {"last_played"})), "copy_of": s("copy_of"),
+        "start_slot": active.and_then(|f| f.start_slot()).and_then(Result::ok),
         "upscalers": file.map(|f| f.upscaler_names()).unwrap_or_default(),
         "keys": file.map(|f| f.keys().map(str::to_string).collect::<Vec<_>>()).unwrap_or_default(),
     });
@@ -159,9 +163,14 @@ pub fn run(args: &[String], me: &Me<'_>) -> ExitCode {
     };
     let json = asked == Some(crate::output::Output::Json);
     let mut profile: Option<String> = None;
+    let mut pack = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--modpack" => match it.next() {
+                Some(name) => pack = Some(name),
+                None => return crate::usage_error("--modpack needs a folder".into(), json),
+            },
             "--profile" => match it.next() {
                 Some(p) => profile = Some(p.clone()),
                 None => return crate::usage_error("--profile needs a value".into(), json),
@@ -179,7 +188,14 @@ pub fn run(args: &[String], me: &Me<'_>) -> ExitCode {
     }
     let o = crate::output::set(asked.or(Some(crate::output::Output::Text)));
     let version = me.exe.parent().unwrap_or(Path::new("."));
-    let fields = answer(me, &profile.dir, profile.upscalers(version), &build_driver::env);
+    let dir = match pack {
+        Some(name) => match build_driver::modhook::packs::resolve(&profile.dir, name) {
+            Ok(dir) => dir,
+            Err(e) => return crate::usage_error(e.to_string(), json),
+        },
+        None => profile.dir.clone(),
+    };
+    let fields = answer(me, &dir, profile.upscalers(version), &build_driver::env);
     Reporter::stdout(o.format()).send(Event::Info { fields });
     ExitCode::SUCCESS
 }

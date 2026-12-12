@@ -41,7 +41,7 @@ impl std::error::Error for LockError {}
 /// The profile's edit lock, held until this is dropped (the operating system frees it then, or when the process ends).
 #[derive(Debug)]
 pub struct EditGuard {
-    _file: File,
+    file: File,
 }
 
 /// The profile `profile`'s edit lock for the moment of a change to it, waiting up to [`WAIT`]: every edit of a
@@ -62,18 +62,37 @@ impl EditGuard {
     /// [`LockError::Busy`] when it stayed held, [`LockError::Io`] when the file can't be made.
     pub fn take(profile: &Path, wait: Duration) -> Result<EditGuard, LockError> {
         std::fs::create_dir_all(profile).map_err(LockError::Io)?;
+        Self::wait(Self::open(&profile.join(EDIT_LOCK))?, wait)
+    }
+
+    /// Lock an existing directory without recreating a removed profile.
+    ///
+    /// # Errors
+    /// As [`Self::take`], also [`LockError::Io`] if the directory or lock was replaced while waiting.
+    pub fn take_existing(profile: &Path, wait: Duration) -> Result<EditGuard, LockError> {
         let path = profile.join(EDIT_LOCK);
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(LockError::Io)?;
+        Self::acquire(&path, Self::open(&path)?, wait)
+    }
+
+    fn open(path: &Path) -> Result<File, LockError> {
+        OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).map_err(LockError::Io)
+    }
+
+    fn acquire(path: &Path, file: File, wait: Duration) -> Result<EditGuard, LockError> {
+        let guard = Self::wait(file, wait)?;
+        // Removal holds this same lock across the rename. A waiter can win the old lock
+        // after a new pack has already taken the folder name, complete with its own lock.
+        if !same_lock(&guard.file, path).map_err(LockError::Io)? {
+            return Err(LockError::Io(std::io::Error::other("the profile changed while waiting for its edit lock")));
+        }
+        Ok(guard)
+    }
+
+    fn wait(file: File, wait: Duration) -> Result<EditGuard, LockError> {
         let deadline = Instant::now() + wait;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(EditGuard { _file: file }),
+                Ok(()) => return Ok(EditGuard { file }),
                 Err(TryLockError::WouldBlock) => {
                     if Instant::now() >= deadline {
                         return Err(LockError::Busy);
@@ -84,6 +103,45 @@ impl EditGuard {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn same_lock(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    let held = file.metadata()?;
+    let current = std::fs::metadata(path)?;
+    Ok(held.dev() == current.dev() && held.ino() == current.ino())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn same_lock(file: &File, path: &Path) -> std::io::Result<bool> {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+
+    // FILE_ID_INFO, as in build-core's file_id. Keep the full 128-bit id for ReFS.
+    #[repr(C)]
+    #[derive(Default, PartialEq)]
+    struct FileId {
+        volume: u64,
+        id: [u8; 16],
+    }
+    fn identity(file: &File) -> std::io::Result<FileId> {
+        const FILE_ID_INFO: i32 = 18;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetFileInformationByHandleEx(file: RawHandle, class: i32, info: *mut FileId, size: u32) -> i32;
+        }
+        let mut info = FileId::default();
+        // SAFETY: file owns a live handle and info is writable FILE_ID_INFO storage of the given size.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(file.as_raw_handle(), FILE_ID_INFO, &mut info, size_of::<FileId>() as u32)
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(info)
+    }
+    Ok(identity(file)? == identity(&File::open(path)?)?)
 }
 
 #[cfg(test)]
@@ -128,6 +186,28 @@ mod tests {
         assert!(matches!(EditGuard::take(&d, Duration::ZERO), Err(LockError::Busy)));
         drop(first);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_waiter_on_a_removed_pack_cannot_edit_its_replacement() {
+        let root = scratch("reinstall");
+        let dir = root.join("modpacks/local.practice");
+        let removing = EditGuard::take(&dir, Duration::ZERO).unwrap();
+        // Pause the editor after it opened the old lock, before its first successful try_lock.
+        let path = dir.join(EDIT_LOCK);
+        let waiting = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+        assert!(matches!(waiting.try_lock(), Err(TryLockError::WouldBlock)));
+        std::fs::rename(&dir, root.join("removed")).unwrap();
+        drop(removing);
+        let replacement = EditGuard::take(&dir, Duration::ZERO).unwrap();
+        for name in ["modpack.json", "profile.json"] {
+            std::fs::write(dir.join(name), b"{}").unwrap();
+        }
+        let stale = EditGuard::acquire(&path, waiting, Duration::ZERO);
+        assert!(matches!(stale, Err(LockError::Io(_))), "acquired the removed pack's lock: {stale:?}");
+        drop(replacement);
+        EditGuard::take_existing(&dir, Duration::ZERO).expect("the replacement has a working lock");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

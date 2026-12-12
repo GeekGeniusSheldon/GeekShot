@@ -1,4 +1,4 @@
-/* (longshot) The rule host/code_warm.c reads /proc/self/maps by, apart from the OS calls so that tests/test_code_warm.py
+/* (longshot) The rule host/code_warm.c reads /proc/self/maps by, apart from the OS calls so that host/tests/code/choose.c
    checks it without the game. Plain C, no host dependency. */
 #ifndef HOS_CODE_WARM_H
 #define HOS_CODE_WARM_H

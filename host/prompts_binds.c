@@ -1,4 +1,4 @@
-/* (longshot) The controls the button prompts follow (host/prompts.c), from the published control table (game_binds_read). tests/test_prompt_current_binds.py compiles this file. */
+/* (longshot) The controls the button prompts follow (host/prompts.c), from the published control table (game_binds_read). host/tests/prompts/current_binds.c compiles this file. */
 #include "prompts_parts.h"
 
 _Static_assert(BINDS == GAME_PROMPTS_BINDS, "game.h's controls for the prompts are these");

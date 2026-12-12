@@ -240,8 +240,8 @@ impl std::fmt::Debug for PackageFiles {
 impl PackageFiles {
     /// The package at `path`; `unpack_cache` is where [`ModFiles::disk_path`] unpacks it (`None`: it cannot).
     pub fn open(path: &Path, unpack_cache: Option<PathBuf>) -> Result<PackageFiles> {
+        use content::archive::Digest as _;
         let archive = content::archive::Archive::open(path, None)?;
-        let max = usize::try_from(FILE_MAX).unwrap_or(usize::MAX);
         let mut each = Vec::new();
         for i in 0..archive.count() {
             if archive.is_folder(i) {
@@ -249,8 +249,19 @@ impl PackageFiles {
             }
             let Some(name) = archive.name(i) else { continue };
             check(name)?;
-            let data = archive.read(i, max)?;
-            each.push((name.to_owned(), data.len() as u64, content::archive::sha256_hex(&data), i));
+            // (each entry hashed as it unpacks, a part at a time: an entry of gigabytes is never held in memory; the
+            // archive's limits hold it to FILE_MAX)
+            let mut h = content::archive::Sha256::new();
+            let mut size = 0u64;
+            archive.extract(i, &mut |chunk| {
+                h.update(chunk);
+                size += chunk.len() as u64;
+                Ok(())
+            })?;
+            if size > FILE_MAX {
+                return Err(Error::Blob(blobstore::Error::TooLarge { max: FILE_MAX }));
+            }
+            each.push((name.to_owned(), size, format!("{:x}", h.finalize()), i));
         }
         if each.is_empty() {
             return Err(Error::Shape(format!("{}: no files", path.display())));

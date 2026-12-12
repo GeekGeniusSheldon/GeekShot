@@ -643,7 +643,18 @@ mod tests {
         assert_eq!(d("test_microphone"), mic);
         assert!(d("dlss5_preset").keys.contains(&"dlss5_detail".to_owned()), "dlss5.preset by its rows");
         assert!(d("dlss5_preset").keys.contains(&"dlss5_custom".to_owned()));
-        assert_eq!(d("sim_turf_actor_preset").keys, crate::settings::sim_turf::ROWS);
+        let turf = d("sim_turf_actor_preset");
+        for key in [
+            "sim_turf_actor_renderer",
+            "sim_turf_actor_blades",
+            "sim_turf_actor_reach",
+            "sim_turf_actor_fade_start",
+            "view_distance_preset",
+            "quality_preset",
+            "memory_budget",
+        ] {
+            assert!(turf.keys.iter().any(|k| k == key), "{key}: {turf:?}");
+        }
         assert_eq!(d("ray_tracing_preset").keys, crate::settings::ray_tracing::ROWS);
         assert_eq!(d("motion_controls").facts, [Fact::Gyro]);
         assert_eq!(d("dynamic_resolution").facts, [Fact::DynamicResolution]);

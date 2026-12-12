@@ -804,8 +804,11 @@ fn pin_link(g: &mut GuestCtx<'_>, actor: u64, pos: [f32; 3], vel: [f32; 3]) -> b
     if !write_position(arg, pos) || crate::call::actors::set_position_direct(g, actor, arg).is_err() {
         return false;
     }
-    let controller =
-        crate::actors::controller_with(actor, crate::layout::actors::CCT_SET_VELOCITY_SLOT, Location::actors_cctSetVelocity);
+    let controller = crate::actors::controller_with(
+        actor,
+        crate::layout::actors::CCT_SET_VELOCITY_SLOT,
+        Location::actors_cctSetVelocity,
+    );
     if let Some(c) = controller
         && write_position(arg, vel)
     {
@@ -1667,4 +1670,3 @@ mod tests {
         }
     }
 }
-

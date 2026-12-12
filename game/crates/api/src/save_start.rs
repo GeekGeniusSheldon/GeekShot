@@ -7,6 +7,11 @@
 //!
 //! **The launcher's save slot.** `HOS_START_SLOT=<n>` starts this run on the save in `slot_<nn>` instead of the newest.
 //!
+//! **The save slots mod's folders.** The game's own six slots a quest are `slot_00` to `slot_05`; the save slots mod
+//! (`game/mods/save-slots`) numbers 50 a quest, the two quests taking turns past the game's six. [`file_slot`] and
+//! [`quest_slot`] are that numbering and its inverse, shared with the mod and the title skip ([`crate::title_skip`]),
+//! so a folder is turned back into its quest and slot.
+//!
 //! The launcher's save picker sets it for one run; unset, the skip is as before (the newest save, while the row is on).
 //! An explicit slot is followed only while the Skip title row is on (with it off the title shows), and never changes the row. A slot that has no save
 //! (no `progress.sav`, or an empty one), or a value that is no slot, leaves the title screen's file list for the
@@ -96,10 +101,81 @@ pub fn newest_save_here() -> Option<NewestSave> {
     newest_save(&host_sys::paths::dir(host_sys::paths::Dir::Saves)?)
 }
 
+/// The most saves a quest has (the Save slots mod's).
+pub const QUEST_SLOTS: u32 = 50;
+
+/// The Normal Quest's slot whose saves are in `slot_<folder>`, as the game numbers them: the folder's number below 6;
+/// past the game's own twelve folders the Save slots mod's even ones, in turn (`slot_12` is slot 6, `slot_24` slot 12).
+/// `None` for a Master Quest folder.
+#[must_use]
+pub fn normal_slot(folder: u32) -> Option<u32> {
+    match folder {
+        0..=5 => Some(folder),
+        12..=SLOT_MAX if folder.is_multiple_of(2) => Some(6 + (folder - 12) / 2),
+        _ => None,
+    }
+}
+
+/// The account whose saves the game plays: the same in every build (`user_uid` in `host/nn_applet.c`).
+pub const ACCOUNT: &str = "5a3c9e1f0b7d24680000000000000001";
+
+/// The Normal Quest's slots that hold a save in `saves` (the saves' folder, as [`newest_save`] takes it), each with the
+/// time of its `progress.sav`, by slot number: the game's account's alone.
+#[must_use]
+pub fn slots(saves: &Path) -> Vec<(u32, u64)> {
+    let user = saves.join("save").join(ACCOUNT);
+    let mut found = std::collections::BTreeMap::new();
+    for name in folders(&user).unwrap_or_default() {
+        let Some(slot) = slot_number(&name).and_then(normal_slot) else { continue };
+        let folder = user.join(&name);
+        if saved(&folder) {
+            found.insert(slot, file_time(&folder.join("progress.sav")));
+        }
+    }
+    found.into_iter().collect()
+}
+
 /// The switch the launcher sets.
 pub const SWITCH: &str = "HOS_START_SLOT";
 /// The highest slot number (`slot_00` to `slot_99`).
 pub const SLOT_MAX: u32 = 99;
+
+/// The game's own slots a quest: `slot_00` to `slot_05`, Master Quest's the same six again as `slot_06` to
+/// `slot_11`.
+pub const GAME_SLOTS: u32 = 6;
+/// The slots a quest has with the save slots mod (`game/mods/save-slots`): 50, the two quests taking turns past the
+/// game's six, so the folders run `slot_00` to `slot_99`.
+pub const SLOTS_PER_QUEST: u32 = QUEST_SLOTS;
+
+/// The folder the save slots mod gives a quest's slot (`logical`, 0 up): the game's own below [`GAME_SLOTS`], else the
+/// two quests taking turns (normal `12, 14, ... 98`, Master Quest `13, 15, ... 99`). The mod numbers the folders with
+/// it ([`crate::save_start`] is where `game/mods/save-slots/src/files.rs` gets it): [`quest_slot`] turns one back.
+#[must_use]
+pub fn file_slot(master_quest: bool, logical: u32) -> u32 {
+    if logical < GAME_SLOTS {
+        logical + if master_quest { GAME_SLOTS } else { 0 }
+    } else {
+        2 * GAME_SLOTS + 2 * (logical - GAME_SLOTS) + u32::from(master_quest)
+    }
+}
+
+/// The quest and slot a folder is, as the save slots mod numbers them: `(master_quest, logical)`, or `None` when the
+/// folder is no slot. The 100 slots are [`file_slot`]'s own; `slot_06` to `slot_11` are the game's Master Quest, and
+/// past them the normal quest takes the even folders and Master Quest the odd.
+#[must_use]
+pub fn quest_slot(folder: u32) -> Option<(bool, u32)> {
+    if folder < GAME_SLOTS {
+        Some((false, folder))
+    } else if folder < 2 * GAME_SLOTS {
+        Some((true, folder - GAME_SLOTS))
+    } else if folder <= SLOT_MAX {
+        let past = folder - 2 * GAME_SLOTS;
+        let logical = GAME_SLOTS + past / 2;
+        (logical < SLOTS_PER_QUEST).then_some((past % 2 == 1, logical))
+    } else {
+        None
+    }
+}
 
 /// What a run starts on.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -139,12 +215,12 @@ pub fn parse(value: Option<&str>) -> Result<Option<u32>, String> {
     }
 }
 
-/// A slot folder's number: `slot_<digits>` (any case on Windows, as its file search matches).
+/// A slot folder's number: `slot_NN` (any case on Windows, as its file search matches).
 pub fn slot_number(name: &str) -> Option<u32> {
     let head = name.get(..5)?;
     let ok = if cfg!(windows) { head.eq_ignore_ascii_case("slot_") } else { head == "slot_" };
     let digits = &name[5..];
-    (ok && !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
+    (ok && digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
 }
 
 /// Whether a slot folder holds a save: a `progress.sav` that is not empty.
@@ -201,6 +277,38 @@ pub fn to_record(newest: Option<String>, start: Start) -> SaveStart {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_is_the_one_the_host_gives_the_game() {
+        let host = include_str!("../../../../host/nn_applet.c");
+        let words = format!("user_uid[2] = {{0x{}ULL, 0x{}ULL}}", &ACCOUNT[16..], &ACCOUNT[..16]);
+        assert!(host.contains(&words), "host/nn_applet.c's user_uid is not {ACCOUNT}: {words}");
+    }
+
+    #[test]
+    fn the_slots_listed_are_the_games_accounts_saves_that_are_not_empty() {
+        let root = std::env::temp_dir().join(format!("longshot-slots-{}", std::process::id()));
+        let put = |user: &str, slot: &str, bytes: &[u8]| {
+            let dir = root.join("save").join(user).join(slot);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("progress.sav"), bytes).unwrap();
+        };
+        put(ACCOUNT, "slot_01", b"save");
+        put(ACCOUNT, "slot_12", b"save");
+        put(ACCOUNT, "slot_02", b"");
+        put(ACCOUNT, "slot_+3", b"save");
+        put("another", "slot_04", b"save");
+        let found: Vec<u32> = slots(&root).into_iter().map(|(s, _)| s).collect();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(found, [1, 6]);
+    }
+
+    #[test]
+    fn a_folder_is_the_normal_quests_slot_as_the_game_numbers_it() {
+        assert_eq!([0, 5, 12, 14, 24, 58, 98].map(normal_slot), [0, 5, 6, 7, 12, 29, 49].map(Some));
+        // (Master Quest's folders, and one past the last)
+        assert_eq!([6, 11, 13, 99, 100].map(normal_slot), [None; 5]);
+    }
     use host_sys::fake;
 
     fn profile(name: &str, slots: &[(&str, usize)]) -> PathBuf {
@@ -212,6 +320,32 @@ mod tests {
             std::fs::write(p.join(slot).join("progress.sav"), vec![1u8; *size]).unwrap();
         }
         p
+    }
+
+    /// The save slots mod's numbering: the game's own six, then the two quests taking turns to `slot_99`, and back
+    /// from a folder to the quest and slot it is.
+    #[test]
+    fn a_slot_s_folder_is_its_quest_and_record_and_back() {
+        for i in 0..GAME_SLOTS {
+            assert_eq!(file_slot(false, i), i);
+            assert_eq!(file_slot(true, i), GAME_SLOTS + i);
+        }
+        assert_eq!((file_slot(false, 6), file_slot(true, 6)), (12, 13));
+        assert_eq!((file_slot(false, 7), file_slot(true, 7)), (14, 15));
+        assert_eq!((file_slot(false, 49), file_slot(true, 49)), (98, 99));
+        let mut seen = std::collections::BTreeSet::new();
+        for mq in [false, true] {
+            for i in 0..SLOTS_PER_QUEST {
+                let f = file_slot(mq, i);
+                assert_eq!(quest_slot(f), Some((mq, i)), "slot_{f:02}");
+                assert!(seen.insert(f), "each folder once");
+            }
+        }
+        assert_eq!(seen.len(), 100);
+        assert_eq!(seen.last(), Some(&(2 * GAME_SLOTS + 2 * (SLOTS_PER_QUEST - GAME_SLOTS) - 1)));
+        assert_eq!(quest_slot(2 * GAME_SLOTS), Some((false, GAME_SLOTS)), "the first normal slot past the game's");
+        assert_eq!(quest_slot(2 * GAME_SLOTS + 1), Some((true, GAME_SLOTS)), "Master Quest's beside it");
+        assert_eq!(quest_slot(SLOT_MAX + 1), None, "past slot_99");
     }
 
     #[test]

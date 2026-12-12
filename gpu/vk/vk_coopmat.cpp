@@ -767,7 +767,7 @@ void software_multiplies(const char* why) {
 }
 /// (longshot, mma_layout.h global_table_loop) Intel's Mesa driver only for now (Mesa inlines DontInline; Windows not tried); env is
 /// the global_table_loop setting as RX_VK_GM_LOOP's text, 0 or 1 over the default. A table indexed by the loop's counter needs dynamic indexing of storage buffer arrays
-/// (tests/test_global_table_loop.py)
+/// (gpu/vk/tests/shader/global_table_loop.cpp)
 bool table_loop_wanted(VkDriverId driver, bool dynamic_indexing, const char* env) {
     return (env ? !env_value_off(env) : driver == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA) && dynamic_indexing;
 }
@@ -816,7 +816,7 @@ void wmma16_init() {
          mma_wmma16_fused ? "fused" : "unfused", mma_wmma16_fast ? "fast K=16" : "exact K=8");
 }
 /// (longshot, mma_layout.h graphics_table_loads) 1 by default, RX_VK_GP_TABLE's 0, 1 or 2 over it (anything else 0); 0 where the
-/// table cannot hold the pools: the guest's memory not imported, or no device addresses (tests/test_mesh_fallback_pages.py)
+/// table cannot hold the pools: the guest's memory not imported, or no device addresses (gpu/vk/tests/recompiler/mesh_fallback_pages.cpp)
 int table_loads_wanted(const char* env, bool host_import, bool device_addresses) {
     int v = env ? std::atoi(env) : 1;
     if (v != 1 && v != 2) v = 0;
@@ -824,7 +824,7 @@ int table_loads_wanted(const char* env, bool host_import, bool device_addresses)
 }
 /// (longshot, mma_layout.h mesh_fallback_shared_warp) the policy's default (device_policy.h mesh_shared_warp: Mesa's Intel
 /// driver, and AMD's Windows driver on GPUs whose compute stages run only wider than 32 lanes, GCN); env is RX_VK_MESH_SHARED_WARP, unset or empty the
-/// default, an off word off, anything else on (tests/test_mesh_fallback_shared_warp.py, tests/test_gcn_mesh_shared_warp.py)
+/// default, an off word off, anything else on (gpu/vk/tests/recompiler/mesh_fallback_shared_warp.cpp, gpu/vk/tests/device/gcn_mesh_shared_warp.cpp)
 bool shared_warp_wanted(bool by_policy, const char* env) {
     return env && *env ? !env_value_off(env) : by_policy;
 }

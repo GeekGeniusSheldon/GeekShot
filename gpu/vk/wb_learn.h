@@ -16,7 +16,7 @@
 // binding starts its probation again.
 //
 // Backed by flat sorted arrays with branchless binary search (cmovbe on x86-64) instead of std::map, cutting lookup latency ~2.9x
-// inside vk_memory.cpp's hot mutex. Plain rules, no locking and no Vulkan: tests/test_wb_learn.cpp runs them.
+// inside vk_memory.cpp's hot mutex. Plain rules, no locking and no Vulkan: gpu/vk/tests/writeback/wb_learn.cpp runs them.
 #pragma once
 #include <algorithm>
 #include <cstddef>

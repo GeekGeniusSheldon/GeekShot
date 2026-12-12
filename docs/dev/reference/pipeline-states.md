@@ -61,4 +61,4 @@ python -I scripts/pipeline_tour.py compare <new>/play.bin <old>/play.bin  # what
 - `--vk-profile <dir>` also records the renderer's play profile
   ([developing](../developing.md#record-the-renderers-play-profile)).
 
-`tests/test_pipeline_tour.py` checks the tour against a fake bridge.
+`tests/py/test_pipeline_tour.py` checks the tour against a fake bridge.

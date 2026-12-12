@@ -5,7 +5,7 @@
 // NVIDIA card with the cores says RTX in its name ("NVIDIA GeForce RTX 3090", "Quadro RTX 5000", "NVIDIA RTX A4000",
 // "NVIDIA RTX 6000 Ada Generation"), so a name without it is not offered the rows: a name the rule does not know is left
 // out rather than offered at software speed. Pure:
-// tests/test_rt_offered.py. RX_VK_RT still turns the parts on there (vk_rt.h mode).
+// gpu/vk/tests/rt/rt_scene_rules.cpp. RX_VK_RT still turns the parts on there (vk_rt.h mode).
 #pragma once
 
 #include <cstdint>

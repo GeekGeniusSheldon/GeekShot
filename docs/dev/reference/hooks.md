@@ -16,7 +16,7 @@ wrote its line. What is done another way, and why, is [below](#what-is-done-anot
 | The core's own callbacks, on their sites from the start | `game/crates/game-core` (`game_core::engine::install`) |
 | The mods' own sites (the unsafe tier: a manifest mod's `sites.toml`) | `builder/crates/sites/src/modsites.rs`, placed by the lift after the game's (`lift::whole::mod_sites`), taken by the build (`build-driver`'s `modsites.rs`); the slots they call, `game_sites::modsite` ([below](#a-mods-own-sites-the-unsafe-tier)) |
 | `vslot` sites: a thunk in a vtable's slot | `builder/crates/sites/src/vslot.rs` (the slot checked and named), `game_sites::vslot` (the thunk put in at the start) ([below](#vslot-sites)) |
-| The checks | `cargo test -p sites`, `cargo test -p edits`, `cargo test -p lift` (game-free tables and functions), and each feature's own: its callback run behind its hook as the lift lowers it (`tests/sitehooks.py`, `longshot-builder dev site-hooks`: [the builder](builder.md#building-and-checking-the-builder)) |
+| The checks | `cargo test -p sites`, `cargo test -p edits`, `cargo test -p lift` (game-free tables and functions), and each feature's own: its callback run behind its hook as the lift lowers it (`longshot-builder dev site-hooks`: [the builder](builder.md#building-and-checking-the-builder)) |
 
 The build id is main's 40-digit build id in lower case, as the lift reads it from the image (the supported dump's is
 `e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348`, `e0f3ccfa` for short: a `builds` key is the id's first 8 to 40 digits). A
@@ -513,9 +513,10 @@ the ones below it (`api::manifest::permission::HOOK_TIERS`; a grant of `hooks.un
 a row of `sites.toml` naming one of the game's sites (`site = "items.pouchAdd"`) needs `hooks.observe` for an event and
 `hooks.change` for a filter, a site of the mod's own `hooks.unsafe`. The build takes a `sites.toml` whose rows all name
 the game's sites from a mod holding `hooks.observe` or above, one with a site of its own only with `hooks.unsafe`
-(`sites::modsites::table_tier`); `Longshot.exe mod check` says the same (`sites.permission`). A mod's `sites.toml` is
+and a `[[function]]` row (a function the mod calls) only with `hooks.call`, which no tier holds
+(`sites::modsites::table_permissions`); `Longshot.exe mod check` says the same (`sites.permission`). A mod's `sites.toml` is
 its code, hashed and accepted in the Mods tab before a build takes it, except an observe-only mod's: its `sites.toml`
-is its only code and it asks for `hooks.observe` and no higher tier (nor `exefs`), so it can only hear the game's sites'
+is its only code and it asks for `hooks.observe` and no higher tier (nor `hooks.call` or `exefs`), so it can only hear the game's sites'
 events and their arguments (`mods_stamp::observe_only`, which the builder's `game_files::code_mods`, `modsites::collect`
 and the game's `api::loader` all ask). It is taken with no acceptance and no code warning, and never asked again when
 it changes.
@@ -675,9 +676,14 @@ at one point (function, form and offset, one thread, neither a data rule, their 
 together) share one slot and one hook. A row naming one of the game's sites (`site = "items.pouchAdd"`) takes no slot:
 the build checks this build places that site as a callback site that is not an outcome site on a worker thread.
 
+A mod's table may also have `[[function]]` rows, the functions of the game it calls
+([unsafe.md](../../modding/unsafe.md#calling-the-games-functions)). Each is found as a site at an entry is, must be the
+entry of a function the lift made, and places nothing: the lifted code is the same with or without it.
+
 What became of each is `gen/mod_sites.txt`, which the build puts in the game folder with a whole-mod line (`*`) for
 each mod it left out before the lift: a line a site, tab-separated, `mod, hash, site, slot, thread, shape, at,
-can_return, rule, args, engine, note` (format 2). The game reads it at its start (`api::services::hooks`): its slots'
+can_return, rule, args, engine, note` (format 2); and a line a function, `mod, hash, name, call, function, args,
+returns, note`. The game reads it at its start (`api::services::hooks`): its slots'
 arguments, and for the Mods tab ("Waits for a build", "Not available for your game version" with the note).
 
 ## How a site is placed
@@ -822,7 +828,7 @@ in `host/nvn_native.c`:
 
 An SDK function the lift reaches through its PLT (`SleepThread`, `ReceiveLightMessageQueue`, `WaitEvent`) is no
 function the lift calls plainly, so its call cannot be replaced: the site is `before` the call, and leaves a mark on its
-thread that the SDK function's HLE, the next thing that thread runs, takes. `tests/test_present_sites.py` checks the
+thread that the SDK function's HLE, the next thing that thread runs, takes. `host/tests/present/sites.c` checks the
 rows, the installs, the callbacks' logic, and that no host C names those return addresses.
 
 ## What a site costs

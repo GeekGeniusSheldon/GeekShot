@@ -41,6 +41,7 @@ test('canonical guide images resolve to this site, with descriptive alt text', a
   for (const [page, files] of Object.entries({
     install: ['launcher-welcome.png', 'launcher-build.png'],
     mods: ['launcher-mods.png'],
+    'mod-packs': ['launcher-mod-packs.png', 'launcher-mod-pack-export.png'],
     saves: ['launcher-manage-saves.png', 'launcher-saves.png', 'launcher-import.png', 'launcher-import-confirm.png'],
   })) {
     const { markdown } = await renderPage(page);
@@ -67,4 +68,12 @@ test('transfer illustrations remain within the action they explain', async () =>
   assert.ok(confirmation?.includes('When the source and destination are correct'));
   assert.ok(!chooser?.includes('launcher-import-confirm.png'));
   assert.ok(!confirmation?.includes('Start Longshot and load your save'));
+});
+
+test('the Mods guide leads to the local pack walkthrough and both index actions', async () => {
+  const mods = await renderPage('mods');
+  const packs = await renderPage('mod-packs');
+  assert.ok(mods.markdown.includes('](/mod-packs/)'));
+  assert.ok(packs.markdown.includes('](https://longshot-mods.magicbean.dev/packs/)'));
+  assert.ok(packs.markdown.includes('](https://longshot-mods.magicbean.dev/packs/submit/)'));
 });

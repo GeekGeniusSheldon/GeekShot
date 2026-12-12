@@ -1,0 +1,6 @@
+# Pieces of the compute code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[warm_computes_apart]
+source = "gpu/vk/vk_draw.cpp"
+block = "size_t warm_computes_apart(const std::function<void(size_t done, size_t total)>& progress, const std::function<void(Program&)>& warm,\n"

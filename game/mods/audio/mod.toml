@@ -33,12 +33,11 @@ id = "audio_output"
 switch = "HOS_AUDIO_CHANNELS"
 switchValues = ["", "2", "6", ""]
 type = "choice"
-options = ["Auto", "Stereo", "5.1", "Mono"]
-hints = [
-  "5.1 when the selected/default output has 5.1 or more speakers at startup, else stereo.",
-  "Stereo, whatever the device has.",
-  "5.1, whatever the device has. Mixed down on stereo speakers.",
-  "The stereo average in both ears. Changes live on stereo output; restart from 5.1.",
+options = [
+  { label = "Auto", hint = "5.1 when the selected/default output has 5.1 or more speakers at startup, else stereo." },
+  { label = "Stereo", hint = "Stereo, whatever the device has." },
+  { label = "5.1", hint = "5.1, whatever the device has. Mixed down on stereo speakers." },
+  { label = "Mono", hint = "The stereo average in both ears. Changes live on stereo output; restart from 5.1." },
 ]
 label = "Speaker layout"
 help = "The speakers the game mixes for. Mono/Stereo changes live on stereo output; channel layout changes need a restart."
@@ -55,10 +54,9 @@ hintWhen = [
   { when = "value >= 2", text = "This microphone, by its name. A change applies at once." },
 ]
 type = "choice"
-options = ["Off", "Default"]
-hints = [
-  "The game hears silence.",
-  "The system's default recording device. On Windows, desktop apps must be allowed to use the microphone (Settings, Privacy & security).",
+options = [
+  { label = "Off", hint = "The game hears silence." },
+  { label = "Default", hint = "The system's default recording device. On Windows, desktop apps must be allowed to use the microphone (Settings, Privacy & security)." },
 ]
 default = 1
 choicesFrom = "microphones"

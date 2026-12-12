@@ -111,6 +111,16 @@ impl SaveLock {
     /// process holds it. As the launcher: shared with no other handle on Windows, and a lock file that is a link or not
     /// a file refused.
     pub fn take(profile: &Path) -> Result<Option<SaveLock>> {
+        Self::open(profile, false)
+    }
+
+    /// Exclude save writers through a pack folder rename. The caller holds the parent profile lock
+    /// until the renamed pack has been removed. Normal play and save edits keep their exclusive handles.
+    pub fn take_for_removal(profile: &Path) -> Result<Option<SaveLock>> {
+        Self::open(profile, true)
+    }
+
+    fn open(profile: &Path, _moving: bool) -> Result<Option<SaveLock>> {
         std::fs::create_dir_all(profile).at(profile)?;
         let path = profile.join(SAVE_FILE);
         if let Ok(meta) = std::fs::symlink_metadata(&path)
@@ -121,10 +131,15 @@ impl SaveLock {
         let mut options = OpenOptions::new();
         options.create(true).truncate(false).read(true).write(true);
         #[cfg(windows)]
-        std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
+            // Allow the directory move only. A game or save editor must still open for read/write.
+            options.share_mode(if _moving { FILE_SHARE_DELETE } else { 0 });
+        }
         let file = match options.open(&path) {
             Ok(file) => file,
-            // (Windows: the other holder's handle, shared with no one, keeps this open out: ERROR_SHARING_VIOLATION)
+            // (Windows: the other holder denies read/write sharing: ERROR_SHARING_VIOLATION)
             Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(None),
             Err(e) => return Err(Error::io(&path, e)),
         };
@@ -238,6 +253,29 @@ mod tests {
         assert!(!ProfileLock::held(&ann));
         assert!(ProfileLock::take(&ann).unwrap().is_some(), "let go: the next start takes it");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_pack_move_keeps_competing_save_writers_out() {
+        let d = scratch("pack-move");
+        let pack = d.join("pack");
+        let gone = d.join("removed");
+        let writer = SaveLock::take(&pack).unwrap().unwrap();
+        assert!(SaveLock::take_for_removal(&pack).unwrap().is_none());
+        drop(writer);
+        let held = SaveLock::take_for_removal(&pack).unwrap().unwrap();
+        assert!(SaveLock::take(&pack).unwrap().is_none());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::DELETE;
+            // The handle must let the filesystem move this entry, even while denying new writers.
+            drop(OpenOptions::new().access_mode(DELETE).open(pack.join(SAVE_FILE)).unwrap());
+        }
+        std::fs::rename(&pack, &gone).unwrap();
+        assert!(SaveLock::take(&gone).unwrap().is_none());
+        drop(held);
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // is in none of them was not written by the GPU: gpu_wrote_into says so without its lock and its walk of the map of
 // written ranges. A bit is never cleared, and addresses past 40 bits share the bits of those below: a set bit means
 // "ask the map", a clear one "no".
-// tests/test_wrote_regions.py
+// gpu/vk/tests/texture/wrote_regions.cpp
 #pragma once
 #include <algorithm>
 #include <atomic>

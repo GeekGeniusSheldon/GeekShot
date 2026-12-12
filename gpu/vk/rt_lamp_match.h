@@ -1,7 +1,7 @@
 // (Ported from #1151, Drommedhar's emissive lights thread, GPL.)
 // The game's own lamps next to our lantern lights (vk_rt_emitters.cpp, docs/dev/reference/ray-tracing.md, Lantern lights): the lit programs light every lamp of the game's
 // light table themselves, so a lantern that has such a lamp would be lit twice, by the game and by the light grid. A bulb that has a game lamp within kReach is the lamp's own bulb:
-// its light is left out of the grid. The rules, with no Vulkan in them, so that tests/test_rt_lamp_match.py builds and runs them without the game.
+// its light is left out of the grid. The rules, with no Vulkan in them, so that gpu/vk/tests/rt/rt_lamp_match.cpp builds and runs them without the game.
 //
 // The table. A lit draw binds the game's light table as its storage buffer 1 (vk_rt_lamps.cpp reads the same one): kRecords records of kRecordFloats floats; a record's word 4 is
 // its type (100 a point lamp, 1 a spot), words 8 to 10 its colour, word 11 one over its range, words 12 to 14 its place in the world. A record that is not one of those types, has

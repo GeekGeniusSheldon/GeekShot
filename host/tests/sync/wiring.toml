@@ -1,0 +1,21 @@
+# The guest sync objects' wiring (tests/README.md): text host/nn_os_sync.c must have or lack.
+
+# (test_cv_signal_early: the waiter count is atomic, read without cv->lk)
+[[rule]]
+file = "host/nn_os_sync.c"
+lacks = ["cv_waiting++", "cv_waiting--"]
+why = "cv_waiting is written only with atomics: the Signal reads it without cv->lk"
+
+# ---- (batch 31-32) ----
+[[rule]]
+file = "host/nn_os_sync.c"
+has = ["static inline int obj_cache_mode_read(void) {"]
+why = "a lookup reads the cache mode inline, not by a call (712ee7e7 called one on every lookup); weaker than the old assembly check"
+
+# (batch 33-34: the timed and try semaphore acquires are the HLE's, or they never see an HLE release)
+[[rule]]
+file = "host/nn_os_sync.c"
+has = ["HLE(_ZN2nn2os21TimedAcquireSemaphoreEPNS0_13SemaphoreTypeENS_8TimeSpanE) { RET(sema_acquire_for(obj(ARG(0), K_SEMA), (int64_t)ARG(1))); }",
+       "HLE(_ZN2nn2os26TimedAcquireLightSemaphoreEPNS0_18LightSemaphoreTypeENS_8TimeSpanE) { RET(sema_acquire_for(obj(ARG(0), K_SEMA), (int64_t)ARG(1))); }",
+       "HLE(_ZN2nn2os24TryAcquireLightSemaphoreEPNS0_18LightSemaphoreTypeE) { RET(sema_acquire_for(obj(ARG(0), K_SEMA), 0)); }"]
+why = "the C library's and NVIDIA's timed semaphore waits run on the HLE's objects"

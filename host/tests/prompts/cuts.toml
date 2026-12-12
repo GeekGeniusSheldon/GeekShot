@@ -1,0 +1,39 @@
+# Pieces of the host's prompts code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+# (the ocarina's note icons: which runs of a face's textures.bin the controls and the Ocarina controls row choose)
+[prompts_switch_buttons]
+source = "gpu/vk/vk_api.h"
+block = "enum { HOS_SW_A"
+
+[prompts_texture_runs]
+source = "host/prompts.c"
+parts = [{block = "static void add_run("}, {block = "static Run *texture_runs("}]
+
+# (batch 33-34: the Guide's start-up files)
+[prompts_guide_startup]
+source = "host/prompts.c"
+parts = [{block = "static int startup_guide_files("}, {between = ["static char prompt_paths", "int hos_prompts_romfs("]},
+         {block = "int hos_prompts_romfs("}]
+
+# (batch 33-34: where the prompts find the game's layouts while it runs)
+[prompts_run_type]
+source = "game/game.h"
+block = "typedef struct GamePromptsRun "
+
+[prompts_layout_type]
+source = "host/prompts.c"
+between = ["typedef struct {\n    Run *runs;", "} Layout;"]
+
+[prompts_find_layouts]
+source = "host/prompts.c"
+parts = [{block = "static void layout_free("}, {block = "static int run_as_served("}, {block = "static int run_here("},
+         {block = "static size_t runs_as_served("}, {block = "static int unpacked("}, {block = "static void find_layouts("}]
+
+[prompts_live]
+source = "host/prompts.c"
+parts = [{block = "static int live_parts(void) {"}, {block = "int hos_prompts_live_parts(void) {"}, {block = "void hos_prompts_live(void) {"}]
+
+[prompts_layout_tail]
+source = "host/prompts.c"
+parts = [{block = "static int in_runs("}, {block = "static size_t read_layout_tail("}]

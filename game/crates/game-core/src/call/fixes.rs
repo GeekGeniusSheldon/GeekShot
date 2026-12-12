@@ -1,11 +1,13 @@
-//! Calls into the game for the core fixes: a heap's own methods, from its vtable (the heap retry).
+//! Calls into the game for the core fixes: a heap's own methods, from its vtable (the heap retry), and an actor
+//! handle's release (the owned horse).
 //!
-//! Each is called as the game would call it, with the failed call's return address as LR, and every register put back
-//! afterwards (the host's `game_call`).
+//! Each is called as the game would call it, with every register put back afterwards (the host's `game_call`). The heap
+//! methods get the failed call's return address as LR; the handle's release gets the default guest call's (LR 0).
 
 use guest::{CallOpts, GameFn};
 
 use crate::call::{self, Caller, GameCallError};
+use crate::locations::Location;
 
 /// A heap's free size (its vtable's +0x80, `getFreeSize`): the bytes it could still hand out. `f` is the method read
 /// from the heap's vtable.
@@ -28,6 +30,12 @@ pub fn heap_try_alloc(
     let f = call::fixed(GameFn(f), "a heap's tryAlloc")?;
     let opts = CallOpts { lr: Some(lr), ..CallOpts::default() };
     Ok(c.call_with(f, opts, &[heap, size, align])?.x0)
+}
+
+/// An actor handle's slot released as OwnedHorseMgr's reset releases it (actors.handleRelease, `(slot, arg)`):
+/// whether the handle was freed, the game then having cleared the slot. An empty slot answers `true` at once.
+pub fn handle_release(c: &mut impl Caller, slot: u64, arg: u64) -> Result<bool, GameCallError> {
+    Ok(call::at(c, Location::actors_handleRelease, &[slot, arg])? & 1 != 0)
 }
 
 #[cfg(test)]

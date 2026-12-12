@@ -50,7 +50,7 @@ fn preset(name: &str) -> Option<&'static str> {
 /// off (the run's saves are thrown away, and "Saving" mid-run is noise), and the FPS counter on 5 "Dev", so the run
 /// shows its numbers and the version, GPU and driver it ran on. The mouse camera 2 "Off": a run takes no input. Skip
 /// cinematics on: a story cutscene a run walks into (a first visit's) is skipped, as no area measures one. The
-/// fast-forward trigger 0 "Off" (game/mods/gameplay): a held trigger or F2 would speed the run's game time. The game
+/// fast-forward trigger 0 "Off" (game/mods/gameplay): a held trigger or F3 would speed the run's game time. The game
 /// holds these over every other override of a benchmark start, preset or not (run_set.rs `benchmark_every_run`, kept
 /// in step).
 const EVERY_RUN: [&str; 8] = [

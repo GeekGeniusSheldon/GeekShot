@@ -61,6 +61,10 @@ pub struct DocOptions {
     fog_area: Mutex<String>,
     /// Where it is written; `None` (no file for this run) keeps it in memory.
     path: Option<PathBuf>,
+    /// A pack's options and presets, kept out of the system settings and controls.
+    pack: Option<api::settings::pack::PackSettings>,
+    /// The parent's mod tables to preserve on writes while a pack plays.
+    inactive: toml::Table,
     /// The settings the game owns for the native sides ([`options_store::area_decls`]), read once.
     decls: Vec<SettingDecl>,
     /// The optional mods' among them, each key's owner ([`options_store::optional_owners`]): its declared default in
@@ -124,7 +128,9 @@ impl DocOptions {
         overrides: &[(String, String)],
     ) -> Self {
         let mut doc = OptionsDoc::parse(text);
+        Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
+        let legacy_moved = options_store::migrate_legacy_choices(&mut doc, &decls);
         let mut values = options_store::read_values(&doc, &decls);
         let had = doc.has_options();
         let version = doc.value_text("options_version").map_or(0, options_store::atoi);
@@ -135,7 +141,7 @@ impl DocOptions {
         if moved {
             doc.set("options_version", &OPTIONS_VERSION.to_string());
         }
-        Self::with_doc(doc, path, decls, overrides, moved || fog_replaced, BTreeMap::new())
+        Self::with_doc(doc, path, decls, overrides, moved || fog_replaced || legacy_moved, BTreeMap::new())
     }
 
     /// `settings.toml`'s text read (not TOML: every setting at its default, the file copied beside itself as
@@ -147,9 +153,20 @@ impl DocOptions {
         decls: Vec<SettingDecl>,
         overrides: &[(String, String)],
     ) -> Self {
+        Self::from_profile(text, path, decls, overrides, false)
+    }
+
+    fn from_profile(
+        text: &str,
+        path: Option<PathBuf>,
+        decls: Vec<SettingDecl>,
+        overrides: &[(String, String)],
+        packed: bool,
+    ) -> Self {
         let schema = settings_file::Schema::native();
         let mut repaired = false;
-        let (mut doc, owners) = match settings_file::read(text, &schema) {
+        let mut inactive = toml::Table::new();
+        let (mut doc, owners) = match settings_file::read_profile(text, &schema, packed.then_some(&mut inactive)) {
             Ok(mut r) => {
                 for d in &r.dropped {
                     host_sys::log::warn(&format!("game: the settings file: {d} (its default this run)"));
@@ -169,8 +186,19 @@ impl DocOptions {
         // (the lines as the renderer and the host read them: always of the current version, and a file there is no
         // first start)
         doc.set("options_version", &OPTIONS_VERSION.to_string());
+        Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
-        Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners)
+        let mut this = Self::with_doc(doc, path, decls, overrides, repaired || fog_replaced, owners);
+        this.inactive = inactive;
+        this
+    }
+
+    // Older profiles could carry just the sliders. Preserve those choices across Auto's introduction.
+    fn legacy_turf(doc: &mut OptionsDoc) {
+        if doc.value_text(sim_turf::PRESET).is_none() && sim_turf::ROWS.iter().any(|k| doc.value_text(k).is_some()) {
+            let values = sim_turf::values(|k| doc.value_text(k).map(options_store::atoi));
+            doc.set(sim_turf::PRESET, &sim_turf::preset_of(&values).to_string());
+        }
     }
 
     fn with_doc(
@@ -195,6 +223,8 @@ impl DocOptions {
             doc: Mutex::new(doc),
             fog_area: Mutex::new(String::new()),
             path,
+            pack: None,
+            inactive: toml::Table::new(),
             decls,
             optional: options_store::optional_owners(),
             overrides: Mutex::new(held),
@@ -227,7 +257,18 @@ impl DocOptions {
         aspect: Option<f32>,
         overrides: &[(String, String)],
     ) -> Self {
-        let doc = Self::open_file(path, decls, aspect, overrides);
+        Self::open_with_pack(path, decls, aspect, overrides, host_sys::paths::modpack().as_deref())
+    }
+
+    fn open_with_pack(
+        path: Option<PathBuf>,
+        decls: Vec<SettingDecl>,
+        aspect: Option<f32>,
+        overrides: &[(String, String)],
+        pack: Option<&Path>,
+    ) -> Self {
+        let mut doc = Self::open_file(path, decls, aspect, overrides, pack.is_some());
+        doc.pack = pack.map(api::settings::pack::PackSettings::open);
         doc.read_launcher();
         doc.load_binds();
         doc
@@ -243,14 +284,17 @@ impl DocOptions {
             return;
         };
         let Ok(text) = std::fs::read_to_string(&file) else { return };
-        let launcher = OptionsDoc::parse(&text);
+        let mut launcher = OptionsDoc::parse(&text);
+        options_store::migrate_legacy_choices(&mut launcher, &self.decls);
         let mut doc = self.doc();
-        let before: BTreeMap<String, String> = doc
+        let mut before: BTreeMap<String, String> = doc
             .value_text(settings_file::LAUNCHER_READ)
             .unwrap_or_default()
             .split(';')
             .filter_map(|kv| kv.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned())))
             .collect();
+        // (the record an older Longshot made holds the old choice's key and index: the same value as the slider's)
+        options_store::migrate_legacy_pairs(&mut before, &self.decls);
         let (mut read, mut set) = (Vec::new(), Vec::new());
         for key in launcher.keys() {
             let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
@@ -282,6 +326,7 @@ impl DocOptions {
         decls: Vec<SettingDecl>,
         aspect: Option<f32>,
         overrides: &[(String, String)],
+        packed: bool,
     ) -> Self {
         // (an empty one, which the sandbox makes before the game starts, is none: the old file beside it is still read)
         match path.as_ref().map(std::fs::read) {
@@ -296,7 +341,9 @@ impl DocOptions {
                 return Self::from_text("", None, decls, aspect, overrides);
             }
             Some(Ok(bytes)) => match String::from_utf8(bytes) {
-                Ok(text) if !text.trim().is_empty() => return Self::from_file(&text, path, decls, overrides),
+                Ok(text) if !text.trim().is_empty() => {
+                    return Self::from_profile(&text, path, decls, overrides, packed);
+                }
                 Ok(_) => {}
                 Err(e) => {
                     keep_unreadable(path.as_deref(), e.as_bytes(), "not UTF-8");
@@ -347,6 +394,19 @@ impl DocOptions {
             fog_profiles::discard_previous(&mut doc, "", k);
             doc.set(k, t);
         }
+        if doc.value_text(sim_turf::PRESET).is_none_or(|v| v == "8") {
+            let tier = api::settings::view_distance::tier(|k| doc.value_text(k).map(options_store::atoi));
+            for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::recommended(tier)) {
+                if !overrides.contains_key(k) {
+                    doc.set(k, &v.to_string());
+                }
+            }
+        }
+        // Off reuses the zero-density path, leaving the saved Longshot sliders intact.
+        if doc.value_text(sim_turf::RENDERER) == Some("2") {
+            doc.set(sim_turf::RENDERER, "1");
+            doc.set(sim_turf::ROWS[0], "0");
+        }
         let mut values = options_store::read_values(&doc, &self.decls);
         // (an optional mod switched off: its settings at their declared defaults, its feature off)
         let off: Vec<&SettingDecl> = self
@@ -373,7 +433,7 @@ impl DocOptions {
     /// `settings.toml`'s text as it would be written now (never the run's values).
     #[must_use]
     pub fn file_text(&self) -> String {
-        settings_file::write(&self.doc(), &self.schema, &lock(&self.owners))
+        settings_file::write_preserving(&self.doc(), &self.schema, &lock(&self.owners), &self.inactive)
     }
 
     /// `key`'s line as the file holds it (the environment's layer left out).
@@ -399,8 +459,16 @@ impl DocOptions {
     /// waits for it, then writes the text of the changes since.
     pub fn flush(&self) -> bool {
         let _writing = lock(&self.writing);
+        // The two files have independent changes and retries. Editing a mod alone never rewrites the parent.
+        let pack_written = self.pack.as_ref().is_some_and(|pack| match pack.flush(write_settings) {
+            Ok(changed) => changed,
+            Err(e) => {
+                host_sys::log::warn(&format!("game: the mod pack settings could not be written ({e})"));
+                false
+            }
+        });
         if !self.dirty.swap(false, Ordering::AcqRel) {
-            return false;
+            return pack_written;
         }
         let Some(path) = &self.path else { return false };
         let text = self.file_text();
@@ -408,12 +476,7 @@ impl DocOptions {
         if let Some(f) = lock(&BEFORE_WRITE).as_ref() {
             f(path);
         }
-        // (the profile's file the builder's to write, whole and durably: its settings_write; else the game's own write)
-        #[cfg(not(test))]
-        let written = crate::builder_link::settings_write(path, &text).unwrap_or_else(|| write_whole(path, &text));
-        #[cfg(test)]
-        let written = write_whole(path, &text);
-        match written {
+        match write_settings(path, &text) {
             Ok(()) => {
                 self.unwritten.store(false, Ordering::Release);
                 true
@@ -900,10 +963,20 @@ impl DocOptions {
             }
             return;
         }
-        // (the simulated turf's preset and the rows it sets, #2772: api::settings::sim_turf)
+        // Only a distance preset clears the individual distance overrides.
+        if key == api::settings::view_distance::PRESET {
+            for (row, auto) in api::settings::view_distance::ROWS {
+                if !self.set_by_run(row) {
+                    self.put(row, &auto.to_string());
+                }
+            }
+            return;
+        }
         if key == sim_turf::PRESET || sim_turf::ROWS.contains(&key) {
             for (k, v) in sim_turf::after(key, |k| self.line(k).map(|t| options_store::atoi(&t))) {
-                self.put(k, &v);
+                if !self.set_by_run(k) {
+                    self.put(k, &v);
+                }
             }
             return;
         }
@@ -959,6 +1032,7 @@ impl DocOptions {
     fn publish_host(&self) -> &'static LsSettings {
         let mut held = lock(&RING);
         let now = self.snapshot();
+        api::settings::view_distance::publish(|k| self.line(k).map(|s| options_store::atoi(&s)));
         let same = |b: &LsSettings| LsSettings { generation: now.generation, ..b.clone() } == now;
         let at = if let Some(b) = held.iter().find(|b| same(b)) {
             core::ptr::from_ref::<LsSettings>(b)
@@ -981,6 +1055,14 @@ impl DocOptions {
 }
 
 impl OptionsFile for DocOptions {
+    fn pack(&self) -> Option<&api::settings::pack::PackSettings> {
+        self.pack.as_ref()
+    }
+
+    fn pack_changed(&self) {
+        writer_wake();
+    }
+
     fn line(&self, key: &str) -> Option<String> {
         {
             let overrides = lock(&self.overrides);
@@ -1012,11 +1094,28 @@ impl OptionsFile for DocOptions {
     }
 
     fn set_line(&self, key: &str, text: &str) {
-        if self.put(key, text) {
+        if sim_turf::ROWS.contains(&key) && self.line(sim_turf::PRESET).is_none_or(|v| v == "8") {
+            let tier = api::settings::view_distance::tier(|k| self.line(k).map(|s| options_store::atoi(&s)));
+            for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::recommended(tier)) {
+                if k != key && !self.set_by_run(k) {
+                    self.put(k, &v.to_string());
+                }
+            }
+        }
+        if self.put(key, text) || key == api::settings::view_distance::PRESET || sim_turf::ROWS.contains(&key) {
             self.rules_after(key);
             self.changed();
         }
     }
+}
+
+/// Each settings file goes through the builder when it serves that start.
+fn write_settings(path: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(not(test))]
+    if let Some(result) = crate::builder_link::settings_write(path, text) {
+        return result;
+    }
+    write_whole(path, text)
 }
 
 /// A settings file the game cannot read (`why`) copied beside itself as `settings.toml.unreadable` (its `bytes`), and the
@@ -1430,6 +1529,31 @@ impl api::services::host::SettingsAtStart for AtStart {
         opened().is_some_and(|doc| doc.reset_fog_layer(key))
     }
 
+    fn reset_view_distance(&self, key: &str) -> bool {
+        let original = match key {
+            "view_reset_original" => true,
+            "view_reset_auto" => false,
+            _ => return false,
+        };
+        let Some(doc) = opened() else { return false };
+        let set = |k: &str, v: i64| {
+            if !doc.set_by_run(k) {
+                doc.put(k, &v.to_string());
+            }
+        };
+        set(api::settings::view_distance::PRESET, if original { 2 } else { 0 });
+        for (k, v) in api::settings::view_distance::ROWS {
+            set(k, v);
+        }
+        set(sim_turf::RENDERER, if original { 0 } else { 3 });
+        set(sim_turf::PRESET, if original { 2 } else { sim_turf::AUTO });
+        for (k, v) in sim_turf::ROWS.into_iter().zip(sim_turf::DEFAULTS) {
+            set(k, v);
+        }
+        doc.changed();
+        true
+    }
+
     fn preview_held(&self) -> bool {
         let handheld = started_handheld();
         let env = opened().is_some_and(|d| lock(&d.overrides).contains_key("output_res"));
@@ -1494,6 +1618,30 @@ mod tests {
         DocOptions::from_file(&d.file_text(), None, options_store::area_decls(), &[])
     }
 
+    #[test]
+    fn an_older_options_file_with_the_choice_a_slider_was_gives_its_number_to_the_snapshot_and_the_next_start() {
+        // (stick_dead_zone=2: the third of the six choices, 10%; drs_target=6: the seventh, 60 FPS)
+        let d = doc("options_version=9\nstick_dead_zone=2\ndrs_target=6\n", &[]);
+        assert_eq!(d.snapshot().stick_dead_zone_percent, 10, "the host's snapshot");
+        assert_eq!(d.snapshot().drs_target_fps, 60);
+        // (what the menu's service reads: the options file's line, under the slider's key, and none under the old one)
+        let lines: &dyn api::settings::OptionsFile = &d;
+        assert_eq!(lines.line("stick_dead_zone_percent").as_deref(), Some("10"), "the menu's value");
+        assert_eq!(lines.line("stick_dead_zone"), None);
+        let text = d.file_text();
+        assert!(text.contains("stick_dead_zone_percent = 10"), "written under its own key\n{text}");
+        assert!(!text.contains("stick_dead_zone ") && !text.contains("drs_target "), "the old lines gone\n{text}");
+        let again = next_start(&d);
+        assert_eq!(
+            (again.snapshot().stick_dead_zone_percent, again.snapshot().drs_target_fps),
+            (10, 60),
+            "the restart"
+        );
+        // (the slider's own line wins; an index past the old list is the default)
+        let own = doc("stick_dead_zone=2\nstick_dead_zone_percent=33\ndrs_target=99\n", &[]);
+        assert_eq!((own.snapshot().stick_dead_zone_percent, own.snapshot().drs_target_fps), (33, 0));
+    }
+
     /// Sprint's gamepad input, its key, the left stick press's input and B's key.
     fn sprint_buttons(d: &DocOptions) -> [i32; 4] {
         use binds::{Set, control};
@@ -1509,6 +1657,37 @@ mod tests {
 
     const SPRINT_LAID_OUT: [i32; 4] = [7, 0x10, -1, 0x56];
     const SPRINT_UNBOUND: [i32; 4] = [-1, 0, 7, 0x10];
+
+    #[test]
+    fn a_pack_leaves_the_parent_mods_settings_intact_and_shares_only_system_settings_and_lines() {
+        let _one = lock(&FAKE_LINK);
+        let dir = scratch("pack");
+        let file = dir.join("settings.toml");
+        let pack = dir.join("modpacks/local.test");
+        std::fs::create_dir_all(pack.join("settings")).unwrap();
+        let private = pack.join("settings/settings.toml");
+        let owned = r#"["system/controls"]
+layout_preset = "Nintendo (Def)"
+[lines]
+pad_a = 3
+["me/hud"]
+zoom = true
+fullscreen = true
+"#;
+        std::fs::write(&file, owned).unwrap();
+        let injected = "[\"system/controls\"]\nlayout_preset = 1\n[lines]\npad_a = 0\n[\"me/hud\"]\nzoom = false\n";
+        std::fs::write(&private, injected).unwrap();
+        let d = DocOptions::open_with_pack(Some(file.clone()), options_store::area_decls(), None, &[], Some(&pack));
+        assert_eq!(d.file_line("zoom"), None, "mod options never enter the global lines");
+        assert_ne!(d.file_line("fullscreen").as_deref(), Some("1"), "a mod cannot shadow an engine key");
+        assert_eq!(d.file_line("pad_a").as_deref(), Some("3"));
+        d.set_line("fullscreen", "1");
+        assert!(d.flush());
+        let kept: toml::Table = std::fs::read_to_string(&file).unwrap().parse().unwrap();
+        assert_eq!(kept["me/hud"], owned.parse::<toml::Table>().unwrap()["me/hud"]);
+        assert_eq!(std::fs::read_to_string(private).unwrap(), injected, "a parent edit never writes pack settings");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_new_profile_confirms_with_its_controllers_primary_face_button() {
@@ -1564,6 +1743,22 @@ mod tests {
         assert_eq!(confirm(&reopened), pad::SOUTH);
         assert!(reopened.layout_is_auto());
         assert!(reopened.with_binds(|t| t.is_default(control::A, false, true)));
+    }
+
+    #[test]
+    fn minimap_choice_survives_disabling_the_button_and_restarting() {
+        let _one = lock(&FAKE_LINK);
+        let d = doc("", &[]);
+        assert_eq!(d.snapshot().minimap_button, 0);
+        assert_eq!(d.snapshot().minimap, 0);
+        d.set_line("minimap_button", "1");
+        d.set_line("minimap", "2");
+        let again = next_start(&d);
+        assert_eq!(again.snapshot().minimap_button, 1);
+        assert_eq!(again.snapshot().minimap, 2);
+        again.set_line("minimap_button", "0");
+        let off = next_start(&again).snapshot();
+        assert_eq!((off.minimap_button, off.minimap), (0, 2));
     }
 
     #[test]
@@ -1981,6 +2176,29 @@ fog_sky_scattering_percent = 150
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A launcher that holds the choice a slider was (`stick_dead_zone=2`) and a record of it made before: the same value
+    /// as the slider's now, so a number picked in the game since stays.
+    #[test]
+    fn a_launchers_old_choice_and_its_record_do_not_overwrite_a_later_pick_in_the_game() {
+        let dir = scratch("launcher-slider");
+        let file = dir.join("settings.toml");
+        std::fs::write(dir.join(settings_file::LAUNCHER_FILE), "stick_dead_zone=2\n").expect("written");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert_eq!(d.file_line("stick_dead_zone_percent").as_deref(), Some("10"), "the launcher's third choice: 10%");
+        // (as the version before left it: the old key's index recorded; 30% picked in the game since)
+        d.set_line(settings_file::LAUNCHER_READ, "stick_dead_zone=2");
+        d.set_line("stick_dead_zone_percent", "30");
+        assert!(d.flush());
+        drop(d);
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(
+            d.file_line("stick_dead_zone_percent").as_deref(),
+            Some("30"),
+            "unchanged in the launcher: the game's pick"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A record an older Longshot made of the launcher's file holds the preset by its number: the same choice, so the
     /// one made in the game since stays.
     #[test]
@@ -2171,18 +2389,18 @@ fog_sky_scattering_percent = 150
         assert!(d.snapshot().generation > a);
     }
 
-    /// The FROZEN keys of `tests/test_menu_ini_keys.py` (each `"key": ...` line of its FROZEN table).
+    /// The FROZEN keys of `game/crates/api/tests/settings_keys.rs` (each `("key", ...` line of its FROZEN table).
     fn frozen() -> Vec<String> {
         ini_keys("FROZEN")
     }
 
-    /// The keys of a table of `tests/test_menu_ini_keys.py` (each `"key": ...` line of it): FROZEN, RETIRED.
+    /// The keys of a table of `game/crates/api/tests/settings_keys.rs` (each `("key", ...` line of it): FROZEN, RETIRED.
     fn ini_keys(table: &str) -> Vec<String> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/test_menu_ini_keys.py");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api/tests/settings_keys.rs");
         let src = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        let at = src.find(&format!("\n{table} = {{")).unwrap_or_else(|| panic!("{table}"));
-        let body = &src[at..at + src[at..].find("\n}").unwrap_or_else(|| panic!("{table}'s end"))];
-        body.lines().filter_map(|l| l.trim().strip_prefix('"')?.split_once("\":").map(|(k, _)| k.to_owned())).collect()
+        let at = src.find(&format!("\nconst {table}: ")).unwrap_or_else(|| panic!("{table}"));
+        let body = &src[at..at + src[at..].find("\n];").unwrap_or_else(|| panic!("{table}'s end"))];
+        body.lines().filter_map(|l| l.trim().strip_prefix("(\"")?.split_once('"').map(|(k, _)| k.to_owned())).collect()
     }
 
     #[test]
@@ -2319,6 +2537,63 @@ fog_sky_scattering_percent = 150
         assert_eq!(d.snapshot().dlss5_detail, 164, "the renderer given it");
         d.set_line("dlss5_preset", "1");
         assert_eq!(d.snapshot().dlss5_detail, 100, "Custom gives the set back");
+    }
+
+    #[test]
+    fn legacy_grass_picker_labels_keep_their_indices() {
+        let schema = settings_file::Schema::native();
+        for (key, label, index) in
+            [(sim_turf::RENDERER, "Game's", "0"), (sim_turf::PRESET, "default", "2"), (sim_turf::PRESET, "max", "4")]
+        {
+            let decl = schema.owner(key).unwrap().decl.as_ref().unwrap();
+            let text = toml::Value::String(settings_file::name_of(label));
+            assert_eq!(settings_file::decode(decl, &text).unwrap(), index);
+        }
+    }
+
+    #[test]
+    fn auto_grass_resolves_around_overrides_and_survives_restart() {
+        let d = doc(
+            "view_distance_preset=5\nsim_turf_actor_renderer=1\nsim_turf_actor_blades=73\n",
+            &[(sim_turf::ROWS[0].to_owned(), "80".to_owned())],
+        );
+        d.set_line(sim_turf::PRESET, "8");
+        let now = d.snapshot();
+        assert_eq!([now.sim_turf_actor_blades, now.sim_turf_actor_reach, now.sim_turf_actor_fade_start], [80, 50, 15]);
+        let restarted = next_start(&d);
+        assert_eq!(restarted.line(sim_turf::PRESET).as_deref(), Some("8"));
+        assert_eq!(restarted.line(sim_turf::ROWS[0]).as_deref(), Some("73"));
+        assert_eq!(next_start(&restarted).line(sim_turf::ROWS[0]).as_deref(), Some("73"));
+        let now = restarted.snapshot();
+        assert_eq!([now.sim_turf_actor_blades, now.sim_turf_actor_reach, now.sim_turf_actor_fade_start], [90, 50, 15]);
+    }
+
+    #[test]
+    fn changing_grass_quality_keeps_a_run_only_density_override() {
+        let d = doc("", &[(sim_turf::ROWS[0].to_owned(), "73".to_owned())]);
+        d.set_line(sim_turf::PRESET, "3");
+        assert!(d.set_by_run(sim_turf::ROWS[0]));
+        assert_eq!(d.snapshot().sim_turf_actor_blades, 73);
+        assert_eq!(d.snapshot().sim_turf_actor_reach, 50);
+    }
+
+    #[test]
+    fn view_distance_preserves_explicit_original_and_turf_values() {
+        let d = doc("quality_preset=5\n", &[]);
+        d.set_line("grass_distance", "0");
+        d.set_line("quality_preset", "4");
+        assert_eq!(d.line("grass_distance").as_deref(), Some("0"));
+        let d = next_start(&d);
+        assert_eq!(d.line("grass_distance").as_deref(), Some("0"));
+        d.set_line("sim_turf_actor_renderer", "1");
+        d.set_line("sim_turf_actor_blades", "73");
+        d.set_line("sim_turf_actor_renderer", "2");
+        assert_eq!(d.snapshot().sim_turf_actor_blades, 0);
+        d.set_line("sim_turf_actor_renderer", "1");
+        d.set_line("view_distance_preset", "3");
+        assert_eq!(d.line("grass_distance").as_deref(), Some("4"));
+        assert_eq!(next_start(&d).snapshot().sim_turf_actor_blades, 73);
+        assert_eq!(d.line("quality_preset").as_deref(), Some("4"));
     }
 
     #[test]

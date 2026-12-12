@@ -1,0 +1,79 @@
+# The movies' decoder (host/nn_video.c): the pieces its checks compile (tests/README.md, "Cuts").
+
+[video_types_limit]
+source = "host/nn_video.c"
+parts = [{between = ["#define RESULT_NO_OUTPUT", "\n"]},
+         {between = ["#define RESULT_INPUT_FULL", "\n"]},
+         {between = ["#define INPUT_LIMIT", "\n"]},
+         {between = ["#define POOL_MAGIC", "\n"]},
+         {between = ["#define DEC_MAGIC", "\n"]},
+         {between = ["#define MAX_SLOTS", "\n"]},
+         {between = ["#define MAX_QUEUE", "\n"]},
+         {between = ["#define SYNC_IDLE_TAG", "\n"]},
+         {between = ["#define SYNC_IDLE_MASK", "\n"]},
+         {between = ["typedef struct {\n    int w, h, format, count;", "\n/* the preference MakeDecodeImagePreference"]},
+         {between = ["typedef struct { uint8_t *rgba, *nv12;", "\n"]},
+         {between = ["typedef struct Pending {", "\n"]},
+         {between = ["typedef struct Overflow {", "\n"]},
+         {between = ["typedef void (*mf_av1_picture_fn)", "\n"]},
+         {between = ["typedef struct {\n    const char *name;", "\n#ifdef LONGSHOT_DAV1D"], end_first = true},
+         {between = ["typedef struct {\n    AVCodecContext *ctx;", "\n\n/* (longshot) the host objects"]}]
+
+[video_input_code]
+source = "host/nn_video.c"
+parts = [{block = "static int input_limit(void) {"},
+         {block = "static int input_full(int pending, int queued, int limit) {"},
+         {block = "static void input_room(Dec *d) {"},
+         {block = "static void overflow_clear(Dec *d) {"},
+         {block = "static void overflow_fill(Dec *d) {"},
+         {block = "static void pending_free(Dec *d) {"},
+         {between = ["static void decode_next(Dec *d);", "\n"]},
+         {block = "static void decode_pending(Dec *d) {"},
+         {block = "static void decode_next(Dec *d) {"},
+         {block = "static void pending_push(Dec *d, AVPacket *pkt) {"},
+         {block = "static int submit_refused(Dec *d, int last) {"},
+         {block = "static void dec_submit(Ctx *c) {"},
+         {block = "static void dec_flush(Ctx *c, const char *what) {"},
+         {block = "static void dec_acquire(Ctx *c) {"},
+         {block = "static void dec_release(Ctx *c) {"},
+         {between = ["static SRWLOCK ready_lock", "static void ready_event_give_back("]},
+         {block = "static void ready_event_give_back(uint64_t event) {"},
+         {block = "static uint64_t ready_event_new(void) {"},
+         {block = "static uint64_t ready_event(Ctx *c) {"}]
+
+[[video_input_code.mutant]]
+name = "every submission taken: no input limit"
+replace = [["static int input_full(int pending, int queued, int limit) {", "static int input_full(int pending, int queued, int limit) {\n    return 0;"]]
+
+[video_types_worker]
+source = "host/nn_video.c"
+parts = [{between = ["#define POOL_MAGIC", "\n"]},
+         {between = ["#define DEC_MAGIC", "\n"]},
+         {between = ["#define MAX_SLOTS", "\n"]},
+         {between = ["#define MAX_QUEUE", "\n"]},
+         {between = ["#define INPUT_LIMIT", "\n"]},
+         {between = ["typedef struct { uint8_t *rgba, *nv12;", "\n"]},
+         {between = ["typedef struct Pending {", "\n"]},
+         {between = ["typedef struct Overflow {", "\n"]},
+         {between = ["typedef void (*mf_av1_picture_fn)", "\n"]},
+         {between = ["typedef struct {\n    const char *name;", "\n#ifdef LONGSHOT_DAV1D"], end_first = true},
+         {between = ["typedef struct {\n    AVCodecContext *ctx;", "\n\n/* (longshot) the host objects"]}]
+
+[video_worker_code]
+source = "host/nn_video.c"
+parts = [{block = "static int input_limit(void) {"},
+         {block = "static int input_full(int pending, int queued, int limit) {"},
+         {block = "static void input_room(Dec *d) {"},
+         {block = "static void picture_free(Picture *p) {"},
+         {block = "static void overflow_clear(Dec *d) {"},
+         {block = "static void overflow_fill(Dec *d) {"},
+         {block = "static void pending_free(Dec *d) {"},
+         {block = "static void queue_frame(Dec *d, const AVFrame *f) {"},
+         {block = "static void mf_picture(void *user, const uint8_t *y, const uint8_t *uv, int w, int h, int stride, int64_t pts) {"},
+         {block = "static void decode_next(Dec *d) {"},
+         {block = "static void decode_pending(Dec *d) {"},
+         {block = "static DWORD WINAPI dec_worker_main(LPVOID arg) {"},
+         {block = "static int worker_enabled(void) {"},
+         {block = "static void worker_start(Dec *d) {"},
+         {block = "static void worker_stop(Dec *d) {"},
+         {block = "static void dec_flush(Ctx *c, const char *what) {"}]

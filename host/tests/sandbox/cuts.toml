@@ -1,0 +1,6 @@
+# Pieces of the start the sandbox checks compile (tests/README.md, "Cuts").
+
+[sandbox_windows_start]
+source = "host/hos_main.c"
+between = ["#ifdef _WIN32   /* (the Windows start; Linux's main below does its own) */", "    {   // (the whole process, not only the window's thread"]
+replace = [["    hos_options_choose();\n#ifdef _WIN32\n", "    hos_options_choose();\n"]]

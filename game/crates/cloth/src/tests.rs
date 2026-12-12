@@ -1,6 +1,6 @@
 //! The hooks on the stand-in host: which callbacks the switch installs, what a hook hands back and writes against
 //! the kernel run on the same bytes, the declines, check mode's compare, and the log's line. The kernels themselves
-//! are held to their specs by tests/test_cloth_*.py (their exactness against the game's routine is held offline, in an
+//! are held to their specs by game/tests/cloth/ (their exactness against the game's routine is held offline, in an
 //! Arm emulator: it needs the game).
 
 use core::sync::atomic::Ordering::Relaxed;

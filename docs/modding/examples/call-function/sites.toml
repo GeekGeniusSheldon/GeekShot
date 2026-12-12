@@ -1,0 +1,16 @@
+# Call Function's function to call (docs/modding/unsafe.md, "Calling the game's functions"). It is found as a hook site
+# is: where its builds entry names the player's build (its signature checked there), else by its signature, where those
+# words are there once. Nothing in the game's code is changed.
+#
+# The words, the build id and the function's name below are made up, standing in for the game's: a real mod puts the
+# words of its own function here, read from the image on the player's PC, and `Longshot.exe mod sites port <mod folder>
+# --to <work>/sa/image --write` adds the entry for the player's build. The fake game's tests take any words.
+format = 1
+
+[[function]]
+name = "textLength"
+doc = "The length of a NUL-terminated text, at most max bytes of it"
+signature = "1a2b3c4d 5e6f7a8b"            # (made-up words: the function's first two instructions)
+args = ["x0:ptr:text", "w1:u32:max"]
+returns = ["w0:i32:length"]
+builds.01234567 = { fn = "f_80012340" }    # (made up: build 0123456789abcdef...'s function)

@@ -1,0 +1,35 @@
+# Pieces of the sparse memory code its checks compile (tests/README.md, "Cuts").
+
+[sparse_release]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["constexpr uint64_t kSparseIdleEpochs", "\n"]}, {block = "void sparse_release() {"}]
+
+[[sparse_release.mutant]]
+name = "a block let go though sparse_keep is on"
+replace = [["    if (dev.policy.sparse_keep) return;", ""]]
+
+[sparse_bind_infos]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "VkResult sparse_tl_bind("}, {block = "bool sparse_bind_infos("}]
+
+[sparse_free_decl]
+source = "gpu/vk/vk_texture.h"
+between = ["struct SparseFree {", "\n    VkSparseImageMemoryRequirements"]
+
+[sparse_tex_binds]
+source = "gpu/vk/vk_texture.cpp"
+between = ["std::mutex sparse_mu;", "} // namespace"]
+end_first = true
+
+[sparse_blocks_pool]
+source = "gpu/vk/vk_vma.cpp"
+parts = [{block = "static int sparse_block_mb("}, {block = "static VmaPool sparse_blocks_pool("}, {block = "bool alloc_sparse_block("},
+         {block = "uint64_t reusable_block_free("}]
+
+[sparse_bc_create]
+source = "gpu/vk/vk_texture.cpp"
+between = ["        // (the sparse flags and usage within the device's limits for them", "        if (ok) {\n            VkMemoryRequirements mr{};"]
+
+[sparse_bc_view_gate]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    if (!usage || (usage & tex->usage) != usage) return VK_NULL_HANDLE;", "\n"]

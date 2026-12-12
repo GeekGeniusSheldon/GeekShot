@@ -71,6 +71,16 @@ pub const SETTINGS: &str = launcher_profile::SETTINGS;
 pub const MODS: &str = launcher_profile::MODS;
 /// The variable the game is given its profile in (absolute).
 pub const PROFILE_VAR: &str = launcher_profile::SWITCH;
+
+/// The player profile owns the game and system settings, the active pack owns the list and saves.
+pub fn game_profile(cmd: &mut std::process::Command, dir: &Path) {
+    cmd.env_remove("LONGSHOT_MODPACK");
+    if let Some(parent) = modtool::packs::parent(dir) {
+        cmd.env(PROFILE_VAR, parent).env("LONGSHOT_MODPACK", dir);
+    } else {
+        cmd.env(PROFILE_VAR, dir);
+    }
+}
 /// The game's switch naming the mod store (`<cache>/mods`, docs/dev/reference/mod-store.md): the loader reads a
 /// profile's mods from sources through their records there, the sandbox reads its `blobs/` and `versions/`.
 pub const MOD_STORE_VAR: &str = code_mods::STORE_SWITCH;
@@ -325,7 +335,7 @@ impl Profile {
 
     /// The player's copy, for profile folder `dir`.
     pub fn game_in(&self, dir: &Path) -> Option<PathBuf> {
-        self.game.as_ref().map(|g| dir.join(g))
+        self.game.as_ref().map(|g| modtool::packs::parent(dir).unwrap_or(dir).join(g))
     }
 
     /// The key of what of the profile decides the build (the copy as resolved, the upscalers, Streamline's runtime when
@@ -914,7 +924,7 @@ fn options_for(profile: &Path, p: &Profile, stamp: Stamp, folder: PathBuf) -> Re
         return Err(Error::player(
             "profile_unreadable",
             format!(
-                "{} names no game files: choose your copy of the game (--game <your .nup file or dump folder>).",
+                "{} names no game files: choose your copy of the game (--game <your .nup, .nx or dump folder>).",
                 profile.join(PROFILE_FILE).display()
             ),
         ));
@@ -1043,16 +1053,22 @@ pub fn play(
     let profile = std::path::absolute(profile).unwrap_or_else(|_| profile.to_path_buf());
     // (the profile's saves (host/longshot_profile.h, longshot_profile_saves): made, as the game makes only its last
     // folder; a player's earlier saves copied in, once)
-    match carry_saves(&profile, &earlier_saves(version, get)) {
-        Ok(Some(from)) => {
-            host.log(&format!("your saves in {} copied into the profile (kept there too)", from.display()));
+    if modtool::packs::parent(&profile).is_some() {
+        if let Err(e) = std::fs::create_dir_all(profile.join("modstore")) {
+            return Played::ProfileUnusable(e.to_string());
         }
-        Ok(None) => {}
-        Err(error) => {
-            return Played::ProfileUnusable(format!(
-                "Could not import earlier saves into {}: {error}",
-                profile.display()
-            ));
+    } else {
+        match carry_saves(&profile, &earlier_saves(version, get)) {
+            Ok(Some(from)) => {
+                host.log(&format!("your saves in {} copied into the profile (kept there too)", from.display()));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                return Played::ProfileUnusable(format!(
+                    "Could not import earlier saves into {}: {error}",
+                    profile.display()
+                ));
+            }
         }
     }
     // (the profile's folders made and tried before the game starts, not the game's to find: it treats a missing or
@@ -1070,7 +1086,9 @@ pub fn play(
             // (an update that failed leaves the folder's game as it was, whole (the swap puts in all or nothing):
             // played, when there is one and the host says so)
             let built = Record::read(&folder).is_ok() && game_program(&folder).is_file();
-            if !(built && host.play_anyway(&text)) {
+            // A previous game can predate pack isolation. Starting that binary could open
+            // the parent's saves, so a pack requires a successful update.
+            if modtool::packs::parent(&profile).is_some() || !(built && host.play_anyway(&text)) {
                 return Played::UpdateFailed(text);
             }
         }
@@ -1270,6 +1288,24 @@ mod tests {
     }
 
     #[test]
+    fn game_environment_selects_pack_explicitly_and_clears_it_for_normal_starts() {
+        let profile = scratch("pack-environment");
+        let pack = profile.join("modpacks/local.test");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("modpack.json"), r#"{"v":1,"name":"Test"}"#).unwrap();
+        let mut cmd = std::process::Command::new("game");
+        game_profile(&mut cmd, &pack);
+        let env = |cmd: &std::process::Command, name: &str| {
+            cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(PathBuf::from))
+        };
+        assert_eq!(env(&cmd, PROFILE_VAR), Some(Some(profile.clone())));
+        assert_eq!(env(&cmd, "LONGSHOT_MODPACK"), Some(Some(pack)));
+        game_profile(&mut cmd, &profile);
+        assert_eq!(env(&cmd, "LONGSHOT_MODPACK"), Some(None));
+        std::fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
     fn the_game_folder_is_the_builds_one_of_the_mods_stamp() {
         let v = Path::new("/v");
         assert_eq!(game_folder(v, None), Path::new("/v/builds/default"));
@@ -1301,6 +1337,47 @@ mod tests {
         std::fs::write(prof.join("profile.json"), r#"{"v": 1, "mods": [{"id": "x/code", "on": false}]}"#).unwrap();
         assert_eq!(mods_stamp(&prof).as_deref(), Some(on.as_str()), "switched off in the profile: its patches count");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn switching_packs_reuses_the_build_until_the_accepted_code_changes() {
+        let d = scratch("play-pack-reuse");
+        let (profile, p) = built(&d, "b1");
+        let first = profile.join("modpacks/local.first");
+        let second = profile.join("modpacks/local.second");
+        let accept = |dir: &Path, filename: &str| {
+            let m = dir.join("mods/code");
+            std::fs::create_dir_all(m.join("exefs")).unwrap();
+            std::fs::write(m.join("mod.toml"), b"id = \"x/code\"\npermissions = [\"exefs\"]\n").unwrap();
+            std::fs::write(dir.join(PROFILE_FILE), r#"{"v":1,"mods":[{"id":"x/code","on":true}]}"#).unwrap();
+            std::fs::write(dir.join("modpack.json"), r#"{"v":1,"name":"Test"}"#).unwrap();
+            std::fs::write(m.join(filename), b"PATCHEOF").unwrap();
+            let hash = game_files::code_mods::code_hash(&[(filename.to_owned(), b"PATCHEOF".to_vec())]);
+            let from = ::code_mods::from_content(&::code_mods::InTree { tree: &::code_mods::Fs, dir: &m });
+            let trust = format!(r#"{{"mods":[{{"id":"x/code","from":"{from}","accepted":"{hash}"}}]}}"#);
+            std::fs::write(dir.join("trust.json"), trust).unwrap();
+        };
+        for dir in [&first, &second] {
+            accept(dir, "exefs/E0.ips");
+        }
+        let key = mods_stamp(&first).unwrap();
+        let folder = game_folder(&d, Some(&key));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(game_program(&folder), b"game").unwrap();
+        let mut rec = Record::new("v1", &GameSource::Nup(d.join("g.nup")), &[]);
+        rec.stamp = Some(stamp(&first, &p, "b1"));
+        rec.mods = Some(game_files::code_mods::stamp(Some(&first), Some(&mod_store()), ""));
+        rec.write(&folder).unwrap();
+        for dir in [&first, &second, &first] {
+            assert_eq!(mods_stamp(dir).as_ref(), Some(&key));
+            assert_eq!(check(&d, dir, &p, "b1", no_prepare), None);
+        }
+        std::fs::remove_file(second.join("mods/code/exefs/E0.ips")).unwrap();
+        accept(&second, "exefs/E1.ips");
+        assert_ne!(mods_stamp(&second).unwrap(), key);
+        assert!(check(&d, &second, &p, "b1", no_prepare).is_some());
+        assert_eq!(check(&d, &first, &p, "b1", no_prepare), None);
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     /// A patch mod turned off or on keeps the profile's game folder: a switch's patches (`exefs_switch.txt`) are built

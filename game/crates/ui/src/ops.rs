@@ -370,14 +370,18 @@ fn hints(v: &Value, what: &str) -> R<Arc<[Hint]>> {
         .collect()
 }
 
-/// What a node is of the Slider or the reorderable list it is in (`part`).
+/// What a node is of the Slider, Choice or reorderable list it is in (`part`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     /// The track the pointer drags along.
     Track,
+    /// A choice step button whose chevron points outwards in either layout direction.
+    Step,
+    /// The draggable knob on a slider.
+    Thumb,
     /// The value's share of the track.
     Fill,
-    /// The value's text.
+    /// The value text of a Slider or the centre target of a Choice.
     Value,
     /// An item's drag handle in a reorderable list (a Box with `onReorder`).
     Handle,
@@ -402,7 +406,7 @@ pub struct NodeProps {
     pub focus_key: Option<Arc<str>>,
     pub auto_focus: bool,
     /// A Box's `focusRow`: it is the row of the control inside it, the focus's highlight drawn on it in the keys' and
-    /// the pad's mode (a settings row: its label and its control), the pointer's hover still on the control alone.
+    /// the pad's mode (a settings row: its label and its control), no hover highlight with the pointer.
     pub focus_row: bool,
     /// A Box's `reorderSplit` (with `onReorder`): its children before this index and those from it on are ordered
     /// apart, no item crossing between the two.
@@ -758,8 +762,10 @@ impl NodeProps {
                     self.part = if off {
                         None
                     } else {
-                        Some(match word(v, k, &["track", "fill", "value", "handle"])? {
+                        Some(match word(v, k, &["track", "thumb", "fill", "value", "step", "handle"])? {
                             "track" => Part::Track,
+                            "thumb" => Part::Thumb,
+                            "step" => Part::Step,
                             "fill" => Part::Fill,
                             "handle" => Part::Handle,
                             _ => Part::Value,

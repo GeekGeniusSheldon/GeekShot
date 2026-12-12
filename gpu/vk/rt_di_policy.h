@@ -1,5 +1,5 @@
 // The lantern lights in the picture (rt::kLanterns, vk_rt_di.cpp, shaders/rt_di.comp and rt_di_up.comp, docs/dev/reference/ray-tracing.md, Lantern lights): the pure rules, with no
-// Vulkan in them so that tests/test_rt_di.py can build and run them without the game. Which bits go together, the strength of the term, the size the pass runs at, the rays'
+// Vulkan in them so that gpu/vk/tests/rt/rt_di.cpp can build and run them without the game. Which bits go together, the strength of the term, the size the pass runs at, the rays'
 // rules and the status line's text. The shaders have the same arithmetic written the same way.
 #pragma once
 

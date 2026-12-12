@@ -17,6 +17,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 /// The options file's lines, by key. Any thread (the menu's sets them too).
 pub trait OptionsFile: Send + Sync {
+    /// The separate settings of a mod pack, when one is active.
+    fn pack(&self) -> Option<&super::pack::PackSettings> {
+        None
+    }
+    /// Wake a deferred writer when a pack setting changes. The offline tool writes on command completion.
+    fn pack_changed(&self) {}
     /// The text after `key=`, `None` when the file has no such line.
     fn line(&self, key: &str) -> Option<String>;
     /// The line set (made when missing), and the file written again at the renderer's next write.

@@ -1,0 +1,2 @@
+# Pieces of the renderer's sources its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.

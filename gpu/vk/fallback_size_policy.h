@@ -1,4 +1,4 @@
-// Mesh fallback compute stages too big for RADV on GCN 1-4 (vk_draw.cpp fallback_compute_pipelines). tests/test_fallback_size_policy.py
+// Mesh fallback compute stages too big for RADV on GCN 1-4 (vk_draw.cpp fallback_compute_pipelines). gpu/vk/tests/fallback/fallback_size_policy.cpp
 //
 // On a card without mesh shaders a task or mesh program runs as a compute shader. A few of the game's mesh programs are huge:
 // 11,000 native blocks, which come out as about 28,000 SPIR-V blocks and 80,000 phis (93e3e999f2fb9fd8 and ea4dd64df9c8f2b7,

@@ -4,8 +4,8 @@
 //! host function `longshot-game` exports ([`drop`], [`gift`], [`gift_count`], [`price`], [`bottle`] here). The lifted C
 //! reads none of a table's fields: only its pointer, which it hands on.
 //!
-//! **What a placement gives** (rewards.drop, rewards.dropOther; for randomizers: a chest's item, by the chest's
-//! placement id). When the game creates an actor that drops something (a chest, a pot, an enemy), it reads the drop's
+//! **What a placement gives** (rewards.drop, rewards.dropOther; for randomizers: a pot's or an enemy's drop, by its
+//! placement id). When the game creates an actor that drops something (a pot, an enemy), it reads the drop's
 //! actor name from the actor's placement (its dynamic parameter `Drop__DropActor`, or `Drop__OverwriteDropActor`) into
 //! the drop's record. The two callers of that reader are the sites, just after the call: a reward whose placement id is
 //! the dropping actor's writes its item's name in place of the game's. So a reward is the item the drop is, its model
@@ -15,7 +15,16 @@
 //!
 //! **What an event gives** (rewards.gift in OneShotAddOrRemovePouchContent): the item an event action is about to give,
 //! by its name, in a map (or any), from a giver's placement (or any), becomes another; rewards.giftCount, later in the
-//! same action, gives the gift's count.
+//! same action, gives the gift's count. The giver is the action's owner (an NPC whose own tree gives), else the actor
+//! that started the event: a game chest, which gives its item through its item-get event, not its drop.
+//!
+//! **A dungeon's item by Longshot's name** (`Item_Dungeon_SmallKey_ForestTemple`, a randomizer's key in any chest):
+//! no actor has that name. A chest rewarded so makes the game's own item of the kind (`Item_Dungeon_SmallKey`, which
+//! names no dungeon: its give counts for the dungeon the player is in, outside one for none), and the gifts' table
+//! keeps that chest's reward apart from the gifts ([`dungeon_places`]). When the chest's item-get event gives the
+//! game's item, the gift's site gives the named dungeon's flags itself and leaves the event's name alone, so the action
+//! still gives a name it knows; inside a dungeon, the sites at the game's dungeon adds (`rewards.dungeon*`,
+//! [`on_dungeon_add`]) hold the one add of that kind that follows, which would count for that dungeon.
 //!
 //! **What a shop asks** (rules.price, rules.priceOther): after the price reader of a shopkeeper's offers' set-up, the
 //! entry's price from the table, by its item, the host's map and the shopkeeper's placement. Whether the price set up
@@ -30,10 +39,12 @@
 use core::sync::atomic::{AtomicU32, Ordering};
 use std::cell::{Cell, LazyCell};
 
+use game_sites::SiteCx;
 use game_sites::rules::{self as tables, TableId};
 
 use crate::call::{self, Caller, OwnThread};
 use crate::flags::{self, GameData};
+use crate::items::DungeonKind;
 use crate::layout::rewards as layout;
 use crate::locations::Location;
 use crate::mem;
@@ -146,6 +157,24 @@ fn owner_placement(node: u64) -> u64 {
     owner.and_then(flags::actor_placement_id).unwrap_or(0)
 }
 
+/// The giver of what an event action gives: the node's owner's placement ([`owner_placement`]: an NPC whose own tree
+/// gives, as a shopkeeper), else the placement id of the actor that started the event playing, whether or not the save
+/// keeps the placement by it. A game chest gives so: its item-get event's action runs in the game's PouchSystemActor,
+/// an actor of no place, and the event's starter is the chest, whose record has the saved-by-id bit clear. 0 for none.
+/// Bounded reads: the event's link is the game's own (an id, the handle's the same, an actor not being torn down).
+fn giver_placement(node: u64) -> u64 {
+    match owner_placement(node) {
+        0 => event_starter().and_then(flags::actor_placement_key).unwrap_or(0),
+        id => id,
+    }
+}
+
+/// The actor that started the event playing, `None` with no event (or none the link names now).
+fn event_starter() -> Option<u64> {
+    let event = crate::layout::state::EVENTMGR_EVENT.read_ptr(crate::travel::event_manager()?)?;
+    crate::actors::link_actor(event.checked_add(layout::EVENT_STARTER)?)
+}
+
 // ---- what a placement gives (rewards.drop) ----
 
 /// One reward: the item a placement's drop is instead. The C's `GameReward`.
@@ -171,6 +200,15 @@ pub struct RewardTable {
     _n: u32,
     _pad: u32,
     rewards: Box<[Reward]>,
+    /// Each reward's item as a text in guest memory, for `rewards.content` (0: none; [`RewardTable::with_texts`]).
+    texts: Box<[u64]>,
+}
+
+impl RewardTable {
+    /// The table of no reward, published while a chest made with a dungeon's item is loaded ([`LOADED`]).
+    fn empty() -> Self {
+        Self { _n: 0, _pad: 0, rewards: Box::new([]), texts: Box::new([]) }
+    }
 }
 
 const _: () = assert!(core::mem::offset_of!(RewardTable, rewards) == 8);
@@ -190,7 +228,33 @@ impl RewardTable {
                 _ => kept.push(r),
             }
         }
-        (!kept.is_empty()).then(|| Self { _n: kept.len() as u32, _pad: 0, rewards: kept.into_boxed_slice() })
+        (!kept.is_empty()).then(|| Self {
+            _n: kept.len() as u32,
+            _pad: 0,
+            texts: vec![0; kept.len()].into_boxed_slice(),
+            rewards: kept.into_boxed_slice(),
+        })
+    }
+
+    /// The table with each reward's item as a text in guest memory, from the run's pool of item names
+    /// ([`NamePool`]), before it is published: `rewards.content` hands the game those texts and never allocates. A
+    /// name the pool cannot keep has none (its placement's actor makes its own item), said once in the log.
+    #[must_use]
+    pub fn with_texts(mut self) -> Self {
+        let mut pool = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut missing = 0usize;
+        for (r, t) in self.rewards.iter().zip(self.texts.iter_mut()) {
+            *t = pool.text(chest_item(&r.item)).unwrap_or(0);
+            missing += usize::from(*t == 0 && !r.item.is_empty());
+        }
+        core::mem::drop(pool);
+        if missing > 0 && !POOL_FULL_SAID.swap(true, Ordering::Relaxed) {
+            host_sys::log::info(&format!(
+                "rewards: {missing} reward(s) by place have no text for their item (the run keeps at most {NAMES_MAX} \
+                 item names, or the host's memory is full): a chest rewarded so makes its own item"
+            ));
+        }
+        self
     }
 
     /// Its rewards, by id.
@@ -198,6 +262,25 @@ impl RewardTable {
     pub fn rewards(&self) -> &[Reward] {
         &self.rewards
     }
+}
+
+/// The actor a chest makes for a reward's item: the item, or for a dungeon's item by Longshot's name, which no actor
+/// has, the game's own item of its kind.
+fn chest_item(item: &ItemName) -> &[u8] {
+    match crate::items::dungeon_kind(item.as_str()) {
+        Some(kind) => kind.actor().as_bytes(),
+        None => item.bytes(),
+    }
+}
+
+/// The rewards by place of a dungeon's item by Longshot's name, for the gifts' table ([`GiftTable::new`]): sorted by
+/// id, a later reward for a place winning (as the rewards' table keeps them), only those whose last reward is such an
+/// item. A chest rewarded so makes the game's item of the kind ([`RewardTable::with_texts`]) and its item-get event
+/// gives it; [`gift`] gives the named dungeon's instead, before any gift.
+#[must_use]
+pub fn dungeon_places(rewards: &[Reward]) -> Vec<Reward> {
+    let Some(t) = RewardTable::new(rewards) else { return Vec::new() };
+    t.rewards().iter().filter(|r| crate::items::dungeon_kind(r.item.as_str()).is_some()).copied().collect()
 }
 
 static GIVEN: AtomicU32 = AtomicU32::new(0);
@@ -214,12 +297,34 @@ pub fn given() -> u32 {
     GIVEN.load(Ordering::Relaxed)
 }
 
-/// The rewards from now on (none: the sites go back to one load) (`game_rewards_set`). Copied and sorted by id; a
-/// later rule for the same id wins. Any thread; the table replaced is freed once no site can still hold it.
+/// The rewards from now on (none: the sites go back to one load, unless a dungeon's item by Longshot's name was ever a
+/// reward, [`DUNGEON_PLACES`]) (`game_rewards_set`). Copied and sorted by id; a later rule for the same id wins. Any
+/// thread; the table replaced is freed once no site can still hold it.
 pub fn set(rewards: &[Reward]) -> Result<(), RewardsError> {
     let id = table_id("rewards.drop")?;
-    tables::publish(id, RewardTable::new(rewards).map(Box::new));
+    tables::publish(id, reward_table(rewards, &DUNGEON_PLACES).map(|t| Box::new(t.with_texts())));
     Ok(())
+}
+
+/// Whether a reward by place of a dungeon's item by Longshot's name was ever published in this run: from then on the
+/// rewards' and the gifts' tables are never taken down (with no rule, an empty one), so a chest made with such an item
+/// ([`LOADED`]) is always seen made again and given, whatever thread made it while its rule was being removed. Set
+/// before the table with the reward is published, and never cleared.
+static DUNGEON_PLACES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The rewards' table [`set`] publishes for `rewards`, by the latch `ever` ([`DUNGEON_PLACES`]).
+fn reward_table(rewards: &[Reward], ever: &core::sync::atomic::AtomicBool) -> Option<RewardTable> {
+    let t = RewardTable::new(rewards);
+    if t.as_ref().is_some_and(has_dungeon_place) {
+        ever.store(true, Ordering::SeqCst);
+    }
+    t.or_else(|| ever.load(Ordering::SeqCst).then(RewardTable::empty))
+}
+
+/// Whether a reward the table keeps (a place's last) is a dungeon's item by Longshot's name: one a later reward for its
+/// place replaced reaches no chest.
+fn has_dungeon_place(t: &RewardTable) -> bool {
+    t.rewards.iter().any(|r| crate::items::dungeon_kind(r.item.as_str()).is_some())
 }
 
 /// (the sites' inline C, just after the drop's name was read, while "rewards.drop" is published: `hos_rewards_drop`)
@@ -234,7 +339,8 @@ pub fn drop(table: &RewardTable, drop: u64, info: u64) {
     let Some(id) = flags::actor_placement_id(actor).filter(|&id| id != 0) else { return };
     let Ok(i) = table.rewards.binary_search_by_key(&id, |r| r.id) else { return };
     let name = table.rewards[i].item.bytes();
-    if name.is_empty() {
+    // (a dungeon's item by Longshot's name is a chest's reward: a drop no actor has the name of is the game's own)
+    if name.is_empty() || crate::items::dungeon_kind(table.rewards[i].item.as_str()).is_some() {
         return;
     }
     let Some(buf) = layout::DROP_NAME.read_ptr(drop) else { return };
@@ -245,6 +351,181 @@ pub fn drop(table: &RewardTable, drop: u64, info: u64) {
     if write_name(buf, name) {
         GIVEN.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+// ---- what a placement's actor makes (rewards.content) ----
+
+/// (the site's inline C, before an AI's actor holder makes an actor by its file name, while "rewards.drop" is
+/// published: `hos_rewards_content`; `node` the AI's node, `frame` the frame holding the name's pointer)
+///
+/// A reward whose placement id is the AI's owner's (read whether or not the save keeps the placement by it: a game
+/// chest's record has the saved-by-id bit clear) makes the reward's item instead, when the owner is a game chest
+/// ([`is_chest`]: the node is every AI's, and a pot's or an enemy's drop is [`drop`]'s): the holder is asked with the
+/// item's name, a text of the run's pool made when the table was ([`RewardTable::with_texts`]). So a chest holds the
+/// reward, its model, its get animation and text, and what its item-get event gives. The game's own text is never
+/// written, and nothing is allocated here. A chest made with a dungeon's item by Longshot's name is kept in [`LOADED`]
+/// with it, and a chest's placement made again replaces or clears that.
+pub fn content(table: &RewardTable, node: u64, frame: u64) {
+    if node == 0 {
+        return;
+    }
+    let owner = layout::NODE_LINK
+        .read_ptr(node)
+        .and_then(|n1| layout::NODE_LINK.read_ptr(n1))
+        .and_then(|n2| layout::NODE_OWNER.read(n2));
+    let Some(owner) = owner.filter(|&o| is_chest(o)) else { return };
+    let Some(id) = flags::actor_placement_key(owner) else { return };
+    // (the chest made again: what it was made with before is gone, whatever it is made with now)
+    loaded_set(id, None);
+    let Ok(i) = table.rewards.binary_search_by_key(&id, |r| r.id) else { return };
+    let Some(text) = table.texts.get(i).copied().filter(|&t| t != 0) else { return };
+    // (a dungeon's item by Longshot's name of a dungeon the player's game has no flags of, which `add` could not refuse
+    // before the game had data to ask: the chest's own request, as no give could count it)
+    let item = table.rewards[i].item;
+    if crate::items::dungeon_kind(item.as_str()).is_some() && crate::items::dungeon_known(item.as_str()) != Some(true) {
+        if !UNKNOWN_DUNGEON_SAID.swap(true, Ordering::Relaxed) {
+            host_sys::log::info(&format!(
+                "rewards: {}: no such dungeon in this game, the chest keeps its item",
+                item.as_str()
+            ));
+        }
+        return;
+    }
+    let Some(cell) = frame.checked_add(layout::CONTENT_NAME) else { return };
+    // (the frame's cell must hold a pointer now: a frame that is not the holder's is left alone)
+    if mem::read::<u64>(cell, 0).is_none_or(|p| p == 0) {
+        return;
+    }
+    // (a cell that cannot be written: the game asks with its own name)
+    if mem::write::<u64>(cell, 0, text) && crate::items::dungeon_kind(item.as_str()).is_some() {
+        loaded_set(id, Some(item));
+    }
+}
+
+/// The most chests [`LOADED`] keeps: more than a map loads with a dungeon's item (a randomizer's every dungeon item is
+/// under 150), the oldest replaced past it.
+const LOADED_MAX: usize = 256;
+
+/// The game chests [`content`] made with a dungeon's item by Longshot's name (the game's item of its kind), by
+/// placement id (0 a free slot), with that item: what the chest gives ([`gift`], [`dungeon_add`]) for as long as it is
+/// loaded, whatever the rules are by the time it is opened (its reward removed, or replaced by another dungeon's). A
+/// chest's placement made again replaces its record or clears it: the rewards' and the gifts' tables stay published
+/// ([`DUNGEON_PLACES`]), so `rewards.content`, `rewards.gift` and `rewards.giftCount` see it. Any thread.
+static LOADED: std::sync::Mutex<([(u64, ItemName); LOADED_MAX], usize)> =
+    std::sync::Mutex::new(([(0, FixedName([0; layout::ITEM_CAP])); LOADED_MAX], 0));
+
+/// [`LOADED`]'s record of the chest placement `id`: set to `item`, or cleared (`None`).
+fn loaded_set(id: u64, item: Option<ItemName>) {
+    if id == 0 {
+        return;
+    }
+    let mut l = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (slots, next) = &mut *l;
+    if let Some(s) = slots.iter_mut().find(|s| s.0 == id) {
+        *s = item.map_or((0, FixedName([0; layout::ITEM_CAP])), |i| (id, i));
+        return;
+    }
+    let Some(item) = item else { return };
+    let i = slots.iter().position(|s| s.0 == 0).unwrap_or_else(|| {
+        let i = *next;
+        *next = (i + 1) % LOADED_MAX;
+        i
+    });
+    slots[i] = (id, item);
+}
+
+/// The dungeon's item by Longshot's name of `kind` the chest placement `id` was made with ([`LOADED`]), if any.
+fn loaded(kind: DungeonKind, id: u64) -> Option<ItemName> {
+    if id == 0 {
+        return None;
+    }
+    let l = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_, item) = l.0.iter().find(|s| s.0 == id)?;
+    (crate::items::dungeon_kind(item.as_str()) == Some(kind)).then_some(*item)
+}
+
+/// Whether a chest made with a dungeon's item is kept ([`LOADED`]).
+fn loaded_any() -> bool {
+    LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.iter().any(|s| s.0 != 0)
+}
+
+/// Whether the log said a chest kept its item for a dungeon of no flags.
+static UNKNOWN_DUNGEON_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The first bytes of a game chest's actor file's name: `Obj_TBox_A_01` to `_A_06`, their `_NoBake` kinds and
+/// `Obj_TBox_GlassTruth_A_01`, in every map read (a chest's pedestal, `Obj_TBoxPedestal_A_01`, is not one).
+const CHEST_ACTOR: &[u8] = b"Obj_TBox_";
+
+/// Whether an actor is one of the game's chests, by its actor file's name ([`CHEST_ACTOR`]). Bounded reads.
+fn is_chest(actor: u64) -> bool {
+    let mut name = [0u8; CHEST_ACTOR.len()];
+    crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| mem::read_bytes(f, 0, &mut name))
+        && name == CHEST_ACTOR
+}
+
+/// Item names the run keeps as texts (one an item: a mod's rewards name a few hundred items at most), each in a slot
+/// of [`layout::ITEM_CAP`] bytes of one block: 64 KiB of the host's guest memory, asked for once.
+const NAMES_MAX: usize = 1024;
+
+/// The run's item names as texts in guest memory ([`NamePool::text`]).
+static POOL: std::sync::Mutex<NamePool> = std::sync::Mutex::new(NamePool::new(NAMES_MAX));
+/// Whether the log said a reward's item had no text.
+static POOL_FULL_SAID: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Item names as texts in guest memory the game may keep a pointer to, each written once for the run in its slot of
+/// one block and never freed or written again (the game may read it after the request that named it returns), at most
+/// `cap` names. The block is the host's system memory, asked for whole at the first name, once: the host's allocator
+/// stops the game when its region is full, so the pool asks it nothing more however many rules come and go.
+struct NamePool {
+    names: Vec<Vec<u8>>,
+    cap: usize,
+    /// The block's guest address, 0 before the first name.
+    block: u64,
+}
+
+impl NamePool {
+    const fn new(cap: usize) -> Self {
+        Self { names: Vec::new(), cap, block: 0 }
+    }
+
+    /// The text of the `i`th name: its slot.
+    fn slot(&self, i: usize) -> u64 {
+        self.block + (i * layout::ITEM_CAP) as u64
+    }
+
+    /// The text of `name`: the pool's, else a new one while the pool has room. `None` for an empty name or one too long
+    /// for a slot, a full pool, or the block not had.
+    fn text(&mut self, name: &[u8]) -> Option<u64> {
+        if name.is_empty() || name.len() >= layout::ITEM_CAP {
+            return None;
+        }
+        // (the block no longer holding its first name: only a fake host's reset in a test, which drops its memory)
+        if self.names.first().is_some_and(|first| !text_is(self.block, first)) {
+            self.names.clear();
+            self.block = 0;
+        }
+        if let Some(i) = self.names.iter().position(|n| n == name) {
+            return Some(self.slot(i));
+        }
+        if self.names.len() >= self.cap {
+            return None;
+        }
+        if self.block == 0 {
+            self.block = host_sys::mem::sys_alloc((self.cap * layout::ITEM_CAP) as u64, 16)?;
+        }
+        let at = self.slot(self.names.len());
+        if !write_name(at, name) {
+            return None;
+        }
+        self.names.push(name.to_vec());
+        Some(at)
+    }
+}
+
+/// Whether the text at `at` is `name`, its NUL included.
+fn text_is(at: u64, name: &[u8]) -> bool {
+    let mut b = vec![0u8; name.len() + 1];
+    mem::read_bytes(at, 0, &mut b) && b[..name.len()] == *name && b[name.len()] == 0
 }
 
 /// Writes a name and its NUL at `at`, and marks the bytes written.
@@ -290,16 +571,46 @@ pub struct GiftTable {
     _n: u32,
     _pad: u32,
     gifts: Box<[Gift]>,
+    /// The rewards by place of a dungeon's item by Longshot's name ([`dungeon_places`]), sorted by id: apart from the
+    /// gifts, so neither the gifts' bound nor their ranks reach them.
+    places: Box<[Reward]>,
 }
 
 const _: () = assert!(core::mem::offset_of!(GiftTable, gifts) == 8);
 
 impl GiftTable {
-    /// The table of these gifts (at most [`layout::GIFTS_MAX`]), `None` when there are none.
+    /// The table of these gifts (at most [`layout::GIFTS_MAX`]) and of the rewards by place of a dungeon's item by
+    /// Longshot's name (`places`, as [`dungeon_places`] makes them: at most [`layout::REWARDS_MAX`]), `None` when
+    /// there are neither.
     #[must_use]
-    pub fn new(gifts: &[Gift]) -> Option<Self> {
+    pub fn new(gifts: &[Gift], places: &[Reward]) -> Option<Self> {
         let gifts: Box<[Gift]> = gifts.iter().take(layout::GIFTS_MAX).copied().collect();
-        (!gifts.is_empty()).then_some(Self { _n: gifts.len() as u32, _pad: 0, gifts })
+        let mut places: Vec<Reward> = places
+            .iter()
+            .filter(|r| r.id != 0 && crate::items::dungeon_kind(r.item.as_str()).is_some())
+            .take(layout::REWARDS_MAX)
+            .copied()
+            .collect();
+        places.sort_by_key(|r| r.id);
+        places.dedup_by(|later, earlier| {
+            // (the later of one id wins, as in the rewards' table)
+            let same = later.id == earlier.id;
+            if same {
+                *earlier = *later;
+            }
+            same
+        });
+        (!gifts.is_empty() || !places.is_empty()).then(|| Self {
+            _n: gifts.len() as u32,
+            _pad: 0,
+            gifts,
+            places: places.into_boxed_slice(),
+        })
+    }
+
+    /// The table of no gift, published while a chest made with a dungeon's item is loaded ([`LOADED`]).
+    fn empty() -> Self {
+        Self { _n: 0, _pad: 0, gifts: Box::new([]), places: Box::new([]) }
     }
 
     /// Its gifts.
@@ -335,19 +646,49 @@ static GIFTS_GIVEN: AtomicU32 = AtomicU32::new(0);
 thread_local! {
     // (the count of the gift rewards.gift just wrote on this thread, for the action's add that follows: its frame)
     static GIFT_COUNT: Cell<Option<(u64, i32)>> = const { Cell::new(None) };
+    // (the dungeon's item by Longshot's name rewards.gift found for the game's item of its kind on this thread, given
+    // by rewards.giftCount once the action's count says it gives: its frame, the item, its count (0: the action's))
+    static DUNGEON_GIFT: Cell<Option<(u64, ItemName, i32)>> = const { Cell::new(None) };
+    // (gifts held off on this thread, [`without_gifts`])
+    static NO_GIFTS: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The gifts from now on (none: the site costs one load) (`game_gifts_set`). Any thread.
-pub fn gifts_set(gifts: &[Gift]) -> Result<(), RewardsError> {
+/// The gifts from now on, with the rewards by place of a dungeon's item by Longshot's name (`places`,
+/// [`dungeon_places`]: the site is up for the chests made with them, [`LOADED`]) (neither: the site costs one load,
+/// unless such a reward was ever published, [`DUNGEON_PLACES`]) (`game_gifts_set`). Any thread.
+pub fn gifts_set(gifts: &[Gift], places: &[Reward]) -> Result<(), RewardsError> {
     let id = table_id("rewards.gift")?;
-    tables::publish(id, GiftTable::new(gifts).map(Box::new));
+    tables::publish(id, gift_table(gifts, places, &DUNGEON_PLACES).map(Box::new));
     Ok(())
+}
+
+/// The gifts' table [`gifts_set`] publishes for `gifts` and `places`, by the latch `ever` ([`DUNGEON_PLACES`]).
+fn gift_table(gifts: &[Gift], places: &[Reward], ever: &core::sync::atomic::AtomicBool) -> Option<GiftTable> {
+    let t = GiftTable::new(gifts, places);
+    if t.as_ref().is_some_and(|t| !t.places.is_empty()) {
+        ever.store(true, Ordering::SeqCst);
+    }
+    t.or_else(|| ever.load(Ordering::SeqCst).then(GiftTable::empty))
 }
 
 /// Gives changed since the start (`game_gifts_given`: the tests', and the log's).
 #[must_use]
 pub fn gifts_given() -> u32 {
     GIFTS_GIVEN.load(Ordering::Relaxed)
+}
+
+/// Runs `f` with gifts held off on this thread: an action it calls gives the item it names, at its count (the undo
+/// journal's give back of what a take took, and every take: a gift is never what is taken).
+pub fn without_gifts<R>(f: impl FnOnce() -> R) -> R {
+    // (put back however `f` ends, a panic too)
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            NO_GIFTS.set(self.0);
+        }
+    }
+    let _restore = Restore(NO_GIFTS.replace(true));
+    f()
 }
 
 /// The map the gifts compare: the game's current map, cut as the C's 64-byte buffer was.
@@ -357,11 +698,25 @@ fn current_map() -> Vec<u8> {
     m
 }
 
-/// (rewards.gift's inline C, while "rewards.gift" is published: `hos_rewards_gift`) `frame` is the action's x29,
-/// `node` its x19: the item the action is about to give, in the frame's own name buffer, becomes the best gift's.
+/// (rewards.gift's inline C, while "rewards.gift" is published: `hos_rewards_gift`)
+/// `frame` is the action's x29, `node` its x19: the item the action is about to give, in the frame's own name buffer,
+/// becomes the best gift's.
+///
+/// The game's own item of a dungeon item's kind (`Item_Dungeon_SmallKey`), given by a game chest made with a
+/// dungeon's item by Longshot's name of that kind ([`LOADED`]), else the best gift of one, is that item: the name is
+/// left as it is (the action gives the game's item, a name it knows: one it does not know fails the action, and the
+/// event waits on it), and [`gift_count_with`], at the action's count, gives the named dungeon's flags when the
+/// action gives (the gift's count of small keys, else the action's; a reward by place one). The game's item counts for
+/// no dungeon outside one; inside one, `rewards.dungeon*` holds that add, the one after that give alone
+/// ([`DUNGEON_HOLD`]).
 pub fn gift(table: &GiftTable, frame: u64, node: u64) {
     GIFT_COUNT.set(None);
-    if table.gifts.is_empty() || frame < layout::GIFT_NAME_BELOW {
+    DUNGEON_GIFT.set(None);
+    dungeon_hold_set(None);
+    if NO_GIFTS.get()
+        || (table.gifts.is_empty() && table.places.is_empty() && !loaded_any())
+        || frame < layout::GIFT_NAME_BELOW
+    {
         return;
     }
     let Some(text) = mem::read_ptr(frame - layout::GIFT_NAME_BELOW, 0) else { return };
@@ -377,7 +732,27 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
     if name.is_empty() {
         return;
     }
-    let Some(best) = table.best(&name, || owner_placement(node), current_map) else { return };
+    let giver = LazyCell::new(|| giver_placement(node));
+    if let Some(kind) = DungeonKind::of_actor(&name) {
+        // (the dungeon's item a game chest was made with wins over any gift; then the best gift, of the same kind)
+        let chest = if owner_placement(node) == 0 { chest_starter_key() } else { 0 };
+        let target = match loaded(kind, chest) {
+            Some(item) => Some((item, 1)),
+            None => table
+                .best(&name, || *giver, current_map)
+                .filter(|g| crate::items::dungeon_kind(g.item.as_str()) == Some(kind))
+                .map(|g| (g.item, g.count.max(0))),
+        };
+        if let Some((item, count)) = target {
+            DUNGEON_GIFT.set(Some((frame, item, count)));
+            return;
+        }
+    }
+    let Some(best) = table.best(&name, || *giver, current_map) else { return };
+    // (a dungeon's item by Longshot's name for any other item: never written, as no action knows the name)
+    if crate::items::dungeon_kind(best.item.as_str()).is_some() {
+        return;
+    }
     let item = best.item.bytes();
     // (a name too long for the buffer: the game's own, never a cut name)
     if item.is_empty() || item.len() + 1 > cap as usize {
@@ -394,12 +769,135 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
 
 /// (rewards.giftCount's inline C, while "rewards.gift" is published: `hos_rewards_gift_count`; the table is not
 /// read) The count of the gift [`gift`] just wrote for this frame on this thread when it has one, else the game's
-/// `count`; read once. A remove (a count below 1) is the game's.
+/// `count`; read once. A remove (a count below 1) is the game's. With no context to call the game's flag setters from,
+/// a dungeon's item by Longshot's name [`gift`] found is not given ([`gift_count_with`]).
 #[must_use]
 pub fn gift_count(frame: u64, count: u32) -> u32 {
+    DUNGEON_GIFT.set(None);
     match GIFT_COUNT.take() {
         Some((f, c)) if f == frame && count.cast_signed() >= 1 => c as u32,
         _ => count,
+    }
+}
+
+/// [`gift_count`] on a hook's guest thread (`caller` its context): a dungeon's item by Longshot's name [`gift`]
+/// found for this frame is given here, when the action gives (`count` 1 or more: a remove is the game's), by the
+/// named dungeon's flags, its own count or the action's; the game's item is still given, `count` of it, and inside a
+/// dungeon its add, the next of its kind in this event, is held ([`DUNGEON_HOLD`]).
+#[must_use]
+pub fn gift_count_with(caller: &mut impl Caller, frame: u64, count: u32) -> u32 {
+    if let Some((f, item, n)) = DUNGEON_GIFT.take()
+        && f == frame
+    {
+        GIFT_COUNT.set(None);
+        let asked = count.cast_signed();
+        if asked >= 1 {
+            let n = if n > 0 { n } else { asked.min(crate::layout::items::COUNT_MAX) };
+            match crate::items::give_dungeon(caller, item.as_str(), n) {
+                Ok(_) => {
+                    GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+                    if let Some(kind) = crate::items::dungeon_kind(item.as_str()) {
+                        dungeon_hold_set(Some((kind, starter_key())));
+                    }
+                }
+                Err(e) => host_sys::log::info(&format!("rewards: {} not given: {e}", item.as_str())),
+            }
+        }
+        return count;
+    }
+    gift_count(frame, count)
+}
+
+// ---- the game's dungeon adds (rewards.dungeon*) ----
+
+/// rewards.dungeonSmallKey (entry, can return; engine): the game is about to add `w1` small keys to the dungeon the
+/// player is in. Non-zero holds it (the function returns at once), as [`on_dungeon_add`] says.
+pub(crate) fn on_dungeon_small_key(cx: &mut SiteCx<'_, '_>) -> i32 {
+    on_dungeon_add(cx, DungeonKind::SmallKey)
+}
+
+/// rewards.dungeonMap (entry, can return; engine): the game is about to set the map's flag of the dungeon the player
+/// is in to `w1` bit 0. As [`on_dungeon_small_key`].
+pub(crate) fn on_dungeon_map(cx: &mut SiteCx<'_, '_>) -> i32 {
+    on_dungeon_add(cx, DungeonKind::Map)
+}
+
+/// rewards.dungeonCompass (entry, can return; engine): the compass's, as [`on_dungeon_map`].
+pub(crate) fn on_dungeon_compass(cx: &mut SiteCx<'_, '_>) -> i32 {
+    on_dungeon_add(cx, DungeonKind::Compass)
+}
+
+/// rewards.dungeonBossKey (entry, can return; engine): the Boss Key's, as [`on_dungeon_map`].
+pub(crate) fn on_dungeon_boss_key(cx: &mut SiteCx<'_, '_>) -> i32 {
+    on_dungeon_add(cx, DungeonKind::BossKey)
+}
+
+/// The add of a dungeon item the next `rewards.dungeon*` of its kind holds: the kind and the event's starter
+/// ([`starter_key`]) of the give [`gift_count_with`] made for its dungeon, set by that give alone and taken by the
+/// hold. Any thread: the gift's action and the game's add that follows it may run on different ones.
+static DUNGEON_HOLD: std::sync::Mutex<Option<(DungeonKind, u64)>> = std::sync::Mutex::new(None);
+
+fn dungeon_hold_set(v: Option<(DungeonKind, u64)>) {
+    *DUNGEON_HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = v;
+}
+
+/// The placement id of the event's starter, 0 for none: what [`DUNGEON_HOLD`] compares.
+fn starter_key() -> u64 {
+    event_starter().and_then(flags::actor_placement_key).unwrap_or(0)
+}
+
+/// The placement id of the event's starter when it is a game chest ([`is_chest`]), 0 otherwise: the chest whose
+/// dungeon's item ([`LOADED`]) is given (a placement of another actor, rewarded so, gives its own item).
+fn chest_starter_key() -> u64 {
+    event_starter().filter(|&a| is_chest(a)).and_then(flags::actor_placement_key).unwrap_or(0)
+}
+
+/// The game's add of a dungeon item of `kind` to the dungeon the player is in (x0 that dungeon's part of the scene,
+/// w1 how many keys, or the flag's value): held (non-zero) when it is a give (a key or more, a flag set) right after
+/// [`gift_count_with`] gave a dungeon's item by Longshot's name of that kind, in the same event, for its own dungeon.
+///
+/// Some chests' item-get events give the game's dungeon item without naming it (the Deku Tree's big chests): the
+/// gifts' site never sees them. A give of the kind from a chest (the event's starter) made with a dungeon's item by
+/// Longshot's name of the kind ([`LOADED`]), with no mark, is that item's give: given here, for its own dungeon, and
+/// the game's add held. Every other add (a key used at a door, another event's, a give whose named dungeon was not
+/// given) is the game's.
+fn on_dungeon_add(cx: &mut SiteCx<'_, '_>, kind: DungeonKind) -> i32 {
+    let v = cx.guest().w(1).cast_signed();
+    let Ok(id) = table_id("rewards.gift") else { return 0 };
+    i32::from(tables::with_live::<GiftTable, _>(id, |t| dungeon_add(cx.guest(), t, kind, v)))
+}
+
+/// [`on_dungeon_add`] with the live gifts' table (`table`) and the add's value `v`: whether the add is held.
+fn dungeon_add(caller: &mut impl Caller, table: Option<&GiftTable>, kind: DungeonKind, v: i32) -> bool {
+    let gives = if kind == DungeonKind::SmallKey { v > 0 } else { v & 1 == 1 };
+    if !gives {
+        return false;
+    }
+    if dungeon_hold_take(kind, starter_key) {
+        return true;
+    }
+    let Some(item) = table.and_then(|_| loaded(kind, chest_starter_key())) else { return false };
+    match crate::items::give_dungeon(caller, item.as_str(), 1) {
+        Ok(_) => {
+            GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
+            true
+        }
+        Err(e) => {
+            host_sys::log::info(&format!("rewards: {} not given: {e}", item.as_str()));
+            false
+        }
+    }
+}
+
+/// Whether the hold [`gift_count_with`] set is for this add (`kind`, and the event's starter): taken when it is.
+fn dungeon_hold_take(kind: DungeonKind, starter: impl FnOnce() -> u64) -> bool {
+    let mut hold = DUNGEON_HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    match *hold {
+        Some((k, s)) if k == kind && s == starter() => {
+            *hold = None;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -694,8 +1192,8 @@ mod tests {
             item: ItemName::new(item),
             count: 0,
         };
-        let t =
-            GiftTable::new(&[g(0, "", "any"), g(0, "M", "map"), g(7, "", "giver"), g(0, "", "any2")]).expect("gifts");
+        let t = GiftTable::new(&[g(0, "", "any"), g(0, "M", "map"), g(7, "", "giver"), g(0, "", "any2")], &[])
+            .expect("gifts");
         let pick = |giver: u64, map: &str| t.best(b"Item_A", || giver, || map.as_bytes().to_vec()).map(|g| g.item);
         assert_eq!(pick(7, "M").map(|i| i.as_str().to_owned()), Some("giver".into()));
         assert_eq!(pick(0, "M").map(|i| i.as_str().to_owned()), Some("map".into()));
@@ -737,12 +1235,10 @@ mod tests {
         fake::write_u64(frame - layout::GIFT_NAME_BELOW, text);
         fake::write_u32(frame - layout::GIFT_CAP_BELOW, 32);
         fake::write(text, b"Item_A\0");
-        let t = GiftTable::new(&[Gift {
-            gives: ItemName::new("Item_A"),
-            item: ItemName::new("Item_B"),
-            count: 3,
-            ..Gift::default()
-        }])
+        let t = GiftTable::new(
+            &[Gift { gives: ItemName::new("Item_A"), item: ItemName::new("Item_B"), count: 3, ..Gift::default() }],
+            &[],
+        )
         .expect("a gift");
         gift(&t, frame, 0);
         assert_eq!(fake::read(text, 7), b"Item_B\0");
@@ -754,6 +1250,656 @@ mod tests {
         fake::write(BASE, b"Item_A\0");
         gift(&t, frame, 0);
         assert_eq!(fake::read(BASE, 7), b"Item_A\0");
+    }
+
+    /// F3: a give the undo journal makes puts back the item it took, whatever gifts the running mods set: while gifts
+    /// are held off, no gift names the action's item, nor gives its count.
+    #[test]
+    fn no_gift_is_written_while_gifts_are_held_off() {
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x1000);
+        let frame = BASE + 0x800;
+        let text = frame - 0x80;
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, text);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, 32);
+        fake::write(text, b"Item_A\0");
+        let t = GiftTable::new(
+            &[Gift { gives: ItemName::new("Item_A"), item: ItemName::new("Item_B"), count: 3, ..Gift::default() }],
+            &[],
+        )
+        .expect("a gift");
+        without_gifts(|| gift(&t, frame, 0));
+        assert_eq!(fake::read(text, 7), b"Item_A\0");
+        assert_eq!(gift_count(frame, 1), 1, "the action's count");
+        gift(&t, frame, 0);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "gifts again after");
+        // (and after a panic inside)
+        fake::write(text, b"Item_A\0");
+        let _ = gift_count(frame, 1);
+        assert!(std::panic::catch_unwind(|| without_gifts(|| panic!("in the action"))).is_err());
+        gift(&t, frame, 0);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "gifts again after a panic");
+    }
+
+    #[test]
+    fn a_gift_by_giver_reaches_the_chest_that_started_the_event() {
+        // (Willow Woods' report, part 2: a game chest gives its item through its item-get event, whose action runs in a
+        // system actor's tree, an actor of no place; the chest is the actor that started the event playing, and its
+        // placement record has bit 3, the saved-by-id bit, clear. A gift naming the chest as giver is matched.)
+        use crate::layout::{actors as la, flags as lf, state as ls};
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let frame = BASE + 0x800;
+        let text = frame - 0x80;
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, text);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, 32);
+        fake::write(text, b"Item_A\0");
+        // (the node's owner, [[[node + 8] + 8] + 0x1f0]: a system actor, its record's id all ones, bit 3 clear)
+        let (node, n1, n2, owner, owner_record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x900, BASE + 0xd00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), owner);
+        fake::write_u64(owner + lf::ACTOR_PLACEMENT.offset(), owner_record);
+        fake::write_u32(owner_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0100);
+        fake::write_u64(owner_record + lf::PLACEMENT_ID.offset(), u64::MAX);
+        // (the event manager's event playing, its starter link to the chest through the chest's handle)
+        let (slot, holder, events, event, handle) =
+            (BASE + 0x1000, BASE + 0x1010, BASE + 0x1020, BASE + 0x1100, BASE + 0x1200);
+        crate::locations::fake::set(Location::state_eventMgr, slot);
+        fake::write_u64(slot, holder);
+        fake::write_u64(holder, events);
+        fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), event);
+        let (chest, chest_record) = (BASE + 0x1400, BASE + 0x1800);
+        fake::write_u64(event + layout::EVENT_STARTER + la::LINK_HANDLE.offset(), handle);
+        fake::write_u32(event + layout::EVENT_STARTER + la::LINK_ID.offset(), 0x21);
+        fake::write_u64(handle + la::HANDLE_ACTOR.offset(), chest);
+        fake::write_u32(handle + la::HANDLE_ID.offset(), 0x21);
+        fake::write_u32(chest + la::ID.offset(), 0x21);
+        fake::write_u32(chest + la::STATE.offset(), 4);
+        fake::write_u64(chest + lf::ACTOR_PLACEMENT.offset(), chest_record);
+        // (made-up flags with bit 3 clear, and a made-up id)
+        fake::write_u32(chest_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        let t = GiftTable::new(
+            &[Gift {
+                gives: ItemName::new("Item_A"),
+                giver: 0x1234_5678_9abc_def0,
+                item: ItemName::new("Item_B"),
+                ..Gift::default()
+            }],
+            &[],
+        )
+        .expect("a gift");
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_B\0", "the chest's item is the gift's");
+        // (another chest's event: not matched)
+        fake::write(text, b"Item_A\0");
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x0fed_cba9_8765_4321);
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "another giver's");
+        // (no event playing: no giver)
+        fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), 0);
+        gift(&t, frame, node);
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "no event, no giver");
+    }
+
+    #[test]
+    fn a_reward_by_place_is_the_item_a_chest_makes() {
+        // (Willow Woods' report, part 2: a game chest makes the item it holds from its own AI, an actor holder asked to
+        // make an actor by its file name once the map is loaded, not from its drop; its placement record has bit 3,
+        // the saved-by-id bit, clear. A reward by the chest's place names the item it makes, so the game shows and
+        // gives that item.)
+        use crate::layout::flags as lf;
+        // (content keeps a chest of the fixture's id, as the dungeon tests do: one at a time)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let (node, n1, n2, chest, record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x400, BASE + 0x800);
+        let (frame, text, file) = (BASE + 0xc00, BASE + 0xd00, BASE + 0xe00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), chest);
+        fake::write_u64(chest + lf::ACTOR_PLACEMENT.offset(), record);
+        fake::write_u64(chest + crate::layout::rules::ACTOR_FILE.offset(), file);
+        fake::write(file, b"Obj_TBox_A_01\0");
+        // (made-up flags with bit 3 clear, and a made-up id)
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write(text, b"Item_A\0");
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        let named = || u64::from_le_bytes(fake::read(frame + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        let t = RewardTable::new(&[Reward { id: 0x1234_5678_9abc_def0, item: ItemName::new("Item_B") }])
+            .expect("a reward")
+            .with_texts();
+        content(&t, node, frame);
+        assert_eq!(fake::read(named(), 7), b"Item_B\0", "the chest makes the reward's item");
+        assert_eq!(fake::read(text, 7), b"Item_A\0", "the game's own text is left as it is");
+        // (the same item again: the same text, kept for the run)
+        let first = named();
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        content(&t, node, frame);
+        assert_eq!(named(), first);
+        // (another chest's place: what it makes is its own)
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x0fed_cba9_8765_4321);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "another place's");
+        // (an owner of no place, its record's id all ones: nothing)
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), u64::MAX);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "no place");
+    }
+
+    /// Review F2 on PR 3645: the holder node is every AI's, so a reward by place changes only a chest's request (an
+    /// owner whose actor is a game chest, `Obj_TBox_...`): a pot, an enemy or a chest's pedestal rewarded by the same
+    /// place asks for what it always did (their drops are `rewards.drop`'s).
+    #[test]
+    fn a_reward_by_place_changes_only_a_chests_request() {
+        use crate::layout::flags as lf;
+        // (content keeps a chest of the fixture's id, as the dungeon tests do: one at a time)
+        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::map(BASE, 0x2000);
+        let (node, n1, n2, owner, record) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x400, BASE + 0x800);
+        let (frame, text, file) = (BASE + 0xc00, BASE + 0xd00, BASE + 0xe00);
+        fake::write_u64(node + layout::NODE_LINK.offset(), n1);
+        fake::write_u64(n1 + layout::NODE_LINK.offset(), n2);
+        fake::write_u64(n2 + layout::NODE_OWNER.offset(), owner);
+        fake::write_u64(owner + lf::ACTOR_PLACEMENT.offset(), record);
+        fake::write_u64(owner + crate::layout::rules::ACTOR_FILE.offset(), file);
+        fake::write_u32(record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+        fake::write_u64(record + lf::PLACEMENT_ID.offset(), 0x1234_5678_9abc_def0);
+        fake::write(text, b"Obj_Fairy\0");
+        let t = RewardTable::new(&[Reward { id: 0x1234_5678_9abc_def0, item: ItemName::new("Item_B") }])
+            .expect("a reward")
+            .with_texts();
+        let named = || u64::from_le_bytes(fake::read(frame + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        for (actor, chest) in [
+            (&b"Obj_Pot_A_01\0"[..], false),
+            (b"Obj_TBoxPedestal_A_01\0", false),
+            (b"Enemy_Madeup\0", false),
+            (b"Obj_TBox_A_01_NoBake\0", true),
+            (b"Obj_TBox_GlassTruth_A_01\0", true),
+        ] {
+            fake::write(file, &[0u8; 32]);
+            fake::write(file, actor);
+            fake::write_u64(frame + layout::CONTENT_NAME, text);
+            content(&t, node, frame);
+            let what = String::from_utf8_lossy(actor);
+            if chest {
+                assert_eq!(fake::read(named(), 7), b"Item_B\0", "{what}: a chest makes the reward");
+            } else {
+                assert_eq!(named(), text, "{what}: not a chest, its own request");
+            }
+        }
+        // (an owner whose actor file cannot be read: its own request)
+        fake::write_u64(owner + crate::layout::rules::ACTOR_FILE.offset(), 0);
+        fake::write_u64(frame + layout::CONTENT_NAME, text);
+        content(&t, node, frame);
+        assert_eq!(named(), text, "no actor file");
+    }
+
+    /// A chest rewarded by place (`ID`, its record's saved-by-id bit clear) whose item-get event is playing (the
+    /// action in a system actor of no place, the event started by the chest), and the game's flags: the Forest
+    /// Temple's small keys held and ever got (Ints) and its map (a Bool), and the game's Int adder, which records
+    /// each add and makes it. Made-up ids, addresses and flags.
+    struct DungeonGame {
+        chest: u64,
+        gnode: u64,
+        gframe: u64,
+        gtext: u64,
+        held: u32,
+        total: u32,
+        adds: std::rc::Rc<std::cell::RefCell<Vec<(u32, i32)>>>,
+        // (the hold and the chests content keeps are the process's: one such test at a time)
+        _one: std::sync::MutexGuard<'static, ()>,
+    }
+
+    static ONE_DUNGEON_GAME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    const ID: u64 = 0x1234_5678_9abc_def0;
+
+    impl DungeonGame {
+        fn new() -> Self {
+            use crate::layout::{actors as la, flags as lf, state as ls};
+            let one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            fake::reset();
+            crate::locations::fake::reset();
+            dungeon_hold_set(None);
+            fake::map(BASE, 0x4000);
+            let (chest, chest_record) = (BASE + 0x400, BASE + 0x800);
+            fake::write_u32(chest_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0071);
+            fake::write_u64(chest_record + lf::PLACEMENT_ID.offset(), ID);
+            fake::write_u64(chest + lf::ACTOR_PLACEMENT.offset(), chest_record);
+            // (a game chest: its actor's file)
+            fake::write(BASE + 0x900, b"Obj_TBox_A_01\0");
+            fake::write_u64(chest + crate::layout::rules::ACTOR_FILE.offset(), BASE + 0x900);
+            let (gnode, gn1, gn2, system, system_record) =
+                (BASE + 0xa00, BASE + 0xa40, BASE + 0xa80, BASE + 0xb00, BASE + 0xc00);
+            fake::write_u64(gnode + layout::NODE_LINK.offset(), gn1);
+            fake::write_u64(gn1 + layout::NODE_LINK.offset(), gn2);
+            fake::write_u64(gn2 + layout::NODE_OWNER.offset(), system);
+            fake::write_u64(system + lf::ACTOR_PLACEMENT.offset(), system_record);
+            fake::write_u32(system_record + lf::PLACEMENT_FLAGS.offset(), 0x0000_0100);
+            fake::write_u64(system_record + lf::PLACEMENT_ID.offset(), u64::MAX);
+            let (slot, holder, events, event, handle) =
+                (BASE + 0x2000, BASE + 0x2010, BASE + 0x2020, BASE + 0x2100, BASE + 0x2200);
+            crate::locations::fake::set(Location::state_eventMgr, slot);
+            fake::write_u64(slot, holder);
+            fake::write_u64(holder, events);
+            fake::write_u64(events + ls::EVENTMGR_EVENT.offset(), event);
+            fake::write_u64(event + layout::EVENT_STARTER + la::LINK_HANDLE.offset(), handle);
+            fake::write_u32(event + layout::EVENT_STARTER + la::LINK_ID.offset(), 0x21);
+            fake::write_u64(handle + la::HANDLE_ACTOR.offset(), chest);
+            fake::write_u32(handle + la::HANDLE_ID.offset(), 0x21);
+            fake::write_u32(chest + la::ID.offset(), 0x21);
+            fake::write_u32(chest + la::STATE.offset(), 4);
+            let (gframe, gtext) = (BASE + 0x1800, BASE + 0x1800 - 0x80);
+            fake::write_u64(gframe - layout::GIFT_NAME_BELOW, gtext);
+            fake::write_u32(gframe - layout::GIFT_CAP_BELOW, 32);
+
+            let (fslot, fholder, mgr, ints, int_entries, bools, bool_entries, adder) = (
+                BASE + 0x3000,
+                BASE + 0x3010,
+                0x8a00_0000_u64,
+                0x8a01_0000_u64,
+                0x8a02_0000_u64,
+                0x8a03_0000_u64,
+                0x8a04_0000_u64,
+                0x8a05_0000_u64,
+            );
+            for at in [mgr, ints, int_entries, bools, bool_entries] {
+                fake::map(at, 0x1000);
+            }
+            crate::locations::fake::set(Location::flags_manager, fslot);
+            fake::write_u64(fslot, fholder);
+            fake::write_u64(fholder, mgr);
+            let held = flags::hash(b"DungeonInfo.ForestTemple.SmallKeyNum");
+            let total = flags::hash(b"DungeonInfo.ForestTemple.SmallKeyTotalNum");
+            let map = flags::hash(b"DungeonInfo.ForestTemple.IsGetMap");
+            let size = 16u32;
+            let container = |kind: crate::flags::FlagKind, table: u64, entries: u64, hashes: &[u32]| {
+                let c = kind.container();
+                fake::write_u32(mgr + c.at + 8, hashes.len() as u32);
+                fake::write_u64(mgr + c.at + 16, entries);
+                fake::write_u64(mgr + c.at + 24, table);
+                fake::write_u32(mgr + c.at + 36, size);
+                for (i, h) in hashes.iter().enumerate() {
+                    let mut s = h % size;
+                    while fake::read(table + u64::from(s) * 8, 4) != [0; 4] {
+                        s = (s + 1) % size;
+                    }
+                    fake::write_u32(table + u64::from(s) * 8, *h);
+                    fake::write_u32(table + u64::from(s) * 8 + 4, i as u32);
+                }
+            };
+            container(crate::flags::FlagKind::Int, ints, int_entries, &[held, total]);
+            container(crate::flags::FlagKind::Bool, bools, bool_entries, &[map]);
+            let adds = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let seen = std::rc::Rc::clone(&adds);
+            let c = crate::flags::FlagKind::Int.container();
+            fake::add_function(adder, move |a| {
+                if a[0] == mgr {
+                    let (hash, delta) = (a[2] as u32, a[1] as u32 as i32);
+                    seen.borrow_mut().push((hash, delta));
+                    let i = if hash == held { 0 } else { 1 };
+                    let at = int_entries + i * c.stride + c.value;
+                    let now = i32::from_le_bytes(fake::read(at, 4).try_into().expect("4 bytes"));
+                    fake::write_u32(at, (now + delta) as u32);
+                }
+                host_sys::call::CallResult::default()
+            });
+            crate::locations::fake::set(Location::flags_addInt, adder);
+            *LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                ([(0, FixedName([0; layout::ITEM_CAP])); LOADED_MAX], 0);
+            DungeonGame { chest, gnode, gframe, gtext, held, total, adds, _one: one }
+        }
+
+        /// The chest made (`rewards.content`) with these rewards by place (none: an empty table's).
+        fn load(&self, rewards: &[Reward]) {
+            let (cnode, cn1, cn2, cframe, ctext) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x100, BASE + 0x180);
+            fake::write_u64(cnode + layout::NODE_LINK.offset(), cn1);
+            fake::write_u64(cn1 + layout::NODE_LINK.offset(), cn2);
+            fake::write_u64(cn2 + layout::NODE_OWNER.offset(), self.chest);
+            fake::write(ctext, b"TBox_Rupee_Blue\0");
+            fake::write_u64(cframe + layout::CONTENT_NAME, ctext);
+            let t = RewardTable::new(rewards).unwrap_or_else(RewardTable::empty).with_texts();
+            content(&t, cnode, cframe);
+        }
+
+        /// The chest made with these rewards by place (none: as it was), then its action's give of `name`, with these
+        /// gifts.
+        fn give(&self, name: &str, gifts: &[Gift], places: &[Reward]) {
+            if !places.is_empty() {
+                self.load(places);
+            }
+            self.act(name, gifts, places, 1);
+        }
+
+        /// The action of `name` with `count` (below 1 a remove): its gift's site, then its count's.
+        fn act(&self, name: &str, gifts: &[Gift], places: &[Reward], count: i32) -> u32 {
+            fake::write(self.gtext, format!("{name}\0").as_bytes());
+            let t = GiftTable::new(gifts, places).unwrap_or_else(GiftTable::empty);
+            let mut raw = guest::Ctx::zeroed();
+            raw.x[31] = 0x8400_8000;
+            let mut caller = guest::GuestCtx::new(&mut raw);
+            gift(&t, self.gframe, self.gnode);
+            gift_count_with(&mut caller, self.gframe, count as u32)
+        }
+
+        fn given(&self) -> Vec<(u32, i32)> {
+            std::mem::take(&mut *self.adds.borrow_mut())
+        }
+    }
+
+    fn place(id: u64, item: &str) -> Reward {
+        Reward { id, item: ItemName::new(item) }
+    }
+
+    fn gift_of(giver: u64, gives: &str, item: &str, count: i32) -> Gift {
+        Gift { giver, gives: ItemName::new(gives), item: ItemName::new(item), count, ..Gift::default() }
+    }
+
+    #[test]
+    fn a_dungeon_item_by_place_counts_for_the_dungeon_it_names() {
+        // (a randomizer's Forest Temple small key in a chest anywhere, by Longshot's name of it. No chest can make that
+        // name: the chest makes the game's own small key, which names no dungeon, and its item-get event's give of the
+        // game's key, from that chest, counts for the dungeon the reward names. In the player's game a chest gives a
+        // dungeon item through the event's pouch add, and outside a dungeon that add counts it for none.)
+        let g = DungeonGame::new();
+        let (cnode, cn1, cn2, cframe, ctext) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x100, BASE + 0x180);
+        fake::write_u64(cnode + layout::NODE_LINK.offset(), cn1);
+        fake::write_u64(cn1 + layout::NODE_LINK.offset(), cn2);
+        fake::write_u64(cn2 + layout::NODE_OWNER.offset(), g.chest);
+        fake::write(ctext, b"TBox_Rupee_Blue\0");
+        fake::write_u64(cframe + layout::CONTENT_NAME, ctext);
+        let rewards = [place(ID, "Item_Dungeon_SmallKey_ForestTemple")];
+        let t = RewardTable::new(&rewards).expect("a reward").with_texts();
+        content(&t, cnode, cframe);
+        let named = u64::from_le_bytes(fake::read(cframe + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        assert_eq!(fake::read(named, 22), b"Item_Dungeon_SmallKey\0", "the chest makes the game's own small key");
+
+        g.give("Item_Dungeon_SmallKey", &[], &dungeon_places(&rewards));
+        assert_eq!(fake::read(g.gtext, 22), b"Item_Dungeon_SmallKey\0", "the action gives the game's own key");
+        assert_eq!(
+            g.given(),
+            [(g.held, 1), (g.total, 1)],
+            "the Forest Temple's small keys held and ever got, through the game's Int adder (the save keeps them)"
+        );
+        assert_eq!(crate::items::held("Item_Dungeon_SmallKey_ForestTemple"), Some(1));
+        // (inside another dungeon the game's own add of the key, after this give, is held: that one alone)
+        assert!(!dungeon_hold_take(DungeonKind::Map, || ID), "another kind's add");
+        assert!(!dungeon_hold_take(DungeonKind::SmallKey, || ID + 1), "another event's");
+        assert!(dungeon_hold_take(DungeonKind::SmallKey, || ID));
+        assert!(!dungeon_hold_take(DungeonKind::SmallKey, || ID), "the next add of the kind is the game's");
+    }
+
+    #[test]
+    fn the_games_dungeon_add_is_held_after_a_give_to_another_dungeon_alone() {
+        let g = DungeonGame::new();
+        let key = "Item_Dungeon_SmallKey";
+        // (a gift of the game's key for a bomb, beside one of the game's key for a Forest Temple key: the bomb's give
+        // becomes the game's key, which no give for the Forest Temple came before, so its add is the game's)
+        let gifts = [gift_of(ID, "Item_Bomb", key, 0), gift_of(0, key, "Item_Dungeon_SmallKey_ForestTemple", 0)];
+        g.give("Item_Bomb", &gifts, &[]);
+        assert_eq!(fake::read(g.gtext, 22), b"Item_Dungeon_SmallKey\0");
+        assert_eq!(g.given(), []);
+        assert!(!dungeon_hold_take(DungeonKind::SmallKey, || ID), "nothing given for another dungeon: not held");
+        // (the game's key itself, given: the gift's, for the Forest Temple, and the add after it held)
+        g.give(key, &gifts, &[]);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+        assert!(dungeon_hold_take(DungeonKind::SmallKey, || ID));
+        // (a dungeon the game has no flags of: nothing given, and the game's own add not held)
+        g.give(key, &[], &[place(ID, "Item_Dungeon_SmallKey_ForestTempl")]);
+        assert_eq!(g.given(), []);
+        assert!(!dungeon_hold_take(DungeonKind::SmallKey, || ID), "no give for another dungeon: the game's add");
+        // (a give that sets a flag already set: the event's give was still for that dungeon, so the add is held)
+        fake::write_u32(0x8a04_0000 + crate::flags::FlagKind::Bool.container().value, 1);
+        let map = "Item_Dungeon_Map";
+        g.give(map, &[], &[place(ID, "Item_Dungeon_Map_ForestTemple")]);
+        assert!(dungeon_hold_take(DungeonKind::Map, || ID));
+    }
+
+    #[test]
+    fn a_chests_dungeon_item_by_place_wins_over_gifts_however_many() {
+        let g = DungeonGame::new();
+        let key = "Item_Dungeon_SmallKey";
+        // (the gifts' bound filled, and a gift naming the same chest for another dungeon: the place's reward wins)
+        let mut gifts = vec![gift_of(0, "Item_Rupee", "Item_Bomb", 0); layout::GIFTS_MAX];
+        gifts.push(gift_of(ID, key, "Item_Dungeon_SmallKey_WaterTemple", 0));
+        let places = dungeon_places(&[place(ID, "Item_Dungeon_SmallKey_ForestTemple")]);
+        g.give(key, &gifts, &places);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)], "the Forest Temple's keys");
+        let gifts = [gift_of(ID, key, "Item_Dungeon_SmallKey_WaterTemple", 0)];
+        g.give(key, &gifts, &places);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)], "a giver's gift for another dungeon: the place's still");
+    }
+
+    #[test]
+    fn a_gift_of_a_dungeons_small_keys_gives_its_count() {
+        let g = DungeonGame::new();
+        let key = "Item_Dungeon_SmallKey";
+        let three = [gift_of(0, key, "Item_Dungeon_SmallKey_ForestTemple", 3)];
+        assert_eq!(g.act(key, &three, &[], 1), 1, "the action still gives the game's one key");
+        assert_eq!(g.given(), [(g.held, 3), (g.total, 3)]);
+        assert_eq!(crate::items::held("Item_Dungeon_SmallKey_ForestTemple"), Some(3));
+        // (a gift with no count: the action's)
+        let any = [gift_of(0, key, "Item_Dungeon_SmallKey_ForestTemple", 0)];
+        assert_eq!(g.act(key, &any, &[], 2), 2);
+        assert_eq!(g.given(), [(g.held, 2), (g.total, 2)]);
+        // (an action that takes the game's key: the game's, nothing given, and its add not held)
+        assert_eq!(g.act(key, &three, &[], -1), (-1i32) as u32);
+        assert_eq!(g.act(key, &three, &[], 0), 0);
+        assert_eq!(g.given(), [], "a remove gives nothing");
+        assert!(!dungeon_hold_take(DungeonKind::SmallKey, || ID), "nor holds the game's add");
+        // (a reward by place gives one, whatever the action's count)
+        let places = dungeon_places(&[place(ID, "Item_Dungeon_SmallKey_ForestTemple")]);
+        g.load(&places);
+        assert_eq!(g.act(key, &[], &places, 2), 2);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+    }
+
+    #[test]
+    fn a_reward_by_place_of_a_dungeon_item_is_a_game_chests_alone() {
+        // (a placement of another actor, rewarded with a dungeon's item by Longshot's name, starts an event giving the
+        // game's item: its own give, and the game's add of it not held)
+        let g = DungeonGame::new();
+        fake::write(BASE + 0x900, b"Npc_Madeup_A_01\0");
+        let key = "Item_Dungeon_SmallKey";
+        let places = dungeon_places(&[place(ID, "Item_Dungeon_SmallKey_ForestTemple")]);
+        g.give(key, &[], &places);
+        assert_eq!(g.given(), [], "by name");
+        let t = GiftTable::new(&[], &places).expect("a place");
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = 0x8400_8000;
+        let mut caller = guest::GuestCtx::new(&mut raw);
+        assert!(!dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "without a name: the game's add");
+        assert_eq!(g.given(), []);
+        // (the same placement a game chest: given, both ways)
+        fake::write(BASE + 0x900, b"Obj_TBox_A_02\0");
+        g.give(key, &[], &places);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+        assert!(dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "the add after it held");
+        assert!(dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "without a name: given there");
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+    }
+
+    #[test]
+    fn a_chest_keeps_its_item_for_a_dungeon_the_game_has_not() {
+        // (a reward `add` could not check, before the game had data to ask: when the chest asks, a dungeon the game
+        // has no flags of leaves the chest its own item)
+        let g = DungeonGame::new();
+        let (cnode, cn1, cn2, cframe, ctext) = (BASE, BASE + 0x40, BASE + 0x80, BASE + 0x100, BASE + 0x180);
+        fake::write_u64(cnode + layout::NODE_LINK.offset(), cn1);
+        fake::write_u64(cn1 + layout::NODE_LINK.offset(), cn2);
+        fake::write_u64(cn2 + layout::NODE_OWNER.offset(), g.chest);
+        fake::write(ctext, b"TBox_Rupee_Blue\0");
+        let named = || u64::from_le_bytes(fake::read(cframe + layout::CONTENT_NAME, 8).try_into().expect("8 bytes"));
+        for (item, swapped) in [
+            ("Item_Dungeon_SmallKey_ForestTempl", false),
+            ("Item_Dungeon_Compass_ForestTemple", false),
+            ("Item_Dungeon_SmallKey_ForestTemple", true),
+        ] {
+            fake::write_u64(cframe + layout::CONTENT_NAME, ctext);
+            let t = RewardTable::new(&[place(ID, item)]).expect("a reward").with_texts();
+            content(&t, cnode, cframe);
+            assert_eq!(named() != ctext, swapped, "{item}");
+        }
+    }
+
+    #[test]
+    fn a_dungeons_own_chest_gives_its_reward_by_place_at_the_games_add() {
+        // (some chests (the Deku Tree's big ones) give the game's dungeon item without naming it: no gift is made, and
+        // the game's add of the kind, from the chest, gives the named dungeon's instead)
+        let g = DungeonGame::new();
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = 0x8400_8000;
+        let mut caller = guest::GuestCtx::new(&mut raw);
+        let places = dungeon_places(&[place(ID, "Item_Dungeon_SmallKey_ForestTemple")]);
+        let t = GiftTable::new(&[], &places).expect("a place");
+        assert!(!dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "a chest not made with it: the game's");
+        g.load(&places);
+        assert!(dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "the game's add held");
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)], "the Forest Temple's key given");
+        assert!(!dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, -1), "a key used at a door");
+        assert!(!dungeon_add(&mut caller, Some(&t), DungeonKind::Map, 1), "another kind");
+        assert!(!dungeon_add(&mut caller, None, DungeonKind::SmallKey, 1), "no table");
+        g.load(&dungeon_places(&[place(ID + 1, "Item_Dungeon_SmallKey_ForestTemple")]));
+        assert!(!dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1), "another chest's");
+        assert_eq!(g.given(), []);
+        // (a chest that gave by name: the gift's site gave, and its add is held without a second give)
+        g.give("Item_Dungeon_SmallKey", &[], &places);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+        assert!(dungeon_add(&mut caller, Some(&t), DungeonKind::SmallKey, 1));
+        assert_eq!(g.given(), [], "given once");
+    }
+
+    #[test]
+    fn a_chest_gives_the_dungeon_item_it_was_made_with() {
+        // (a chest is made with the game's item of a dungeon's item by Longshot's name, when its map loads, and opened
+        // later: its reward removed or replaced in between, it still gives the dungeon's it was made with; made again,
+        // the rules' of then)
+        let g = DungeonGame::new();
+        let key = "Item_Dungeon_SmallKey";
+        let forest = [place(ID, "Item_Dungeon_SmallKey_ForestTemple")];
+        let mut raw = guest::Ctx::zeroed();
+        raw.x[31] = 0x8400_8000;
+        let mut caller = guest::GuestCtx::new(&mut raw);
+        let empty = GiftTable::empty();
+        g.load(&forest);
+        assert!(loaded_any());
+        // (its reward removed: no gift or place left)
+        g.act(key, &[], &[], 1);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)], "by name");
+        assert!(dungeon_add(&mut caller, Some(&empty), DungeonKind::SmallKey, 1), "the add after it held");
+        assert!(dungeon_add(&mut caller, Some(&empty), DungeonKind::SmallKey, 1), "without a name");
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)]);
+        // (replaced by another dungeon's key: the Forest Temple's still, the fixture's game having no other)
+        g.act(key, &[], &dungeon_places(&[place(ID, "Item_Dungeon_SmallKey_WaterTemple")]), 1);
+        assert_eq!(g.given(), [(g.held, 1), (g.total, 1)], "the Forest Temple's");
+        // (made again with no reward: its own item, the game's)
+        g.load(&[]);
+        assert!(!loaded_any(), "cleared");
+        g.act(key, &[], &[], 1);
+        assert_eq!(g.given(), []);
+        assert!(!dungeon_add(&mut caller, Some(&empty), DungeonKind::SmallKey, 1));
+        // (a reward added after it was made: the chest shows its own item, and gives it)
+        g.act(key, &[], &dungeon_places(&forest), 1);
+        assert_eq!(g.given(), []);
+        assert!(!dungeon_add(&mut caller, Some(&empty), DungeonKind::SmallKey, 1));
+    }
+
+    #[test]
+    fn the_tables_stay_up_once_a_dungeons_item_was_a_reward_by_place() {
+        // (a chest made with a dungeon's item while its rule was being removed, on another thread, is recorded after
+        // the rules were last looked at: the sites must still be up for it, with no rule left at all)
+        use core::sync::atomic::AtomicBool;
+        let forest = [place(ID, "Item_Dungeon_SmallKey_ForestTemple")];
+        let bomb = place(ID, "Item_Bomb");
+        // (before any: no rule, no table)
+        let ever = AtomicBool::new(false);
+        assert!(reward_table(&[], &ever).is_none() && gift_table(&[], &[], &ever).is_none());
+        // (a dungeon's item a later reward for its place replaced reaches no chest: the latch stays clear)
+        assert!(reward_table(&[forest[0], bomb], &ever).is_some());
+        assert!(gift_table(&[], &dungeon_places(&[forest[0], bomb]), &ever).is_none());
+        assert!(!ever.load(Ordering::SeqCst), "a replaced dungeon's item");
+        assert!(reward_table(&[], &ever).is_none(), "and the table may go");
+        // (one that wins: set, by the rewards' table alone, and then both tables stay up with no rule)
+        assert!(reward_table(&[bomb, forest[0]], &ever).is_some());
+        assert!(ever.load(Ordering::SeqCst), "a winning dungeon's item");
+        let rewards = reward_table(&[], &ever).expect("the rewards' table, empty");
+        assert!(rewards.rewards().is_empty());
+        let gifts = gift_table(&[], &[], &ever).expect("the gifts' table, empty");
+        assert!(gifts.gifts().is_empty() && gifts.places.is_empty());
+        // (the gifts' table sets it too, from its places)
+        let ever = AtomicBool::new(false);
+        assert!(gift_table(&[], &dungeon_places(&forest), &ever).is_some());
+        assert!(ever.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_dungeon_of_the_players_game_is_known_by_its_flags() {
+        let _g = DungeonGame::new();
+        assert_eq!(crate::items::dungeon_known("Item_Dungeon_SmallKey_ForestTemple"), Some(true));
+        assert_eq!(crate::items::dungeon_known("Item_Dungeon_Map_ForestTemple"), Some(true));
+        assert_eq!(crate::items::dungeon_known("Item_Dungeon_SmallKey_ForestTempl"), Some(false), "a typo");
+        assert_eq!(crate::items::dungeon_known("Item_Dungeon_Compass_ForestTemple"), Some(false), "no flag of it");
+        assert_eq!(crate::items::dungeon_known("Item_Bomb"), None);
+        fake::reset();
+        crate::locations::fake::reset();
+        assert_eq!(crate::items::dungeon_known("Item_Dungeon_SmallKey_ForestTemple"), None, "no game data yet");
+    }
+
+    #[test]
+    fn a_chests_dungeon_items_by_place_are_its_last_reward_of_one() {
+        let made: Vec<_> = dungeon_places(&[
+            place(1, "Item_Dungeon_SmallKey_ForestTemple"),
+            place(2, "Item_Boomerang"),
+            place(3, "Item_Dungeon_Map_WaterTemple"),
+            place(3, "Item_Dungeon_Compass_WaterTemple"),
+            place(4, "Item_Dungeon_Map_WaterTemple"),
+            place(4, "Item_Bomb"),
+        ])
+        .iter()
+        .map(|r| (r.id, r.item.as_str().to_owned()))
+        .collect();
+        assert_eq!(
+            made,
+            [(1, "Item_Dungeon_SmallKey_ForestTemple".to_owned()), (3, "Item_Dungeon_Compass_WaterTemple".to_owned())],
+            "the later reward of a place winning"
+        );
+        assert!(GiftTable::new(&[], &[place(1, "Item_Dungeon_SmallKey_ForestTemple")]).is_some(), "a place alone");
+        assert!(GiftTable::new(&[], &[place(1, "Item_Bomb")]).is_none(), "no dungeon item, no gift: none");
+        // (the chest's text is the game's item of the kind; a drop of a dungeon item's Longshot name is the game's)
+        assert_eq!(chest_item(&ItemName::new("Item_Dungeon_BossKey_FireTemple")), b"Item_Dungeon_BossKey");
+        assert_eq!(chest_item(&ItemName::new("Item_Bomb")), b"Item_Bomb");
+    }
+
+    #[test]
+    fn the_name_pool_keeps_each_name_once_and_no_more_than_its_bound() {
+        fake::reset();
+        let mut pool = NamePool::new(2);
+        let a = pool.text(b"Item_A").expect("room");
+        assert_eq!(fake::read(a, 7), b"Item_A\0");
+        assert_eq!(pool.text(b"Item_A"), Some(a), "the same text again");
+        let b = pool.text(b"Item_B").expect("room");
+        assert_eq!(b, a + layout::ITEM_CAP as u64, "the next slot of the one block");
+        assert_eq!(fake::read(a, 7), b"Item_A\0", "a text is never written again");
+        assert_eq!(pool.text(b"Item_C"), None, "full: no new text");
+        assert_eq!(pool.text(b"Item_B"), Some(b), "a kept name still is");
+        assert_eq!(pool.text(b""), None);
+        assert_eq!(pool.text(&[b'x'; layout::ITEM_CAP]), None, "too long for a slot");
+        // (the host's memory full: no text, nothing kept)
+        let mut pool = NamePool::new(2);
+        fake::set_sys_fail(true);
+        assert_eq!(pool.text(b"Item_A"), None);
+        fake::set_sys_fail(false);
+        assert!(pool.names.is_empty());
     }
 
     #[test]

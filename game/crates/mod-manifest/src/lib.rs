@@ -74,9 +74,156 @@ pub fn to_json(text: &[u8]) -> Result<Vec<u8>, SyntaxError> {
     Ok(out.into_bytes())
 }
 
-/// The manifest's value, as JSON.
+/// The manifest's value, as JSON, with each setting's `options` given as tables flattened to the lists the game's
+/// checks read ([`options_of_tables`]): what the repository's checks and tools read a manifest as.
 pub fn to_value(text: &[u8]) -> Result<serde_json::Value, SyntaxError> {
-    json_of(toml::Value::Table(toml_table(text)?)).map_err(|message| SyntaxError { line: None, message })
+    let mut v =
+        json_of(toml::Value::Table(toml_table(text)?)).map_err(|message| SyntaxError { line: None, message })?;
+    if let Some(list) = v.get_mut("settings").and_then(serde_json::Value::as_array_mut) {
+        for s in list {
+            let flat = s
+                .as_object()
+                .map(options_of_tables)
+                .transpose()
+                .map_err(|message| SyntaxError { line: None, message })?;
+            if let Some(flat) = flat.flatten() {
+                *s = serde_json::Value::Object(flat);
+            }
+        }
+    }
+    Ok(v)
+}
+
+/// The fields an option given as a table replaces: a table carries its own hint, capability, value and place, so the
+/// lists beside `options` that said them an index at a time are refused with it.
+const OPTION_LISTS: [&str; 5] = ["hints", "choiceNeeds", "notPickable", "shownOrder", "first"];
+
+/// A choice's `options` given as a list of tables (`{ label, hint, value, needs, hidden }`, a bare label alone being
+/// the shorthand of `{ label }`), as the fields the checks read: its labels in value order, and the `hints`,
+/// `choiceNeeds`, `notPickable`, `shownOrder` and `first` that go with them. `None` for a list of bare labels, which
+/// is read as it is.
+///
+/// The list's order is the order the menu shows. `value` is what the options file and the snapshot hold for the
+/// option (every option gives one or none): the values are whole numbers that make one run, `first` the lowest, and
+/// the list is kept in value order, its own order given as `shownOrder`. `default` then names an option by its
+/// `value`, not its place. `needs` is the capability the option needs of this PC (`choiceNeeds`), `hidden` an option
+/// shown but never picked (`notPickable`).
+pub fn options_of_tables(
+    obj: &serde_json::Map<String, serde_json::Value>,
+) -> Result<Option<serde_json::Map<String, serde_json::Value>>, String> {
+    let Some(list) = obj.get("options").and_then(serde_json::Value::as_array) else { return Ok(None) };
+    if !list.iter().any(serde_json::Value::is_object) {
+        return Ok(None);
+    }
+    if let Some(field) = OPTION_LISTS.iter().find(|f| obj.contains_key(**f)) {
+        return Err(format!("\"{field}\" goes in each option when the options are tables"));
+    }
+    let table = |o: &serde_json::Value| -> Result<serde_json::Map<String, serde_json::Value>, String> {
+        match o {
+            serde_json::Value::String(label) => {
+                Ok(serde_json::Map::from_iter([("label".to_owned(), serde_json::Value::String(label.clone()))]))
+            }
+            serde_json::Value::Object(t) => {
+                if let Some(key) =
+                    t.keys().find(|k| !["label", "hint", "value", "needs", "hidden"].contains(&k.as_str()))
+                {
+                    return Err(format!("an option has no \"{key}\": label, hint, value, needs, hidden"));
+                }
+                // (each field is its own type: a mistyped one is found here, never left to do nothing)
+                let typed = [
+                    ("label", t.get("label").is_none_or(serde_json::Value::is_string)),
+                    ("hint", t.get("hint").is_none_or(serde_json::Value::is_string)),
+                    ("needs", t.get("needs").is_none_or(serde_json::Value::is_string)),
+                    ("hidden", t.get("hidden").is_none_or(serde_json::Value::is_boolean)),
+                    ("value", t.get("value").is_none_or(|v| v.as_i64().is_some())),
+                ];
+                if let Some((field, _)) = typed.iter().find(|(_, ok)| !ok) {
+                    return Err(format!(
+                        "an option's \"{field}\" is {}",
+                        match *field {
+                            "hidden" => "true or false",
+                            "value" => "a whole number",
+                            _ => "text",
+                        }
+                    ));
+                }
+                Ok(t.clone())
+            }
+            _ => Err("an option is a label or a table with a \"label\"".into()),
+        }
+    };
+    let tables: Vec<_> = list.iter().map(table).collect::<Result<_, _>>()?;
+    let n = tables.len();
+    let given = tables.iter().filter(|t| t.contains_key("value")).count();
+    if given != 0 && given != n {
+        return Err("every option gives a \"value\", or none does".into());
+    }
+    let values: Vec<i64> = if given == 0 {
+        (0..n as i64).collect()
+    } else {
+        tables
+            .iter()
+            .map(|t| t["value"].as_i64().ok_or("an option's \"value\" is a whole number"))
+            .collect::<Result<_, _>>()?
+    };
+    // (the list kept in value order, as the checks and the saved settings count it)
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by_key(|i| values[*i]);
+    let first = values[order[0]];
+    if order.windows(2).any(|w| values[w[0]].checked_add(1) != Some(values[w[1]])) {
+        return Err("the options' values are whole numbers one after another, each once".into());
+    }
+    let mut out = obj.clone();
+    let kept: Vec<&serde_json::Map<String, serde_json::Value>> = order.iter().map(|i| &tables[*i]).collect();
+    let field = |key: &str| kept.iter().map(|t| t.get(key).cloned()).collect::<Vec<_>>();
+    let labels: Vec<serde_json::Value> =
+        field("label").into_iter().map(|l| l.unwrap_or(serde_json::Value::Null)).collect();
+    out.insert("options".into(), serde_json::Value::Array(labels));
+    let hints = field("hint");
+    if hints.iter().any(Option::is_some) {
+        out.insert(
+            "hints".into(),
+            serde_json::Value::Array(hints.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()),
+        );
+    }
+    let needs = field("needs");
+    if needs.iter().any(Option::is_some) {
+        out.insert(
+            "choiceNeeds".into(),
+            serde_json::Value::Array(needs.into_iter().map(|h| h.unwrap_or_else(|| "".into())).collect()),
+        );
+    }
+    let hidden: Vec<serde_json::Value> = (0..n)
+        .filter(|i| kept[*i].get("hidden").and_then(serde_json::Value::as_bool) == Some(true))
+        .map(serde_json::Value::from)
+        .collect();
+    if !hidden.is_empty() {
+        out.insert("notPickable".into(), serde_json::Value::Array(hidden));
+    }
+    if order.iter().enumerate().any(|(i, o)| i != *o) {
+        // (each option's place in value order, in the order the list gave them)
+        let mut place = vec![0usize; n];
+        for (at, i) in order.iter().enumerate() {
+            place[*i] = at;
+        }
+        out.insert(
+            "shownOrder".into(),
+            serde_json::Value::Array(place.into_iter().map(serde_json::Value::from).collect()),
+        );
+    }
+    if first != 0 {
+        out.insert("first".into(), serde_json::Value::from(first));
+    }
+    if given != 0
+        && let Some(d) = obj.get("default")
+    {
+        let at = d
+            .as_i64()
+            .and_then(|d| values.iter().position(|v| *v == d))
+            .and_then(|p| order.iter().position(|o| *o == p));
+        out.insert("default".into(), serde_json::Value::from(at.ok_or("\"default\" is one of the options' values")?));
+    }
+    Ok(Some(out))
 }
 
 /// TOML's value as JSON's text, each table's keys in the order written (what a reader that keeps the JSON's order,

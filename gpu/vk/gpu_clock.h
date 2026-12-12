@@ -2,7 +2,7 @@
 // asks), and which. On by default on the Steam Deck (choose: Adapt's rule, the standard state and the peak where the game
 // waits for the GPU); RX_VK_GPU_CLOCK=peak holds the peak throughout, as before; RX_VK_GPU_CLOCK=0 leaves the clocks to the
 // driver. The rules
-// alone: no Vulkan, no system calls (tests/test_gpu_clock.cpp).
+// alone: no Vulkan, no system calls (gpu/vk/tests/device/gpu_clock.cpp).
 //
 // The Deck's automatic clocks hold its GPU at about 1040 MHz of its 1600 in play, while the GPU is what the frame waits for:
 // 99% busy, the APU at about 9 W of its 15 W cap (Kokiri Forest, 2026-11-14, docs/user/steam-deck-playbook.md). An amdgpu context may ask
@@ -77,9 +77,42 @@ inline bool steam_deck(const char* device_name, const char* steamdeck_env, bool 
     return (steamdeck_env && atoi(steamdeck_env) == 1 && integrated) || deck_apu(device_name);   // (atoi, as vk_main.cpp's)
 }
 
+/// (RX_VK_GPU_CLOCK=adaptive off the Deck) A handheld-class AMD APU, where Adapt's rule is taken when asked for by name;
+/// the default stays the Deck's, where it was measured. An APU by amdgpu's own flag (its device-info query's
+/// AMDGPU_IDS_FLAGS_FUSION, Mesa's is_apu, as host/hos_main.c's unified GPU memory reads it), with at most 16 compute units
+/// (the Deck's Van Gogh 8, Ryzen Z1 4, Krackan 8, Rembrandt, Phoenix and Hawk Point 12, Strix Point and the Z2 Extreme 16;
+/// Strix Halo 32 or 40), a memory bus under 256 bits where the driver says one (Strix Halo's is 256 bits wide, which keeps
+/// its 16-unit Radeon 8040S out), and a battery the system runs on (a desktop or mini PC with the same APU stays out; a
+/// controller's or a mouse's battery, scope Device, is not one). Not by its power limit: amdgpu shows hwmon's power1_cap
+/// files on APUs only for Van Gogh (GC 10.3.1) and MI300A (amdgpu_pm.c hwmon_attributes_visible), so a limit would find the
+/// Deck alone; it is read for the log where there is one. Why not every APU: on a Strix Halo (Ryzen AI MAX+ 395, Linux,
+/// 45-120 W) explicit Adaptive gave 66.8 and 65.2 fps where the driver's clocks gave 88.1 and 90.5 (Market, Hyrule Field;
+/// #3561's farm run, 2026-12-10): the standard state is a ceiling where the GPU sets the pace with power to spare
+struct Apu {
+    bool read = false;       // (amdgpu's device-info query answered)
+    bool fusion = false;     // (its ids_flags' AMDGPU_IDS_FLAGS_FUSION: an APU)
+    uint32_t cus = 0;        // (cu_active_number)
+    uint32_t bus_bits = 0;   // (vram_bit_width; 0: not said, as an older kernel's shorter answer leaves it)
+    bool battery = false;    // (a power supply of type Battery whose scope is not Device)
+    int64_t power_uw = -1;   // (the card's hwmon power1_cap_default, in microwatts; -1: no such file; -2: one there but not
+                             // read, or not a number, or the hwmon folders not listed)
+};
+constexpr uint32_t kHandheldCus = 16, kWideBusBits = 256;
+/// Why the GPU is not a handheld-class AMD APU, or null where it is one
+inline const char* not_handheld(const Apu& a) {
+    if (!a.read) return "amdgpu's device info was not read";
+    if (!a.fusion) return "not an APU (amdgpu's FUSION flag unset)";
+    if (a.cus == 0) return "its compute units not said";
+    if (a.cus > kHandheldCus) return "more than 16 compute units";
+    if (a.bus_bits >= kWideBusBits) return "a memory bus of 256 bits or more";
+    if (!a.battery) return "no battery";
+    return nullptr;
+}
+
 struct Facts {
     bool amd = false;              // (the GPU's vendor is AMD, 0x1002)
     bool deck = false;             // (steam_deck: the Deck's APU, or SteamDeck=1 on an integrated GPU)
+    bool handheld = false;         // (RX_VK_GPU_CLOCK=adaptive off the Deck: a handheld-class AMD APU, Apu; start reads it)
     bool auto_adapt = false;       // (dev.policy.gpu_clock_adapt, device_policy.h's rule: the Deck's own APU, on Linux; Auto's
                                    // rule holds only there, as measured)
     const char* level = nullptr;   // (the device's power_dpm_force_performance_level, its newline cut; null: not read)
@@ -106,7 +139,7 @@ inline bool asked(const char* env) {
 /// peak (Adapt's numbers are the Deck's without it). Unset or 1: that rule; elsewhere the driver's own, where it was not
 /// measured (on a discrete card the peak state may sit below the clock the driver boosts to). peak or standard: that state on
 /// any AMD GPU, whatever its level (asked by name: peak is the Deck's default before Adapt); adaptive: Adapt's rule where 1
-/// asks for it, the Deck's APU (or SteamDeck=1 on an integrated GPU) whose level is auto (the level the driver gives back at
+/// asks for it, the Deck's APU (or SteamDeck=1 on an integrated GPU), and on a handheld-class AMD APU (Apu), whose level is auto (the level the driver gives back at
 /// the end is auto, so a level someone chose is never taken), and the driver's own on any other GPU: its thresholds and its
 /// two states were measured on the Deck only, and on a discrete card the states may sit below the clock the driver boosts
 /// to. Empty, 0 or off: the driver's own. (These are the values as the renderer is given them. The game's launcher takes the
@@ -126,9 +159,15 @@ inline Choice choose(const Facts& f) {
     if (e && !strcmp(e, "peak")) return {PEAK, "RX_VK_GPU_CLOCK=peak"};
     if (e && !strcmp(e, "standard")) return {STANDARD, "RX_VK_GPU_CLOCK=standard"};
     if (e && !strcmp(e, "adaptive")) {   // (only from auto: the driver gives back the level it found as auto at the end)
-        if (!f.deck) return {NONE, "RX_VK_GPU_CLOCK=adaptive is measured on the Steam Deck only (peak or standard asks a state here)"};
+        if (!f.deck && !f.handheld)
+            return {NONE, "RX_VK_GPU_CLOCK=adaptive is taken on the Steam Deck and on handheld-class AMD APUs only (peak or "
+                          "standard asks a state here)"};
         if (!f.level) return {NONE, "the GPU's power level could not be read"};
         if (strcmp(f.level, "auto")) return {NONE, "the GPU's power level was chosen (not auto): it stays"};
+        if (!f.deck)
+            return adapt_or_peak(f, "RX_VK_GPU_CLOCK=adaptive on a handheld-class AMD APU",
+                                 "RX_VK_GPU_CLOCK=adaptive on a handheld-class AMD APU with the render thread, whose waits are "
+                                 "not the GPU's alone: the peak");
         return adapt_or_peak(f, "RX_VK_GPU_CLOCK=adaptive",
                              "RX_VK_GPU_CLOCK=adaptive with the render thread, whose waits are not the GPU's alone: the peak");
     }
@@ -295,7 +334,7 @@ inline const char* name(unsigned pstate) {
 }
 
 /// The rule's thread, tick by tick (vk_gpu_clock.cpp adapt_start ticks it every half second on a thread of its own with the
-/// device; tests/test_gpu_clock.cpp with a made-up one). Io: now() and waited() (ns: a clock, and the game's waits for the
+/// device; gpu/vk/tests/device/gpu_clock.cpp with a made-up one). Io: now() and waited() (ns: a clock, and the game's waits for the
 /// GPU so far, vk_gpu_clock.h), level(out, n) (the device's power_dpm_force_performance_level, its newline cut; false: not
 /// read), set(state) (amdgpu's stable power state asked on the start's context; false: refused), and what is logged:
 /// unread(held), theirs(level, held), refused(want, held), changed(want, a, changes). The level is read before each change:
@@ -383,7 +422,7 @@ NoWorker no_worker(Io& io, unsigned start) {
 }
 
 /// The start, at the device's creation (vk_gpu_clock.cpp gpu_clock_device_created with the device, DrmStart;
-/// tests/test_gpu_clock.cpp with a made-up one), from the device's facts f: nothing at all where it is not looked at; the
+/// gpu/vk/tests/device/gpu_clock.cpp with a made-up one), from the device's facts f: nothing at all where it is not looked at; the
 /// render node (Io node(): false where it is not known); the level read from it (level(out, n), as Worker's) and the render
 /// thread (render_thread()) known before the choice; a state chosen asked on a context of the node's own file (open(): -1
 /// where it is not the device's render node; context(fd, id): amdgpu's context made on it; state(fd, id, pstate): asked on
@@ -398,6 +437,8 @@ template <class Io>
 void start(Io& io, Facts f) {
     if (!looked_at(f)) return;   // (no line: not the Deck and not asked, =0, or another vendor, with no such state)
     if (!io.node()) return;
+    // (adaptive off the Deck: whether this is a handheld-class AMD APU, read and said only here; f.amd: looked_at)
+    if (f.env && !strcmp(f.env, "adaptive") && !f.deck) f.handheld = io.handheld();
     char level[48] = "";
     f.level = io.level(level, sizeof level) ? level : nullptr;
     f.render_thread = io.render_thread();

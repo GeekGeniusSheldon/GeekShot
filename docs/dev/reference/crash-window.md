@@ -137,6 +137,6 @@ with it.
 - `cargo test -p crash`: the decisions (`builder/crates/crash/src/facts/tests.rs`) and a run's end read from made-up
   folders (`builder/crates/crash/tests/after_run.rs`).
 - `cargo test -p build-core crash_block`: the block's layout, and a stopped child read from outside (Linux).
-- `tests/test_crash_record.py`: the game's half (host/hos_crash_record.c) in a tiny child that faults, fails or is
+- `host/tests/crash/record.cpp`: the game's half (host/hos_crash_record.c) in a tiny child that faults, fails or is
   killed, started and read by the builder's own code (`crash`'s `record_child` example), its records checked.
-- `tests/test_crash_window_moved.py`: the game has no crash helper or window any more.
+- `host/tests/crash/wiring.toml`: the game has no crash helper or window any more.

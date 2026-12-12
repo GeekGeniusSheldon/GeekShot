@@ -63,10 +63,13 @@ oxc_semantic.workspace = true
 oxc_span.workspace = true
 oxc_syntax.workspace = true
 # (mod check: a mod's sites.toml, by the builder's own reader of it; mod sites port: its sites found in a lift's image
-#  of another build, read by the lift's own image reader)
+#  of another build, read by the lift's own image reader; a function to call checked against the lift's discovery)
+cfg.workspace = true
 image.workspace = true
 sites.workspace = true
 toml.workspace = true
+# (mod sites port --write: an entry put where the parser says its row is)
+toml_edit.workspace = true
 
 # (the shot a confined game staged, read through no link: O_NOFOLLOW)
 [target.'cfg(unix)'.dependencies]
@@ -74,6 +77,8 @@ libc.workspace = true
 
 [dev-dependencies]
 content = { workspace = true, features = ["testkit"] }
+# (the flag name list against the game's hash and its doc: tests/flag_names.rs)
+regex.workspace = true
 
 [lints]
 workspace = true

@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(p.scene, (1920, 1200));
     }
 
-    /// A picture as tests/test_widescreen_shapes.py checks it: picture, scene, camera ratio, HUD width and movie
+    /// A picture as `the_shapes_of_every_screen` checks it: picture, scene, camera ratio, HUD width and movie
     /// margin ("0x0 0x0 0.0000 0.0000 0.0000" for the game's own).
     fn shape(p: Option<Picture>) -> String {
         let p = p.unwrap_or(Picture { out: (0, 0), scene: (0, 0), ratio: 0.0, squeeze: 0.0, margin: 0.0 });
@@ -207,7 +207,7 @@ mod tests {
         f64::from(want.parse::<f32>().unwrap())
     }
 
-    // (tests/test_widescreen_shapes.py holds this table to its cases: the host's C compiled them before the math moved
+    // (`the_shapes_of_every_screen` holds this table to its cases: the host's C compiled them before the math moved
     // here)
     #[test]
     fn the_shapes_of_every_screen() {

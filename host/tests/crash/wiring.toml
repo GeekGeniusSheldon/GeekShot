@@ -1,0 +1,24 @@
+# The crash handling's wiring (tests/README.md): text a source must have.
+
+# (test_crash_record: the handlers the game sets and the device-lost reason)
+[[rule]]
+file = "host/mkw_glue.c"
+has = ["if (code == 0xC0000374 || code == 0xC0000409) report_crash(info);", "SetUnhandledExceptionFilter(report_crash);",
+       "AddVectoredExceptionHandler(1, commit_on_touch);"]
+why = "heap corruption and stack overruns are reported; the crash filter and the commit-on-touch handler are set"
+
+[[rule]]
+file = "host/hos_thread.c"
+has = ['strstr(buf, "VK_ERROR_DEVICE_LOST") ? HOS_CRASH_REASON_DEVICE_LOST']
+why = "a lost device is its own crash reason"
+
+# (test_crash_window_moved: the crash window is the builder's; HOS_CRASH_TEST stays)
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["GONE(HOS_CRASH_WATCH, ", "SW(HOS_CRASH_TEST, "]
+why = "HOS_CRASH_WATCH is gone (players may still set it); HOS_CRASH_TEST keeps its row"
+
+[[rule]]
+file = "host/hos_crash_test.c"
+has = ["void hos_crash_test_arm(void) {", 'getenv("HOS_CRASH_TEST")']
+why = "HOS_CRASH_TEST is read and armed"

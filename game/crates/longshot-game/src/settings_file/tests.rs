@@ -85,6 +85,66 @@ fn a_renamed_settings_old_value_is_read_once_under_its_id_now() {
 }
 
 #[test]
+fn a_stick_dead_zone_saved_as_a_choice_is_read_once_as_its_percent() {
+    let s = schema();
+    // (the choice's name in settings.toml, as the six options were named, and its index in an older file)
+    for (old, percent) in [("\"default-24\"", "24"), ("\"5\"", "5"), ("\"30\"", "30"), ("3", "15")] {
+        let r = read(&format!("[\"system/controls\"]\nstick_dead_zone = {old}\n"), &s).expect("TOML");
+        assert_eq!(r.doc.value_text("stick_dead_zone_percent"), Some(percent), "{old}: {:?}", r.dropped);
+        assert_eq!(r.doc.value_text("stick_dead_zone"), None, "read once, under its id now");
+    }
+    // (an old choice that was none of the six, a name or an index past the list: the default, said, never a percent)
+    for bad in ["6", "\"huge\"", "-1"] {
+        let r = read(&format!("[\"system/controls\"]\nstick_dead_zone = {bad}\n"), &s).expect("TOML");
+        assert_eq!(r.doc.value_text("stick_dead_zone_percent"), None, "{bad}: the default");
+        assert!(r.dropped.iter().any(|d| d.contains("old choices")), "{bad}: {:?}", r.dropped);
+    }
+    let both =
+        read("[\"system/controls\"]\nstick_dead_zone = \"5\"\nstick_dead_zone_percent = 37\n", &s).expect("TOML");
+    assert_eq!(both.doc.value_text("stick_dead_zone_percent"), Some("37"), "its id's value over the old one's");
+    let any = read("[\"system/controls\"]\nstick_dead_zone_percent = 41\n", &s).expect("TOML");
+    assert_eq!(any.doc.value_text("stick_dead_zone_percent"), Some("41"), "any percent in its range: Custom");
+}
+
+#[test]
+fn a_run_set_with_the_old_choices_key_still_applies_as_the_slider() {
+    let s = schema();
+    let mut bad = Vec::new();
+    let (cli, _) = crate::run_set::parse("system/controls:stick_dead_zone=2,system/graphics:drs_target=\"60\"");
+    let o = overrides(&s, &cli, &[], &BTreeMap::new(), &mut bad);
+    assert!(bad.is_empty(), "{bad:?}");
+    assert!(o.contains(&("stick_dead_zone_percent".to_owned(), "10".to_owned())), "index 2 was 10%: {o:?}");
+    assert!(o.contains(&("drs_target_fps".to_owned(), "60".to_owned())), "the quoted name 60 was 60 FPS: {o:?}");
+    let (named, _) = crate::run_set::parse("system/controls:stick_dead_zone=\"30\"");
+    assert!(
+        overrides(&s, &named, &[], &BTreeMap::new(), &mut bad)
+            .contains(&("stick_dead_zone_percent".to_owned(), "30".to_owned())),
+        "the quoted name 30 is 30%, not place 30"
+    );
+    // (a quoted one with no name like it is a place: "2" is the third; "5" is the name of 5%)
+    let (place, _) = crate::run_set::parse("system/controls:stick_dead_zone=\"2\",system/graphics:drs_target=\"6\"");
+    let mut place_bad = Vec::new();
+    let o = overrides(&s, &place, &[], &BTreeMap::new(), &mut place_bad);
+    assert!(
+        o.contains(&("stick_dead_zone_percent".to_owned(), "10".to_owned())) && place_bad.is_empty(),
+        "{o:?} {place_bad:?}"
+    );
+    let (name, _) = crate::run_set::parse("system/controls:stick_dead_zone=\"5\"");
+    assert!(
+        overrides(&s, &name, &[], &BTreeMap::new(), &mut place_bad)
+            .contains(&("stick_dead_zone_percent".to_owned(), "5".to_owned()))
+    );
+    // (a bare number is a place: 30 is past the six, never the name)
+    let (bare, _) = crate::run_set::parse("system/controls:stick_dead_zone=30");
+    let mut bare_bad = Vec::new();
+    assert!(overrides(&s, &bare, &[], &BTreeMap::new(), &mut bare_bad).is_empty() && !bare_bad.is_empty());
+    let (past, _) = crate::run_set::parse("system/controls:stick_dead_zone=6");
+    let mut bad = Vec::new();
+    assert!(overrides(&s, &past, &[], &BTreeMap::new(), &mut bad).is_empty());
+    assert!(bad.iter().any(|b| b.contains("old choices")), "{bad:?}");
+}
+
+#[test]
 fn the_quality_presets_rows_are_a_layer_under_the_file() {
     let s = schema();
     let doc = lines("quality_preset=2\nsharpness=30\nframe_pacing=1\nmemory_budget=2\n");

@@ -20,28 +20,32 @@ id = "text_speed"
 type = "choice"
 label = "Text speed"
 help = "How fast the letters of dialogue and other messages appear."
-options = ["Normal", "2x", "4x", "Instant"]
+options = [
+  { label = "Normal", hint = "The game's own pace, with its pauses." },
+  { label = "2x", hint = "Twice as fast." },
+  { label = "4x", hint = "Four times as fast." },
+  { label = "Instant", hint = "Each page at once, as pressing A does." },
+]
 default = 0
 place = { tab = "gameplay", order = 320, before = "bug_report" }
 store = "options"
 legacyId = 5
 presetExempt = true
-hints = [
-  "The game's own pace, with its pauses.",
-  "Twice as fast.",
-  "Four times as fast.",
-  "Each page at once, as pressing A does.",
-]
 
 [[settings]]
 id = "text_size"
 type = "choice"
 label = "Text size"
 help = "How large the text of dialogue, Navi and signs is drawn."
-options = ["Original", "110%", "125%", "150%", "175%"]
+options = [
+  { label = "Original", hint = "The game's original size." },
+  { label = "110%", hint = "A little larger." },
+  { label = "125%", hint = "Larger." },
+  { label = "150%", hint = "Much larger." },
+  { label = "175%", hint = "Largest." },
+]
 default = 0
 place = { tab = "gameplay", order = 330, before = "bug_report" }
 store = "options"
 legacyId = 10
 presetExempt = true
-hints = ["The game's original size.", "A little larger.", "Larger.", "Much larger.", "Largest."]

@@ -1,0 +1,100 @@
+# Text the framegen checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = [
+  "{ name = \"fg_flow_comp\", source = \"fg_flow.comp\", target = \"vulkan1.2\" }",
+  "{ name = \"fg_flow_untiled_comp\", source = \"fg_flow.comp\", target = \"vulkan1.2\", defines = [\"FG_FLOW_UNTILED=1\"] }",
+]
+why = "the build makes both flow shaders, tiled and untiled, for Vulkan 1.2"
+
+[[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = [
+  "flow_tiled_fits(radius, dev.props.limits.maxComputeSharedMemorySize)",
+  "FG_FLOW_UNTILED_COMP_SPV",
+]
+why = "init() picks the tiled flow by the device's shared memory, else the untiled one"
+
+[[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = [
+  "kFrameRing = 4",
+  "show_image",
+  "show_view",
+  "fg.auto_slots == is_auto",
+  "is_auto ? mult : std::max(0, mult - 1)",
+]
+why = "a ring of four game frames shown in place; ensure_size makes mult - 1 set frames under a Fixed multiplier"
+
+[[rule]]
+file = "gpu/vk/vk_fsr3.cpp"
+has = [
+  "make_image(g.output, want_out",
+  "ai.output_format = f.output.format;",
+  "ai.output_format = VK_FORMAT_R16G16B16A16_SFLOAT;",
+]
+why = "prepare() makes fsr3.output in default_output_format's format; chain_evaluate passes it, fsr3_upscale keeps RGBA16F"
+
+[[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = [
+  "\"RX_VK_FG_AUTO_GUARD\"",
+  "framegen_target_row()",
+  "framegen_auto::target_period_ns",
+  "framegen_auto::target_cap",
+  "auto_guard.step(",
+  "framegen_auto::clamp_auto_made",
+  "if (guard_on && (dec.max_made <= 0 || dec.max_made < cap_made))",
+  "if (!on || opts.framegen != 1) fg_auto.was_auto = false;",
+  "fsr3fi::frames_wanted() != 0",
+  "const bool have_gpu_delta = !gap && fg_auto.last_gpu_ns > 0 && gpu_now >= fg_auto.last_gpu_ns;",
+  "have_gpu_delta, pace_bad",
+]
+why = "Auto frame generation steps by framegen_auto.h's guard (RX_VK_FG_AUTO_GUARD) toward the Visual FPS target"
+
+[[rule]]
+file = "gpu/vk/settings/framegen.cpp"
+has = [
+  "int framegen_target_row() { return std::clamp(settings_now().frame_generation_target, 0, 4); }",
+]
+why = "the target is the game's, read from its snapshot on any thread as Auto asks"
+
+[[rule]]
+file = "game/mods/graphics/mod.toml"
+has = ["id = \"frame_generation_target\"", "label = \"Visual FPS target\""]
+why = "system/graphics declares the Visual FPS target row"
+
+[[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = [
+  "file = \"ffx_frameinterpolation_callbacks_glsl.h\"",
+  "ceil((1.0 / cbFI.opticalFlowScale)",
+]
+why = "recipes.toml patches GetOpticalFlowSize() to ceil, so a half-res flow's partial blocks are counted"
+
+[[rule]]
+file = "gpu/vk/shaders/fg_hud.comp"
+has = [
+  "imageStore(hudless, g, vec4(hudless_colour(scene, drawn, shown, pc.pq != 0), 1.0));",
+  "layout(push_constant) uniform P { ivec2 offset; ivec2 size; int pq; } pc;",
+]
+why = "the HUD-less output is hudless_colour's, and the pass takes hud_source's crop and pq"
+
+[[rule]]
+file = "gpu/vk/shaders/dlss_prep.comp"
+has = ["#ifdef DLSS_PREP_PACKED", "r11f_g11f_b10f"]
+why = "dlss_prep.comp has a packed build writing R11fG11fB10f (fg_bandwidth_spirv checks the SPIR-V)"
+
+[[rule]]
+file = "gpu/vk/shaders/fg_hud_layer.comp"
+has = [
+  "hud_fit(s1, d1, s0, d0, prev, prev ? imageLoad(fit, g) : vec4(0.0), l);",
+  "if (pc.prev == 0) imageStore(fit, g, vec4(0.0));",
+]
+why = "main learns each HUD pixel's fit with hud_fit, and with no frame before a pixel with no HUD starts its fit again"
+
+[[rule]]
+file = "gpu/vk/shaders/fg_hud_composite.comp"
+has = ["hud_over(m, texelFetch(shown, g, 0).rgb, l, pc.pq != 0)"]
+why = "main lays the HUD over the made frame with hud_over"

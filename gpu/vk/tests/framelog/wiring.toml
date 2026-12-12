@@ -1,0 +1,11 @@
+# The frame logs' wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/vk_internal.h"
+has = ["int64_t memory_late_wait_ns();"]
+why = "the frame trace's late_wait_ms is vk_memory.cpp's counter"
+
+[[rule]]
+file = "gpu/vk/vk_texture.h"
+has = ["int64_t texture_readback_wait_ns();", "int64_t texture_frame_ns();"]
+why = "the frame trace's readback_wait_ms and tex_frame_ms are vk_texture.cpp's counters"

@@ -95,14 +95,14 @@ pub struct Found {
     pub observe_only: bool,
 }
 
-/// The hooks permission an observe-only mod holds, and the two above it that make a mod's code need acceptance.
+/// The hooks permission an observe-only mod holds, and the ones that make a mod's code need acceptance.
 const OBSERVE: &str = "hooks.observe";
-const ABOVE_OBSERVE: [&str; 2] = ["hooks.change", "hooks.unsafe"];
+const ABOVE_OBSERVE: [&str; 3] = ["hooks.change", "hooks.unsafe", "hooks.call"];
 
 /// Whether a manifest mod with code files `files` (names from its folder) and the permissions `permissions` is
 /// observe-only, its code taken with no acceptance (and so never asked again when it changes): its code is its
 /// `sites.toml` alone (no ExeFS patch, no code module, no `exefs` permission), and it asks for `hooks.observe` and
-/// neither `hooks.change` nor `hooks.unsafe`. Its sites can then only hook the game's own sites by name (the build
+/// none of `hooks.change`, `hooks.unsafe` and `hooks.call`. Its sites can then only hook the game's own sites by name (the build
 /// leaves out a table with a site of the mod's own without `hooks.unsafe`), and the game lets it listen only to
 /// events, their arguments captured (a filter needs `hooks.change`; a field or string capture `hooks.unsafe`): it
 /// sees the game, never changes its code. The builder and the game both ask this.

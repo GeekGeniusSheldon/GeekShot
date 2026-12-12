@@ -403,7 +403,13 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
         // (a script mod's line under its id, else under an id it had before, `renamedFrom`: the engine's own are
         // read so by the settings file, game/crates/longshot-game/src/settings_file.rs)
         _ => {
-            let line = options.line(&s.id).or_else(|| s.renamed_from.iter().find_map(|old| options.line(old)))?;
+            let line = options.line(&s.id).or_else(|| s.renamed_from.iter().find_map(|old| options.line(old)));
+            let Some(line) = line else {
+                // (a slider that was a choice: its option's number, from the choice's old line)
+                let (old, was) = n.legacy_choice.as_ref()?;
+                let at = usize::try_from(leading_int(&options.line(old)?)?).ok()?;
+                return Some(J::from(was.get(at)?.1)).filter(|v| setting::value_ok(s, v).is_ok());
+            };
             return line_value(s, &line);
         }
     };
@@ -669,9 +675,31 @@ pub struct MenuRow {
     pub native: super::NativeUse,
 }
 
+/// A row whose `shown_if` row is itself hidden is hidden too, down a chain of them (Fast-forward toggle: shown with a
+/// Fast-forward trigger chosen, and that row only with Enable cheats on). `shown_if`, beside each row: its `shownIf` as
+/// `<mod>:<key>`; one that names no row leaves the row as it is.
+pub fn hide_rows_behind_hidden(rows: &mut [MenuRow], shown_if: &[Option<String>]) {
+    let at: BTreeMap<String, usize> =
+        rows.iter().enumerate().map(|(i, r)| (format!("{}:{}", r.mod_id, r.key), i)).collect();
+    // (each pass hides the rows behind those hidden by the last; a chain ends within as many passes as rows)
+    for _ in 0..rows.len() {
+        let mut changed = false;
+        for (i, other) in shown_if.iter().enumerate() {
+            let hidden = other.as_deref().and_then(|o| at.get(o)).is_some_and(|&j| j != i && !rows[j].shown);
+            if hidden && rows[i].shown {
+                rows[i].shown = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// A menu edit queued for the game's thread: the mod, the setting's key, its value, and the capabilities that supplied its
 /// displayed device choices.
-type MenuEdit = (String, String, SettingValue, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+type MenuEdit = (String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>);
 
 #[derive(Default)]
 struct MenuShared {
@@ -694,7 +722,12 @@ impl MenuHandle {
 
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
-        self.set_sampled(mod_id, key, value, None);
+        self.set_sampled(mod_id, key, Some(value), None);
+    }
+
+    /// Remove a player mod override. Selecting the displayed default is still a normal edit.
+    pub(crate) fn reset(&self, mod_id: &str, key: &str) {
+        self.set_sampled(mod_id, key, None, None);
     }
 
     /// Queue a menu edit with the capabilities that supplied its displayed device choices.
@@ -702,7 +735,7 @@ impl MenuHandle {
         &self,
         mod_id: &str,
         key: &str,
-        value: SettingValue,
+        value: Option<SettingValue>,
         caps: Option<Arc<host_sys::settings_link::LsCapabilities>>,
     ) {
         self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((
@@ -903,8 +936,9 @@ impl Settings {
     /// A setting's value now as JSON, and whether something valid is stored: what is kept when it is still one of its
     /// values, else its default.
     fn value_of(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> (J, bool) {
+        let pack = self.options.pack().filter(|_| !super::pack::shared(id));
         let stored = match kept {
-            Kept::Options => options_value(&*self.options, s),
+            Kept::Options => pack.map_or_else(|| options_value(&*self.options, s), |p| p.saved(id, s)),
             Kept::Run => self.run.get(&(id.to_owned(), s.id.clone())).cloned(),
             Kept::Mod => match storage.setting_get(id, ver, s.scope, &s.id) {
                 Ok(Some(text)) => serde_json::from_str::<J>(&text).ok().filter(|v| setting::value_ok(s, v).is_ok()),
@@ -913,7 +947,7 @@ impl Settings {
         };
         match stored {
             Some(v) => (v, true),
-            None => (s.default.clone(), false),
+            None => (pack.and_then(|p| p.preset(id, s)).unwrap_or_else(|| s.default.clone()), false),
         }
     }
 
@@ -971,6 +1005,13 @@ impl Settings {
             }
         };
         if kept == Kept::Options {
+            if let Some(pack) = self.options.pack().filter(|_| !super::pack::shared(id)) {
+                if !pack.put(id, s, v.as_ref()) {
+                    return Err(ApiError::argument("could not change the pack's settings file"));
+                }
+                self.options.pack_changed();
+                return Ok(setting::json_of(s, &self.value_of(storage, id, ver, s, kept).0) != before);
+            }
             let v = v.unwrap_or_else(|| s.default.clone());
             let lines = options_lines(s, &v, sampled)
                 .map_err(|why| ApiError::argument(format!("setting \"{}\" (a {}): {why}", s.id, s.kind.name())))?;
@@ -982,14 +1023,17 @@ impl Settings {
             } else {
                 setting::json_of(s, &v) != before
             };
+            // Reselecting the same distance preset can clear other mods' overrides.
+            let distances = || super::view_distance::ROWS.map(|(k, _)| self.options.line(k));
+            let prior = (!changed && s.id == super::view_distance::PRESET).then(distances);
             for (key, text) in lines {
                 self.options.owned_by(&key, id);
                 self.options.set_line(&key, &text);
             }
-            return Ok(changed);
+            return Ok(changed || prior.is_some_and(|old| old != distances()));
         }
         if kept == Kept::Run {
-            let v = v.unwrap_or_else(|| s.default.clone());
+            let v = v.or_else(|| self.options.pack()?.preset(id, s)).unwrap_or_else(|| s.default.clone());
             let changed = setting::json_of(s, &v) != before;
             self.run.insert((id.to_owned(), s.id.clone()), v);
             return Ok(changed);
@@ -1012,7 +1056,10 @@ impl Settings {
                 format!("setting \"{}\" (a {}): it could not be kept (the scope holds too many keys)", s.id, s.kind.name()),
             )
             .with_field(0, s.scope.name())),
-            Ok(true) => Ok(text.unwrap_or_else(|| s.default_json()) != before),
+            Ok(true) => {
+                let after = v.or_else(|| self.options.pack()?.preset(id, s)).unwrap_or_else(|| s.default.clone());
+                Ok(setting::json_of(s, &after) != before)
+            }
         }
     }
 
@@ -1031,6 +1078,13 @@ impl Settings {
             self.native.insert(id.to_owned(), n);
             self.menu_dirty = true;
         }
+    }
+
+    /// The run ends (the game closes): the values kept for the run alone (`store = "run"`) go with it, so the next
+    /// run's start has their defaults. (The game ends with its process; the fake game of `mod test` calls this at
+    /// `game.fresh()`, its next session.)
+    pub fn run_end(&mut self) {
+        self.run.clear();
     }
 
     /// A script mod that stopped: its settings are no rows of the menu any more (their values stay where they are kept).
@@ -1094,6 +1148,20 @@ impl Settings {
             self.menu_dirty |= s.place.is_some();
         }
         Ok(())
+    }
+
+    /// Whether [`Self::player_set`] would take `json` (a JSON text) for `key`: a setting of the mod's, the value one of
+    /// its own. Nothing is set (`mod test`'s fake game checks a value it keeps for a later start).
+    pub fn player_value_ok(m: &ModManifest, key: &str, json: &str) -> bool {
+        let Some(s) = row_spec(m, key) else { return false };
+        let Ok(v) = serde_json::from_str::<J>(json) else { return false };
+        if v.is_null() {
+            return true;
+        }
+        if setting::value_ok(&s, &v).is_err() {
+            return false;
+        }
+        Kept::of(s.store) != Kept::Options || options_lines(&s, &v, None).is_ok()
     }
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it
@@ -1464,7 +1532,8 @@ impl Settings {
                 continue;
             }
             let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
-            match self.put_sampled(storage, &id, ver, &s, kept, Some(&to_json(&v)), true, sampled.as_deref()) {
+            let edit = v.as_ref().map(to_json);
+            match self.put_sampled(storage, &id, ver, &s, kept, edit.as_ref(), true, sampled.as_deref()) {
                 // (a button has no value to change: each press is told to its mod)
                 Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
                     self.queue(&id, &key, Source::Player);
@@ -1565,6 +1634,8 @@ impl Settings {
     /// The game's settings' rows published for the menu.
     pub fn publish_menu(&self, storage: &Storage) {
         let mut rows = Vec::new();
+        // (each row's shownIf as `<mod>:<key>`, for hide_rows_behind_hidden)
+        let mut shown_if = Vec::new();
         for (id, n) in self.native.iter().filter(|(id, _)| !self.hidden.contains(*id)) {
             // (a script mod's settings with a place: a native mod's every one)
             // (a hidden setting has no row: kept and set for a run alone)
@@ -1595,6 +1666,11 @@ impl Settings {
                     }
                     (k, _) => k.clone(),
                 };
+                shown_if.push(
+                    d.shown_if
+                        .as_deref()
+                        .map(|other| if other.contains(':') { other.to_owned() } else { format!("{id}:{other}") }),
+                );
                 rows.push(MenuRow {
                     mod_id: id.clone(),
                     key: d.key.to_string(),
@@ -1607,7 +1683,11 @@ impl Settings {
                     value: from_json(s, &v),
                     text: row_text(d, s, &v),
                     format: d.format.clone(),
-                    default: d.default.clone(),
+                    default: self
+                        .options
+                        .pack()
+                        .and_then(|p| p.preset(id, s))
+                        .map_or_else(|| d.default.clone(), |v| from_json(s, &v)),
                     shown,
                     locked: self
                         .locked_now
@@ -1619,6 +1699,7 @@ impl Settings {
                 });
             }
         }
+        hide_rows_behind_hidden(&mut rows, &shown_if);
         *self.menu.shared.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(rows);
     }
 }
@@ -1813,6 +1894,84 @@ mod tests {
         assert!(s.player_set(&mut st, "system/x", &m, SOUND_VOLUME, Some("50"), true));
         assert!((s.sound_volume(&st, "system/x", m.version) - 0.25).abs() < 1e-9);
         assert!(s.fire(&main, &mut st, &[("system/x".into(), m)]).is_empty(), "the host's rows tell nothing");
+    }
+
+    #[test]
+    fn a_pack_menu_reset_removes_the_override_and_follows_the_release_again() {
+        use crate::settings::pack::PackSettings;
+        struct Options(PackSettings);
+        impl OptionsFile for Options {
+            fn pack(&self) -> Option<&PackSettings> {
+                Some(&self.0)
+            }
+            fn line(&self, _: &str) -> Option<String> {
+                panic!("no profile read")
+            }
+            fn set_line(&self, _: &str, _: &str) {
+                panic!("no profile write")
+            }
+        }
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let dir = std::env::temp_dir().join(format!("ls-pack-menu-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("release")).unwrap();
+        std::fs::write(dir.join("release/settings.toml"), "[\"me/compass\"]\nshow=true\n").unwrap();
+        let opts = Arc::new(Options(PackSettings::open(&dir)));
+        let mut st = storage();
+        let mut settings = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = parse(
+            br#"{"id":"me/compass","name":"Compass","version":"1.0.0","settings":[
+              {"id":"show","type":"toggle","label":"Show","store":"options","place":{"tab":"gameplay","order":5}},
+              {"id":"extra","type":"toggle","label":"Extra","store":"options","place":{"tab":"gameplay","order":6}}]}"#,
+            Reader::Player,
+        )
+        .unwrap();
+        settings.attach(&main, &mut st, "me/compass", &m);
+        settings.publish_menu(&st);
+        let menu = settings.menu();
+        menu.set("me/compass", "extra", SettingValue::Bool(true));
+        settings.fire(&main, &mut st, &[]);
+        menu.set("me/compass", "extra", SettingValue::Bool(false));
+        settings.fire(&main, &mut st, &[]);
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(text.contains("extra"), "choosing the default explicitly must keep the override");
+                    Ok(())
+                })
+                .unwrap()
+        );
+        menu.reset("me/compass", "extra");
+        settings.fire(&main, &mut st, &[]);
+        let reset = menu.rows()[0].default.clone();
+        assert_eq!(reset, SettingValue::Bool(true));
+        menu.set("me/compass", "show", SettingValue::Bool(false));
+        settings.fire(&main, &mut st, &[]);
+        assert_eq!(menu.rows()[0].value, SettingValue::Bool(false));
+        menu.set("me/compass", "show", reset);
+        settings.fire(&main, &mut st, &[]);
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(text.contains("show"), "explicitly selecting the preset value is still an override");
+                    Ok(())
+                })
+                .unwrap()
+        );
+        menu.reset("me/compass", "show");
+        settings.fire(&main, &mut st, &[]);
+        assert_eq!(menu.rows()[0].value, SettingValue::Bool(true));
+        assert!(opts.0.flush(|_, _| Err(std::io::Error::other("try again"))).is_err());
+        assert!(
+            opts.0
+                .flush(|_, text| {
+                    assert!(!text.contains("show"));
+                    assert!(!text.contains("extra"));
+                    Ok(())
+                })
+                .unwrap()
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -2031,6 +2190,42 @@ mod tests {
     }
 
     #[test]
+    fn reselecting_a_preset_republishes_dependent_menu_rows() {
+        use crate::settings::view_distance::PRESET;
+        struct Options(MemOptions);
+        impl OptionsFile for Options {
+            fn line(&self, key: &str) -> Option<String> {
+                self.0.line(key)
+            }
+            fn set_line(&self, key: &str, value: &str) {
+                self.0.set_line(key, value);
+                if key == PRESET {
+                    self.0.set_line("grass_distance", "4");
+                }
+            }
+        }
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Options(MemOptions::with(&[(PRESET, "0"), ("grass_distance", "1")]));
+        let mut s = Settings::new(Arc::new(opts), Box::new(|_, _| None));
+        for (id, key) in [("system/detail", PRESET), ("system/grass", "grass_distance")] {
+            let mut row = decls().remove(1);
+            row.key = key.into();
+            row.shown_if = None;
+            row.default = SettingValue::Int(0);
+            row.kind = SettingKind::Slider { lo: 0, hi: 6, step: 1 };
+            s.declare_native(id, Version::new(1, 0, 0), &[row]);
+        }
+        s.fire(&main, &mut st, &[]);
+        let grass = || s.menu().rows().iter().find(|r| r.key == "grass_distance").unwrap().value.clone();
+        assert_eq!(grass(), SettingValue::Int(1));
+        s.menu().set("system/detail", PRESET, SettingValue::Int(0));
+        s.fire(&main, &mut st, &[]);
+        assert_eq!(s.menu().rows().iter().find(|r| r.key == "grass_distance").unwrap().value, SettingValue::Int(4));
+    }
+
+    #[test]
     fn the_games_settings_live_in_the_options_file_and_reach_the_menu_and_handlers() {
         host_sys::fake::reset();
         let main = MainThread::for_tests();
@@ -2052,6 +2247,34 @@ mod tests {
         assert_eq!(s.take_native_changes(&crate::call::ModId::new("system/sprint")), ["sprint"]);
         assert_eq!(s.by_legacy_id(41), Some(("system/sprint", "sprint")));
         assert_eq!(s.native_get(&main, &st, "system/sprint", "sprint_speed").unwrap(), SettingValue::Int(2));
+    }
+
+    #[test]
+    fn a_row_behind_a_hidden_row_is_hidden_too() {
+        // (Fast-forward toggle: shown with a trigger chosen, whose row shows only with Enable cheats on; here a row shown
+        // with Sprint speed past 0, which shows only while Sprint is on)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let mut d = decls();
+        let mut third = d[1].clone();
+        third.key = "sprint_sound".into();
+        third.label = "Sprint sound".into();
+        third.kind = SettingKind::Toggle;
+        third.default = SettingValue::Bool(true);
+        third.shown_if = Some("sprint_speed".into());
+        d.push(third);
+        s.declare_native("system/sprint", Version::new(1, 0, 0), &d);
+        s.fire(&main, &mut st, &[]);
+        let rows = s.menu().rows();
+        assert!(!rows[1].shown, "Sprint off: Sprint speed hidden");
+        assert!(!rows[2].shown, "behind it, though Sprint speed is 2, not 0");
+        s.menu().set("system/sprint", "sprint", SettingValue::Bool(true));
+        s.fire(&main, &mut st, &[]);
+        let rows = s.menu().rows();
+        assert!(rows[1].shown && rows[2].shown, "Sprint on: both");
     }
 
     #[test]

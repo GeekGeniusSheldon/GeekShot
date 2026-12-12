@@ -448,6 +448,19 @@ impl<'a> R<'a, '_> {
 /// Which of the list's enabled mods load, and in which order.
 #[must_use]
 pub fn resolve(input: &Input<'_>) -> Resolution {
+    resolve_for(input, true)
+}
+
+/// Check the dependencies, order and conflicts of a portable list before the player chooses
+/// which game will run it. The game's API, features, build and version are checked by [`resolve`].
+#[must_use]
+pub fn resolve_set(installed: &[&ModManifest], list: &[ListEntry<'_>]) -> Resolution {
+    let input =
+        Input { installed, list, longshot: Version::new(0, 0, 0), api: (0, 0), game_build: None, features: None };
+    resolve_for(&input, false)
+}
+
+fn resolve_for(input: &Input<'_>, check_game: bool) -> Resolution {
     // (the enabled entries; an id's first entry is the mod's, a later one ignored, as profile.json's reader does)
     let mut c: Vec<Cand<'_>> = Vec::new();
     for (i, e) in input.list.iter().enumerate() {
@@ -459,7 +472,9 @@ pub fn resolve(input: &Input<'_>) -> Resolution {
     let n = c.len();
     let mut r = R { input, c, pending: vec![None; n] };
     r.choose();
-    r.own_checks();
+    if check_game {
+        r.own_checks();
+    }
     r.dependencies();
     r.conflicts();
     r.dependencies();

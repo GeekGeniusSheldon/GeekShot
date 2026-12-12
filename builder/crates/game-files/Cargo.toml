@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 a64.workspace = true
 build-core.workspace = true
+crc.workspace = true
 lz4_flex.workspace = true
 # (a mod folder's manifest file: mod.toml or mod.json)
 mod-manifest.workspace = true

@@ -1,0 +1,277 @@
+# Pieces of the DLSS code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[dlss_prepare]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["int prepare(VkCommandBuffer cmd", "\nbool start()"]
+
+[dlss_release]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["void release() {", "\nuint64_t memory()"]
+
+[dlss_retry]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["void dlss_retry() { st().refusal", "\n"]
+
+[dlss_reuse]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["    if (s.feature && s.feature_ow == ow", "    // (why it is made:"]
+
+[fg_image]
+source = "gpu/vk/vk_dlss.cpp"
+block = "struct FgImage {"
+
+[fg_hint]
+source = "gpu/vk/vk_dlss.cpp"
+block = "struct FgHint {"
+
+[fg_struct]
+source = "gpu/vk/vk_dlss.cpp"
+block = "struct Fg {"
+
+[fg_fgs]
+source = "gpu/vk/vk_dlss.cpp"
+block = "Fg& fgs() {"
+
+[fg_release]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void fg_release(Fg& g) {"
+
+[fg_frames]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["int dlss_fg_frames(VkCommandBuffer cmd", "    if (++g.presents % 600 == 0) {"]
+
+[fg_idle]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_fg_idle() {"
+unique = false
+
+[fg_let_go]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_fg_let_go() {"
+unique = false
+
+[temporal_idle_start]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["void temporal_idle() {", "    const uint64_t now = texture_frame_no();"]
+end_first = true
+
+[dlss_ngx_log]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["constexpr size_t kNgxKept", "namespace fs = std::filesystem;"]
+
+[dlss_game_aa_left_out]
+source = "gpu/vk/vk_draw.cpp"
+block = "static bool game_aa_left_out("
+
+[dlss_drew]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [
+  { block = "void dlss_drew_upscale(" },
+  { block = "bool temporal_dlss_drawing()" },
+]
+
+[nr_policy]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["bool neural_render(", "    const int64_t ms_now"]
+
+[dlss_runtime_dirs]
+source = "gpu/vk/vk_dlss.cpp"
+block = "std::vector<fs::path> runtime_dirs(const fs::path& game) {"
+
+[dlss_nr_runtime]
+source = "gpu/vk/vk_dlss.cpp"
+block = "fs::path nr_runtime() {"
+
+[dlss_nr_chain]
+source = "gpu/vk/vk_dlss.cpp"
+block = "bool dlss_nr_chain(VkCommandBuffer cmd,"
+unique = false
+
+[nr_composite]
+source = "gpu/vk/vk_dlss.cpp"
+block = "bool nr_composite("
+
+[nr_composite_sample_low]
+source = "gpu/vk/shaders/dlss_nr_composite.comp"
+block = "vec4 sample_low("
+
+[nr_composite_debug]
+source = "gpu/vk/shaders/dlss_nr_composite.comp"
+block = "    if (pc.debug_view == 1)"
+
+[nr_exit_drop]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["void drop_nr() {", "    drop_image(s.nr_hdr_proxy);"]
+
+[nr_exit_idle]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_nr_idle() {"
+unique = false
+
+[nr_direct]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["struct NrDirect {", "#else\nconstexpr bool nr_direct()"]
+
+[nr_back_ends]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["/// A new parameter block:", "\nvoid drop_nr() {"]
+
+[dlss_why_enum]
+source = "gpu/vk/vk_dlss.h"
+between = ["enum DlssWhy {", "DlssWhy dlss_why();"]
+
+[nr_metrics_types]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "struct Image :" },
+]
+
+[nr_metrics_timer]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "struct NrTimer {" },
+]
+
+[nr_metrics_span]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "struct NrSpan {" },
+]
+
+[nr_metrics_account]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["    State& owner = st();", "    VkImageMemoryBarrier2"]
+end_first = true
+
+[hm_skinned_draw]
+source = "gpu/vk/vk_temporal.h"
+block = "struct SkinnedDraw {"
+
+[hm_draw_args]
+source = "gpu/vk/vk_draw.h"
+block = "struct DrawArgs {"
+
+[hm_skin_check]
+source = "gpu/vk/vk_draw.cpp"
+block = "static bool skin_check("
+
+[hm_draw_part]
+source = "gpu/vk/vk_draw.cpp"
+between = ["SkinnedDraw skinned;", "temporal_note_skinned_draw(skinned);"]
+
+[dlssg_runtime_folders]
+source = "gpu/vk/vk_dlssg.cpp"
+block = "std::vector<std::wstring> dlss_runtime_folders(const std::wstring& game)"
+
+[temporal_dispatch]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["if (!dview) return no(\"no view of the scene depth\");", "    if (ready < 0)"]
+replace = [
+  ["if (!dview) return no(\"no view of the scene depth\");", ""],
+]
+
+[fg_close]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_fg_close() {"
+unique = false
+
+[[fg_close.mutant]]
+name = "the feature let go with the device idle, not after its frames"
+replace = [
+  ["if ((done = seen == Seen::settled)) break;", "if ((done = true)) { std::unique_lock l(g.mu); if (g.feature) { fg_release(g); } break; }"],
+]
+
+[fg_exit_temporal]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [
+  { block = "void later(std::function<void()> f) {" },
+  { block = "void free_dead(bool all) {" },
+]
+
+[dlss_fg_device_extensions]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_fg_device_extensions(std::vector<const char*>& want,"
+
+[[dlss_fg_device_extensions.mutant]]
+name = "NGX's lines not written when the query fails"
+replace = [
+  ["ngx_log_failed(", "(void)("],
+]
+
+[nr_actions]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "dlss_nr::Issue dlss_nr_check(bool refresh)" },
+  { block = "bool nr_preflight()" },
+  { block = "bool dlss_nr_pending()", unique = false },
+  { block = "void dlss_nr_idle() {", unique = false },
+]
+
+[dlss_nr_fp16_runtime]
+source = "gpu/vk/vk_dlss.cpp"
+block = "fs::path nr_fp16_runtime(HANDLE* held = nullptr) {"
+replace = [
+  ["dlss_nr::fp16_known(hex)", "test_known(hex)"],
+  ["dlss_nr::fp16_size_known(size)", "test_size_known(size)"],
+]
+
+[nr_composite_oklab]
+source = "gpu/vk/shaders/dlss_nr_composite.comp"
+parts = [
+  { block = "vec3 cbrt_signed(" },
+  { block = "vec3 to_oklab(" },
+  { block = "vec3 from_oklab(" },
+]
+
+[nr_composite_compose]
+source = "gpu/vk/shaders/dlss_nr_composite.comp"
+between = ["        float ya = dot(al, Y);", "    if (pc.hdr != 0 && pc.debug_view == 0) {"]
+
+[nr_exit_chain]
+source = "gpu/vk/vk_dlss.cpp"
+between = [
+  "bool dlss_nr_chain(VkCommandBuffer cmd",
+  "    { std::lock_guard controls(nr_controls_mutex)",
+]
+
+[nr_close]
+source = "gpu/vk/vk_dlss.cpp"
+block = "void dlss_nr_close() {"
+unique = false
+
+[[nr_close.mutant]]
+name = "the exit waits for nothing: the model left made under the GPU"
+replace = [
+  ["std::this_thread::sleep_for(std::chrono::milliseconds(2));", "break;"],
+]
+
+[temporal_idle_holding]
+source = "gpu/vk/vk_temporal.cpp"
+between = [
+  "void temporal_idle() {",
+  "    if (!s.holding.load(std::memory_order_relaxed)) return;",
+]
+
+[dlss_ngx_init]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "bool runtime_there(const std::vector<fs::path>& dirs" },
+  { block = "bool ngx_init_locked() {" },
+]
+
+[nr_metrics_fns]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [
+  { block = "NrSpan nr_time_begin(" },
+  { block = "void nr_time_end(" },
+  { block = "dlss_nr::MetricsView dlss_nr_metrics() {" },
+  { block = "void drop_image(Image& im) {" },
+]
+
+[hm_lean_gates]
+source = "gpu/vk/draw_overhead_lean.h"
+parts = [
+  { block = "inline bool skin_check_needed(" },
+  { block = "inline bool hidden_depth_draw_needed(" },
+]

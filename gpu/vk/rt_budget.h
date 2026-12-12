@@ -2,7 +2,7 @@
 // card's video memory. Castle Town's market wants about 1200 MB (15000 bottom levels) on a 16 GB card: under the old 768 MB the
 // least recently used thousands were let go and rebuilt every few seconds, and shadow casters came and went; 3072 MB held them.
 // An eighth of the video memory gives 2 GB on 16 GB and 1.5 GB on 12 GB, at most 4 GB; a card of 8 GB or less has no room to
-// spare and keeps 768 MB. Nothing of Vulkan here, so that tests/test_rt_budget.py can build and run it without the game.
+// spare and keeps 768 MB. Nothing of Vulkan here, so that gpu/vk/tests/rt/rt_budget.cpp can build and run it without the game.
 #pragma once
 
 #include <algorithm>

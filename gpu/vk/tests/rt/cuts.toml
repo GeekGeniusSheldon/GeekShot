@@ -1,0 +1,520 @@
+# Pieces of the ray tracing sources its checks compile (tests/README.md, "Cuts").
+
+# (rt_scene_rules: the light mask's channels, the mesh draws' count slots, the micromaps' layout helpers)
+[rt_channels]
+source = "gpu/vk/vk_rt_mask.cpp"
+block = "void channels_default(int bits, int chan[4], bool static_channel) {"
+
+[[rt_channels.mutant]]
+name = "a written where the combine has none"
+replace = [["        chan[3] = 0;\n    }", "        chan[3] = 3;\n    }"]]
+
+[[rt_channels.mutant]]
+name = "g made one where there is no a"
+replace = [["chan[1] = all ? 3 : 4;", "chan[1] = all ? 7 : 4;"]]
+
+[rt_mesh_slots]
+source = "gpu/vk/vk_rt_scene.cpp"
+between = ["constexpr uint32_t kMeshSlots = 1024", "struct State {"]
+
+[[rt_mesh_slots.mutant]]
+name = "a slot handed out twice"
+replace = [["free[i] = free.back(), free.pop_back();\n                return slot;", "return slot;"]]
+
+[rt_omm_helpers]
+source = "gpu/vk/vk_rt_scene.cpp"
+parts = [{between = ["constexpr uint64_t kOmmAlign = 256;", "constexpr uint64_t omm_bytes("]}, {between = ["constexpr uint64_t omm_bytes(", "\n"]}]
+
+# (rt_checkpoints: the checkpoints' ring, their kinds and names, the marker and the AMD buffer markers' report)
+[rcp_ring]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct Checkpoint {", "// (VK_AMD_buffer_marker"]
+
+[rcp_kind]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const char* checkpoint_kind(char c) {", "} // namespace"]
+end_first = true
+
+[rcp_mark]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void checkpoint_mark(VkCommandBuffer cmd, uint64_t key, char kind) {"},
+         {block = "void checkpoint_name_mark(VkCommandBuffer cmd, const char* name) {"}]
+
+[rcp_report]
+source = "gpu/vk/vk_draw.cpp"
+block = "void buffer_markers_report() {"
+
+# (batch 21) the static casters let go past a loading screen
+[rt_statics_orphaned]
+source = "gpu/vk/vk_rt_scene.cpp"
+parts = [{between = ["constexpr uint64_t kStaticWait = ", "\n"]}, {block = "constexpr bool statics_orphaned("}]
+
+[[rt_statics_orphaned.mutant]]
+name = "the casters go before the wait is over"
+replace = [[" && frame >= gap_at + kStaticWait", ""]]
+
+# (batch 21) the ray tracing's view: the scene's floor, the View, mask_note_draw
+[view_floor]
+source = "gpu/vk/vk_rt.h"
+between = ["constexpr uint64_t kSceneMinArea = ", ";"]
+
+[[view_floor.mutant]]
+name = "a floor that refuses a third of 720p"
+replace = [["320 * 180", "640 * 360"]]
+
+[view_struct]
+source = "gpu/vk/vk_rt.h"
+block = "struct View {"
+
+[view_targets]
+source = "gpu/vk/vk_rt.h"
+block = "struct DrawTargets {"
+
+[view_mask_state]
+source = "gpu/vk/vk_rt_mask.cpp"
+between = ["struct State {", "    // (the pass)"]
+
+[view_inverse]
+source = "gpu/vk/vk_rt_mask.cpp"
+block = "bool inverse(const float* m, double* inv) {"
+
+[view_note]
+source = "gpu/vk/vk_rt_mask.cpp"
+block = "void mask_note_draw(const NvnState& s, const Program& p,"
+
+[[view_note.mutant]]
+name = "no floor: a probe takes the view"
+replace = [["(uint64_t)at.width * at.height < kSceneMinArea", "false"]]
+
+# (rt_pin: where the render thread may run on Windows; *_plain for its builds without the guard's clock and elsewhere)
+[rt_pin_h]
+source = "gpu/vk/rt_pin.h"
+whole = true
+
+[[rt_pin_h.mutant]]
+name = "fact 2 left out (11-20's rule)"
+replace = [["if (others < at_least) {", "if (false) {"]]
+
+[[rt_pin_h.mutant]]
+name = "the stay latched after three holds"
+replace = [["if (!wide || now - until < 0) return Act::None;", "if (!wide || now - until < 0 || holds >= 3) return Act::None;"]]
+
+[[rt_pin_h.mutant]]
+name = "the stay not doubled"
+replace = [["stay = stay * 2 < kStayMaxNs ? stay * 2 : kStayMaxNs;", "stay = kStayNs;"]]
+
+[[rt_pin_h.mutant]]
+name = "no 30 s cap"
+replace = [["stay = stay * 2 < kStayMaxNs ? stay * 2 : kStayMaxNs;", "stay = stay * 2;"]]
+
+[[rt_pin_h.mutant]]
+name = "no reset after a quiet minute"
+replace = [["if (now - home_since >= kQuietNs) stay = kStayNs;", ""]]
+
+[[rt_pin_h.mutant]]
+name = "a window over 250 ms not judged (v3: 300 ms holds missed)"
+replace = [["const int64_t at_least = need(gone);", "if (gone > kWindowNs) return Act::None;\n        const int64_t at_least = need(gone);"]]
+
+[[rt_pin_h.mutant]]
+name = "a window over 250 ms judged by RX_VK_RT_HOME_MS alone (its small losses add up)"
+replace = [["return gone > kWindowNs && gone / 2 > held_ns ? gone / 2 : held_ns;", "return held_ns;"]]
+
+[[rt_pin_h.mutant]]
+name = "a window over 250 ms needing all of itself"
+replace = [["return gone > kWindowNs && gone / 2 > held_ns ? gone / 2 : held_ns;", "return gone > kWindowNs && gone > held_ns ? gone : held_ns;"]]
+
+[[rt_pin_h.mutant]]
+name = "fact 1 without the half-window bar"
+replace = [["if (lost < at_least) return Act::None;", "if (lost < held_ns) return Act::None;"]]
+
+[[rt_pin_h.mutant]]
+name = "fact 2 without the half-window bar"
+replace = [["if (others < at_least) {", "if (others < held_ns) {"]]
+
+[[rt_pin_h.mutant]]
+name = "unset made 0 on Windows (the default lost)"
+replace = [["constexpr Mode unset_mode(bool windows) { return windows ? Mode::Home : Mode::Free; }", "constexpr Mode unset_mode(bool windows) { return (void)windows, Mode::Free; }"]]
+
+[[rt_pin_h.mutant]]
+name = "unset made 1 elsewhere than on Windows"
+replace = [["constexpr Mode unset_mode(bool windows) { return windows ? Mode::Home : Mode::Free; }", "constexpr Mode unset_mode(bool windows) { return (void)windows, Mode::Home; }"]]
+
+[[rt_pin_h.mutant]]
+name = "0 (the kill switch) taken as the default"
+replace = [["if (a == b || is(a, b, \"0\") || is(a, b, \"off\") || is(a, b, \"false\") || is(a, b, \"no\")) return Mode::Free;", "if (a == b || is(a, b, \"0\") || is(a, b, \"off\") || is(a, b, \"false\") || is(a, b, \"no\")) return unset_mode(windows);"]]
+
+[[rt_pin_h.mutant]]
+name = "a value not understood taken as the default (a mistyped off turns it on)"
+replace = [["if (known) *known = false;\n    return Mode::Free;", "if (known) *known = false;\n    return unset_mode(windows);"]]
+
+[[rt_pin_h.mutant]]
+name = "a rescue counted without its stay"
+replace = [["rescues++;\n        return widen(now, gone, gone, gone);", "rescues++, holds++;\n        return wide = true, until = now + kStayNs, Act::Widen;"]]
+
+[[rt_pin_h.mutant]]
+name = "the placement pinning outside the process's affinity"
+replace = [["if (!proc || (reserved & ~proc)) return {wide, wide_ideal, wide, kOutsideProcess};", ""]]
+
+[[rt_pin_h.mutant]]
+name = "an efficiency core kept"
+replace = [["if (reserved & ~fastest) return {wide, wide_ideal, wide, kNotFastest};", ""]]
+
+[[rt_pin_h.mutant]]
+name = "the most-lost window's others below zero in the 600 presents' line (round 3)"
+replace = [["top_others = others > 0 ? others : 0;", "top_others = others;"]]
+
+[[rt_pin_h.mutant]]
+name = "the half-window bar from 250 ms itself"
+replace = [["return gone > kWindowNs && gone / 2 > held_ns", "return gone >= kWindowNs && gone / 2 > held_ns"]]
+
+[rt_pin_guard]
+source = "gpu/vk/vk_replay.cpp"
+between = ["/// (longshot) RX_VK_RT_HOME=1's guard (rt_pin::Guard)", "void replay_thread_main() {"]
+
+[[rt_pin_guard.mutant]]
+name = "rt_place reading unset as 0"
+replace = [["rt_pin::Mode mode = rt_pin::mode(env, windows, &known);", "rt_pin::Mode mode = rt_pin::mode(env ? env : \"0\", windows, &known);"]]
+
+[[rt_pin_guard.mutant]]
+name = "the default's lines not naming it"
+replace = [["const char* v = env ? env : \"1 (unset: the default)\";", "const char* v = env ? env : \"1\";"]]
+
+[[rt_pin_guard.mutant]]
+name = "no rescue (round 4)"
+replace = [["if (to && SetThreadAffinityMask(rt_rescue_thread, (DWORD_PTR)to)) {", "if (false) {"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue without the cycle count (a running thread widened)"
+replace = [["const uint64_t to = (c - r.c0) * 4 < tsc - r.tsc0 ? rt_free_mask() : 0;", "const uint64_t to = rt_free_mask();"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue from the first look (no 250 ms)"
+replace = [["    if (t - r.t0 < rt_pin::Guard::kWindowNs) return;\n", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue not counted by the guard"
+replace = [["if (const uint64_t n = rt_rescues.load(std::memory_order_acquire); n != h.rescues_seen) {", "if (const uint64_t n = 0; n) {"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue the render thread does not make its own (a crossed move home undoes it: round 6)"
+replace = [["        if (!SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)rt_free_mask()))\n            return rt_home_off(\"SetThreadAffinityMask failed after a waiting thread's rescue\");\n", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "the process's mask of another processor group (round 6)"
+replace = [["ga.Group != rt_home.group", "false"]]
+
+[[rt_pin_guard.mutant]]
+name = "the rescue armed after the pin (round 6)"
+replace = [["        rt_home.rescues_seen = rt_rescues.load(std::memory_order_acquire);   // (a rescue from here on is counted)\n", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue only once a wait (a crossed move home left on the core: round 7)"
+replace = [["    r.tsc0 = tsc, r.c0 = c, r.t0 = t;\n}", "    r.tsc0 = tsc, r.c0 = c, r.t0 = t + 1000000000000ll;\n}"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue while wide ending each present before its tick (round 7)"
+replace = [["if (g.rescued(now, seen) == rt_pin::Guard::Act::Widen) {", "if (g.rescued(now, seen) == rt_pin::Guard::Act::Widen || true) {"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue's window across a wide stay (round 8)"
+replace = [["    if (!rt_at_home.load(std::memory_order_acquire)) return void(r.primed = false);   // (wide: a block there is not a hold)\n", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "home unsaid before the guard's own widening (round 9)"
+replace = [["        if (act == rt_pin::Guard::Act::Home) rt_at_home.store(true, std::memory_order_release);", "        rt_at_home.store(act == rt_pin::Guard::Act::Home, std::memory_order_release);"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue's window rounded down (round 8)"
+replace = [["(t - r.t0 + 999999) / 1000000", "(t - r.t0) / 1000000"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue's window not in its count (round 7)"
+replace = [["<< 32) | ms, std::memory_order_release);", "<< 32), std::memory_order_release);"]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue while disarmed"
+replace = [["if (!rt_rescue.load(std::memory_order_acquire) || !rt_rescue_thread)", "if (!rt_rescue_thread)"]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_off leaving the rescue armed"
+replace = [["        rt_rescue_set(0);   // (the waiting threads' plain wait again)\n", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "a rescue with the mask of the start"
+replace = [["? rt_free_mask() : 0;", "? rt_home.wide : 0;"]]
+
+[[rt_pin_guard.mutant]]
+name = "no wake at the arming"
+replace = [["            q_space.notify_all(), q_idle.notify_all();", "            (void)0;"]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_off's failure disarming the rescue"
+replace = [["        rt_home.freeing = true, rt_home.free_at", "        rt_rescue_set(0), rt_home.freeing = true, rt_home.free_at"]]
+
+[[rt_pin_guard.mutant]]
+name = "the retry ignoring a rescue"
+replace = [["const bool freed = rt_rescues.load(std::memory_order_acquire) != h.rescues_seen;", "const bool freed = false;"]]
+
+[[rt_pin_guard.mutant]]
+name = "CPU sets over 1024 ids ignored"
+replace = [["        if (n <= ids.size() || n > (1u << 20)) return ~0ull;", "        return ~0ull;"]]
+
+[[rt_pin_guard.mutant]]
+name = "the CPU sets not read"
+replace = [["if (mode != rt_pin::Mode::Free) sets = rt_cpu_sets();", "(void)sets;"]]
+
+[[rt_pin_guard.mutant]]
+name = "a refused widening not tried again"
+replace = [["if (!rt_home_on) return rt_home.freeing ? rt_home_free_again() : void();", "if (!rt_home_on) return;"]]
+
+[[rt_pin_guard.mutant]]
+name = "RX_VK_RT_HOME_MS's line with the guard off"
+replace = [["if (!ms_known && mode == rt_pin::Mode::Home)", "if (!ms_known)"]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_frame setting the affinity at every present"
+replace = [["if (act != rt_pin::Guard::Act::None) {", "{"]]
+
+[[rt_pin_guard.mutant]]
+name = "others from the time alone (no idle counts)"
+replace = [["(int64_t)((busy - dc - (double)(__builtin_popcountll(use) - 1) * dt) * h.ns_per_tsc) - waited;", "gone;"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 not taking its waits out"
+replace = [[" * h.ns_per_tsc) - waited;", " * h.ns_per_tsc);"]]
+
+[[rt_pin_guard.mutant]]
+name = "a processor parked when read taken as parked the whole window"
+replace = [["parked &= ~(1ull << i);   // (1 ms short: not idle)", ";"]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_off widening to the mask refused before"
+replace = [["uint64_t to = rt_home.wide & (uint64_t)proc;", "uint64_t to = rt_home.wide;"]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_off keeping the thread home when nothing of the wide mask is left"
+replace = [["if (!(to & ~rt_home.home)) to = (uint64_t)proc;", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "rt_home_off giving up with the process's affinity unreadable"
+replace = [["if (!to) to = rt_home.wide;", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "no sample at every present after a window that lost the time"
+replace = [[" || now - h.fine_until < 0) {", ") {"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 as the processors' sum (the recorder's case)"
+replace = [[" - (double)(__builtin_popcountll(use) - 1) * dt", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "parked processors not taken out"
+replace = [["if (parked != h.home) use &= ~parked;", ""]]
+
+[[rt_pin_guard.mutant]]
+name = "the waits not taken out"
+replace = [["lost = gone - cpu - waited;", "lost = gone - cpu;"]]
+
+[[rt_pin_guard.mutant]]
+name = "a failed affinity call ignored"
+replace = [["return rt_home_off(why);", "(void)why;"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by the overlap alone with a wake delay (11-22's step 3 miss)"
+replace = [["if (woke >= g.need(gone)) others = std::max(others, (int64_t)((least - dc) * h.ns_per_tsc) - waited);", "(void)least;"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone in a long window with a short wake (sol's r2-1)"
+replace = [["if (woke >= g.need(gone)) others = std::max(", "if (woke >= g.held_ns) others = std::max("]]
+
+[[rt_pin_guard.mutant]]
+name = "the long present's others below zero (round 3)"
+replace = [["others > 0 ? others / 1e6 : 0.0,", "others / 1e6,"]]
+
+[[rt_pin_guard.mutant]]
+name = "the long present's others shown as the bound's size (the checker's round 3)"
+replace = [["others > 0 ? others / 1e6 : 0.0,", "(others > 0 ? others : -others) / 1e6,"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone without a wake delay (the recorder's case would hold)"
+replace = [["if (woke >= g.need(gone)) others = std::max(", "if (true) others = std::max("]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone with any wake at all"
+replace = [["if (woke >= g.need(gone)) others = std::max(", "if (woke > 0) others = std::max("]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone only with a wake of 2.5 x RX_VK_RT_HOME_MS"
+replace = [["if (woke >= g.need(gone)) others = std::max(", "if (woke >= g.need(gone) * 5 / 2) others = std::max("]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by one processor of the core, not the least busy"
+replace = [["least = std::min(least, dt - (double)(idle[i] - h.idle0[i]));", "least = i == 14 ? dt - (double)(idle[i] - h.idle0[i]) : least;"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by the processors' sum with a wake delay"
+replace = [["(int64_t)((least - dc) * h.ns_per_tsc) - waited);", "(int64_t)((busy - dc) * h.ns_per_tsc) - waited);"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone, its CPU time left in"
+replace = [["(int64_t)((least - dc) * h.ns_per_tsc) - waited);", "(int64_t)((least) * h.ns_per_tsc) - waited);"]]
+
+[[rt_pin_guard.mutant]]
+name = "fact 2 by each processor alone, its other waits left in"
+replace = [["(int64_t)((least - dc) * h.ns_per_tsc) - waited);", "(int64_t)((least - dc) * h.ns_per_tsc));"]]
+
+[[rt_pin_guard.mutant]]
+name = "the wake delay left in the waits (v2: a hold in the job wait missed)"
+replace = [["waited = (fps_rt_waited() - h.w0) - woke;", "waited = fps_rt_waited() - h.w0;"]]
+
+[[rt_pin_guard.mutant]]
+name = "no fine sampling after going home"
+replace = [["if (act == rt_pin::Guard::Act::Home) h.fine_until = now + rt_pin::Guard::kFineNs;", "(void)0;"]]
+
+[[rt_pin_guard.mutant]]
+name = "the readings at home taken after the affinity call (a hold the move meets missed)"
+replace = [["if (act == rt_pin::Guard::Act::Home) rt_home_keep(h, now, c, idle, tsc);", "if (act == rt_pin::Guard::Act::Home) rt_home_read(h, c, idle, tsc), rt_home_keep(h, now, c, idle, tsc);"]]
+
+[[rt_pin_guard.mutant]]
+name = "the readings not taken when it goes home (v2: the first window at home not judged)"
+replace = [["if (act == rt_pin::Guard::Act::Home) rt_home_keep(h, now, c, idle, tsc);", "if (act == rt_pin::Guard::Act::Home) h.primed = false;"]]
+
+[rt_pin_bh]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["void rt_home_frame();   // (longshot, RX_VK_RT_HOME=1's guard", "void bh_shown("]}, {block = "void bh_shown("}]
+
+[[rt_pin_bh.mutant]]
+name = "bh_shown no longer calling the guard"
+replace = [["    rt_home_frame();\n}", "}"]]
+
+[rt_pin_queue]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["/// (longshot, RX_VK_RT_HOME=1) The render thread's wake from its job wait", "// (the render thread's log, every 600 presents"]}, {block = "void enqueue(Job&& j) {"}, {block = "void wait_queue_empty() {"}]
+
+[[rt_pin_queue.mutant]]
+name = "the wake taken from every job's hand-over (ordinary play holds)"
+replace = [["if (have && rt_ready_set) {", "if (have) {"], ["std::chrono::steady_clock::now() - rt_ready_at", "std::chrono::steady_clock::now() - j.queued"]]
+
+[[rt_pin_queue.mutant]]
+name = "no stamp at enqueue"
+replace = [["    q_cv.notify_one();\n    rt_ready_note();", "    q_cv.notify_one();\n    (void)0;"]]
+
+[[rt_pin_queue.mutant]]
+name = "no stamp at gate_need_value"
+replace = [["            q_cv.notify_all();\n            rt_ready_note();", "            q_cv.notify_all();"]]
+
+[[rt_pin_queue.mutant]]
+name = "no stamp at wait_queue_empty"
+replace = [["        q_cv.notify_all();\n        rt_ready_note();", "        q_cv.notify_all();"]]
+
+[[rt_pin_queue.mutant]]
+name = "a stopped queue's floor before it slept (its deadline gone by)"
+replace = [["rt_wake_floor = std::max(blocked_since + std::chrono::milliseconds(hold_ms()), std::chrono::steady_clock::now());", "rt_wake_floor = blocked_since + std::chrono::milliseconds(hold_ms());"]]
+
+[[rt_pin_queue.mutant]]
+name = "gate_need_value without q_mu"
+replace = [["    if (!gate_on()) return;\n    std::lock_guard lk(q_mu);", "    if (!gate_on()) return;"]]
+
+[[rt_pin_queue.mutant]]
+name = "a stamp while the gate is shut"
+replace = [["if (rt_wake_on && !rt_ready_set && gate_open()) rt_ready_at", "if (rt_wake_on && !rt_ready_set) rt_ready_at"]]
+
+[[rt_pin_queue.mutant]]
+name = "the gate's deadline without the wait's floor"
+replace = [["rt_ready_at = std::max(rt_wake_floor, q_jobs.front().queued + gate_ms()), rt_ready_set = true;", "rt_ready_at = q_jobs.front().queued + gate_ms(), rt_ready_set = true;"]]
+
+[[rt_pin_queue.mutant]]
+name = "the stamp not cleared when the wait ends"
+replace = [["rt_wake_on = guard, rt_ready_set = false;", "rt_wake_on = guard;"], ["        rt_wake_on = false, rt_ready_set = false;\n    }\n    return have;", "    }\n    return have;"]]
+
+[[rt_pin_queue.mutant]]
+name = "a timed wait with the guard off (round 4)"
+replace = [["        if (!rt_rescue.load(std::memory_order_acquire))\n            cv.wait(", "        if (false)\n            cv.wait("]]
+
+[[rt_pin_queue.mutant]]
+name = "a timed wait that keeps timing after the guard gave up (round 5)"
+replace = [["        if (!rt_rescue.load(std::memory_order_acquire))\n            cv.wait(lk", "        if (!rt_rescue.load(std::memory_order_acquire) && !r.t0)\n            cv.wait(lk"]]
+
+[[rt_pin_queue.mutant]]
+name = "a wait that returns before it is done (round 6)"
+replace = [["    while (!done()) {\n        if (!rt_rescue.load(std::memory_order_acquire))\n            cv.wait(", "    if (!done()) {\n        if (!rt_rescue.load(std::memory_order_acquire))\n            cv.wait("]]
+
+[[rt_pin_queue.mutant]]
+name = "a plain wait that the arming does not end (round 6)"
+replace = [["cv.wait(lk, [&] { return done() || rt_rescue.load(std::memory_order_acquire) != 0; });", "cv.wait(lk, done);"]]
+
+[[rt_pin_queue.mutant]]
+name = "the deadline wait in one step while armed (no look for a hold)"
+replace = [["const auto step = std::min(end, std::chrono::steady_clock::now() + std::chrono::milliseconds(100));", "const auto step = end;"]]
+
+[[rt_pin_queue.mutant]]
+name = "the deadline wait out of time without a last wait (sol's review)"
+replace = [["if (waited && std::chrono::steady_clock::now() >= end) return false;", "if (std::chrono::steady_clock::now() >= end) return false;"]]
+
+[[rt_pin_queue.mutant]]
+name = "the deadline wait's last step without its look (sol's second review)"
+replace = [["if (!cv.wait_until(lk, step, done)) rt_rescue_look(r);", "if (!cv.wait_until(lk, step, done) && step != end) rt_rescue_look(r);"]]
+
+[[rt_pin_queue.mutant]]
+name = "out of time not seen after a wait: a step woken past its deadline, the arming's wake at it (sol's third and fourth reviews)"
+replace = [["if (waited && std::chrono::steady_clock::now() >= end) return false;", "if (false) return false;"]]
+
+[[rt_pin_queue.mutant]]
+name = "a step woken past its deadline without its look (sol's fifth review)"
+replace = [["if (!cv.wait_until(lk, step, done)) rt_rescue_look(r);", "if (!cv.wait_until(lk, step, done) && !(step < end && std::chrono::steady_clock::now() >= end)) rt_rescue_look(r);"]]
+
+[[rt_pin_queue.mutant]]
+name = "out of time seen only after an armed step (5185ce10a's): the arming's wake at the deadline waits again (sol's fourth review)"
+replace = [["if (waited && std::chrono::steady_clock::now() >= end) return false;", "if (false) return false;"], ["if (!cv.wait_until(lk, step, done)) rt_rescue_look(r);", "if (!cv.wait_until(lk, step, done)) { rt_rescue_look(r); if (std::chrono::steady_clock::now() >= end) return false; }"]]
+
+[[rt_pin_queue.mutant]]
+name = "a deadline wait that the arming does not end"
+replace = [["cv.wait_until(lk, end, [&] { return done() || rt_rescue.load(std::memory_order_acquire) != 0; })", "cv.wait_until(lk, end, done)"]]
+
+[[rt_pin_queue.mutant]]
+name = "wait_queue_empty's predicate off by one (round 5)"
+replace = [["[upto] { return q_done >= upto; }", "[upto] { return q_done >= upto + 1; }"]]
+
+[rt_pin_h_plain]
+source = "gpu/vk/rt_pin.h"
+whole = true
+
+[rt_pin_guard_plain]
+source = "gpu/vk/vk_replay.cpp"
+between = ["/// (longshot) RX_VK_RT_HOME=1's guard (rt_pin::Guard)", "void replay_thread_main() {"]
+
+[rt_pin_bh_plain]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["void rt_home_frame();   // (longshot, RX_VK_RT_HOME=1's guard", "void bh_shown("]}, {block = "void bh_shown("}]
+
+[rt_pin_queue_plain]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["/// (longshot, RX_VK_RT_HOME=1) The render thread's wake from its job wait", "// (the render thread's log, every 600 presents"]}, {block = "void enqueue(Job&& j) {"}, {block = "void wait_queue_empty() {"}]
+
+[fps_rt_wait_decl]
+source = "gpu/vk/vk_fps.h"
+block = "struct FpsRtWait {"
+
+[fps_rt_wait]
+source = "gpu/vk/vk_fps.cpp"
+parts = [{between = ["thread_local bool on_render_thread = false;", "\nstd::mutex ring_mu;"]}, {between = ["void fps_render_thread() {", "FpsFenceWait::FpsFenceWait("]}]
+
+[[fps_rt_wait.mutant]]
+name = "fps_rt_wait_sum doing nothing"
+replace = [["void fps_rt_wait_sum() { rt_wait_sum = on_render_thread; }", "void fps_rt_wait_sum() {}"]]
+
+[[fps_rt_wait.mutant]]
+name = "FpsRtWait not summing"
+replace = [["        rt_waited += ns;\n", ""]]
+
+[[fps_rt_wait.mutant]]
+name = "FpsRtWait of kind -1 timed for the counter's lane (clock reads with the guard off)"
+replace = [["lane(k > fs::kRtWork && k < fs::kRtParts && on_render_thread && fps_breakdown_on())", "lane(on_render_thread && fps_breakdown_on())"]]
+
+[[fps_rt_wait.mutant]]
+name = "FpsRtWait not timed with the Breakdown off"
+replace = [["if (lane || rt_wait_sum) t0 = fps_clock();", "if (lane) t0 = fps_clock();"]]
+
+[[fps_rt_wait.mutant]]
+name = "the waits by kind not summed"
+replace = [["if (kind >= 0 && kind < fs::kRtParts) rt_waited_kind[kind] += ns;", ""]]

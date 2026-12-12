@@ -1,0 +1,196 @@
+# Pieces of the programs' code (vk_programs.cpp, vk_progcache.cpp, vk_shader.cpp) its checks compile (tests/README.md).
+
+[program_life_on]
+source = "gpu/vk/vk_programs.cpp"
+block = "bool programs_life_on()"
+
+[program_load_types]
+source = "gpu/vk/vk_programs.cpp"
+between = ["struct LoadJob {", "bool workers_started"]
+
+[program_load_notes]
+source = "gpu/vk/vk_programs.cpp"
+block = "for (const NoteAt& n : notes->second) {"
+
+[[program_load_notes.mutant]]
+name = "a draw arriving during the disk read no longer defers the pipeline"
+replace = [["        // The draw may have arrived during the disk read.\n                        if (!job.draw_waiting.load(std::memory_order_relaxed)) {", "                        {"]]
+
+[program_load_functions]
+source = "gpu/vk/vk_programs.cpp"
+parts = [{block = "void load_done(LoadJob& job) {"}, {block = "void load_publish(const std::shared_ptr<LoadJob>& job) {"},
+         {block = "void programs_load_wait(uint64_t key) {"}]
+
+# (program_cache_load: a compute program's variants read without their code; over memory/cuts.toml's pc_* cuts)
+[pc_light_load]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{between = ["namespace {\nstd::mutex light_mu;", "/// (shader_mu held) the kept variants of key go to its list"]},
+         {block = "void program_cache_load("}]
+replace = [["bool keep) {", "bool keep = false) {"]]
+
+[[pc_light_load.mutant]]
+name = "a compute key's variants read whole"
+replace = [["if (keep || whole || recs.empty() || !(recs[0].kind & 1)) {", "if (true) {"]]
+
+[program_answers]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{between = ["thread_local const std::vector<Program::Answer>* answers_in", "   // (and the variant's answers then)"]},
+         {block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::TextureDescriptor& d)"},
+         {block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::ImageDescriptor& d)"},
+         {block = "uint32_t answer_handle("}, {block = "uint8_t answer_of("}, {block = "uint8_t canonical_answer("},
+         {block = "bool answers_fit("}, {block = "uint8_t declared_answer("}, {block = "uint64_t answers_hash("},
+         {block = "size_t generated_stage("}, {block = "std::vector<Program::Answer> answers_here("},
+         {block = "void record_answers("}, {block = "bool still_valid("}, {block = "void answer_handles("},
+         {block = "uint32_t answer_stage_mask("}]
+
+[[program_life_on.mutant]]
+name = "the clock pair taken at every ask"
+replace = [["static const bool on = [] {", "const bool on = [] {"]]
+
+# (left-3: the program cache's start, disk_init, with the record of the shader store it keeps; store_record.cpp)
+[progcache_store_record]
+source = "gpu/vk/vk_progcache.cpp"
+between = ["std::mutex disk_mu;", "void put_bytes("]
+
+[[progcache_store_record.mutant]]
+name = "the recorded default store probed (its deletion kept as out of reach)"
+replace = [["if (!def.empty() && (same_name ||", "if (false && !def.empty() && (same_name ||"]]
+
+[[progcache_store_record.mutant]]
+name = "a record with a blank line after it taken"
+replace = [["    if (!s.empty() && s.back() == '\\n') s.pop_back();", "    while (!s.empty() && (s.back() == '\\n' || s.back() == '\\r')) s.pop_back();"], ["    if (!s.empty() && s.back() == '\\r') s.pop_back();\n", ""]]
+
+[[progcache_store_record.mutant]]
+name = "the writer taking a DEL"
+replace = [["        if ((unsigned char)ch < 0x20 || (unsigned char)ch == 0x7f) return;\n", "        if ((unsigned char)ch < 0x20) return;\n"]]
+
+[[progcache_store_record.mutant]]
+name = "a Linux record ending in a backslash taken"
+replace = [["    if (s.back() == '\\\\') return r;", ""]]
+
+[[progcache_store_record.mutant]]
+name = "the record's own spelling not put in its form (Linux)"
+replace = [["(def_form == rec.folder || def_form == rec_form ||", "(def_form == rec.folder ||"], ["same_recorded_name(def_form, rec.folder) || same_recorded_name(def_form, rec_form)) &&", "same_recorded_name(def_form, rec.folder)) &&"]]
+
+[[progcache_store_record.mutant]]
+name = "a missing folder resolved only when all of it is there (Linux)"
+replace = [["std::filesystem::weakly_canonical(p, real); !real) p = c;", "std::filesystem::canonical(p, real); !real) p = c;"]]
+
+[[progcache_store_record.mutant]]
+name = "a record with a DEL taken"
+replace = [["if ((unsigned char)ch < 0x20 || (unsigned char)ch == 0x7f) return r;", "if ((unsigned char)ch < 0x20) return r;"]]
+
+[[progcache_store_record.mutant]]
+name = "a link whose name ends in a backslash recorded by its target"
+replace = [["        if (!given.empty() && given.back() == '\\\\') return std::string();\n", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a recorded store out of reach started over"
+replace = [["path = cache_path(\"longshot_programs.fallback.bin\");", "path = cache_path(\"longshot_programs.bin\");"]]
+
+[[progcache_store_record.mutant]]
+name = "a folder with no record kept (round 1's rule)"
+replace = [["} else if (!disk_zstd) {\n            store_on", "} else if (!disk_zstd && rec_ok) {\n            store_on"]]
+
+[[progcache_store_record.mutant]]
+name = "a record taken with no cache of this translator (a translator update: the default's copy passed over)"
+replace = [["const bool rec_ok = !rec.folder.empty() && wanted && rec.id == wanted;", "const bool rec_ok = !rec.folder.empty() && (!wanted || rec.id == wanted);"]]
+
+[[progcache_store_record.mutant]]
+name = "the record not read"
+replace = [["store_named || disk_zstd ? StoreRecord{} : store_record();", "StoreRecord{};"]]
+
+[[progcache_store_record.mutant]]
+name = "the record not written"
+replace = [["if (disk_on && store_on && !fallback)", "if (false && disk_on && store_on && !fallback)"]]
+
+[[progcache_store_record.mutant]]
+name = "a record of another store taken"
+replace = [["const bool rec_ok = !rec.folder.empty() && wanted && rec.id == wanted;", "const bool rec_ok = !rec.folder.empty() && wanted;"]]
+
+[[progcache_store_record.mutant]]
+name = "a store made in a recorded folder that has none (every guard before Store::open gone)"
+replace = [["candidate.open_existing(rec.folder, rec.id)", "candidate.open(rec.folder)"], ["        if (!pack) return RecordedStore::unknown;\n", ""], ["        if (at(dir / \"spirv.zidx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""], ["        if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;\n", ""], ["        if (pack_id != rec.id) return RecordedStore::gone;", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a recorded folder without its store taken as deleted"
+replace = [["        if (!pack) return RecordedStore::unknown;\n", "        if (!pack) return RecordedStore::gone;\n"]]
+
+[[progcache_store_record.mutant]]
+name = "the keep needing a default folder (no HOME)"
+replace = [["const bool fallback = rec_ok && probe.status == RecordedStore::unknown;", "const bool fallback = rec_ok && probe.status == RecordedStore::unknown && !default_store.empty();"]]
+
+[[progcache_store_record.mutant]]
+name = "a lookup that failed taken as no store"
+replace = [["if (pack < 0) return RecordedStore::unknown;", "if (pack < 0) return RecordedStore::gone;"]]
+
+[[progcache_store_record.mutant]]
+name = "a record with a control character taken"
+replace = [["if ((unsigned char)ch < 0x20 || (unsigned char)ch == 0x7f) return r;", ";"]]
+
+[[progcache_store_record.mutant]]
+name = "a relative record taken"
+replace = [["if (!std::filesystem::path(s.substr(9)).is_absolute()) return r;", ""]]
+
+[[progcache_store_record.mutant]]
+name = "the writer taking a tab"
+replace = [["        if ((unsigned char)ch < 0x20 || (unsigned char)ch == 0x7f) return;\n", "        if (ch && false) return;\n"]]
+
+[[progcache_store_record.mutant]]
+name = "the lock kept when the record's store is out of reach"
+replace = [["            let_lock_go();", "            if (false) let_lock_go();"]]
+
+[[progcache_store_record.mutant]]
+name = "a head with id 0 mistaken for a different generation"
+replace = [["spirv_pack::kVersion && h[2] ? (int64_t)h[2] : -1;", "spirv_pack::kVersion ? (int64_t)h[2] : -1;"]]
+
+[[progcache_store_record.mutant]]
+name = "the lock given back without a record"
+replace = [["            // Keep records whose store could not be opened;", "            if (!fallback && !rec_ok && !store_on && !default_store.empty()) let_lock_go();\n            // Keep records whose store could not be opened;"]]
+
+[[progcache_store_record.mutant]]
+name = "a store whose index head is not whole opened (made again over its pack)"
+replace = [["candidate.open_existing(rec.folder, rec.id)", "candidate.open(rec.folder)"], ["        if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;\n", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a Linux folder ending in a backslash recorded"
+replace = [["        if (!given.empty() && given.back() == '\\\\') return std::string();\n", ""], ["        if (!where.empty() && where.back() == '\\\\') return std::string();\n", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a spelling with .. recorded as given (Linux)"
+replace = [["if (const std::filesystem::path c = std::filesystem::weakly_canonical(p, real); !real) p = c;", ";"], ["        else p = p.lexically_normal();", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a recorded store without its index opened (made again over its pack)"
+replace = [["candidate.open_existing(rec.folder, rec.id)", "candidate.open(rec.folder)"], ["        if (at(dir / \"spirv.zidx\", fs::file_type::regular) <= 0) return RecordedStore::unknown;\n", ""], ["        if (pack_id < 0 || idx_id < 0 || pack_id != idx_id) return RecordedStore::unknown;\n", ""]]
+
+[[progcache_store_record.mutant]]
+name = "a relative folder recorded as given"
+replace = [["where = record_form(p.string());", "where = record_form(folder);"]]
+
+[[progcache_store_record.mutant]]
+name = "a recorded lookup waited for on the startup thread"
+replace = [["probe = probe_recorded_with_deadline(rec, default_store);", "probe = probe_recorded(rec, default_store);"]]
+
+# (pc_io's parts again, for program_cache_load alone: its mutants are what that check catches, a program kept or made twice;
+# program_cache_record reads the same code and checks the records' format, not their repeats)
+[pc_io_kept]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{between = ["void put_bytes(", "void program_cache_save("]}, {block = "void program_cache_save("},
+         {block = "bool program_cache_payload("}, {block = "void program_cache_read("}]
+
+[[pc_io_kept.mutant]]
+name = "a program the cache has already kept again"
+replace = [["    if (!kept_id_add(id)) return;   // (in the cache already: kept_ids)\n", ""]]
+
+[[pc_io_kept.mutant]]
+name = "a record of a program read already made again"
+replace = [["if (record_repeats(r, n, *p, variants)) {", "if (false) {"]]
+
+[[pc_io_kept.mutant]]
+name = "a stage translated this run keeps no code hash"
+replace = [["        st.code_hash_a = h.a, st.code_hash_b = h.b;   // (a record of it read later in this run is passed over: record_repeats)\n", ""]]
+
+[[pc_io_kept.mutant]]
+name = "a record told apart by its first stage alone"
+replace = [["for (size_t k = 0; all && k < code.size(); k++) {", "for (size_t k = 0; all && k < 1; k++) {"]]

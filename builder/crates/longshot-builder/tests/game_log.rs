@@ -42,6 +42,8 @@ fn a_launchers_game_is_in_its_log_to_its_last_line_when_its_crash_record_is_writ
     let out = Command::new(&builder)
         .args(["play", "--output", "json", "--profile"])
         .arg(&profile)
+        // The stand-in games must not inhibit the developer's screen saver or register with GameMode.
+        .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
         .env("LONGSHOT_LAUNCHER_HOME", &home)
         .env("LONGSHOT_CACHE", home.join("cache"))
         .env("HOS_HEADLESS", "1")

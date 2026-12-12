@@ -1,5 +1,5 @@
 /* (longshot) How much VRAM the game's memory pools may be mirrored in (vk_memory.cpp mirror_budget), by the card. No Vulkan here.
-   tests/test_mirror_budget.py */
+   gpu/vk/tests/memory/mirror_rules.cpp */
 #pragma once
 
 #include <algorithm>

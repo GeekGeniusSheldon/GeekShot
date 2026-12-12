@@ -1,5 +1,5 @@
 //! The Windows game's manifest as the `.res` the builder links into longshot-game.exe (`generated::res::manifest_res`),
-//! written to a file: for the tests that build a Windows program the way the game is built (tests/test_utf8_paths.py,
+//! written to a file: for the tests that build a Windows program the way the game is built (host/tests/fs/utf8_text.cpp,
 //! tests/test_mods_list.py), so they link the builder's own bytes and copy no writer of theirs.
 //!
 //! ```text

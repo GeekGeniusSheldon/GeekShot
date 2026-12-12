@@ -31,7 +31,7 @@
 #include "background_pause.h"   /* (Pause in background: a movie's clock leaves the holds out) */
 /* (longshot) A movie's clock (clock_ns, out_ns): the wall's, less the time the game was held by Pause in background
    (host/background_pause.c), as its sound's is: after a hold the movie goes on from the picture it was at, with nothing
-   skipped to catch up. tests/test_pause_background.py */
+   skipped to catch up. host/tests/pause/decide.c */
 static int64_t movie_now(void) { return hos_now_ns() - hos_background_held_ns(); }
 
 #define RESULT_NO_OUTPUT 0x2a1ca   /* (a failure: "no picture yet"; the library polls again) */
@@ -1117,7 +1117,7 @@ static void dec_properties(Ctx *c) {
     RET(0);
 }
 /* (longshot) GetXDecoderSubmissionReadyEvent(decoder): the decoder's own event, signalled while it has room (input_room).
-   It was one event for all, signalled for ever. The events are never freed (hos_sys_alloc), so a decoder that ends
+   It was one event for all, signalled for ever. The events are never freed (hos_sys_xalloc), so a decoder that ends
    gives its event back, signalled, for the next one: a game still holding it sees "ready", as before */
 static SRWLOCK ready_lock = SRWLOCK_INIT;
 static uint64_t ready_spare[8];
@@ -1134,7 +1134,7 @@ static uint64_t ready_event_new(void) {
     uint64_t event = nready_spare ? ready_spare[--nready_spare] : 0;
     ReleaseSRWLockExclusive(&ready_lock);
     if (!event) {
-        event = hos_sys_alloc(0x40, 16);
+        event = hos_sys_xalloc(0x40, 16);
         hos_system_event_init(event, 0);
     }
     hos_system_event_signal(event);

@@ -101,12 +101,19 @@ impl Error {
         Error::Io { path: path.as_ref().to_path_buf(), source }
     }
 
-    /// The short code a front end reports (mod-ops.md's errors: `hash_mismatch`, `not_found`, else `failed`).
+    /// The short code a front end reports (mod-ops.md's errors: `hash_mismatch`, `not_found`, `no_space` for a disk
+    /// that filled as the files were written, else `failed`).
     #[must_use]
     pub fn code(&self) -> &'static str {
         match self {
             Error::HashMismatch { .. } | Error::Blob(blobstore::Error::Mismatch { .. }) => "hash_mismatch",
             Error::NotFound(_) | Error::Blob(blobstore::Error::Missing(_)) => "not_found",
+            // (the disk full as a file or a blob was written: said as such, not as any failure)
+            Error::Io { source, .. } | Error::Blob(blobstore::Error::Io { source, .. })
+                if source.kind() == std::io::ErrorKind::StorageFull =>
+            {
+                "no_space"
+            }
             _ => "failed",
         }
     }

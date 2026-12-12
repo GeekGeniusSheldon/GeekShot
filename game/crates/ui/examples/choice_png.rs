@@ -20,7 +20,10 @@ fn kit_styles() -> Value {
             "minSize": {"width": 0, "height": "$row"}, "background": "$surfaceSunken", "border": 2,
             "borderColor": "$border", "borderRadius": "$radius", "color": "$ink",
             "hover": {"borderColor": "$focus"}, "focus": {"borderColor": "$focus"}, "disabled": {"opacity": 0.45}}],
-        ["style", 30, {"gap": "$space.5", "padding": {"left": 22, "right": 22}}],
+        ["style", 9, {"flexDirection": "row", "alignItems": "center", "size": {"width": "100%"},
+            "minSize": {"width": 0, "height": "$row"}, "color": "$ink", "disabled": {"opacity": 0.45}}],
+        ["style", 8, {"background": "$surfaceSunken", "borderRadius": "$radius"}],
+        ["style", 30, {"gap": "$space.5", "padding": {"left": 24, "right": 24}}],
         ["style", 31, {"flexGrow": 7, "flexBasis": 0, "flexDirection": "row", "alignItems": "center",
             "size": {"height": 12}, "background": "$border", "borderRadius": 6}],
         ["style", 32, {"flexDirection": "row", "alignItems": "center", "justifyContent": "end", "flexShrink": 0,
@@ -28,19 +31,16 @@ fn kit_styles() -> Value {
         ["style", 33, {"alignItems": "center", "justifyContent": "center", "flexShrink": 0,
             "size": {"width": 0, "height": 0}}],
         ["style", 34, {"flexShrink": 0, "size": {"width": 26, "height": 26}, "borderRadius": 13, "background": "$accent"}],
-        ["style", 35, {"flexGrow": 3, "flexBasis": 0, "minSize": {"width": 0}, "textAlign": "end", "textWrapMode": "noWrap"}],
+        ["style", 35, {"flexShrink": 1, "flexBasis": 128, "maxSize": {"width": "42%"}, "minSize": {"width": 0}, "textAlign": "end", "textWrapMode": "noWrap"}],
         ["style", 36, {"justifyContent": "center"}],
         ["style", 37, {"fontWeight": "bold", "textWrapMode": "noWrap", "selected": {"display": "none"}}],
         ["style", 38, {"display": "none", "fontWeight": "bold", "color": "$accent", "textWrapMode": "noWrap",
             "selected": {"display": "flex"}}],
         ["style", 11, {"alignSelf": "stretch", "alignItems": "center", "justifyContent": "center", "flexShrink": 0,
-            "size": {"width": "$row"}, "margin": {"right": -2}}],
-        ["style", 12, {"display": "none", "margin": {"left": -2, "right": 0}, "keys": {"display": "flex"}}],
+            "size": {"width": "$row"}, "maxSize": {"width": "25%"}}],
         ["style", 13, {"color": "$sand", "fontSize": "$icon"}],
-        ["style", 14, {"display": "none", "keys": {"display": "flex"}}],
-        ["style", 15, {"keys": {"display": "none"}}],
         ["style", 16, {"flexGrow": 1, "flexShrink": 1, "minSize": {"width": 0}, "textWrapMode": "noWrap",
-            "padding": {"left": 14}, "keys": {"padding": {"left": 0}, "textAlign": "center"}}],
+            "textAlign": "center"}],
     ])
 }
 
@@ -68,17 +68,18 @@ fn scene(bare: bool) -> Value {
             ops.push(json!(["insert", 2, id, 0]));
             continue;
         }
-        ops.push(json!(["create", id, "Choice", {"style": [10], "options": options, "value": value,
+        ops.push(json!(["create", id, "Choice", {"style": 9, "options": options, "value": value,
             "disabled": disabled, "onChange": true}]));
-        ops.push(json!(["insert", 2, id, 0]));
-        ops.push(json!(["create", id + 1, "Box", {"style": [11, 12]}]));
+        ops.push(json!(["create", id + 6, "Box", {"style": 8, "focusRow": true}]));
+        ops.push(json!(["insert", 2, id + 6, 0]));
+        ops.push(json!(["insert", id + 6, id, 0]));
+        ops.push(json!(["create", id + 1, "Box", {"style": 11, "part": "step"}]));
         ops.push(json!(["create", id + 2, "Icon", {"name": "chevron-left", "style": 13}]));
-        ops.push(json!(["create", id + 3, "Text", {"style": 16, "maxLines": 1}]));
+        ops.push(json!(["create", id + 3, "Text", {"style": 16, "part": "value", "maxLines": 1}]));
         ops.push(json!(["text", id + 3, text]));
-        ops.push(json!(["create", id + 4, "Box", {"style": 11}]));
-        ops.push(json!(["create", id + 5, "Icon", {"name": "chevron-right", "style": [13, 14]}]));
-        ops.push(json!(["create", id + 6, "Icon", {"name": "chevron-down", "style": [13, 15]}]));
-        for (p, c) in [(id, id + 1), (id + 1, id + 2), (id, id + 3), (id, id + 4), (id + 4, id + 5), (id + 4, id + 6)] {
+        ops.push(json!(["create", id + 4, "Box", {"style": 11, "part": "step"}]));
+        ops.push(json!(["create", id + 5, "Icon", {"name": "chevron-right", "style": 13}]));
+        for (p, c) in [(id, id + 1), (id + 1, id + 2), (id, id + 3), (id, id + 4), (id + 4, id + 5)] {
             ops.push(json!(["insert", p, c, 0]));
         }
     }
@@ -98,16 +99,20 @@ fn scene(bare: bool) -> Value {
             base,
             "Slider",
             with(
-                with(common.clone(), json!({"style": style(json!([10, 30]))})),
+                with(common.clone(), json!({"style": style(json!([9, 30]))})),
                 json!({"min": 0, "max": 100, "step": 5, "unit": "%", "value": 30})
             )
         ]));
-        ops.push(json!(["insert", 2, base, 0]));
-        if !bare {
+        if bare {
+            ops.push(json!(["insert", 2, base, 0]));
+        } else {
+            ops.push(json!(["create", base + 6, "Box", {"style": 8, "focusRow": true}]));
+            ops.push(json!(["insert", 2, base + 6, 0]));
+            ops.push(json!(["insert", base + 6, base, 0]));
             ops.push(json!(["create", base + 1, "Box", {"style": 31, "part": "track"}]));
             ops.push(json!(["create", base + 2, "Box", {"style": 32, "part": "fill"}]));
             ops.push(json!(["create", base + 3, "Box", {"style": 33}]));
-            ops.push(json!(["create", base + 4, "Box", {"style": 34}]));
+            ops.push(json!(["create", base + 4, "Box", {"style": 34, "part": "thumb"}]));
             ops.push(json!(["create", base + 5, "Text", {"style": 35, "part": "value", "maxLines": 1}]));
             for (p, c) in
                 [(base, base + 1), (base + 1, base + 2), (base + 2, base + 3), (base + 3, base + 4), (base, base + 5)]

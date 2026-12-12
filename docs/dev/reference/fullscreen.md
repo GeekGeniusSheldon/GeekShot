@@ -66,5 +66,5 @@ thread does every platform window call. No callback calls SDL.
 | Snapshot, saved preference, lookup that refuses duplicates (`hos_monitor_find`) | [`host/fullscreen_monitor.h`](../../../host/fullscreen_monitor.h), [`host/fullscreen_monitor.c`](../../../host/fullscreen_monitor.c) |
 | The row's monitors listed and the choice told to the host (`hos_monitor_get`, `hos_monitor_select`) | [`api/src/services/devices.rs`](../../../game/crates/api/src/services/devices.rs) |
 
-`devices.rs`'s tests run the choice, and `tests/test_fullscreen_monitor_platform.py` compiles the policy and transition
+`devices.rs`'s tests run the choice, and `host/tests/display/fullscreen_` compiles the policy and transition
 code against stand-in window and SDL functions; neither opens a window.

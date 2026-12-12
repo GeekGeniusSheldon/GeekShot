@@ -1,0 +1,418 @@
+# Pieces of the presentation code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+[present_antilag_menu]
+source = "gpu/vk/settings/framegen.cpp"
+parts = [{block = "void antilag_row_changed(int on)"}, {block = "int antilag_row()"}]
+
+[present_antilag_struct]
+source = "gpu/vk/vk_antilag.cpp"
+block = "struct AntiLag {"
+
+[present_antilag]
+source = "gpu/vk/vk_antilag.cpp"
+parts = [{block = "AntiLag& al()"}, {block = "bool wanted()"}, {block = "void update("}, {block = "bool on("},
+         {block = "bool take_off()"}, {block = "void send_off()"}, {block = "void stage("}, {block = "bool antilag_available()"},
+         {block = "uint64_t antilag_frame()"}, {block = "void antilag_present()"}, {block = "void antilag_input()"}]
+
+[[present_antilag.mutant]]
+name = "Mode-On overtakes an Off in flight"
+replace = [["|| a.off_in_flight) return false;", ") return false;"]]
+
+# (test_output_trial: the output preview's trial, and the probe's texture metadata)
+[output_trial]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["using TrialClock =", "void present_image_with_trial("], end_first = true},
+         {between = ["int output_preview_seconds() {", "void take_output_trial_image("]},
+         {between = ["void take_output_trial_image(", "int shot_ask_next("]}]
+
+[output_trial_probe]
+source = "gpu/vk/vk_texture.cpp"
+block = "static std::unique_ptr<Texture> probe_texture_metadata() {"
+
+# (hdr_sdr_why: why the swapchain is SDR with HDR on, and Windows' own HDR setting)
+[hdr_sdr_enum]
+source = "gpu/vk/vk_internal.h"
+block = "enum HdrSdrWhy : int {"
+
+[hdr_sdr_pick]
+source = "gpu/vk/vk_main.cpp"
+between = ["    dev.hdr = false;\n", "    // mailbox when the driver has it"]
+
+[[hdr_sdr_pick.mutant]]
+name = "Windows not asked: the setting blamed when the driver lists no HDR10 surface"
+replace = [["system_hdr_on(&display)", "-1"]]
+
+[hdr_system_on]
+source = "gpu/vk/vk_main.cpp"
+parts = [{between = ["#ifdef _WIN32\n// (longshot) Windows 11 24H2's advanced colour info", "int system_hdr_on(std::string* display) {"]},
+         {block = "int system_hdr_on(std::string* display) {"}]
+
+# (batch 17-18: present_ahead)
+[present_ahead_wanted]
+source = "gpu/vk/vk_framegen.cpp"
+block = "static bool present_ahead_wanted("
+strip = ["static"]
+
+# (present_geometry: present_image's fit, route and geometry trace)
+[present_geometry]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["    const PresentAspect aspect{src && host", "    if (src && framelog_on())"]},
+         {between = ["    // Geometry trace:", "    // (longshot) The painter's overlays, over all of it"]}]
+
+[[present_geometry.mutant]]
+name = "the whole window, not the host's aspect"
+replace = [["const PresentAspect aspect{src && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};", "const PresentAspect aspect{0.0f};"]]
+
+[[present_geometry.mutant]]
+name = "Native's picture blitted in its image's format"
+replace = [["} else if (src && !native_pq) {", "} else if (src) {"]]
+
+# (present_source_crop: the source crop as the blits, the capture, frame generation and the HDR pass take it)
+[present_crop_state]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct Img {", "int64_t now_ns()"]
+
+[present_crop_blits]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void blit_crop_to_rect("}, {block = "void blit_crop("}]
+
+[[present_crop_blits.mutant]]
+name = "a bad crop blitted, not cleared"
+replace = [["    if (!source.w || !source.h) {\n        const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};\n        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};\n        vkCmdClearColorImage(cmd, dst, dst_layout, &black, 1, &range);\n        return;\n    }\n", ""]]
+
+[present_crop_framegen]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [{block = "void fixed_dues("}, {block = "ClockPlace fixed_clock("}, {block = "int64_t pace_lead("},
+         {block = "int64_t fixed_hand_due("}, {block = "int pick_frame_ring("}, {block = "bool framegen_record("},
+         {block = "VkImage framegen_hdr("}]
+
+# (present_queue_default: create_device's choice of the presents' own queue)
+[present_queue_choice]
+source = "gpu/vk/vk_main.cpp"
+between = ["uint32_t compute_family = UINT32_MAX;", "    static const float priorities[2] = {1.0f, 1.0f};"]
+
+[[present_queue_choice.mutant]]
+name = "the presents' own queue by default"
+replace = [["settings_start().present_queue != 0", "true"]]
+
+# (test_present_probe: RX_VK_PRESENT_PROBE's code to the end of its namespace, and the copy's stamp in present_image_with_trial)
+[present_probe]
+source = "gpu/vk/vk_replay.cpp"
+between = ["constexpr int kProbeSlots = 32", "}  // namespace\n// doc: docs/dev/reference/architecture.md#frame-generations-presents"]
+replace = [["now - line_at >= std::chrono::seconds(5)", "now - line_at >= std::chrono::seconds(1)"]]   # (probe_note's lines 1 s apart: the check waits it)
+
+[present_probe_stamp]
+source = "gpu/vk/vk_replay.cpp"
+between = ["probe_copy_stamp(f.cmd", ";"]
+
+# (test_present_probe_retirement: the idle wait and the retirement; each window close's own retirement statement)
+[present_probe_retire]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool device_idle_for_probe_locked() {"}, {block = "bool present_probe_has_resources() {"},
+         {block = "void present_probe_retire() {"}]
+
+[present_probe_retire_ordinary]
+source = "gpu/vk/vk_main.cpp"
+between = ["if (dev.device && present_probe_has_resources()", "\n"]
+
+[present_probe_retire_streamline]
+source = "gpu/vk/vk_dlssg.cpp"
+between = ["if (dev.device && device_idle_for_probe_locked()) present_probe_retire();", "\n"]
+
+[[present_probe_retire.mutant]]
+name = "retired without the idle wait's answer"
+replace = [["return vkDeviceWaitIdle(dev.device) == VK_SUCCESS;", "vkDeviceWaitIdle(dev.device); return true;"]]
+
+[[present_probe.mutant]]
+name = "the reader's thread object kept after its join"
+replace = [["probe.reader = nullptr;   // (joined", "(void)0;   // (joined"]]
+
+# (test_present_image_free, test_present_held_image: present_image's acquire, from its image index to the frame's command pool
+# reset; its copy's submit info; the helpers before present_image)
+[free_acquire]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    uint32_t index = 0;\n    const int64_t acquire_t0", "    if (vkResetCommandPool(dev.device, f.pool, 0)"]
+
+[free_submit]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    if (vkEndCommandBuffer(f.cmd) == VK_ERROR_DEVICE_LOST) device_lost();", "    std::unique_lock qk(dev.present_mu);"]
+end_first = true
+
+[free_helpers]
+source = "gpu/vk/vk_replay.cpp"
+between = ["static VkFence acquire_fence = VK_NULL_HANDLE;", "void present_image(VkImage src,"]
+
+# (test_present_held_image: the same acquire and helpers, with its must-fail variants)
+[held_acquire]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    uint32_t index = 0;\n    const int64_t acquire_t0", "    if (vkResetCommandPool(dev.device, f.pool, 0)"]
+
+[[held_acquire.mutant]]
+name = "no remake for a held image (main before #1482)"
+replace = [["if (held_remake_due(now - held_since, remakes)) {", "if (false) {"]]
+
+[[held_acquire.mutant]]
+name = "the held image's swapchain passed as oldSwapchain (main before #2727)"
+replace = [["                retire_swapchain();", "                (void)0;"]]
+
+[[held_acquire.mutant]]
+name = "a failed readiness check falls through to creation"
+replace = [["                if (!swapchain_made_ready()) return;", "                (void)swapchain_made_ready();"]]
+
+[held_helpers]
+source = "gpu/vk/vk_replay.cpp"
+between = ["static VkFence acquire_fence = VK_NULL_HANDLE;", "void present_image(VkImage src,"]
+
+[[held_helpers.mutant]]
+name = "the remakes not kept further apart"
+replace = [["return held_ns >= kHeldRemakeNs << (remakes < 2 ? remakes : 2);", "return held_ns >= kHeldRemakeNs;"]]
+
+# (test_present_acquire_ahead: present_image from its drain of the presenter to the frame's command pool reset, and its
+# hand-over; the helpers and the ahead acquire; the presenter's state, wait, hand-over and drain; presenter_loop's take of a
+# hand-over and its end. Its must-fail variants follow, each on the piece it breaks)
+[aa_acquire]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    // (the presenter thread, RX_VK_PRESENT_THREAD: the present handed over", "    if (vkResetCommandPool(dev.device, f.pool, 0)"]
+
+[aa_tail]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    present_acquire_ahead = src", "\n}"]
+
+[aa_helpers]
+source = "gpu/vk/vk_replay.cpp"
+between = ["static VkFence acquire_fence = VK_NULL_HANDLE;", "void present_image(VkImage src,"]
+
+[aa_ahead]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "static bool acquire_ahead_wanted() {"}, {block = "static void acquire_ahead(VkSwapchainKHR sc, uint64_t generation) {"}]
+
+[aa_presenter]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["struct Presenter {", "/// The copy's fence, in 100 ms steps"]},
+         {block = "bool presenter_wait_idle(std::unique_lock<std::mutex>& lk, int limit_ms = 0) {"},
+         {block = "void present_hand_off(uint32_t index, VkFence done, uint64_t reflex_id, uint64_t antilag_id, OutputTrialFrame trial, uint64_t gate) {"},
+         {block = "bool present_thread_drain() {"}]
+strip = ["tracy"]
+replace = [["presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle)", "model_wait(lk, idle)"],
+           ["presenter.cv.wait(lk, idle);", "if (!model_wait(lk, idle)) problem(\"a hand-over waits without end\");"],
+           ["::mkwvk::cxx_escape::spawn_needed(\"presenter\", presenter_loop);", ""]]
+
+[aa_loop_head]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        const uint32_t index = presenter.index;", "        lk.unlock();"]
+
+[aa_loop_end]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        if (copied) present_finish(res, true);", "    }\n}"]
+
+[[aa_tail.mutant]]
+name = "the ahead acquire made on the render thread at the hand-over, before the present"
+replace = [["    present_out(index, qk, trial, preview_path);\n    present_copy_done = probe.copy_fence = VK_NULL_HANDLE;\n    present_acquire_ahead = false;", "    acquire_ahead(dev.swapchain, dev.swapchain_generation);\n    present_out(index, qk, trial, preview_path);\n    present_copy_done = probe.copy_fence = VK_NULL_HANDLE;\n    present_acquire_ahead = false;"]]
+
+[[aa_presenter.mutant]]
+name = "the hand-over not passing acquire ahead to the presenter"
+replace = [["presenter.ahead = present_acquire_ahead;", "presenter.ahead = false;"]]
+
+[[aa_loop_end.mutant]]
+name = "the presenter's ahead acquire without presenter.mu held"
+replace = [["        if (copied) present_finish(res, true);\n        lk.lock();", "        if (copied) present_finish(res, true);\n        if (presenter.ahead && res == VK_SUCCESS) acquire_ahead(sc, generation);\n        lk.lock();"]]
+
+[[aa_ahead.mutant]]
+name = "the ahead acquire without the swapchain's lock"
+replace = [["        std::lock_guard pq(dev.presenter_queue_mu);\n        res = vkAcquireNextImageKHR(dev.device, sc, 0,", "        res = vkAcquireNextImageKHR(dev.device, sc, 0,"]]
+
+[[aa_loop_end.mutant]]
+name = "the ahead acquire after a present that came back suboptimal"
+replace = [["if (presenter.ahead && res == VK_SUCCESS) acquire_ahead(sc, generation);", "if (presenter.ahead) acquire_ahead(sc, generation);"]]
+
+[[aa_presenter.mutant]]
+name = "a drain that gave up leaves the ahead acquire on"
+replace = [["    presenter.ahead = false;   // (acquire ahead: none after a present the caller goes on without)", "    // (the ahead acquire left on)"]]
+
+[[aa_acquire.mutant]]
+name = "present_image's drain of the presenter before its acquire removed"
+replace = [["    present_thread_drain();\n    present_drain_wait = drain_t0", "    present_drain_wait = drain_t0"]]
+
+[[aa_presenter.mutant]]
+name = "the drain's wait not handed to the pacer without Threaded rendering (#3464)"
+replace = [["present_pace::own_thread_wait(present_drain_wait, ", "present_pace::own_thread_wait(present_shown_wait, "]]
+
+[[aa_presenter.mutant]]
+name = "the drain's wait handed to the pacer where the game holds its cap (#3464's review)"
+replace = [["presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at, game_last, presenter.pace_period);", "presenter.game_wait = present_pace::own_thread_wait(present_drain_wait, present_shown_at + presenter.pace_period, game_last, presenter.pace_period);"]]
+
+[[aa_acquire.mutant]]
+name = "the pacer's game_wait timed at the hand-over, after the drain (#3464 at 9086fee6)"
+replace = [["    present_drain_wait = drain_t0 ? fps_clock() - drain_t0 : 0;", "    present_drain_wait = 0;"]]
+
+[[aa_acquire.mutant]]
+name = "the wait at the present removed"
+replace = [["else image_waits.ahead_waited++, ready = image_free(kImageFreeNs);", "else image_waits.ahead_waited++;"]]
+
+[[aa_acquire.mutant]]
+name = "the drop at a new swapchain removed"
+replace = [["    if (held_image.held && held_image.generation != dev.swapchain_generation) held_image_drop();", "    if (false) held_image_drop();"]]
+
+[[aa_helpers.mutant]]
+name = "a fence let go reused without its being signaled"
+replace = [["        if (r != VK_SUCCESS) continue;   // (not signaled yet; a lost device: the next wait that meets it says so)", "        (void)r;"]]
+
+[[aa_helpers.mutant]]
+name = "fences let go never used again"
+replace = [["    if (fences_let_go.size() < 8) fences_let_go.push_back(acquire_fence);", "    (void)fences_let_go;"]]
+
+[[aa_ahead.mutant]]
+name = "the FIFO gate removed"
+replace = [["dev.swap_mode != VK_PRESENT_MODE_IMMEDIATE_KHR && dev.swap_mode != VK_PRESENT_MODE_MAILBOX_KHR ? 2 : 0", "false ? 2 : 0"]]
+
+[[aa_ahead.mutant]]
+name = "the frame generation gate removed"
+replace = [["const int why = framegen_on() ? 1", "const int why = false ? 1"]]
+
+[[aa_ahead.mutant]]
+name = "the ahead acquire with a timeout"
+replace = [["res = vkAcquireNextImageKHR(dev.device, sc, 0, acquire_semaphore, acquire_fence, &index);", "res = vkAcquireNextImageKHR(dev.device, sc, 1000000000ull, acquire_semaphore, acquire_fence, &index);"]]
+
+[[aa_ahead.mutant]]
+name = "an out-of-date answer to the ahead acquire taken as an image"
+replace = [["    if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {   // (no image: the fence untouched, the next present acquires)", "    if (res == VK_NOT_READY || res == VK_TIMEOUT) {   // (no image: the fence untouched, the next present acquires)"]]
+
+[[aa_helpers.mutant]]
+name = "the present's wait for a hidden window's image not bounded at 250 ms (30 s)"
+replace = [["constexpr uint64_t kImageFreeNs = 250000000ull;", "constexpr uint64_t kImageFreeNs = 30000000000ull;"]]
+
+[[aa_helpers.mutant]]
+name = "the policy ignored: on though the policy says off (unset)"
+replace = [["        const bool v = dev.policy.acquire_ahead;", "        const bool v = true;"]]
+
+[[aa_helpers.mutant]]
+name = "the policy ignored: off with the default on (unset)"
+replace = [["        const bool v = dev.policy.acquire_ahead;", "        const bool v = false;"]]
+
+[[aa_acquire.mutant]]
+name = "the image-wait counter with the switch off (a policy that says off, unset)"
+replace = [["const bool image_count = acquire_ahead_counted();", "const bool image_count = true;"]]
+
+[[aa_helpers.mutant]]
+name = "the image-wait counter by the default too, not only with =1 (unset)"
+replace = [["acquire_ahead_on() && dev.policy.set(Sw::acquire_ahead);", "acquire_ahead_on();"]]
+
+[[aa_helpers.mutant]]
+name = "the first present's line not saying the default went on (unset)"
+replace = [["\"vk: acquire ahead: on by default: the next image asked for right after each present \"", "\"vk: acquire ahead: on: the next image asked for right after each present \""]]
+
+# (test_present_gate_hidden: the present gate's code, the presenter's state and presenter_loop)
+[gate_hidden_gate]
+source = "gpu/vk/vk_replay.cpp"
+between = ["VkSemaphore present_gate = VK_NULL_HANDLE;", "/// (dev.present_mu held, right after the frame's copy is submitted"]
+
+[gate_hidden_presenter]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct Presenter {"
+
+[gate_hidden_loop]
+source = "gpu/vk/vk_replay.cpp"
+between = ["void presenter_loop() {", "\nbool present_thread_on() {"]
+
+# (test_present_semaphores: the swapchain's making, retirement, losses, close and start's guard, and present_image's start)
+[sem_reflex_reset]
+source = "gpu/vk/vk_reflex.cpp"
+block = "void reflex_swapchain_destroyed("
+
+[sem_retire]
+source = "gpu/vk/vk_main.cpp"
+parts = [{block = "void retire_swapchain()"}]
+
+[sem_loss]
+source = "gpu/vk/vk_main.cpp"
+block = "bool invalidate_lost_surface("
+
+[sem_tail]
+source = "gpu/vk/vk_main.cpp"
+between = ["    ci.clipped = VK_TRUE;", "    logf(\"vk: swapchain"]
+end_first = true
+
+[sem_close]
+source = "gpu/vk/vk_main.cpp"
+between = ["    dev.closing.store(true, std::memory_order_release);", "\n}"]
+replace = [["std::chrono::seconds(5);", "std::chrono::milliseconds(500);"]]   # (the patience, short: the check waits it twice)
+
+[sem_start_guard]
+source = "gpu/vk/vk_main.cpp"
+between = ["        std::lock_guard pi(present_image_mu);\n        if (dev.closing.load(std::memory_order_acquire)) return 0;\n        if (!create_swapchain((uint32_t)width, (uint32_t)height)) {", "\n        }"]
+
+[sem_commit]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool present_commit(const PendingPresent& p)"
+
+[sem_acquire_loss]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    if (res == VK_ERROR_SURFACE_LOST_KHR) {\n        present_thread_drain();", "\n#ifndef _WIN32"]
+
+[sem_present_loss]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    if (res == VK_ERROR_SURFACE_LOST_KHR) {\n        if (!qk.owns_lock()) qk.lock();", "\n    present_finish(res, false);"]
+
+[sem_begin]
+source = "gpu/vk/vk_replay.cpp"
+between = ["bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {\n", "    if (src) {   // (the Window scaling"]
+replace = [["bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {\n", ""]]
+
+[sem_signal]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    signal.semaphore = dev.swap_rendered", ";"]
+
+[sem_wait]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    pi.waitSemaphoreCount = 1;\n    pi.pWaitSemaphores = ", ";"]
+replace = [["    pi.waitSemaphoreCount = 1;\n", ""]]
+
+# (test_vk_startup_surface_retry: the caps query, the start's helper and its Win32 side, #2348)
+[startup_surface_caps]
+source = "gpu/vk/vk_main.cpp"
+between = ["    VkSurfaceCapabilitiesKHR caps;", "    if (caps.currentExtent.width != UINT32_MAX)"]
+
+[startup_swapchain]
+source = "gpu/vk/vk_main.cpp"
+block = "bool create_startup_swapchain("
+
+[startup_win32]
+source = "gpu/vk/vk_main.cpp"
+between = ["    if (!open_window_surface(true)) return 0;\n    RECT r{};", "#else"]
+end_first = true
+
+# (test_vsync_row: create_swapchain's choice of present mode, Windows' side behind LONGSHOT_TEST_WINDOWS; and what it reads)
+[vsync_choice]
+source = "gpu/vk/vk_main.cpp"
+between = ["    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;", "    VkSwapchainCreateInfoKHR ci{"]
+replace = [["#ifdef _WIN32", "#if LONGSHOT_TEST_WINDOWS"]]
+
+[[vsync_choice.mutant]]
+name = "V-Sync Auto keeps mailbox while DLSS-G makes the frames"
+replace = [["const bool fg_fifo = vsync == 0 && swapchain_dlssg();", "const bool fg_fifo = false;"]]
+
+[vsync_swapchain_lines]
+source = "gpu/vk/vk_main.cpp"
+parts = [{between = ["int swapchain_framegen() {", "\n"]}, {between = ["bool swapchain_dlssg() {", "\n"]}]
+
+[vsync_dlss]
+source = "gpu/vk/vk_dlss.cpp"
+parts = [{block = "bool dlss_fg_runs(int frames) {"}, {block = "int dlss_fg_most() {\n"}]
+
+[vsync_framegen_now]
+source = "gpu/vk/vk_framegen.cpp"
+block = "int framegen_now() {"
+
+[vsync_row_menu]
+source = "gpu/vk/settings/settings.cpp"
+between = ["int vsync_row() {", "\n"]
+
+# (present_aspect_vulkan: present_image's fit and blits, run on a device)
+[present_vk_helpers]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void image_barrier("}, {block = "void blit_crop_to_rect("}]
+
+[present_vk_present]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const PresentAspect aspect{", "    if (src && framelog_on())"]

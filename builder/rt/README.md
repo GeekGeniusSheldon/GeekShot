@@ -38,7 +38,7 @@ Embedded by `lift` (`src/whole/files.rs`) and compiled by `build-compile` (`plan
   `ctx` gives; a change to one is a change to the other.
 - None of the lift's choices (the window's base, the marks' table, the GPU page bitmap, polls) is defined on the
   command line: they come from `a64_config.h`, fixed for the runtime ABI.
-- The data every lifted store or replace site touches is defined here, never in `host/` (`tests/test_game_boundary.py`).
+- The data every lifted store or replace site touches is defined here, never in `host/` (`tests/repo/tests/game_boundary.rs`).
 - `a64_fp.c` follows `sem/src/fp.rs`: round to nearest, FPCR.FZ and FPCR.DN read from the context, Arm's NaNs, no
   cumulative FPSR flags.
 - It is in the lifter's key (`lift/build.rs`): a change here is a new lift.
@@ -48,7 +48,7 @@ Embedded by `lift` (`src/whole/files.rs`) and compiled by `build-compile` (`plan
 
 No tests of its own. `lift`'s whole-lift tests compile it with the lifted units where clang is found (and a far host
 function's thunk, `A64_TEST_ALL_FAR`)
-(`LONGSHOT_NO_CLANG=1` passes over them), `tests/test_lifter_semantics.py` runs every covered instruction against it
+(`LONGSHOT_NO_CLANG=1` passes over them), `tests/py/test_lifter_semantics.py` runs every covered instruction against it
 (its page marks, `a64_dirty`), and `synthetic-game`'s end-to-end test runs a program on it
 (`cargo test --release -p synthetic-game -- --ignored`).
 

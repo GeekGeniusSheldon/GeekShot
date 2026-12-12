@@ -20,7 +20,7 @@
 //!   and as many in all through nested loops and calls; its counter is changed only by the loop's own step.
 //!
 //! The messages are the C's, word for word: mods' authors and the tests read them. Both checks run the same cases
-//! (`tests/data/spirv_cases.json`, made by `tests/spirv_cases.py`) and must say the same of each.
+//! (`tests/support/spirv_cases.json`, made by `tests/support/spirv_cases.py`) and must say the same of each.
 
 use crate::services::host::{ShaderInfo, ShaderParam};
 
@@ -1184,12 +1184,12 @@ mod tests {
         assert!(check(&m).is_err());
     }
 
-    /// The cases both checks share (tests/spirv_cases.py writes them; tests/test_gfx_effects.py runs the renderer's C on
+    /// The cases both checks share (tests/support/spirv_cases.py writes them; gpu/vk/tests/fx/ runs the renderer's C on
     /// the same file): each taken, or refused in the same words.
     #[test]
     fn the_shared_cases_are_judged_as_the_renderers_check_judges_them() {
         let cases: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../tests/data/spirv_cases.json")).expect("the cases");
+            serde_json::from_str(include_str!("../../../../tests/support/spirv_cases.json")).expect("the cases");
         let cases = cases.as_array().expect("a list");
         assert!(cases.len() >= 10);
         for c in cases {

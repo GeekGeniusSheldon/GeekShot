@@ -1,5 +1,5 @@
 /* (longshot) The scene's light in RGBA16F with the PsychoV35 tone mapper (nvn_native.c made_desc: nvnTextureBuilderGetStorageSize,
-   ...Alignment and nvnTextureInitialize; tests/test_scene_format_rgba16f.py)
+   ...Alignment and nvnTextureInitialize; host/tests/nvn/scene_format_rgba16f.c)
 
    The game draws its scene (the sky, the world, the clouds, the sun and the fog over it), and the copies and the bloom made of it,
    into R11G11B10F render targets: 6 bits of mantissa for red and green, 5 for blue, steps of 1.6 % and 3.1 % of the light. The

@@ -1,5 +1,5 @@
 // (longshot) The start-up screen's numbers (vk_main.cpp, vk_startup.cpp): how far the shaders' preparation is, and about how long
-// it has left. Plain C++, no Vulkan: tests/test_startup_progress.py compiles it on its own.
+// it has left. Plain C++, no Vulkan: gpu/vk/tests/prepare/startup_progress.cpp compiles it on its own.
 #pragma once
 
 #include <atomic>

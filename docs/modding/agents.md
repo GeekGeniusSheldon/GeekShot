@@ -98,7 +98,7 @@ Some things only you do, in the game, with your own keys, mouse or controller:
 
 No command and no agent can answer those questions for you: your profile's `trust.json` gains an acceptance or a grant
 only from your Accept, in the game or in the builder's own window (`mod allow`). An agent tells you before a question will come, asks before it adds a permission, and never adds an unsafe one
-(`native`, `memory.read`, `memory.write`, `hooks.unsafe`, `exefs`) unless you ask for it by name
+(`native`, `memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`, `exefs`) unless you ask for it by name
 ([permissions](permissions.md), [unsafe mods](unsafe.md)).
 
 **`mod test` runs the mod's code on your PC**, outside the game's sandbox, and `check --types` runs tsgo: run them only

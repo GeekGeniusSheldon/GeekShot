@@ -1,5 +1,5 @@
 // The About page's credits: the third-party parts Longshot ships, one a folder of third_party/ (each folder's
-// PROVENANCE.md says where it comes from and its licence; tests/test_menu_credits.py keeps the two the same). Tracy is
+// PROVENANCE.md says where it comes from and its licence; tests/repo/tests/menu_credits.rs keeps the two the same). Tracy is
 // left out: only developer builds have it.
 import type { SettingsHostUpscaler } from "longshot/settings-host";
 

@@ -1,5 +1,5 @@
 // (longshot) The sparse mirrors' buffers kept for the next mirror of their size (vk_memory.cpp, RX_VK_SPARSE_SPARE_MB), apart
-// from Vulkan so that tests/test_sparse_spare.py can run it.
+// from Vulkan so that gpu/vk/tests/sparse/sparse_spare.cpp can run it.
 //
 // A sparse mirror's buffer holds no memory of its own, only address space, yet NVIDIA's Windows driver takes about 0.06 ms a
 // MB to create one and 0.07 ms a MB to destroy one, and the game lets go of its pools and makes them again by the hundred

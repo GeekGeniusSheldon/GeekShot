@@ -422,7 +422,7 @@ void destroy_image(VkImage image, VmaAllocation allocation) {
 // What the queue holds is bounded: past reap_cap() (an 8th of the driver's VRAM allowance, 128 MB to 1 GB: a safety net above an
 // arrival's burst, 444 images and 255 MB and more on a 10 GB card) an image handed over is destroyed where it was, as before;
 // near the allowance the arbiter (mem_account.h, the pool "reaper") has the queue freed at once on its thread (reap_now). A pass open holds the queue as main's dead list held its images then. A line every 10 s
-// says what went and the queue's most (tests/test_image_reaper.py runs this against stubs) ----
+// says what went and the queue's most (gpu/vk/tests/memory/image_reaper.cpp runs this against stubs) ----
 namespace {
 struct Reaped {
     VkImage image;

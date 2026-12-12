@@ -1,0 +1,11 @@
+# The write-back code's wiring (tests/README.md): text a source must have (or lack).
+
+# (test_vk_wb_cpu_words_fast)
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_WB_CPU_WORDS_FAST,"]
+why = "the switch is declared"
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["RX_VK_WB_SPANS"]
+why = "the spans' switch is declared"

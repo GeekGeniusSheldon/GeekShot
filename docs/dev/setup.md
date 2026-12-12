@@ -191,12 +191,12 @@ Each takes another folder as its last argument. A player's build needs none of t
 
 Never share a game folder built with the DLSS SDK or with Streamline's. On Windows, never put NGX's core (`_nvngx.dll`)
 beside the game.
-A change to the pinned DLSS release updates `scripts/fetch.py` (`DLSS_COMMIT` and its table), `tests/test_ngx_sdk.py`
+A change to the pinned DLSS release updates `scripts/fetch.py` (`DLSS_COMMIT` and its table), `tests/py/test_ngx_sdk.py`
 and the release named in the Longshot Launcher's license text (`App/ViewModels/SettingsStepViewModel.cs` in
 MagicBeanDev/LongshotLauncher). A change to the pinned Streamline release updates `scripts/sl_sdk.py` (`VERSION`, the
 zip's SHA-256 and its tables), the builder's (`builder/crates/build-driver/src/runtimes.rs`: `SL_REPO`, `SL_ZIP`,
 `SL_RUNTIME`), `third_party/streamline` (the release's headers, LF, with their `PROVENANCE.md`, then
-`python -I scripts/check_third_party.py --update streamline`) and `tests/test_sl_sdk.py`, which checks they agree; the old runtime's names and SHA-256s go in
+`python -I scripts/check_third_party.py --update streamline`) and `tests/py/test_sl_sdk.py`, which checks they agree; the old runtime's names and SHA-256s go in
 `EARLIER_PINS` there, so a game folder's runtime of the earlier pin is still the builder's to replace, never kept as
 the player's. The receipt asked of players moves with the pin (`SL_PIN`).
 

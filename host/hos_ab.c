@@ -7,7 +7,7 @@
    dkb-pc-recomp's runtime/perf.c (TOTK_AB); the code is Longshot's own.
 
    A switch takes part when its reader asks hos_ab_value (host/hos.h) each time it is used, instead of only its value cached
-   at the start: host/rx_backend.c's collect_in (HOS_COLLECT_WIDE) does, and tests/test_hos_ab.py lists every reader that
+   at the start: host/rx_backend.c's collect_in (HOS_COLLECT_WIDE) does, and host/tests/ab/hos_ab. lists every reader that
    does. Only a switch that can change between two calls without breaking what the other value built may be wired so; a
    switch whose value sets something up once, at the start or at the lift, may not.
 

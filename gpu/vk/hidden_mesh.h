@@ -1,5 +1,5 @@
 // (longshot) The temporal upscalers' depth with a hidden character: the depth draws of a skinned mesh the game has
-// stopped showing are left out. Plain code with no Vulkan calls: tests/test_hidden_mesh_depth.py compiles it alone, and
+// stopped showing are left out. Plain code with no Vulkan calls: gpu/vk/tests/dlss/hidden_mesh.cpp compiles it alone, and
 // vk_draw.cpp (hidden_depth_draw) gives it the draws and has the why.
 //
 // A mesh is a vertex buffer (stream 0's address), followed from frame to frame while draws come from it. In each frame it
@@ -23,7 +23,7 @@ namespace mkwvk::hidden_mesh {
 
 constexpr uint32_t kSlots = 256;   // (a power of two; a frame's skinned meshes are a few dozen, Link 30 of them)
 // (frames in a row without colour before a mesh's depth draws are left out. The game's colour pass tests its depth EQUAL
-// against these draws (tests/test_equal_depth_margin.py), so a mesh whose depth is left out in a frame with colour is not
+// against these draws (gpu/vk/tests/draw/equal_depth_margin.cpp), so a mesh whose depth is left out in a frame with colour is not
 // shown in that frame: with 1, a mesh that blinks (colour every other frame) would never be shown again, and a colour lost
 // for one frame would be lost for two. 3: those are drawn as before, and the camera in Link is still fixed)
 constexpr uint32_t kHiddenAfter = 3;

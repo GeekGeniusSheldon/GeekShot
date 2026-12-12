@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(faults_with("x", "y").as_deref(), Some("x\ny\n"));
     }
 
-    /// The journal gpu/vk/prepare_journal.h writes, as tests/test_prepare_journal.py's fixture of the real header writes
+    /// The journal gpu/vk/prepare_journal.h writes, as gpu/vk/tests/prepare/prepare_journal.cpp's fixture of the real header writes
     /// it in three runs (one that dies inside an entry, one that names an entry past its limit, one that gets through):
     /// that check compares the header's output with this file, and this reads the same file.
     const WRITTEN: &str = include_str!("../tests/data/prepare_journal.txt");

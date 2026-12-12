@@ -1,0 +1,527 @@
+# The recorder's checks (tests/README.md). Each check has its own copy of vk_recorder.h and vk_work.h, so a mutant is judged by
+# the check it was written for.
+
+# (vk_loader.h without windows.h: the same declarations on any system)
+[rec_loader]
+source = "gpu/vk/vk_loader.h"
+whole = true
+replace = [["#define WIN32_LEAN_AND_MEAN\n#define NOMINMAX\n#include <windows.h>\n", ""]]
+
+# ---- recorder_sync: the packets, the defer drains and the recorder thread (test_recorder_sync)
+[rec_sync_work]
+source = "gpu/vk/vk_work.h"
+whole = true
+replace = [['#include "vk_recorder.h"', '#include "cut/rec_sync_recorder.inc"'], ['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[[rec_sync_work.mutant]]
+name = "no drain or wait before vkEndCommandBuffer"
+replace = [["#define vkEndCommandBuffer(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkEndCommandBuffer), ", "#define vkEndCommandBuffer(...) ("]]
+
+[[rec_sync_work.mutant]]
+name = "thread: no wait before vkQueueSubmit2"
+replace = [["#define vkQueueSubmit2(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkQueueSubmit2), ", "#define vkQueueSubmit2(...) ("]]
+
+[[rec_sync_work.mutant]]
+name = "thread: a command pool reset without waiting for the recorder"
+replace = [["#define vkResetCommandPool(...) (::mkwvk::rec::boundary(::mkwvk::rec::B_vkResetCommandPool), ", "#define vkResetCommandPool(...) ("]]
+
+[rec_sync_recorder]
+source = "gpu/vk/vk_recorder.h"
+whole = true
+replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[[rec_sync_recorder.mutant]]
+name = "shallow copies (dup hands the caller's pointer on)"
+replace = [["        std::memcpy(static_cast<void*>(d), p, sizeof(T) * n);\n        return d;\n", "        (void)d;\n        return p;\n"]]
+
+[[rec_sync_recorder.mutant]]
+name = "descriptor writes' image infos not copied"
+replace = [["c[i].pImageInfo = e.dup(w[i].pImageInfo, w[i].descriptorCount);", "c[i].pImageInfo = w[i].pImageInfo;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "fallback without the drain (order)"
+replace = [["    else drain();\n    t_arena().fallbacks++;", "    t_arena().fallbacks++;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "the replay lock let go without a drain or a wait"
+replace = [["        boundary(B_REPLAY_UNLOCK);\n        t_prod = nullptr;", "        t_prod = nullptr;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "defer: exception safety broken (a throwing chunk allocation)"
+replace = [["::operator new(cap, std::align_val_t(64), std::nothrow)", "::operator new(cap, std::align_val_t(64))"],
+           ["void* alloc(size_t n, size_t align) noexcept {", "void* alloc(size_t n, size_t align) {"]]
+
+[[rec_sync_recorder.mutant]]
+name = "defer: an allocation failure's call made before the held ones"
+replace = [["            if (md == DEFER) drain();   // (what is held first", "            if (0) drain();   // (what is held first"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: no backpressure (the ring overwritten)"
+replace = [["    void wait_room(uint64_t need) {\n", "    void wait_room(uint64_t need) {\n        if (need) return;\n"],
+           ["        lim = base + off + room;", "        lim = base + off + tail;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: a packet bigger than its room written into the ring when it has more free"
+replace = [["        lim = base + off + room;", "        lim = base + off + std::min<uint64_t>(tail, cap - (w - r_seen));"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: no join at teardown"
+replace = [["    th.join();\n    ready.store(false);", "    ready.store(false);"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: the recorder thread's exception swallowed"
+replace = [["        recorder_fatal(e.what());", "        (void)e;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: vkQueueSubmit2 made without waiting (unordered())"
+replace = [["    default: return false;   // (unordered: the end of the list)", "    case B_vkQueueSubmit2: return true;\n    default: return false;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: direct recording without waiting (B_DIRECT in unordered())"
+replace = [["    default: return false;   // (unordered: the end of the list)", "    case B_DIRECT: return true;\n    default: return false;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: vkDestroyBuffer made without waiting (unordered())"
+replace = [["    default: return false;   // (unordered: the end of the list)", "    case B_vkDestroyBuffer: return true;\n    default: return false;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: vkEndCommandBuffer made without waiting (unordered())"
+replace = [["    default: return false;   // (unordered: the end of the list)", "    case B_vkEndCommandBuffer: return true;\n    default: return false;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: vkGetQueryPoolResults made without waiting (unordered())"
+replace = [["    default: return false;   // (unordered: the end of the list)", "    case B_vkGetQueryPoolResults: return true;\n    default: return false;"]]
+
+[[rec_sync_recorder.mutant]]
+name = "thread: the calls of unordered() waiting after all"
+replace = [["        else if (unordered(k)) return;\n", ""]]
+
+# ---- recorder_fast: RX_VK_RECORDER_FAST's packets (test_vk_recorder_fast)
+[rec_fast_work]
+source = "gpu/vk/vk_work.h"
+whole = true
+replace = [['#include "vk_recorder.h"', '#include "cut/rec_fast_recorder.inc"'], ['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[rec_fast_recorder]
+source = "gpu/vk/vk_recorder.h"
+whole = true
+replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[[rec_fast_recorder.mutant]]
+name = "wrap marker omitted in reserve_exact"
+replace = [["        if (tail < need) [[unlikely]] {\n            wait_room(tail + need);\n            if (tail >= sizeof(Packet)) {\n                Packet* mk = reinterpret_cast<Packet*>(base + off);\n                mk->run = nullptr, mk->next = nullptr, mk->op = 0, mk->size = 0;\n            }\n", "        if (tail < need) [[unlikely]] {\n            wait_room(tail + need);\n            (void)off;\n"]]
+
+[[rec_fast_recorder.mutant]]
+name = "no R flush before idle"
+replace = [["        if (r == seen) {\n            if (r != r_pub) R.store(r, std::memory_order_release), r_pub = r;\n", "        if (r == seen) {\n"]]
+
+[[rec_fast_recorder.mutant]]
+name = "fast vkCmdDrawIndexed's arguments swapped"
+replace = [["::vkx::vkCmdDrawIndexed(a->cb, a->a, a->b, a->c, a->d, a->e);", "::vkx::vkCmdDrawIndexed(a->cb, a->a, a->b, a->c, (int32_t)a->e, (uint32_t)a->d);"]]
+
+[[rec_fast_recorder.mutant]]
+name = "a stale array pointer instead of the copy in try_fast_arr"
+replace = [["    if (bytes) std::memcpy(static_cast<void*>(h + 1), data, bytes);", "    (void)data;"]]
+
+# ---- recorder_own_idle: RX_VK_RECORDER_OWN and RX_VK_RECORDER_IDLE=wait (test_recorder_own_idle)
+[rec_own_work]
+source = "gpu/vk/vk_work.h"
+whole = true
+replace = [['#include "vk_recorder.h"', '#include "cut/rec_own_recorder.inc"'], ['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[rec_own_recorder]
+source = "gpu/vk/vk_recorder.h"
+whole = true
+replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[[rec_own_recorder.mutant]]
+name = "vkEndCommandBuffer among the slot's own calls"
+replace = [["return k == B_vkResetCommandPool ||", "return k == B_vkEndCommandBuffer || k == B_vkResetCommandPool ||"]]
+
+[[rec_own_recorder.mutant]]
+name = "the guard removed"
+replace = [["    if (g->idle_at(end_pos)) {", "    if (end_pos || true) {"]]
+
+[[rec_own_recorder.mutant]]
+name = "RX_VK_RECORDER_OWN ignored"
+replace = [['g_own = env_on("RX_VK_RECORDER_OWN");', "g_own = true;"]]
+
+[[rec_own_recorder.mutant]]
+name = "OwnSlot ignoring slot_begin()"
+replace = [["OwnSlot() { t_own_slot = t_slot_ready; }", "OwnSlot() { t_own_slot = true; }"]]
+
+[[rec_own_recorder.mutant]]
+name = "the idle wait's compare taken from W"
+replace = [["uint64_t compare = r;", "uint64_t compare = W.load(std::memory_order_acquire);"]]
+
+[[rec_own_recorder.mutant]]
+name = "the idle wait's wake removed"
+replace = [["            g_wake_by_address(&W);\n", ""]]
+
+# ---- recorder_parts: RX_VK_RECORDER_PARTS, the hand-off by part (test_recorder_parts)
+[rec_parts_work]
+source = "gpu/vk/vk_work.h"
+whole = true
+replace = [['#include "vk_recorder.h"', '#include "cut/rec_parts_recorder.inc"'], ['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[rec_parts_queue_mutex]
+source = "gpu/vk/vk_internal.h"
+between = ["inline void (*queue_lock_hook)(int phase, bool settles) = nullptr;", "\nstruct Device {"]
+
+[rec_parts_slot_begin]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct SlotBegin {"
+
+[rec_parts_recording_state]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct Recording {", "void recording_wait(Recording& r) {"]
+
+[rec_parts_recording_reuse]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void recording_wait(Recording& r) {"}, {block = "Recording& begin_recording(uint64_t value) {"}]
+
+[[rec_parts_recording_reuse.mutant]]
+name = "slot reuse not waiting for the previous part"
+replace = [["if (!rec::wait_part(rec_ticket[r.slot]))", "if (false && !rec::wait_part(rec_ticket[r.slot]))"]]
+
+[[rec_parts_recording_reuse.mutant]]
+name = "the slot's fence wait bounded"
+replace = [["vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, UINT64_MAX);", "vkWaitForFences(dev.device, 1, &r.fence, VK_TRUE, 0);"]]
+
+[[rec_parts_recording_reuse.mutant]]
+name = "the slot's batch wait bounded"
+replace = [["vkWaitSemaphores(dev.device, &wi, UINT64_MAX);", "vkWaitSemaphores(dev.device, &wi, 0);"]]
+
+[[rec_parts_recording_reuse.mutant]]
+name = "the slot's startup posted before its GPU wait"
+replace = [["        recording_wait(r);\n", "        rec::post_slot_begin(SlotBegin{dev.device, r.pool, VK_NULL_HANDLE, r.cmd, VK_NULL_HANDLE});\n        recording_wait(r);\n"]]
+
+[rec_parts_recorder]
+source = "gpu/vk/vk_recorder.h"
+whole = true
+replace = [['#include "vk_loader.h"', '#include "cut/rec_loader.inc"']]
+
+[[rec_parts_recorder.mutant]]
+name = "the producer drains at a part's end"
+replace = [["    if (!parts_wanted() || t_queue_held || t_recorder) return 0;", "    if (Recorder* g = t_prod) g->wait_idle(B_vkEndCommandBuffer);\n    if (!parts_wanted() || t_queue_held || t_recorder) return 0;"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a fence wait made without the parts submitted"
+replace = [["        if (!t_settled) g_rec.settle_parts(k, kSettleNs);\n", ""]]
+
+[[rec_parts_recorder.mutant]]
+name = "the queue's lock taken without the parts submitted"
+replace = [["    if (settles && !t_recorder && !t_queue_held && !t_settled && parts_wanted()) g_rec.settle_parts(B_QUEUE_LOCK);\n", ""]]
+
+[[rec_parts_recorder.mutant]]
+name = "a wait under the queue's lock not given up (the deadlock)"
+replace = [["        return t_present_held || chain_waiters.load(std::memory_order_seq_cst) > 0;   // (the recorder waits for this thread)", "        return false;"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a wait for the parts that ends unmet owes no flush"
+replace = [["                while (want > was && !flush_owed_upto.compare_exchange_weak(was, want, std::memory_order_acq_rel)) {}\n", "                (void)want, (void)was;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a poll owes a flush"
+replace = [["            if (timeout_ns) {\n                const uint64_t want", "            {\n                const uint64_t want"]]
+
+[[rec_parts_recorder.mutant]]
+name = "the flush owed sent by the first part after it"
+replace = [["    if (cur < upto) return false;\n", "    (void)cur;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's reset waits for the recorder (slot_begin without the hand-off by part)"
+replace = [["if ((!g_own && !g_parts.load(std::memory_order_relaxed)) ||", "if (!g_own ||"]]
+
+[[rec_parts_recorder.mutant]]
+name = "every destroy one of Retired's"
+replace = [["{ return k == B_vkDestroyImageView || k == B_vkDestroyImage; }", "{ return k != B_REPLAY_UNLOCK; }"]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired not looked at by part"
+replace = [["    if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n", ""]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired not looked at without the hand-off by part"
+replace = [["        else if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n", ""]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired ignoring RX_VK_RECORDER_RETIRED"
+replace = [["t_retired = g_retired.load(std::memory_order_relaxed) && g && g->idle_at(mark);", "t_retired = g && g->idle_at(mark);"]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired ignoring its mark"
+replace = [["t_retired = g_retired.load(std::memory_order_relaxed) && g && g->idle_at(mark);", "t_retired = g_retired.load(std::memory_order_relaxed) && g && mark;"]]
+
+[[rec_parts_recorder.mutant]]
+name = "the mark the published position, not the written one"
+replace = [["return g ? g->w : UINT64_MAX;", "return g ? g->W.load() : UINT64_MAX;"]]
+
+[[rec_parts_recorder.mutant]]
+name = "retired_on with the recorder broken"
+replace = [["!g_rec.broken.load(std::memory_order_relaxed); }", "true; }"]]
+
+[[rec_parts_recorder.mutant]]
+name = "retired_on ignoring the switch"
+replace = [["return mode() == THREAD && g_retired.load(std::memory_order_relaxed) &&", "return mode() == THREAD &&"]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired reading a producer that is not there"
+replace = [["t_retired = g_retired.load(std::memory_order_relaxed) && g && g->idle_at(mark);", "t_retired = g_retired.load(std::memory_order_relaxed) && g->idle_at(mark);"]]
+
+[[rec_parts_recorder.mutant]]
+name = "the recorder's position published past a packet before it runs"
+replace = [["        size_t len;\n        if (p->run == &fast_pod_sentinel) [[likely]] {", "        R.store(r + (p->run == &fast_pod_sentinel ? (size_t)p->size : (size_t)(reinterpret_cast<const uint8_t*>(p->next) - reinterpret_cast<const uint8_t*>(p))), std::memory_order_release);\n        size_t len;\n        if (p->run == &fast_pod_sentinel) [[likely]] {"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a view's destroy let through whenever the switch is on"
+replace = [["    if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n", "    if ((t_retired || (g_retired && k == B_vkDestroyImageView)) && retired_call(k)) return;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a view's destroy let through without the hand-off by part"
+replace = [["        else if (t_retired && retired_call(k)) return;   // (a pooled target's destroys, the recorder past its mark: Retired)\n", "        else if ((t_retired || k == B_vkDestroyImageView) && retired_call(k)) return;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "RX_VK_RECORDER_RETIRED not read from the environment"
+replace = [['g_retired.store(env_on_or("RX_VK_RECORDER_RETIRED", 1), std::memory_order_relaxed);', "g_retired.store(true, std::memory_order_relaxed);"]]
+
+[[rec_parts_recorder.mutant]]
+name = "Retired's scope not ended"
+replace = [["    ~Retired() { t_retired = was; }", "    ~Retired() {}"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's resets and begins posted with RX_VK_RECORDER_SLOT_BEGIN=0"
+replace = [["    if (!g_slot_begin.load(std::memory_order_relaxed) || !parts_wanted() || t_recorder) return false;\n", "    if (!parts_wanted() || t_recorder) return false;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's resets and begins made on the producer, ahead of the ring"
+replace = [["    if (!g_slot_begin.load(std::memory_order_relaxed) || !parts_wanted() || t_recorder) return false;\n", "    if (!g_slot_begin.load(std::memory_order_relaxed) || !parts_wanted() || t_recorder) return false;\n    if (g_slot_begin) return f(), true;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's resets and begins not published at their post"
+replace = [["    g->w += need;\n    g->flush();\n    return true;\n", "    g->w += need;\n    return true;\n"]]
+
+[[rec_parts_recorder.mutant]]
+name = "RX_VK_RECORDER_SLOT_BEGIN not read from the environment"
+replace = [['g_slot_begin.store(env_on_or("RX_VK_RECORDER_SLOT_BEGIN", 1), std::memory_order_relaxed);', "g_slot_begin.store(true, std::memory_order_relaxed);"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's resets and begins counted as a part"
+replace = [["hdr->op = OP_SLOT_BEGIN", "hdr->op = OP_PART"]]
+
+[[rec_parts_recorder.mutant]]
+name = "a slot's resets and begins counted as a part sent"
+replace = [["hdr->run = &thunk_at<F>, hdr->op = OP_SLOT_BEGIN", "g->parts_sent.fetch_add(1), hdr->run = &thunk_at<F>, hdr->op = OP_SLOT_BEGIN"]]
+
+# ---- threaded_rendering: the Threaded rendering row (test_threaded_rendering)
+[thr_rule]
+source = "gpu/vk/threaded_rendering.h"
+whole = true
+
+[[thr_rule.mutant]]
+name = "the recorder thread left off at 4 and 5 cores"
+replace = [["    if (cores >= kAutoCores) return {true, true, Why::AutoBothThreads};", "    if (cores >= 6) return {true, true, Why::AutoBothThreads};\n    if (cores >= kAutoCores) return {true, false, Why::AutoBothThreads};"]]
+
+[[thr_rule.mutant]]
+name = "the recorder thread left off in Auto's tier"
+replace = [["return {true, true, Why::AutoBothThreads};", "return {true, false, Why::AutoBothThreads};"]]
+
+[[thr_rule.mutant]]
+name = "the recorder thread left off below 4 cores"
+replace = [["return {false, true, Why::AutoFewCores};", "return {false, false, Why::AutoFewCores};"]]
+
+[[thr_rule.mutant]]
+name = "both threads below 4 cores"
+replace = [["return {false, true, Why::AutoFewCores};", "return {true, true, Why::AutoFewCores};"]]
+
+[[thr_rule.mutant]]
+name = "the render thread alone below 4 cores"
+replace = [["return {false, true, Why::AutoFewCores};", "return {true, false, Why::AutoFewCores};"]]
+
+[[thr_rule.mutant]]
+name = "the recorder thread without the render thread"
+replace = [["return {true, true, Why::AutoBothThreads};", "return {false, true, Why::AutoBothThreads};"]]
+
+[[thr_rule.mutant]]
+name = "both threads from 6 cores"
+replace = [["constexpr unsigned kAutoCores = 4;", "constexpr unsigned kAutoCores = 6;"]]
+
+[[thr_rule.mutant]]
+name = "both threads from 3 cores"
+replace = [["constexpr unsigned kAutoCores = 4;", "constexpr unsigned kAutoCores = 3;"]]
+
+[[thr_rule.mutant]]
+name = "auto_picked false in Auto's tier"
+replace = [["{ return c.why == Why::AutoBothThreads; }", "{ return c.why == Why::On; }"]]
+
+[[thr_rule.mutant]]
+name = "SMT siblings counted as cores"
+replace = [["cores += (core_masks[i] & usable) != 0;", "cores += (unsigned)__builtin_popcountll(core_masks[i] & usable);"]]
+
+[[thr_rule.mutant]]
+name = "the unsafe gate from 6 cores only"
+replace = [["if (unsafe) return {false, false, Why::AutoUnsafe};", "if (unsafe && cores >= 6) return {false, false, Why::AutoUnsafe};"]]
+
+[[thr_rule.mutant]]
+name = "Auto's gate from 6 cores only"
+replace = [["if (!auto_enabled) return {false, false, Why::AutoGate};", "if (!auto_enabled && cores >= 6) return {false, false, Why::AutoGate};"]]
+
+[[thr_rule.mutant]]
+name = "Auto's tier logged as the render thread alone"
+replace = [['"Auto: on, the render thread and the recorder thread (', '"Auto: the render thread only (']]
+
+[[thr_rule.mutant]]
+name = "without_mirrors enables the render thread"
+replace = [["return {false, true, Why::AutoRecorderOnly};", "return {true, true, Why::AutoRecorderOnly};"]]
+
+[[thr_rule.mutant]]
+name = "without_mirrors leaves the recorder off"
+replace = [["return {false, true, Why::AutoRecorderOnly};", "return {false, false, Why::AutoRecorderOnly};"]]
+
+[thr_usable_cores]
+source = "gpu/vk/vk_progcache.cpp"
+block = "unsigned usable_cores() {"
+
+[[thr_usable_cores.mutant]]
+name = "usable_cores counting logical processors"
+replace = [["threaded::cores_of(masks.data(), (unsigned)masks.size(), (uint64_t)proc)", "usable_cpus()"]]
+
+[[thr_usable_cores.mutant]]
+name = "usable_cores with no fall-back to the logical count"
+replace = [["return cores ? std::min(cores, cpus) : cpus;", "return cores ? std::min(cores, cpus) : 0;"]]
+
+[[thr_usable_cores.mutant]]
+name = "usable_cores counting every core of the PC, not the mask's"
+replace = [["threaded::cores_of(masks.data(), (unsigned)masks.size(), (uint64_t)proc)", "threaded::cores_of(masks.data(), (unsigned)masks.size(), ~0ull)"]]
+
+[thr_mode_from_env]
+source = "gpu/vk/vk_recorder.h"
+parts = [{block = "enum Mode : int {"}, {block = "inline int mode_from_env(bool* refused) {"}]
+replace = [["PASS = 4 /* (an encoder's own: the call made directly) */ }", "PASS = 4 };"]]
+
+[[thr_mode_from_env.mutant]]
+name = "the row over RX_VK_RECORDER"
+replace = [['if (!e && g_setting_thread && g_setting_thread()) e = "thread";', 'if (g_setting_thread && g_setting_thread()) e = "thread";']]
+
+[thr_render_thread_mode]
+source = "gpu/vk/vk_replay.cpp"
+block = "int render_thread_mode() {"
+
+[[thr_render_thread_mode.mutant]]
+name = "the replay on the recorder thread's half"
+replace = [["return e ? atoi(e) : render_thread_wanted() ? 1 : 0;", "return e ? atoi(e) : recorder_thread_wanted() ? 1 : 0;"]]
+
+[thr_hook]
+source = "gpu/vk/vk_replay.cpp"
+between = ["(rec::g_setting_thread = ", ", true);"]
+end_first = true
+
+[[thr_hook.mutant]]
+name = "the recorder hooked to the render thread's half"
+replace = [["recorder_thread_wanted", "render_thread_wanted"]]
+
+[thr_choice]
+source = "gpu/vk/settings/settings.cpp"
+block = "static const threaded::Choice& threaded_choice() {"
+
+[[thr_choice.mutant]]
+name = "the menu counting logical processors"
+replace = [["threaded::choose(settings_start().threaded_rendering, cores, unsafe != nullptr)", "threaded::choose(settings_start().threaded_rendering, cpus, unsafe != nullptr)"]]
+
+[[thr_choice.mutant]]
+name = "the capture's test inverted"
+replace = [["capture && atoi(capture) == 0 ?", "capture && atoi(capture) != 0 ?"]]
+
+[[thr_choice.mutant]]
+name = "the capture's switch not read"
+replace = [['const char* capture = getenv("RX_VK_CAPTURE");', "const char* capture = nullptr;"]]
+
+[[thr_choice.mutant]]
+name = "RX_VK_LOW_SPEC's gate dropped"
+replace = [['env_on("RX_VK_LOW_SPEC") ? "RX_VK_LOW_SPEC" :', 'false ? "RX_VK_LOW_SPEC" :']]
+
+[[thr_choice.mutant]]
+name = "RX_VK_DUMP's gate dropped"
+replace = [['getenv("RX_VK_DUMP") ? "RX_VK_DUMP" :', 'false ? "RX_VK_DUMP" :']]
+
+[[thr_choice.mutant]]
+name = "RX_VK_BENCH's gate dropped"
+replace = [['getenv("RX_VK_BENCH") ? "RX_VK_BENCH" :', 'false ? "RX_VK_BENCH" :']]
+
+[[thr_choice.mutant]]
+name = "the mirrors not asked"
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (false && !pools_mirrored()) {"]]
+
+[[thr_choice.mutant]]
+name = "the mirrors asked before the cores"
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (!pools_mirrored() && threaded::auto_picked(c)) {"]]
+
+[[thr_choice.mutant]]
+name = "the mirrors inverted"
+replace = [["if (threaded::auto_picked(c) && !pools_mirrored()) {", "if (threaded::auto_picked(c) && pools_mirrored()) {"]]
+
+[[thr_choice.mutant]]
+name = "the unsafe run given the threads"
+replace = [["c = threaded::without_mirrors(c);", "c = threaded::Choice{true, true, threaded::Why::AutoUnsafe};"]]
+
+# ---- part_adaptive: RX_VK_PART_ADAPTIVE's ramp and lazy upload (test_vk_part_adaptive)
+[padapt_header]
+source = "gpu/vk/part_adaptive_fast.h"
+whole = true
+
+[[padapt_header.mutant]]
+name = "ignore_off_switch"
+replace = [["""    if (ascii_eq_icase(p, n, "0") || ascii_eq_icase(p, n, "off") ||
+        ascii_eq_icase(p, n, "false") || ascii_eq_icase(p, n, "no"))
+        return 0;""", "    if (false) return 0;"]]
+
+[[padapt_header.mutant]]
+name = "ignore_check_switch"
+replace = [["""    if (ascii_eq_icase(p, n, "2") || ascii_eq_icase(p, n, "check"))
+        return 2;""", "    if (false) return 2;"]]
+
+[[padapt_header.mutant]]
+name = "no_trim_whitespace"
+replace = [["    while (lo < len && is_ascii_space(s[lo])) ++lo;\n    while (len > lo && is_ascii_space(s[len - 1])) --len;", "    (void)lo;"]]
+
+[[padapt_header.mutant]]
+name = "wrong_first_part"
+replace = [["    if (rec_parts <= 0) return kPartFirst ? kPartFirst : kPartMin;", "    if (rec_parts <= 0) return kPartMin;"]]
+
+[[padapt_header.mutant]]
+name = "no_ramp_part2"
+replace = [["""    if (rec_parts == 2) {
+        const int64_t doubled = (kPartMin > kPartMax / 2) ? kPartMax : (kPartMin * 2);
+        return std::min<int64_t>(kPartMax, doubled);
+    }""", "    if (rec_parts == 2) return std::min<int64_t>(kPartMax, kPartMin);"]]
+
+[[padapt_header.mutant]]
+name = "no_cap_part2"
+replace = [["""    if (rec_parts == 2) {
+        const int64_t doubled = (kPartMin > kPartMax / 2) ? kPartMax : (kPartMin * 2);
+        return std::min<int64_t>(kPartMax, doubled);
+    }""", "    if (rec_parts == 2) return kPartMin * 2;"]]
+
+[[padapt_header.mutant]]
+name = "no_max_part3"
+replace = [["    return kPartMax;", "    return std::min<int64_t>(kPartMax, kPartMin * 2);"]]
+
+[[padapt_header.mutant]]
+name = "legacy_uses_ramp"
+replace = [["    if (!enabled) return (rec_parts <= 0 && kPartFirst) ? kPartFirst : kPartMin;", "    (void)enabled;"]]
+
+[[padapt_header.mutant]]
+name = "skip_dirty_pool_reset"
+replace = [["    const bool need_reset = st.pool_dirty;", "    const bool need_reset = false;"]]
+
+[[padapt_header.mutant]]
+name = "lazy_ignores_ensure"
+replace = [["inline bool ensure_upload_begun(UploadSlotState& st) noexcept {\n    if (st.begun) return false;", "inline bool ensure_upload_begun(UploadSlotState& st) noexcept {\n    (void)st; return false;"]]
+
+[[padapt_header.mutant]]
+name = "end_skips_begun"
+replace = [["inline bool take_upload_end(UploadSlotState& st) noexcept {\n    const bool was_begun = st.begun;", "inline bool take_upload_end(UploadSlotState& st) noexcept {\n    const bool was_begun = false;"]]
+
+[[padapt_header.mutant]]
+name = "allow_lazy_in_thread"
+replace = [["    return mode != 0 && !gprof_active && !fo_active && !recorder_thread_or_defer;", "    (void)recorder_thread_or_defer; return mode != 0 && !gprof_active && !fo_active;"]]

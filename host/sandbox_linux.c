@@ -20,7 +20,7 @@
    hos_sandbox_start runs in main() before SDL, the sound or Vulkan start a thread (the builder's channel's reader has
    started: its hello said the ABI); seccomp's TSYNC covers every thread. What it did is kept and logged once the log is open (hos_sandbox_log).
 
-   tests/test_sandbox_linux.py builds this file with HOS_SANDBOX_TEST: the system calls go to the test's stand-ins. */
+   host/tests/sandbox/linux_plan.c builds this file with HOS_SANDBOX_TEST: the system calls go to the test's stand-ins. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -73,7 +73,7 @@
 #define SBX_ARCH_NATIVE 0u
 #endif
 
-#ifdef HOS_SANDBOX_TEST   /* (tests/test_sandbox_linux.py: the kernel's calls are the test's) */
+#ifdef HOS_SANDBOX_TEST   /* (host/tests/sandbox/linux_plan.c: the kernel's calls are the test's) */
 long sbx_test_syscall(long nr, ...);
 int sbx_test_prctl(int op, unsigned long arg);
 int sbx_test_socket(int domain, int type, int protocol);

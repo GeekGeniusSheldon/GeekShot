@@ -13,7 +13,7 @@
 // nothing here runs but two comparisons.
 //
 // No Vulkan here, and no lock of its own: a report function reads an atomic its pool published, a sample its own thread took, or
-// a short list under that list's leaf lock (vk_memory.cpp). tests/test_mem_account.py
+// a short list under that list's leaf lock (vk_memory.cpp). gpu/vk/tests/memory/mem_account.cpp
 #pragma once
 
 #include <algorithm>

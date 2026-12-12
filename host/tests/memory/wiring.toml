@@ -1,0 +1,23 @@
+# The host's memory wiring (tests/README.md): text a source must have.
+
+# (batch 33-34: svcQueryMemory's regions are the lift's table, copied at load)
+[[rule]]
+file = "host/hos_svc.c"
+has = ["query_memory(c->x[0], c->x[2]);"]
+why = "svc 6 answers through query_memory (host/tests/memory/query)"
+
+[[rule]]
+file = "builder/crates/lift/src/whole/files.rs"
+has = [".region_count", "region_addr", "region_size", "region_perm"]
+why = "image_c writes the image's regions module by module"
+
+[[rule]]
+file = "host/game_module.c"
+has = ["hos_region_count = im->region_count"]
+why = "the runtime copies the image's regions at load"
+
+# (test_ws_floor: the host asks for the working-set minimum at start, with the setting's value)
+[[rule]]
+file = "host/hos_main.c"
+has = ['#include "ws_floor.h"', "HOS_SETTING_START(ws_floor_mb, 0)", "ws_floor_apply(set > 0 ? asked : NULL", "    no_power_throttling();\n    ws_floor();"]
+why = "Windows' start asks for the soft working-set minimum, with HOS_WS_FLOOR_MB's value, beside no_power_throttling"

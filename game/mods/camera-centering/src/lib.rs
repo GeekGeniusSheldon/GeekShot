@@ -21,7 +21,7 @@ pub use hooks::DISABLED;
 /// The mod's id.
 pub const ID: &str = "system/camera-centering";
 
-/// The setting's key (`longshot_options.ini`'s line, FROZEN: `tests/test_menu_ini_keys.py`).
+/// The setting's key (`longshot_options.ini`'s line, FROZEN: `game/crates/api/tests/settings_keys.rs`).
 pub const DISABLE_CAMERA_CENTERING: &str = "disable_camera_centering";
 
 /// The setting's old option number (`HOS_OPT_DISABLE_CAMERA_CENTERING`), kept for input movies recorded before.

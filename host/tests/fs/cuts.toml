@@ -1,0 +1,44 @@
+# Pieces of the host's file layers its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+# (long_paths: a whole path the builder may be handed)
+[fs_whole_utf8]
+source = "host/hos_file_windows.c"
+block = "static int whole_utf8(LPCWSTR w, char *out, size_t cap) {"
+
+# (path_utf8: nn::fs's wide paths and find data)
+[fs_wide]
+source = "host/nn_fs.c"
+between = ["static const wchar_t *fs_wide(", "static HANDLE fs_CreateFile("]
+
+# (links: the posix layer's file functions under nn_fs.c's guest path check and tree delete)
+[fs_links]
+source = "host/posix/win32_posix.c"
+parts = [{block = "static DWORD error_of(int e) {"}, {block = "static void slashes(char *dst, size_t cap, const char *src) {"},
+         {block = "DWORD GetFileAttributesA(LPCSTR name) {"}, {block = "BOOL RemoveDirectoryA(LPCSTR name) {"},
+         {block = "BOOL DeleteFileA(LPCSTR name) {"}, {block = "static BOOL find_next(HFind *f, WIN32_FIND_DATAA *fd) {"},
+         {block = "HANDLE FindFirstFileA(LPCSTR pattern, WIN32_FIND_DATAA *fd) {"},
+         {block = "BOOL FindNextFileA(HANDLE h, WIN32_FIND_DATAA *fd) {"}, {block = "BOOL FindClose(HANDLE h) {"}]
+replace = [["static void slashes(", "static BOOL fail_errno(void) { last_error = error_of(errno); return FALSE; }\nenum { H_THREAD = 0x48540001, H_EVENT, H_SEMA, H_TIMER, H_FILE, H_FIND };\ntypedef struct { int type; } HObj;\nstatic int is(HANDLE h, int type) { return h && h != INVALID_HANDLE_VALUE && (uintptr_t)h > 0x10000 && ((HObj *)h)->type == type; }\nstatic void slashes("],
+           ["static BOOL find_next(", "typedef struct { HObj h; DIR *d; char dir[PATH_MAX], pat[256]; } HFind;\nstatic BOOL find_next("]]
+
+[fs_links_nn]
+source = "host/nn_fs.c"
+parts = [{block = "static int guest_path_ok(const char *rest) {"}, {block = "static void delete_tree(const char *dir) {"}]
+
+[fs_guest_path_win]
+source = "host/nn_fs.c"
+block = "static int guest_path_ok(const char *rest) {"
+
+# (zs_write_same: host/zs.c from after its hos.h #if, the check's declarations instead)
+[zs_c]
+source = "host/zs.c"
+parts = [{between = ['#include "romfs.h"', "int hos_zs_keep(const char *path"]}, {block = "int hos_zs_keep(const char *path, const uint8_t *data, size_t n) {"}]
+
+[[zs_c.mutant]]
+name = "the same data written again"
+replace = [["int hos_zs_keep(const char *path, const uint8_t *data, size_t n) { return zs_write(path, data, n, 1); }", "int hos_zs_keep(const char *path, const uint8_t *data, size_t n) { return zs_write(path, data, n, 0); }"]]
+
+# (left-3: save_commit, the close's tail that waits for a Commit)
+[fs_close_finish]
+source = "host/hos_close.c"
+block = "void hos_close_finish(void) {"

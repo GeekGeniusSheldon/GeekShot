@@ -6,7 +6,7 @@ gen/ folder, the runtime, the guest profile and the caches. How to run it, its s
 
 The builder is one Rust workspace, [`builder/`](../../../builder), and one command, `longshot-builder`. A release ships it as
 one self-contained file per platform, which carries everything it builds with ([below](#what-a-release-carries)).
-Players build through the Longshot Launcher, which runs `longshot-builder build --output json`; no player needs Python. It reads the .nup, lays out the game's image, lifts every guest function to LLVM IR through a typed SSA
+Players build through the Longshot Launcher, which runs `longshot-builder build --output json`; no player needs Python. It reads the .nup or .nx, lays out the game's image, lifts every guest function to LLVM IR through a typed SSA
 mid IR (where its analyses and the [hook sites](hooks.md) live), compiles that IR and the host with the pinned clang,
 and writes the game folder and its assets.
 
@@ -50,7 +50,7 @@ own beside the image, the lift and the compile; nothing reaches the game folder 
 
 ```mermaid
 flowchart TD
-    game[".nup, or a dump folder"] --> exefs["read: the exefs<br/>(work folder: exefs/)"]
+    game[".nup, .nx or a dump folder"] --> exefs["read: the exefs<br/>(work folder: exefs/)"]
     exefs --> image["read: the mods' ExeFS patches, the image<br/>(work folder: image/)"]
     exefs --> romfs["the romfs's index<br/>(kept while .longshot_romfs.json matches)"]
     romfs --> assets["the assets<br/>(work folder: finish/, each by its inputs)"]
@@ -73,8 +73,9 @@ flowchart TD
    its own, beside the patches, the image, the lift and the compile: it reads the .nup, they compute. Then, on that
    thread, the assets (texts, prompts, shader list, pipeline lists, icon), into the work folder's `finish/`. The
    romfs's index, its note and the damaged files' list are written there too, and so are the game's name and icon:
-   nothing of the game folder changes before the finish (but a dump's `romfs/`, linked into it: its 26 GB is not
-   staged).
+   nothing the installed game reads changes before the finish (a dump's romfs is linked into the game folder as
+   `romfs.longshot-new/`, as its 26 GB is not staged, and takes `romfs/`'s place in the finish's swap, which puts the
+   old folder back if it fails).
 3. **Lift** (`lift`, `lift::whole`): unchanged units kept by their keys, a whole lift taken from the lifts' store by
    its key. The units' texts are not written ([below](#the-units-texts)).
 4. **Compile** (`compile`, `build_compile`): every object by its key from the object store, the rest compiled (a lifted
@@ -91,7 +92,7 @@ flowchart TD
    for any more, a language not reworded) are taken out in the same swap. Once the swap is in, what the builder put
    there that this build has none of goes: a damaged files' list, a dump's build's index (and, for a .nup's build, the
    dump's `romfs/`), and what old builders left (`bin/`'s game files, `.longshot_exefs/`, `.longshot_romfs*` but the
-   index's note). A `romfs/` goes only when it is the builder's: the installed note names it (`romfs/`, written when a
+   index's note), and, for a dump's build that could not link it, the `romfs/` an earlier build linked. A `romfs/` goes only when it is the builder's: the installed note names it (`romfs/`, written when a
    build linked it), or every file in it is a hard link of the dump the folder's record names. The game reads a
    `romfs/` before the .nup's index (`host/hos_main.c`), so a stale dump's folder would win; one of the player's own
    stays, said (`romfs_folder_kept`). A build from a dump refuses a game folder whose non-empty `romfs/` is not the
@@ -154,6 +155,7 @@ that changed are made again.
 | `libSDL2-2.0.so.0` / `SDL2.dll`, `SDL3.dll` | The controllers' library, beside the game; on Windows a shared FFmpeg's DLLs too |
 | `image.bin` | The game's image: its modules laid out, patched and relocated. Made from the dump: it never leaves the PC |
 | `longshot_romfs.idx` | The romfs's index: where each file of the romfs is in the player's .nup ([below](#the-romfs-read-in-place)) |
+| `longshot_romfs.dir` | Only for an unpacked dump whose romfs can't be hard-linked into the game folder: the path of the dump's `romfs` folder |
 | `longshot_damaged_files.txt` | Only for an incomplete dump: its damaged files and what is read in their place |
 | `texts/`, `prompts/`, `longshot_shaders.bin`, `longshot_pipeline_states_shipped.bin`, `cache/longshot_pipelines.bin`, `longshot.png` | The assets: the texts reworded for a PC, the other controllers' button prompts, the shader list, the shipped pipeline lists, the window's icon (Linux) |
 | `longshot_options.ini` (`config/build.ini`) | The shader preparation's level (`compile_shaders=`) when `--compile-shaders` was given. No `language.txt`: the game's language is the settings' `game_language=` ([the build](build.md)), and a leftover one is removed |
@@ -192,10 +194,24 @@ the same folder, and patches the last build fixed in, or such a copy (the build 
 copy is off), turned on or off, are built again there.
 
 There is no `romfs` folder: the game reads its romfs from the .nup. A game folder built from an unpacked dump (a
-developer's) has its `romfs` hard-linked in instead, and no index. What the game writes at run time (`cache/`,
+developer's) has its `romfs` hard-linked in instead, and no index. Where a link is refused (the dump on another drive, a
+file system without hard links), nothing is copied: `longshot_romfs.dir` names the dump's `romfs` folder, the build
+says so (`romfs_in_place`), and the game reads it there, so **the dump must stay where it was** (`romfs_moved` at the
+game's start otherwise). The game reads that note before a `romfs` folder or an index, and it goes in and out with the
+build's swap; the sandbox lets the game read the folder only when the build record names the same dump. A dump on a
+Windows network share is copied instead (`romfs_copied`, after a check for room: `romfs_no_room`), as the sandbox can't
+read a share. What the game writes at run time (`cache/`,
 `logs/`, saves) is in [architecture](architecture.md#the-game-folder).
 
 ### The romfs, read in place
+
+An [NXFormat](https://github.com/fab918/nxformat/blob/main/docs/SPEC.md) 0.2 or 0.3 archive needs an executable
+tree with `exefs/main` and `romfs`. The builder picks the newest executable snapshot of the game, skipping DLC.
+Each snapshot is already a complete view. The builder checks the catalog, manifest and block index hashes and
+writes the file's block references and slice checksums into the RomFS index. The game reads the archive in place,
+checking CRC-32C on the 16 KiB slices it reads and decoding compressed blocks individually. The selected NX header
+identifies the archive. Both readers check the two header pages independently and ignore bytes appended after
+the committed generation. After a committed edit or move, rebuild from the archive at its current location.
 
 A .nup already holds every romfs file whole, so the builder copies none of its 26 GB. It writes
 `longshot_romfs.idx` ([format](../../../builder/crates/game-files/src/romfs.rs)): each file's name, its offset and size
@@ -213,7 +229,8 @@ of at most 100 damaged ones.
 
 The game reads the romfs through one API, [`host/romfs.h`](../../../host/romfs.h) (`hos_romfs_stat`, `_read`,
 `_head`, `_list`, `_open`, `_file_read`, `_case`), over either place: the index (`host/romfs_index.c`) when the game
-folder has one, or a romfs folder (`--romfs <folder>`, or `romfs` beside the game). `host/nn_fs.c`, the game's own
+folder has one, or a romfs folder (`--romfs <folder>`, else the one `longshot_romfs.dir` names, else `romfs` beside
+the game). `host/nn_fs.c`, the game's own
 file calls, and the host's readers (the mods, the prompts, the sounds, the zstd dictionaries, the renderer's menu font)
 go through it. Every call may come from any thread: the index never changes once open, and a file is read at an offset.
 A zstd-stored file is decoded whole at its open, one copy for every open of it; closed copies are kept, 256 MB of
@@ -674,7 +691,7 @@ precision and rounded back, which is exact for an add, subtract, multiply, divid
 at least twice a half's 11 plus 2); its fused forms (FMADD, FMLA, FRECPS ...), estimates and fixed-point conversions
 are not covered, and stop the guest where it reaches one, as an undefined instruction does (the build goes on).
 FPCR.AHP and FZ16 are not modelled. The differences from the architecture this leaves are listed in
-`tests/test_lifter_semantics.py`, which checks every form against Unicorn.
+`tests/py/test_lifter_semantics.py`, which checks every form against Unicorn.
 
 Each arithmetic operation, square root, rounding, min/max, conversion and FRECPS/FRSQRTS has a fast path
 (`crates/sem/src/fpfast.rs`): the host's IEEE operation inline, which under the host's MXCSR (round to nearest, DAZ and
@@ -730,7 +747,7 @@ in, `libstdc++.a` or llvm-mingw's `libc++.a` (`scripts/longshot_builder.py`); CI
 ```
 cargo build --release -p longshot-builder                                   # target/release/longshot-builder
 mise run rust                                                               # rustfmt, clippy, cargo test: CI's rust job
-python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (tests/run_all.py runs it where its tools are)
+python -I tests/py/test_lifter_semantics.py --cargo cargo --cxx clang++
 ```
 
 - `mise run rust` (CI's `rust` job) runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
@@ -745,7 +762,7 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (t
 - `crates/a64/tests/llvm_mc.rs` checks the decoder against LLVM's disassembler (`llvm-mc -mcpu=cortex-a78c -M
   no-aliases`) word for word: random words in every encoding group, both must agree on whether each is an instruction
   and on its text. `LIFTER_WORDS=<n>` sets the words per group (40000 by default; 400000 has been run).
-- `tests/test_lifter_semantics.py` runs every instruction the semantics cover against Unicorn: random words of every
+- `tests/py/test_lifter_semantics.py` runs every instruction the semantics cover against Unicorn: random words of every
   integer, memory and system group, each lifted as a function of its own (through the passes too), compiled and run
   from random registers, flags and memory, all compared after; then fixed edge states (SDIV of the most negative number
   by -1, signed-edge CMP and CCMP, TBL and EXT at their index edges), and random sequences of covered words lifted as
@@ -758,16 +775,15 @@ python -I tests/test_lifter_semantics.py --cargo cargo --cxx clang++        # (t
   `read::read_exefs_of`), the real lift and compile (the game module alone, a test host with the real `host/romfs.c`
   and `builder/rt`); the program run and its result checked; then one instruction changed and the build again, which
   must compile only that unit. Linux only.
-- The site tests (`tests/test_*.py` that run a hook site's callback) run each hook as the lift lowers it, not a copy:
+- The site tests (the checks that run a hook site's callback) run each hook as the lift lowers it, not a copy:
   `longshot-builder dev site-hooks --tables game --build <build id> --out <file.ll> <name>=<site>[@<pc>[:<callee>]][/<ident>] ...`
   lifts each named site of the real tables in a small function of its own (no game code: its instructions are made up),
   through the passes and the IR writer as the whole lift does, and wraps it in `int <name>(Ctx *c)`, whose answer says
   where control goes after the hook (an entry that can return: 1 returns; a branch, jump or allow: 1 is taken; a
   replace: 1 when the callback ran instead of the instruction). `@<pc>` puts the site at the game's address, so a
-  replaced call's X30 is its return address; `:<callee>` is the function a replaced `bl` calls. `tests/sitehooks.py`
-  writes each hook's line in a test's fixture and links the IR clang compiled from it; its docstring says what the
-  fixture defines. Those tests take `--cc {clang} --cargo {cargo}` from `tests/run_all.py`: the IR's TLS is native, so
-  the fixture is compiled with clang on every OS (mingw's gcc emulates TLS and does not link with it).
+  replaced call's X30 is its return address; `:<callee>` is the function a replaced `bl` calls. A C test
+  links the IR clang compiled from it and defines what the hooks refer to (`hos_site_on_<ident>`, `hos_site_fn_<ident>`,
+  `hos_site_callee`). The IR's TLS is native, so the test is compiled with clang on every OS (mingw's gcc emulates TLS and does not link with it).
 - Each crate's own tests (`cargo test -p <crate>`) need no game: the read stage's run on .nup files they make, the
   driver's on stand-in stages (`Stages`), the compile's on small trees.
 

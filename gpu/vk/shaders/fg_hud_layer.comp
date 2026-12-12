@@ -9,7 +9,7 @@
 // and B = D1 - T * S1. A pixel whose T is not known yet, or no longer explains this frame (the HUD changed: a count, a
 // prompt, the hearts beating), is unknown, and the made frame takes the presented pixel there, as before
 // (shaders/fg_hud_composite.comp lays B + T * the made frame's scene). In the picture's own encoding: the game's blending is.
-// (tests/test_fsr3fi_hud_layer.py compiles hud_fit as C++, and makes fg_hud_layer_comp_spv.h: --write)
+// (gpu/vk/tests/framegen/fsr3fi_hud_layer.cpp compiles hud_fit as C++)
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D before;        // this frame's picture before the HUD (S1)
 layout(binding = 1) uniform sampler2D after;         // and as presented, the HUD on it (D1)

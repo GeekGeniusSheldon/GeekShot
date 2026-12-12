@@ -1,7 +1,7 @@
 // A draw's triangles split into islands (vk_rt_emitters.cpp, vk_rt_emit.cpp; from #1151's rt_emit_islands.h, GPL, without the patches and triangle lists of its path mode): a glowing lit
 // draw is often one batched mesh with several panes in it (a hall's windows are one draw), so a rule by the whole draw's bounds never fits. Triangles that share a vertex place (to a
 // millimetre) are one island; islands whose boxes lie close together are grouped into one shape (a window of several fields is one pane); each shape has its surface (area, winding
-// normal sum, centroid) and its bounds. Pure, with no Vulkan in it: tests/test_rt_panes.py builds and runs it (tests/test_rt_panes.cpp).
+// normal sum, centroid) and its bounds. Pure, with no Vulkan in it: gpu/vk/tests/rt/rt_panes.cpp builds and runs it.
 #pragma once
 
 #include <algorithm>

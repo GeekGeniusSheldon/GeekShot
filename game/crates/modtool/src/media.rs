@@ -9,42 +9,11 @@ use std::path::{Path, PathBuf};
 
 use crate::net::{Net, Watch};
 
-/// The most bytes an image may have.
-pub const BYTES_MAX: u64 = 4 << 20;
+pub use api::manifest::listing::image_size;
+/// The most bytes an image may have (a mod's listing's limit).
+pub const BYTES_MAX: u64 = api::manifest::listing::IMAGE_BYTES_MAX;
 /// The most pixels on a side.
-pub const PIXELS_MAX: u32 = 4096;
-
-/// What kind of image the bytes are, and its width and height: PNG or JPEG only.
-#[must_use]
-pub fn image_size(b: &[u8]) -> Option<(&'static str, u32, u32)> {
-    if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
-        let w = u32::from_be_bytes(b.get(16..20)?.try_into().ok()?);
-        let h = u32::from_be_bytes(b.get(20..24)?.try_into().ok()?);
-        return Some(("png", w, h));
-    }
-    if b.starts_with(&[0xFF, 0xD8]) {
-        // (the markers up to the first frame header, SOF0 to SOF15 but DHT, JPG and DAC)
-        let mut i = 2usize;
-        while i.checked_add(4)? <= b.len() {
-            if b[i] != 0xFF {
-                return None;
-            }
-            let marker = b[i + 1];
-            if marker == 0xFF {
-                i += 1;
-                continue;
-            }
-            let len = usize::from(u16::from_be_bytes([b[i + 2], b[i + 3]]));
-            if (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC) {
-                let h = u16::from_be_bytes([*b.get(i + 5)?, *b.get(i + 6)?]);
-                let w = u16::from_be_bytes([*b.get(i + 7)?, *b.get(i + 8)?]);
-                return Some(("jpg", u32::from(w), u32::from(h)));
-            }
-            i = i.checked_add(2)?.checked_add(len)?;
-        }
-    }
-    None
-}
+pub const PIXELS_MAX: u32 = api::manifest::listing::IMAGE_SIDE_MAX;
 
 /// The local file of the image at `url`, downloaded once into `<cache>/mods/media`; `None` when it cannot be had
 /// or is not an image this module keeps.
@@ -76,14 +45,14 @@ pub(crate) mod tests {
         let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
         b.extend_from_slice(&w.to_be_bytes());
         b.extend_from_slice(&h.to_be_bytes());
-        b.extend_from_slice(&[8, 6, 0, 0, 0]);
+        b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]); // (and the CRC)
         b
     }
 
     #[test]
     fn sizes_read() {
         assert_eq!(image_size(&png(64, 32)), Some(("png", 64, 32)));
-        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 20, 0, 40, 3];
+        let jpeg = [0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 0, 0, 0xFF, 0xC0, 0, 11, 8, 0, 20, 0, 40, 1, 1, 0x11, 0];
         assert_eq!(image_size(&jpeg), Some(("jpg", 40, 20)));
         assert_eq!(image_size(b"GIF89a"), None);
         assert_eq!(image_size(&[0xFF, 0xD8, 0xFF, 0xE0, 0xFF, 0xFF]), None);

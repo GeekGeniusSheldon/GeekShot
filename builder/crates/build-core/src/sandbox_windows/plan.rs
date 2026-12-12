@@ -51,6 +51,10 @@ pub struct Input {
     pub items_per_save_tree: bool,
     /// The settings' own folder, a profile's `settings\` or the game folder's (host/options_path.c).
     pub settings_dir: Option<String>,
+    /// An active pack owns its settings and stores. Never grant the pack folder as a whole.
+    pub modpack: Option<String>,
+    /// The read-only release, absent for packs the player made.
+    pub pack_release: Option<String>,
     /// The profile's profile.json, read alone (its switches, order and grants are the builder's to write: set_mods).
     pub mods_list: Option<String>,
     /// The profile's trust.json: read, never written (the builder's `trust` keeps it).
@@ -61,8 +65,10 @@ pub struct Input {
     pub dev_mods: Vec<String>,
     /// The builder's mod store's `blobs\` and `versions\` (`LONGSHOT_MOD_STORE`), read: two at most.
     pub mod_store: Vec<String>,
-    /// `--romfs`, else the game folder's `romfs\`.
+    /// `--romfs`, else the dump's folder [`Input::romfs_note`] names, else the game folder's `romfs\`.
     pub romfs: Option<String>,
+    /// The note that names a dump read where it is (`longshot_romfs.dir`), which the game opens.
+    pub romfs_note: Option<String>,
     /// The image's file, when it is not the game folder's image.bin.
     pub image: Option<String>,
     /// The player's .nup the RomFS is read from in place (the index's), read alone.
@@ -330,7 +336,7 @@ pub fn has_saves(input: &Input) -> bool {
 /// [`Input::items_per_save_tree`]; game/crates/api/src/services/items.rs): the user folder's is then neither granted
 /// nor made. An older game's profile start keeps the grant: that game reads the user folder's file in every run.
 pub fn profile_items(input: &Input) -> bool {
-    has_saves(input) && input.items_per_save_tree
+    input.modpack.is_some() || (has_saves(input) && input.items_per_save_tree)
 }
 
 /// The mods' items journal in the user folder: a start's with no launcher profile, or an older game's
@@ -393,13 +399,16 @@ pub fn plan(input: &Input) -> (bool, Grants) {
             if !under(user.as_deref().unwrap_or(""), g) {
                 p.add(i, user.as_deref(), Access::FileRead, false, "the user folder (listed, not written)");
             }
-            for sub in USER_SUBDIRS {
+            for sub in crate::files_rules::user_subdirs(i.modpack.is_some()) {
                 p.add_in(i, user.as_deref(), sub, Access::Write, true, "the user folder's");
             }
         }
         Some(u) => p.drop_path(u, "the user folder is not a drive's whole path"),
         None => {}
     }
+    p.add_in(i, i.modpack.as_deref(), "settings", Access::Read, false, "the mod pack's settings");
+    p.add_in(i, i.modpack.as_deref(), "modstore", Access::Write, true, "the mod pack's global and profile data");
+    p.add(i, i.pack_release.as_deref(), Access::Read, false, "the mod pack's release");
     match i.save_dir.as_deref().filter(|s| !s.is_empty()) {
         Some(s) if path_norm(s).is_some() => {
             let saves = path_norm(s);
@@ -470,6 +479,7 @@ pub fn plan(input: &Input) -> (bool, Grants) {
         p.add(i, Some(d), Access::Read, false, "the mod store, read");
     }
     p.add(i, i.romfs.as_deref(), Access::Read, false, "the RomFS");
+    p.add(i, i.romfs_note.as_deref(), Access::FileRead, false, "the RomFS's note");
     p.add(i, i.image.as_deref(), Access::FileRead, false, "the image");
     p.add(i, i.nup.as_deref(), Access::FileRead, false, "the player's .nup, its files read in place");
     // (the folder alone, listed: nothing in it is opened, mapped or written, and no ACL is changed)
@@ -537,7 +547,7 @@ pub fn plan(input: &Input) -> (bool, Grants) {
 
 #[cfg(test)]
 mod tests {
-    //! The plan's checks, from tests/test_sandbox_windows.py's C driver (`plan()`), on a launcher's layout with
+    //! The plan's checks, from host/tests/sandbox/win_plan.c's C driver (`plan()`), on a launcher's layout with
     //! made-up folders.
     use super::*;
 
@@ -764,7 +774,32 @@ mod tests {
         assert!(cache_needed(r"AMD\VkCache", &[]), "not known: made");
     }
 
-    /// A launcher profile's folder (tests/test_sandbox_profile.py): its mods\ read, its saves\ save tree written (the
+    #[test]
+    fn a_pack_keeps_its_stores_and_saves_apart() {
+        let mut i = layout();
+        let pack = r"D:\Profiles\two\modpacks\one.pack";
+        i.modpack = Some(pack.into());
+        i.pack_release = Some(format!(r"{pack}\release"));
+        i.settings_dir = Some(r"D:\Profiles\two\settings".into());
+        i.save_dir = Some(format!(r"{pack}\saves"));
+        i.mods_dir = Some(format!(r"{pack}\mods"));
+        i.mods_trust = Some(format!(r"{pack}\trust.json"));
+        i.mods_list = Some(format!(r"{pack}\profile.json"));
+        let p = made(&i);
+        assert!(has(&p, r"D:\Profiles\two\settings", Access::Read));
+        for sub in ["settings", "release", "mods"] {
+            assert!(has(&p, &format!(r"{pack}\{sub}"), Access::Read));
+        }
+        for sub in [r"saves\save", r"saves\save-work", r"saves\modstore", "modstore"] {
+            assert!(has(&p, &format!(r"{pack}\{sub}"), Access::Write));
+        }
+        for sub in ["save", "save-work", "modstore"] {
+            assert!(!has(&p, &format!(r"{}\{sub}", i.user_dir.as_deref().unwrap()), Access::Write));
+        }
+        assert!(!has(&p, pack, Access::Read));
+    }
+
+    /// A launcher profile's folder (host/tests/sandbox/folders_text.cpp): its mods\ read, its saves\ save tree written (the
     /// folder itself listed), its settings\ folder read (the builder writes its file), its profile.json and its trust.json read
     /// alone, and nothing else of it.
     #[test]

@@ -77,6 +77,9 @@ pub enum RomfsDir {
     Remove,
     /// Not the builder's: the player's own, left as it is and said.
     Theirs,
+    /// A dump's, made beside it as [`crate::folder::ROMFS_NEW`]: it takes its place at the swap
+    /// ([`crate::folder::RomfsSwap`]).
+    Replace,
 }
 
 /// What the disk under a folder can tell.

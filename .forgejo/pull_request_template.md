@@ -8,11 +8,19 @@
 
 ## Testing
 
-<!-- Tested: where you ran it (OS, GPU, driver), what you did and what you saw. A change the game runs ran in the
+<!-- Affects: where this can behave differently. "Nothing the game runs" for docs, tools and tests: test them as
+     they are used. "Any platform" for a change the game runs the same everywhere (game logic, data, a mod): any Tier
+     1 PC runs it. Otherwise name what differs: an OS (Windows, Linux, Steam Deck), a GPU vendor or driver, an
+     upscaler, a build. The review bot reads this line and
+     .forgejo/review-bot.toml's testing rules to decide what has to run before merge; it asks for nothing else.
+     Tested: where you ran it (OS, GPU, driver), what you did and what you saw. A change the game runs ran in the
      game on your own PC; for a fix, the bug's steps no longer show it. Then the checks.
-     Still to test: what this could affect that hasn't run, one item each: where (OS, GPU, or a Test Farm tag), what
+     Still to test: what hasn't run, one item each: a path or scenario Tested didn't reach (a rare one too), and each
+     platform Affects names (for "any platform", any Tier 1 PC runs an item): where (OS, GPU, or a Test Farm tag), what
      to do, what to expect, and who runs it: the Test Farm ("@Beanstalk <what to test>" as a comment) or a person,
      "by hand". "None" when Tested covers it. -->
+
+**Affects:** <nothing the game runs | any platform | which OS, GPU, driver, upscaler or build behaves differently>
 
 **Tested:** <where, what you did, what you saw>
 
@@ -70,6 +78,6 @@ Setup: <OS, GPU, driver; the scene and settings; what was measured, how>
 ### Ready to merge
 
 - [ ] Everything in Still to test has run, its results in Tested.
-- [ ] Tier 1 hardware it can affect is tested (docs/dev/standards.md, "Hardware tiers").
+- [ ] Tier 1 hardware it can affect is tested (docs/dev/standards.md, "Hardware tiers"; "any platform": any Tier 1 PC).
 - [ ] Approved in review, every comment answered.
 - [ ] CI passes on the head; on current `main`, measured again or a comment says why the numbers still hold.

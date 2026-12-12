@@ -1,5 +1,5 @@
 //! The texts' codes, their rewrite and the font's cmap against the C they were ported from
-//! (`tests/oracles/prompts_texts.c`, built when a C compiler is there), and the engine callbacks over the stand-in
+//! (`tests/support/oracles/prompts_texts.c`, built when a C compiler is there), and the engine callbacks over the stand-in
 //! host's guest memory.
 
 use std::path::{Path, PathBuf};
@@ -53,7 +53,7 @@ impl Oracle {
         let exe = dir.join("prompts_texts");
         let ok = Command::new(&cc)
             .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
-            .arg(repo.join("tests/oracles/prompts_texts.c"))
+            .arg(repo.join("tests/support/oracles/prompts_texts.c"))
             .arg("-o")
             .arg(&exe)
             .status()

@@ -1,0 +1,309 @@
+# Pieces of the host's threads and the replay's pin their checks compile (tests/README.md, "Cuts").
+
+# (reserved_core: hos_thread.c from the reserved core's comment to hos_thread_pin, its two cached choices asked again each time)
+[rc_hos_region]
+source = "host/hos_thread.c"
+between = ["/* The last physical core (its logical processors' mask), kept for the Vulkan back end", "void hos_thread_pin(void *h, const char *name) {"]
+replace = [["uint64_t hos_cache_cpus(void) {\n    static uint64_t mask = ~0ull;\n    if (mask != ~0ull) return mask;", "uint64_t hos_cache_cpus(void) {\n    uint64_t mask = ~0ull;"],
+           ["uint64_t hos_reserved_cpus(void) {\n    static uint64_t mask = ~0ull;\n    if (mask != ~0ull) return mask;", "uint64_t hos_reserved_cpus(void) {\n    uint64_t mask = ~0ull;"]]
+
+[[rc_hos_region.mutant]]
+name = "pick_reserved_core without the process's mask"
+replace = [["if (!masks[i] || (masks[i] & ~allowed)) continue;", "if (!masks[i]) continue;"]]
+
+[[rc_hos_region.mutant]]
+name = "Windows' last_fastest_core not passing the mask"
+replace = [["    return pick_reserved_core(masks, classes, n, process_cpus());\n}\n#endif\n#if !defined(_WIN32)", "    return pick_reserved_core(masks, classes, n, ~0ull);\n}\n#endif\n#if !defined(_WIN32)"]]
+
+[[rc_hos_region.mutant]]
+name = "Linux's last_fastest_core not passing the mask"
+replace = [["return pick_reserved_core(masks, classes, n, process_cpus());\n}\n#endif\nuint64_t", "return pick_reserved_core(masks, classes, n, ~0ull);\n}\n#endif\nuint64_t"]]
+
+[[rc_hos_region.mutant]]
+name = "the legacy path without the process's mask"
+replace = [["            if (mask & ~allowed) continue;\n", ""]]
+
+[[rc_hos_region.mutant]]
+name = "an unreadable process mask taken as no processor"
+replace = [["|| !proc) return ~0ull;", "|| !proc) return 0;"]]
+
+[rc_replay_pin]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct ReplayPin {"
+
+[rc_rt_place]
+source = "gpu/vk/vk_replay.cpp"
+between = ["/// (longshot) RX_VK_RT_HOME=1's guard (rt_pin::Guard)", "void replay_thread_main() {"]
+
+[[rc_rt_place.mutant]]
+name = "the replay thread's pin not checked"
+replace = [["const bool set = SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)pl.mask) != 0;", "const bool set = (SetThreadAffinityMask(GetCurrentThread(), (DWORD_PTR)pl.mask), true);"]]
+
+[rc_place]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    // (on the core the host keeps free of the game's threads, hos_reserved_cpus: its last physical one)", "    // (longshot, the render thread) A present that comes"]
+
+# (thread_records: the POSIX shim's thread records counted; the replay's pin and the gather's helper threads)
+[rc_posix]
+source = "host/posix/win32_posix.c"
+parts = [{whole = true}]
+replace = [["HThread *t = (HThread *)calloc(1, sizeof *t);\n    if (!t) return NULL;", "HThread *t = (HThread *)calloc(1, sizeof *t);\n    if (t) __atomic_add_fetch(&hthread_made, 1, __ATOMIC_RELEASE);\n    if (!t) return NULL;"],
+           ["        pthread_cond_destroy(&t->cv);\n        free(t);", "        pthread_cond_destroy(&t->cv);\n        free(t);\n        __atomic_add_fetch(&hthread_freed, 1, __ATOMIC_RELEASE);"]]
+
+[[rc_posix.mutant]]
+name = "a new thread keeps its maker's pin"
+replace = [["if (!t->pinned) apply_process_affinity(t->th)", "if (0) apply_process_affinity(t->th)"]]
+
+[rc_replay_pin_mask]
+source = "gpu/vk/vk_replay.cpp"
+block = "uint64_t replay_pin_mask() {"
+
+[rc_guest_bytes]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void helper_thread_start() {"}, {block = "const uint8_t* guest_bytes(uint64_t gpu, uint64_t n, std::vector<uint8_t>& scratch) {"}]
+
+# (small_stack: CreateThread's stack size over a static TLS block)
+[small_stack_create]
+source = "host/posix/win32_posix.c"
+between = ["static SIZE_T stack_round(", "HANDLE GetCurrentThread("]
+
+# (batch 31-32: the invalidate wrapper gives up the caller's virtual core around the renderer's call)
+[threads_vcore_away_back]
+source = "host/hos_thread.c"
+parts = [{block = "int hos_vcore_away(void) {\n"}, {block = "void hos_vcore_back(void) {\n"}]
+
+[threads_invalidate]
+source = "host/rx_backend.c"
+block = "void rx_nvn_invalidate("
+
+[[threads_invalidate.mutant]]
+name = "the core kept through the renderer's call"
+replace = [["    const int away = hos_vcore_away();\n    vk ?", "    const int away = 0;\n    vk ?"]]
+
+[[threads_invalidate.mutant]]
+name = "the quick look not asked"
+replace = [["vk->nvn_invalidate_quick(gpu, size)) return;", "0) return;"]]
+
+# (headless_renderer_cpus: the headless start's thread and hos_display_start)
+[headless_start]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static DWORD WINAPI headless_renderer_main(void *p) {"}, {block = "static void headless_renderer_start(void) {"},
+         {block = "void hos_display_start(void) {"}]
+
+[[headless_start.mutant]]
+name = "the renderer started on the game's own thread"
+replace = [["        headless_renderer_start();\n        return;", "        rx_start(NULL);\n        return;"]]
+
+# (host_cores: the cores the game sees)
+[host_cores]
+source = "host/hos_thread.c"
+block = "int hos_cores(void)"
+
+# (short_sleep: hos_thread.c's choice of how a sleep under a millisecond waits, and the sleeps that use it)
+[short_sleep]
+source = "host/hos_thread.c"
+parts = [{between = ["enum { SHORT_SLEEP_TIMER_THREADS", "\n"]}, {block = "static int process_threads(void) {"},
+         {block = "static int hos_short_sleep_timer("},
+         {between = ["static volatile LONG short_pollers;", "/* (virtual cores: a sleep gives"]}, {block = "static void sleep_away("},
+         {between = ["void hos_sleep_ns(int64_t ns) {", "static void sleep_ns(int64_t ns, int guest) {"]},
+         {block = "static void sleep_ns(int64_t ns, int guest) {"}, {block = "void hos_sleep_logged(int64_t ns, uint64_t lr) {"}]
+
+[[short_sleep.mutant]]
+name = "never: the processors not looked at"
+replace = [["threads > 0 && threads <= SHORT_SLEEP_TIMER_THREADS ? 1 : 0", "threads < 0 ? 1 : 0"]]
+
+[[short_sleep.mutant]]
+name = "presence: HOS_SHORT_SLEEP_TIMER=0 read by its presence"
+replace = [["env_value_off(asked) ? 0 : 2", "2"]]
+
+[[short_sleep.mutant]]
+name = "number: HOS_SHORT_SLEEP_TIMER read as a number"
+replace = [["env_value_off(asked) ? 0 : 2", "atoi(asked) != 0 ? 2 : 0"]]
+
+[[short_sleep.mutant]]
+name = "unwired: the game's sleeps passed on as the host's"
+replace = [["if (!on) { sleep_away(ns, 1); return; }", "if (!on) { sleep_away(ns, 0); return; }"]]
+
+[[short_sleep.mutant]]
+name = "host-too: the host's own short sleeps on the timer"
+replace = [["short_timer < (guest ? 1 : 2)", "!short_timer && (guest || 1)"]]
+
+[[short_sleep.mutant]]
+name = "one-group: one group's mask taken for the process's"
+replace = [["GetActiveProcessorGroupCount() == 1 && ", ""]]
+
+[[short_sleep.mutant]]
+name = "no-limit: the game's sleeps all yield past the cap"
+replace = [["InterlockedIncrement(&short_pollers) <= poll_cap", "(InterlockedIncrement(&short_pollers), 1)"]]
+
+[[short_sleep.mutant]]
+name = "serial-counted: a serial thread sent to the timer at the cap"
+replace = [["guest && poll_cap && !hos_thread_serial(hos_self())", "guest && poll_cap"]]
+
+[[short_sleep.mutant]]
+name = "leak: a poller never counted out"
+replace = [["if (counted) InterlockedDecrement(&short_pollers);", ""]]
+
+# (spin_always: nn_os_sync.c's spin_begin and the cached switch it reads)
+[spin_begin]
+source = "host/nn_os_sync.c"
+between = ["#include <emmintrin.h>\n", "static void spin_end("]
+
+[[spin_begin.mutant]]
+name = "every racing thread reads the switch: no lock around the cold read"
+replace = [["        adaptive = __atomic_load_n(&spin_adaptive, __ATOMIC_RELAXED);\n        if (adaptive < 0) {", "        adaptive = -1;\n        if (adaptive < 0) {"]]
+
+# (spin_by_role: the serial names and hos_spin_ns)
+[spin_role]
+source = "host/hos_thread.c"
+parts = [{between = ["enum { SHORT_SLEEP_TIMER_THREADS", "\n"]}, {between = ["static int serial_name(const char *name)", "\n\n"]},
+         {block = "int64_t hos_spin_ns(void) {"}]
+
+[[spin_role.mutant]]
+name = "no-role: the others spin as long as the serial threads"
+replace = [["hos_thread_serial(hos_self()) ? b >> 32 : b & 0xFFFFFFFF", "b >> 32"]]
+
+[[spin_role.mutant]]
+name = "no-clamp: the others spin longer than HOS_SPIN_US"
+replace = [["other = other > s ? s : other;", ""]]
+
+[[spin_role.mutant]]
+name = "no-off: a negative spin"
+replace = [["other < 0 ? 0 : ", ""]]
+
+[[spin_role.mutant]]
+name = "presentation: the Presentation Thread not serial"
+replace = [['!strcmp(name, "Presentation Thread")', "0"]]
+
+[[spin_role.mutant]]
+name = "no-gate: the short spin on 6 processors"
+replace = [["process_threads() > SHORT_SLEEP_TIMER_THREADS ? 5 : s", "5"]]
+
+[[spin_role.mutant]]
+name = "gate-at-6: the short spin from 6 processors on"
+replace = [["process_threads() > SHORT_SLEEP_TIMER_THREADS ? 5 : s", "process_threads() >= SHORT_SLEEP_TIMER_THREADS ? 5 : s"]]
+
+# (svc_core_mask: svcSetThreadCoreMask's empty mask)
+[svc_core_mask]
+source = "host/hos_svc.c"
+block = "int hos_svc_set_thread_core_mask(HosThread *t, int ideal, uint64_t mask) {"
+
+# (texels_vcore: rx_backend.c's texel reads and writes around the virtual core)
+[texels_vcore]
+source = "host/rx_backend.c"
+parts = [{block = "static int texels_keep_core("}, {block = "void rx_nvn_read_texels("}, {block = "void rx_nvn_write_texels("}]
+
+[[texels_vcore.mutant]]
+name = "the read keeps its core through the back end's wait"
+replace = [["    const int away = texels_keep_core() ? 0 : hos_vcore_away();\n    vk ? vk->nvn_read_texels(", "    const int away = 0;\n    vk ? vk->nvn_read_texels("]]
+
+# (thread_arg_self: the calling thread's own ThreadType answered first)
+[thread_arg]
+source = "host/hos_thread.c"
+block = "static HosThread *thread_arg(Ctx *c, uint64_t tt) {"
+
+[[thread_arg.mutant]]
+name = "scan: every call scans"
+replace = [["if (cur && cur->guest_tt == tt) return cur;", ""]]
+
+[[thread_arg.mutant]]
+name = "any: the calling thread answers for any ThreadType"
+replace = [["if (cur && cur->guest_tt == tt) return cur;", "if (cur) return cur;"]]
+
+# (thread_cpu_clock: the mods' budgets' fine thread clock on Windows, and the frame trace's per-thread times)
+[thread_cpu_clock]
+source = "host/hos_thread.c"
+between = ["/* (game_host.h, the game side's time::thread_cpu_ns and time::major_faults", "int64_t hos_thread_major_faults(void)"]
+
+[thread_times_of]
+source = "host/hos_thread.c"
+between = ["int hos_thread_times_of(const char *name, int64_t out[3]) {", "void hos_thread_destroy("]
+
+# (thread_locations: the thread.* named locations' lookup and the wrapper's mask)
+[thread_locations]
+source = "host/hos_thread.c"
+between = ["static struct {\n    uint64_t wrapper_entry", "void hos_thread_boost(int level) {"]
+
+# (thread_lookup: a reused ThreadType names the record created last on it)
+[thread_lookup]
+source = "host/hos_thread.c"
+parts = [{block = "static void track(HosThread *t) {"}, {block = "HosThread *hos_thread_of(uint64_t guest_tt) {"},
+         {block = "void hos_thread_destroy(HosThread *t) {"}]
+
+[[thread_lookup.mutant]]
+name = "first match"
+replace = [["if (threads[i]->guest_tt == guest_tt && (!r || threads[i]->id > r->id)) r = threads[i];", "if (threads[i]->guest_tt == guest_tt) { r = threads[i]; break; }"]]
+
+[[thread_lookup.mutant]]
+name = "last match"
+replace = [["if (threads[i]->guest_tt == guest_tt && (!r || threads[i]->id > r->id)) r = threads[i];", "if (threads[i]->guest_tt == guest_tt) r = threads[i];"]]
+
+[[thread_lookup.mutant]]
+name = "oldest id"
+replace = [["(!r || threads[i]->id > r->id)", "(!r || threads[i]->id < r->id)"]]
+
+# (thread_wake_cleanup: hos_thread_destroy's handles)
+[thread_destroy]
+source = "host/hos_thread.c"
+block = "void hos_thread_destroy(HosThread *t) {"
+
+[[thread_destroy.mutant]]
+name = "the wake event never closed"
+replace = [["    if (t->wake) CloseHandle(t->wake);\n", ""]]
+
+# (vcore_*: hos_thread.c's thread record and virtual-core block, the checks of escapes, starvation and masks)
+[vc_struct]
+source = "host/hos_thread.c"
+block = "struct HosThread {"
+
+[vc_core]
+source = "host/hos_thread.c"
+block = "int hos_thread_core(HosThread *t) {"
+
+[vc_affinity]
+source = "host/hos_thread.c"
+block = "void hos_thread_affinity(HosThread *t, int ideal, uint64_t mask) {"
+
+[vc_block]
+source = "host/hos_thread.c"
+between = ["static SRWLOCK vc_lock = SRWLOCK_INIT;", "\n#else\nint hos_vcores_on(void) { return 0; }"]
+
+# (vcore_fs_open: nn::fs OpenFile)
+[vc_fs_open]
+source = "host/nn_fs.c"
+parts = [{block = "static const char *romfs_rel(const char *path) {"}, {block = "HLE(_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci) {"}]
+
+# (vcore_region_free: hos_mem.c's region allocator and FreeAddressRegion)
+[vc_page_guard]
+source = "host/hos_mem.c"
+parts = [{block = "int hos_output_page_change_begin("}, {block = "void hos_output_page_change_end("}]
+
+[vc_region_alloc]
+source = "host/hos_mem.c"
+parts = [{block = "static uint64_t region_alloc("}, {block = "uint64_t hos_region_alloc("}]
+
+[vc_region_free]
+source = "host/hos_mem.c"
+block = "void hos_region_free(uint64_t addr) {"
+
+# (vcore_video_acquire: nn_video.c's decoder types and dec_acquire)
+[vc_video_types]
+source = "host/nn_video.c"
+parts = [{between = ["#define RESULT_NO_OUTPUT", "\n"]}, {between = ["#define POOL_MAGIC", "\n"]}, {between = ["#define DEC_MAGIC", "\n"]},
+         {between = ["#define MAX_SLOTS", "\n"]}, {between = ["#define MAX_QUEUE", "\n"]}, {between = ["#define SYNC_IDLE_TAG", "\n"]},
+         {between = ["#define SYNC_IDLE_MASK", "\n"]},
+         {between = ["typedef struct {\n    int w, h, format, count;", "\n/* the preference MakeDecodeImagePreference"]},
+         {between = ["typedef struct { uint8_t *rgba, *nv12;", "\n"]}, {between = ["typedef struct Pending {", "\n"]},
+         {between = ["typedef struct Overflow {", "\n"]}, {between = ["typedef void (*mf_av1_picture_fn)", "\n"]},
+         {between = ["typedef struct {\n    const char *name;", "\n#ifdef LONGSHOT_DAV1D"], end_first = true},
+         {between = ["typedef struct {\n    AVCodecContext *ctx;", "\n\n/* (longshot) the host objects"]}]
+
+[vc_dec_acquire]
+source = "host/nn_video.c"
+block = "static void dec_acquire(Ctx *c) {"
+
+# (batch 33-34: the setjmp slots of lifted code, a guest context's)
+[threads_setjmp]
+source = "host/hos_setjmp.c"
+parts = [{between = ["#define DEPTH", "#ifdef _WIN32"]}, {between = ["void **recomp_sj_push(", "void recomp_sj_pop("]},
+         {block = "void recomp_sj_pop("}]

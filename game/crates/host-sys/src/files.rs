@@ -91,6 +91,8 @@ pub fn save_root() -> Option<String> {
 pub struct SaveProgress {
     /// The latest opened.
     pub begun: u32,
+    /// A progress file is still open for writing or its close is being processed.
+    pub writing: bool,
     /// The latest committed with its caption, 0 none.
     pub done: u32,
     /// When that was ([`crate::time::now_ns`]'s clock).
@@ -104,7 +106,7 @@ pub fn save_progress() -> SaveProgress {
     {
         let mut p = SaveProgress::default();
         // SAFETY: three places writable for the call.
-        unsafe { crate::ffi::hos_fs_save_progress(&mut p.begun, &mut p.done, &mut p.done_ns) };
+        p.writing = unsafe { crate::ffi::hos_fs_save_progress(&mut p.begun, &mut p.done, &mut p.done_ns) } != 0;
         p
     }
     #[cfg(feature = "fake")]

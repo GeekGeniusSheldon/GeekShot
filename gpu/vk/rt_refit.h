@@ -3,7 +3,7 @@
 // distance morphs its vertices. Their triangles are the same from frame to frame (the same index stream and vertex count),
 // only the vertices move, so VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR keeps the tree and moves its boxes: the rays hit
 // the same triangles, the tree's boxes are only looser where the pose stretched them. A full build every kFullEvery frames
-// keeps that from growing. Nothing of Vulkan here, so that tests/test_rt_refit.py can build and run it without the game.
+// keeps that from growing. Nothing of Vulkan here, so that gpu/vk/tests/rt/rt_kept.cpp can build and run it without the game.
 #pragma once
 
 #include <cstdint>

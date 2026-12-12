@@ -74,7 +74,7 @@ int hos_game_module_apart(void);                     /* the module was loaded fr
 const char *hos_game_module_path(void);              /* that file's path (UTF-8), else NULL */
 void hos_game_icall(Ctx *c, uint64_t target);        /* the module's a64_icall: a call through a register */
 /* (these name the module's own types: declared with the lift runtime's a64.h, which has them. A test harness's
-   stand-in a64.h, Ctx and A64_PTR alone (tests/test_fs_save_commit.py), leaves them out) */
+   stand-in a64.h, Ctx and A64_PTR alone (host/tests/fs/save_commit.cpp), leaves them out) */
 #ifdef A64_MODULE_ABI
 const char *hos_game_module_check(const A64Module *m);   /* why a table cannot be used, or NULL */
 const A64Image *hos_game_image(void);                /* the image's boot constants */
@@ -151,7 +151,7 @@ static inline void *hos_guest_range(uint64_t a, uint64_t n) {
    the page changed again. Any thread may call them at any time: the mark is a lock-free store, as the lifted code's
    own after each of its stores, and one made while a capture is being taken stays set for the next capture. Why they
    exist: memory the renderer had imported was zeroed at a free with no mark, and the renderer's copies of it (mirror,
-   capture, write-back shadow) kept the old bytes. tests/test_host_guest_writes.py stops a new memset or memcpy into
+   capture, write-back shadow) kept the old bytes. host/tests/memory/guest_writes.cpp stops a new memset or memcpy into
    guest memory that is neither one of these nor followed by a mark, unless it is on its list with the reason.
    The caller has checked the range (hos_guest_range). */
 static inline void hos_guest_fill(uint64_t a, int value, uint64_t n) {
@@ -220,7 +220,8 @@ void hos_sample_write(void *file, const char *line);   /* (a FILE *: hos.h reads
 void hos_fatal(Ctx *c, const char *fmt, ...);
 
 /* ---- guest memory (hos_mem.c) */
-uint64_t hos_sys_alloc(uint64_t size, uint64_t align);     /* zeroed, from the system region, never freed */
+uint64_t hos_sys_alloc(uint64_t size, uint64_t align);     /* zeroed, from the system region, never freed; 0 full */
+uint64_t hos_sys_xalloc(uint64_t size, uint64_t align);    /* hos_sys_alloc's, or the run ends (the region full) */
 uint64_t hos_region_alloc(uint64_t size, uint64_t align);  /* address space above the heap */
 void hos_region_free(uint64_t addr);
 void hos_pages_mark_given_back(uint64_t a, uint64_t n, int back);   /* (longshot, hos_mem.c) the game gave the pages back (1), mapped them (0) */

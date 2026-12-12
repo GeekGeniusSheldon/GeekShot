@@ -12,6 +12,8 @@ use api::error::ErrorClass;
 use api::services::host::{ContentReader, ReadJob};
 use serde_json::Value as J;
 
+use super::layered::Layered;
+
 /// The message files an actor's name is looked for in, in order (the game's reader's).
 const NAME_FILES: [&str; 3] = ["ActorMsg/PouchContent.msbt", "ActorMsg/Enemy.msbt", "ActorMsg/Npc.msbt"];
 /// The place names' message file.
@@ -49,6 +51,17 @@ struct Data {
     language: Option<String>,
     /// The content stage's texts (its outputs' `patches/texts-<code>-<n>.json`), over the game's.
     staged: BTreeMap<String, Archive>,
+    /// The content stage's outputs (`game.content.outputs`), for its other layers.
+    outputs: J,
+    /// Its rows, changed placements and packs over the test's data, made once at the first read after either changed.
+    layered: Option<Layered>,
+}
+
+impl Data {
+    /// The layers over the test's data, as the game's merge makes them (`layered`).
+    fn layered(&mut self) -> &Layered {
+        self.layered.get_or_insert_with(|| Layered::of(&self.outputs, &self.tables, &self.placements, &self.components))
+    }
 }
 
 /// The reader, its data shared with the fake game's members.
@@ -73,6 +86,7 @@ impl FakeReader {
     /// `game.contentData(data)`: the game's data from now on, each part given replacing that part.
     pub fn set(&self, a: &J) {
         let mut d = self.lock();
+        d.layered = None;
         if let Some(t) = a.get("tables") {
             d.tables = obj_map(t, |rows| rows.as_array().cloned());
         }
@@ -98,7 +112,8 @@ impl FakeReader {
         self.lock().language.clone().unwrap_or_else(|| "en-US".into())
     }
 
-    /// The content stage's outputs (`game.content.outputs`): its text archives served over the game's.
+    /// The content stage's outputs (`game.content.outputs`): its text archives served over the game's, and its rows,
+    /// changed placements and packs (`layered`).
     pub fn staged(&self, outputs: &J) {
         let mut staged: BTreeMap<String, Archive> = BTreeMap::new();
         for (path, v) in outputs.as_object().into_iter().flatten() {
@@ -112,7 +127,10 @@ impl FakeReader {
                 }
             }
         }
-        self.lock().staged = staged;
+        let mut d = self.lock();
+        d.staged = staged;
+        d.outputs = outputs.clone();
+        d.layered = None;
     }
 
     /// The archive's code of a language (`None`: the game's own), or the game's error.
@@ -161,12 +179,15 @@ impl ContentReader for FakeReader {
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (ErrorClass, String)> {
         match job {
             ReadJob::Row { table, key } => {
-                let d = self.lock();
-                let rows = d
-                    .tables
-                    .get(table)
-                    .ok_or_else(|| (ErrorClass::UnknownName, format!("no table \"{table}\" in this game (RSDB/)")))?;
-                Ok(rows.iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key)).map(J::to_string))
+                let mut d = self.lock();
+                if !d.tables.contains_key(table) {
+                    return Err((ErrorClass::UnknownName, format!("no table \"{table}\" in this game (RSDB/)")));
+                }
+                d.layered();
+                let d = &*d;
+                let changed = d.layered.as_ref().and_then(|l| l.tables.get(table));
+                let rows = changed.or_else(|| d.tables.get(table)).into_iter().flatten();
+                Ok(rows.into_iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key)).map(J::to_string))
             }
             ReadJob::Text { language, file, label, tags } => {
                 let code = self.code(language.as_deref())?;
@@ -186,13 +207,22 @@ impl ContentReader for FakeReader {
                 ))
             }
             ReadJob::Component { actor, name } => {
-                Ok(self.lock().components.get(actor).and_then(|c| c.get(name)).map(J::to_string))
+                let mut d = self.lock();
+                d.layered();
+                let d = &*d;
+                Ok(d.layered.as_ref().and_then(|l| l.component(&d.components, actor, name)).map(|c| c.to_string()))
             }
             ReadJob::Placements { map, param, actor, .. } => {
-                let d = self.lock();
+                let mut d = self.lock();
+                d.layered();
+                let d = &*d;
+                // (the test's rows, each a change changed in its place)
+                let changed = d.layered.as_ref().and_then(|l| l.placements.get(map));
                 Ok(d.placements.get(map).map(|rows| {
                     let matched: Vec<&J> = rows
                         .iter()
+                        .enumerate()
+                        .map(|(i, row)| changed.and_then(|c| c.get(&i)).unwrap_or(row))
                         .filter(|row| {
                             actor.as_deref().is_none_or(|name| row.get("actor").and_then(J::as_str) == Some(name))
                                 && param

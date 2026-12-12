@@ -1,0 +1,29 @@
+# Pieces of vk_reflex.cpp its checks compile (tests/README.md, "Cuts"). Their switches are read at each call here, not
+# once, so one process checks every value.
+
+[reflex_mode]
+source = "gpu/vk/vk_reflex.cpp"
+parts = [{block = "int decide_mode() {"}, {block = "int wanted_mode() {"}, {block = "void apply_mode(uint32_t minimum) {"},
+         {block = "bool reflex_fg_holds_on() {"}]
+replace = [["static const char* e = getenv(", "const char* e = getenv("]]
+
+[[reflex_mode.mutant]]
+name = "frame generation does not hold the row's Off at On"
+replace = [["mode = fg ? std::max(1, row) : row;", "mode = row;"]]
+
+[[reflex_mode.mutant]]
+name = "a refused mode taken as set"
+replace = [["r.refused = want;\n        return;", "r.refused = want;"]]
+
+[reflex_consumers]
+source = "gpu/vk/vk_reflex.cpp"
+parts = [{block = "bool off_paced()"}, {block = "bool engaged()"}, {block = "bool on()"}, {block = "void mark("},
+         {block = "void reflex_swapchain_info("}, {block = "bool reflex_swapchain_stale()"}, {block = "void reflex_swapchain_created("},
+         {block = "void reflex_swapchain_destroyed()"}, {block = "void reflex_present_begins()"}, {block = "void reflex_submit_ends()"},
+         {block = "const void* reflex_present_id("}, {block = "void reflex_presented()"}, {block = "void reflex_sleep()"},
+         {block = "uint64_t reflex_frame()"}, {block = "void reflex_game_submitted()"}, {block = "const void* reflex_submit_id("}]
+replace = [["static const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 1);", "const bool v = env_on_or(\"RX_VK_REFLEX_OFF_PACED\", 1);"]]
+
+[[reflex_consumers.mutant]]
+name = "a destroyed swapchain is still marked and slept on"
+replace = [["    r.swapchain = VK_NULL_HANDLE;\n    r.latency = false;", "    r.latency = false;"]]

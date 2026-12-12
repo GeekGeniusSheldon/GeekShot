@@ -1,0 +1,24 @@
+# The game's files' wiring (tests/README.md): text a source must have.
+
+# (test_damaged_rom_files: an incomplete dump's three damaged textures read as their stand-ins, whoever unpacked the romfs)
+[[rule]]
+file = "game/crates/game-core/src/layout/fixes.rs"
+has = ["\"Tex/CmnTex_Map_Soil_FairyFountain_Floor_D_Nrm.bntx.zs\",\n            \"Tex/CmnTex_Map_Sand_FairyFountain_Sand_A_Nrm.bntx.zs\",",
+       '("Tex/Rock_WaterTemple_Gate_M_01_Nrm.bntx.zs", ',
+       '("Tex/RBake_Scene_GanonStage_G_2_1_d0_t0.bntx.zs", "Tex/RBake_Scene_GanonStage_G_2_2_d0_t0.bntx.zs")']
+why = "the 23.3 GB dumps' damaged textures each have their stand-in"
+
+[[rule]]
+file = "host/nn_fs.c"
+has = ["if (!want_write) hos_stand_in_damaged(g, path, sizeof path);"]
+why = "OpenFile asks for a stand-in of a file it reads, not of one it writes"
+
+[[rule]]
+file = "game/crates/longshot-game/src/romfs.rs"
+has = ['pub unsafe extern "C" fn hos_stand_in_damaged(', "damaged_files::stand_in("]
+why = "longshot-game exports the stand-in over game_core::fixes::damaged_files"
+
+[[rule]]
+file = "game/game.h"
+has = ["int hos_stand_in_damaged(const char *guest, char *path, size_t cap);"]
+why = "game.h declares it"

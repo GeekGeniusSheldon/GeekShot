@@ -14,16 +14,9 @@ use crate::config;
 use crate::layout::GAME_SLOTS;
 
 /// The folder number of a quest's slot (`logical`, 0 up): below 6 the game's (`slot_00`..`slot_05`, Master Quest
-/// `slot_06`..`slot_11`), past them normal `12 + 2(i - 6)`, Master Quest `13 + 2(i - 6)`.
-#[must_use]
-pub fn file_slot(master_quest: bool, logical: u32) -> u32 {
-    let game = GAME_SLOTS as u32;
-    if logical < game {
-        logical + if master_quest { game } else { 0 }
-    } else {
-        2 * game + 2 * (logical - game) + u32::from(master_quest)
-    }
-}
+/// `slot_06`..`slot_11`), past them normal `12 + 2(i - 6)`, Master Quest `13 + 2(i - 6)`. Shared with the title skip,
+/// which turns a folder back into its quest and record ([`api::save_start::quest_slot`]).
+pub use api::save_start::file_slot;
 
 /// `save.fileSlot` (replace `str w19, [x9, #0xc]` in `f_811f4910`; w19 the slot, already 6 higher in Master Quest
 /// (w10 bit 0): the game's `csel`): the mapped folder number stored, and kept in w19.
@@ -67,32 +60,4 @@ pub fn on_file_slot_other(cx: &mut SiteCx<'_, '_>) -> i32 {
 /// `save.fileSlotThird` (`f_832e1db0`, the flag in w11).
 pub fn on_file_slot_third(cx: &mut SiteCx<'_, '_>) -> i32 {
     store_mapped(cx, 11)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_game_s_six_are_as_they_were() {
-        for i in 0..6 {
-            assert_eq!(file_slot(false, i), i);
-            assert_eq!(file_slot(true, i), 6 + i);
-        }
-    }
-
-    #[test]
-    fn past_six_the_quests_take_turns_to_slot_99() {
-        assert_eq!((file_slot(false, 6), file_slot(true, 6)), (12, 13));
-        assert_eq!((file_slot(false, 7), file_slot(true, 7)), (14, 15));
-        assert_eq!((file_slot(false, 49), file_slot(true, 49)), (98, 99));
-        let mut seen = std::collections::BTreeSet::new();
-        for mq in [false, true] {
-            for i in 0..50 {
-                assert!(seen.insert(file_slot(mq, i)), "each folder once");
-            }
-        }
-        assert_eq!(seen.len(), 100);
-        assert_eq!(seen.last(), Some(&99));
-    }
 }

@@ -30,7 +30,7 @@
    host reads that row as off while this one is on (host/nn_hid.c PADS_IN_BACKGROUND_SETTING), and the decision here does
    not ask for it. It keeps the sound off behind other windows as Mute in background does (host/nn_audio.c
    audio_player_gain): silence too in the moment before a hold. Never in a run without a window to come back to: HOS_HEADLESS, HOS_WINDOW_NOACTIVATE (a test run opened behind
-   the window in front), an input recording played back (HOS_INPUT_PLAY). tests/test_pause_background.py */
+   the window in front), an input recording played back (HOS_INPUT_PLAY). host/tests/pause/decide.c */
 #include "hos.h"
 #include "background_pause.h"
 #include "../gpu/vk/vk_api.h"   /* (HOS_OPT_BACKGROUND_PAUSED) */
@@ -49,7 +49,7 @@ enum { PAUSE_LOOK_MS = 250 };
 static const int64_t PAUSE_SETTLE_NS = 200000000LL;
 static const int64_t PAUSE_RETRY_NS = 5000000000LL;
 
-/* ---- the decisions (plain functions: tests/test_pause_background.py compiles them) ------------------------------- */
+/* ---- the decisions (plain functions: host/tests/pause/decide.c compiles them) ------------------------------- */
 /* Whether the game's window counts as in front: ours, or an overlay over it while the last normal window in front was
    ours (*last_normal_was_us keeps that between calls) */
 static int pause_front_decide(int ours, int overlay, int *last_normal_was_us) {

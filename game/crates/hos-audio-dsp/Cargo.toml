@@ -1,0 +1,11 @@
+[package]
+name = "hos-audio-dsp"
+description = "The audio renderer's mixing loops on host code (HOS_NATIVE_AUDIO_DSP): the kernels host/nn_audio.c calls, giving its own loops' bits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

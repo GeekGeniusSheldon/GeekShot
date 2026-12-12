@@ -57,27 +57,46 @@ pub struct ListRec {
     pub usable: bool,
     /// `+472`: 1 an autosave.
     pub autosave: u8,
+    /// `+0x20` set: it has a caption heap, so a save in it can be shown (#3509).
+    pub caption: bool,
 }
 
 /// The list's entries over `recs` (the caption array in its order, newest first): each usable record that is not an
 /// autosave, with its slot, as `(index into recs, slot)`. The second value is the slot a new save goes into (the
-/// prompt's), or -1: the lowest slot of `0..n` that no usable record holds, while a record is unused (the place its
-/// caption takes). Manual saves have no limit but the slots.
+/// prompt's), or -1: the lowest slot that no usable record holds, while a record with a caption heap is unused (the
+/// place its caption takes: the refresh puts the save there, #3509; a save in a record without one is a blank card). Manual saves have no limit but the slots, and
+/// the run's autosaves' room ([`entries_with`]).
 #[must_use]
 pub fn entries(recs: &[ListRec]) -> (Vec<(usize, i32)>, i32) {
+    entries_with(recs, config::auto_limit())
+}
+
+/// [`entries`] with `auto_limit` autosaves kept. While some records have a caption heap and some none (#3509), the
+/// entries are the records with one alone (a save in a record without one is a blank card, and saved over stays one),
+/// and a new save needs room left for the autosaves ([`slots::keeps_autosave_room`]). With no record with a heap
+/// (Master Quest beside 50 normal records) or all of them, every one, as read.
+#[must_use]
+pub fn entries_with(recs: &[ListRec], auto_limit: i32) -> (Vec<(usize, i32)>, i32) {
+    let room = recs.iter().filter(|r| r.caption).count();
+    let shown = |r: &ListRec| r.caption || room == 0;
     let mut list = Vec::new();
     let mut empty = false;
     for (i, r) in recs.iter().enumerate() {
         if r.usable && r.autosave != 1 && r.slot >= 0 {
-            list.push((i, r.slot));
-        } else if !r.usable {
+            if shown(r) {
+                list.push((i, r.slot));
+            }
+        } else if !r.usable && r.caption {
             empty = true;
         }
     }
+    let manual = recs.iter().filter(|r| r.caption && r.usable && r.autosave != 1).count();
+    // (any slot no save holds: the refresh puts the new save into an unused record with a heap, whatever its number,
+    // and the records with one are no run of numbers, #3509)
     let n = i32::try_from(recs.len()).unwrap_or(i32::MAX);
     let free = (0..n).find(|s| !recs.iter().any(|r| r.usable && r.slot == *s));
     let new_slot = match free {
-        Some(s) if empty => s,
+        Some(s) if empty && slots::keeps_autosave_room(manual, room, recs.len(), auto_limit) => s,
         _ => -1,
     };
     (list, new_slot)
@@ -360,8 +379,10 @@ fn pane_beside(pane: u64, name: &str) -> u64 {
 
 /// `saves.overlayShow` (the overlay's first `n` guides shown, the others hidden), with the third guide's pane among
 /// the ones it shows and hides: the overlay's own array counts the layout's two, so for the call it is given one with
-/// the copy as its third, and its own back after. Without the copy (not made, not found), the overlay's own call.
-fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
+/// the copy as its third, and its own back after. Without the copy (not found, or no memory for the array), the
+/// overlay's own call, `n` at most its own count. Whether it was shown, and the guides the overlay had for it (3 with
+/// the copy).
+fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> (bool, u64) {
     let count = mem::read::<u32>(screen, l::OVERLAY_GUIDES_N).unwrap_or(0);
     let own = mem::read_ptr(screen, l::OVERLAY_GUIDES).unwrap_or(0);
     let (first, second) = if count == 2 && own != 0 {
@@ -373,7 +394,9 @@ fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
     let arr = match GUIDE_ARRAY.load(Ordering::Acquire) {
         0 if third != 0 => {
             let Some(a) = host_sys::mem::sys_alloc(32, 16) else {
-                return call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok();
+                log::once("save menu: the system region is full (the guides' array): two guides shown");
+                let n = n.min(u64::from(count));
+                return (call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok(), u64::from(count));
             };
             match GUIDE_ARRAY.compare_exchange(0, a, Ordering::AcqRel, Ordering::Acquire) {
                 Ok(_) => a,
@@ -392,13 +415,14 @@ fn show_guides(g: &mut GuestCtx<'_>, screen: u64, n: u64) -> bool {
     if third == 0 {
         log::once("save menu: the overlay's third guide pane (Pa_Guide_02) not found: two guides shown");
     }
-    let shown = call::at(g, Location::saves_overlayShow, &[screen, n]).is_ok();
+    let have = if swapped { 3 } else { u64::from(count) };
+    let shown = call::at(g, Location::saves_overlayShow, &[screen, n.min(have)]).is_ok();
     if swapped || mem::read_ptr(screen, l::OVERLAY_GUIDES) == Some(arr) {
         // (the count first: a reader between the two sees the array with three, or its own with two)
         let _ = mem::write::<u32>(screen, l::OVERLAY_GUIDES_N, count);
         let _ = mem::write::<u64>(screen, l::OVERLAY_GUIDES, own);
     }
-    shown
+    (shown, have)
 }
 
 /// The title's pane path in guest memory, made at its first use; 0 when the system region is full.
@@ -461,19 +485,28 @@ fn guides(g: &mut GuestCtx<'_>, prompts: Prompts) {
         return;
     }
     GUIDES_CHANGED.store(true, Ordering::Relaxed);
-    let made = show_guides(g, screen, if new { 3 } else { 2 })
+    let (shown, have) = show_guides(g, screen, if new { 3 } else { 2 });
+    // (X's guide only when the overlay had the third: the X press still makes a new save without it)
+    let x_guide = new && have >= 3;
+    let made = shown
         && call::at(g, Location::saves_overlayGuide, &[screen, 0, l::KEY_A, l::LABEL_BACK]).is_ok()
         && call::at(g, Location::saves_overlayGuide, &[screen, 1, l::KEY_B, l::LABEL_BACK]).is_ok()
-        && (!new || call::at(g, Location::saves_overlayGuide, &[screen, 2, l::KEY_X, l::LABEL_RESET]).is_ok());
+        && (!x_guide || call::at(g, Location::saves_overlayGuide, &[screen, 2, l::KEY_X, l::LABEL_RESET]).is_ok());
     let layout = mem::read_ptr(screen, l::OVERLAY_LAYOUT).unwrap_or(0);
     if made && layout != 0 {
         let select = select_text(g, buf);
         let _ = call::at(g, Location::saves_layoutSetText, &[layout, buf + 160, select, 1, 0]);
-        if new {
+        if x_guide {
             let _ = call::at(g, Location::saves_layoutSetText, &[layout, buf, buf + 128, 1, 0]);
         }
         let which = if select == buf + 280 { " (Select in English: the pause menu's message not found)" } else { "" };
-        let x = if new { format!(", X {NEW_SAVE}") } else { " (every slot held: no Save as New)".to_owned() };
+        let x = if x_guide {
+            format!(", X {NEW_SAVE}")
+        } else if new {
+            format!(" (X {NEW_SAVE} without its guide: the overlay has two)")
+        } else {
+            " (no slot for a new save: no Save as New)".to_owned()
+        };
         log::say(format!("save menu: the prompts: A Select, B Back{x}{which}"));
     }
 }
@@ -489,6 +522,35 @@ pub fn on_list_begin(cx: &mut SiteCx<'_, '_>) -> i32 {
     cx.next()
 }
 
+/// The records of the manager's active array, in its order, as the entries read them, and each one's address; `None`
+/// when the manager is not there and ready or a record cannot be read.
+fn list_records(mgr: u64) -> Option<(Vec<ListRec>, Vec<u64>)> {
+    if mgr == 0 || mem::read::<u8>(mgr, l::MGR_STATE) != Some(l::MGR_READY) {
+        return None;
+    }
+    let mq = mem::read::<u8>(mgr, l::MGR_MQ_MODE).unwrap_or(0) != 0;
+    let arr = mgr + if mq { l::MGR_MQ } else { l::MGR_NORMAL };
+    let n = mem::read::<i32>(arr, 0).unwrap_or(0);
+    let ptrs = mem::read_ptr(arr, 8).unwrap_or(0);
+    if !(1..=128).contains(&n) || ptrs == 0 {
+        return None;
+    }
+    let mut recs = Vec::with_capacity(n as usize);
+    let mut at = Vec::with_capacity(n as usize);
+    for i in 0..n as u64 {
+        let r = mem::read_ptr(ptrs, 8 * i).unwrap_or(0);
+        mem::at(r, 0, l::REC_LIST_READ)?;
+        at.push(r);
+        recs.push(ListRec {
+            slot: mem::read::<i32>(r, l::REC_SLOT).unwrap_or(-1),
+            usable: mem::read::<u8>(r, l::REC_USABLE).unwrap_or(0) & 1 != 0,
+            autosave: mem::read::<u8>(r, l::REC_AUTOSAVE).unwrap_or(0),
+            caption: mem::read_ptr(r, l::REC_CAPTION_HEAP).is_some_and(|h| h != 0),
+        });
+    }
+    Some((recs, at))
+}
+
 fn begin(g: &mut GuestCtx<'_>) {
     set(State::Idle); // (a Save left before its close: begun again)
     let new_file = crate::newsave::take_asked();
@@ -500,30 +562,8 @@ fn begin(g: &mut GuestCtx<'_>) {
         return;
     }
     let mgr = slots::caption_manager();
-    if mgr == 0 || mem::read::<u8>(mgr, l::MGR_STATE) != Some(l::MGR_READY) {
-        return;
-    }
-    let mq = mem::read::<u8>(mgr, l::MGR_MQ_MODE).unwrap_or(0) != 0;
-    let arr = mgr + if mq { l::MGR_MQ } else { l::MGR_NORMAL };
-    let n = mem::read::<i32>(arr, 0).unwrap_or(0);
-    let ptrs = mem::read_ptr(arr, 8).unwrap_or(0);
-    if !(1..=128).contains(&n) || ptrs == 0 {
-        return;
-    }
-    let mut recs = Vec::with_capacity(n as usize);
-    let mut at = Vec::with_capacity(n as usize);
-    for i in 0..n as u64 {
-        let r = mem::read_ptr(ptrs, 8 * i).unwrap_or(0);
-        if mem::at(r, 0, l::REC_LIST_READ).is_none() {
-            return;
-        }
-        at.push(r);
-        recs.push(ListRec {
-            slot: mem::read::<i32>(r, l::REC_SLOT).unwrap_or(-1),
-            usable: mem::read::<u8>(r, l::REC_USABLE).unwrap_or(0) & 1 != 0,
-            autosave: mem::read::<u8>(r, l::REC_AUTOSAVE).unwrap_or(0),
-        });
-    }
+    let Some((recs, at)) = list_records(mgr) else { return };
+    let _ = slots::caption_room(mgr); // (its count said once in the log)
     let shown: Vec<String> = recs.iter().map(|r| format!("{}:{}:{}", r.slot, u8::from(r.usable), r.autosave)).collect();
     log::debug(format!("save menu: the records (slot:usable:autosave): {}", shown.join(" ")));
     let (list, new_slot) = entries(&recs);
@@ -538,11 +578,16 @@ fn begin(g: &mut GuestCtx<'_>) {
             log::say(format!("save as new: the confirm saves into slot {new_slot} (titled: {titled})"));
             return;
         }
-        // (every slot held since the X: no new save, the Save as Save makes it, the list with two or more)
-        log::say("save as new: every slot is held: the Save goes on as Save".to_owned());
+        // (no slot with room for a new save since the X, the autosaves' room kept: the Save goes on as Save, the list
+        // with two or more)
+        log::say("save as new: no slot with room for a new save: the Save goes on as Save".to_owned());
     }
     if list.len() < 2 {
         return; // (none or one manual save: the game's own confirm, the one save overwritten; Save as New adds more)
+    }
+    if !switch::reserve() {
+        log::once("save menu: the system region is full (the confirm's mode word): the game's confirm");
+        return;
     }
     {
         let mut e = entries_lock();
@@ -605,7 +650,9 @@ pub fn on_list_count(cx: &mut SiteCx<'_, '_>) -> i32 {
     if config::list_on() {
         let g = cx.guest();
         let length = g.w(1);
-        if let Some(held) = slots::saves_held(slots::caption_manager()) {
+        let mgr = slots::caption_manager();
+        let _ = slots::caption_room(mgr); // (its count said once in the log)
+        if let Some(held) = slots::saves_held(mgr) {
             g.set_x(1, u64::from(load_length(held, length)));
         }
     }
@@ -659,6 +706,10 @@ fn first_part(screen: u64) -> u64 {
 /// B pressed answers `Pa_CheckButton_01`, the confirm's Cancel; X pressed, with room for a new save, answers
 /// `Pa_CheckButton_00`, the confirm's Save, into the new save's slot.
 pub fn on_list_back(cx: &mut SiteCx<'_, '_>) -> i32 {
+    // (the same request answers the title's buttons: a load a mod asked for there, whether the Save slots run or not)
+    if api::title_skip::answer_explicit(cx.guest()) || game_core::title_menu::answer(cx.guest()) {
+        return 1;
+    }
     if now() != State::Open {
         return 0;
     }
@@ -882,13 +933,14 @@ fn entered(g: &mut GuestCtx<'_>, node: u64, to_confirm: bool) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_third_guide_pane_is_found_beside_the_overlays_own_by_its_name() {
-        const TABLE: u64 = 0x8460_2000;
+    const TABLE: u64 = 0x8460_2000;
+    const PANES: u64 = 0x8461_0000;
+
+    /// A fake layout's pane table: RootPane, N_Footer_00, Pa_Guide_00, 01 and 02 (the copy), in a fresh fake host.
+    fn guide_panes() {
         const RES: u64 = 0x8460_3000;
         const NAMES: u64 = 0x8460_4000;
         const TEXT: u64 = 0x8460_5000;
-        const PANES: u64 = 0x8461_0000;
         host_sys::fake::reset();
         host_sys::fake::map(0x8460_0000, 0x2_0000);
         let names = ["RootPane", "N_Footer_00", "Pa_Guide_00", "Pa_Guide_01", "Pa_Guide_02"];
@@ -901,6 +953,11 @@ mod tests {
             assert!(mem::write_bytes(TEXT + 64 * i, 0, &b) && mem::write::<u64>(NAMES, 8 * i, TEXT + 64 * i));
             assert!(mem::write::<u64>(PANES + l::PANE_SIZE * i, l::PANE_TABLE, TABLE));
         }
+    }
+
+    #[test]
+    fn the_third_guide_pane_is_found_beside_the_overlays_own_by_its_name() {
+        guide_panes();
         let first = PANES + l::PANE_SIZE * 2;
         assert_eq!(pane_beside(first, l::GUIDE3_PANE), PANES + l::PANE_SIZE * 4);
         assert_eq!(pane_beside(first, "Pa_Guide_03"), 0, "none of that name");
@@ -909,8 +966,42 @@ mod tests {
         assert_eq!(pane_beside(first, l::GUIDE3_PANE), 0, "past the table's count");
     }
 
+    #[test]
+    fn the_overlay_is_never_asked_for_a_third_guide_its_array_does_not_hold() {
+        const SCREEN: u64 = 0x8460_0000;
+        const OWN: u64 = 0x8460_1000;
+        const SHOW: u64 = 0x8e50_0000;
+        guide_panes();
+        GUIDE_ARRAY.store(0, Ordering::Release);
+        let (first, second) = (PANES + l::PANE_SIZE * 2, PANES + l::PANE_SIZE * 3);
+        assert!(mem::write::<u64>(OWN, 0, first) && mem::write::<u64>(OWN, 8, second));
+        assert!(mem::write::<u64>(SCREEN, l::OVERLAY_GUIDES, OWN) && mem::write::<u32>(SCREEN, l::OVERLAY_GUIDES_N, 2));
+        // (each call: the n asked for, and the count of the array the overlay held then)
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = calls.clone();
+        game_core::locations::fake::set(Location::saves_overlayShow, SHOW);
+        host_sys::fake::add_function(SHOW, move |args| {
+            let held = u32::from_le_bytes(host_sys::fake::read(args[0] + l::OVERLAY_GUIDES_N, 4).try_into().unwrap());
+            seen.borrow_mut().push((args[1], u64::from(held)));
+            host_sys::call::CallResult::default()
+        });
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = GuestCtx::new(&mut raw);
+
+        // the system region full: no array for the copy, so the overlay's own two, and two asked for
+        host_sys::fake::set_sys_fail(true);
+        assert_eq!(show_guides(&mut g, SCREEN, 3), (true, 2));
+        assert_eq!(GUIDE_ARRAY.load(Ordering::Acquire), 0);
+        // room again: the copy's array for the call, the third shown, and the overlay's own back after
+        host_sys::fake::set_sys_fail(false);
+        assert_eq!(show_guides(&mut g, SCREEN, 3), (true, 3));
+        assert_eq!(*calls.borrow(), [(2, 2), (3, 3)]);
+        assert_eq!(mem::read_ptr(SCREEN, l::OVERLAY_GUIDES), Some(OWN));
+        assert_eq!(mem::read::<u32>(SCREEN, l::OVERLAY_GUIDES_N), Some(2));
+    }
+
     fn r(slot: i32, usable: bool, autosave: u8) -> ListRec {
-        ListRec { slot, usable, autosave }
+        ListRec { slot, usable, autosave, caption: true }
     }
 
     #[test]
@@ -954,5 +1045,112 @@ mod tests {
         assert_eq!(load_length(0, 99), 6);
         assert_eq!(load_length(4, 6), 6, "the game's own list (6): as it is");
         assert_eq!(load_length(99, 99), 99);
+    }
+
+    /// #3509: the game makes each caption record's "CaptionData" heap (`+0x20`) out of one parent it sized for its own
+    /// 12 records, so with 50 a quest only the first 13 made (normal slots 0 to 12) get one; a save in a record without
+    /// one is drawn as a blank card that cannot be loaded. The tests model the reserve-stopped case (as before the
+    /// fix, or where the reserve stopped the extras): 50 normal records as the game leaves them at boot (record i the
+    /// slot i), the first 13 with a heap.
+    #[test]
+    fn a_new_save_never_goes_into_a_record_without_a_caption_heap() {
+        const MGR: u64 = 0x8500_0000;
+        const PTRS: u64 = MGR + 0x400;
+        const RECS: u64 = 0x8501_0000;
+        const HEAPS: u64 = 0x8504_0000;
+        const STRIDE: u64 = 0x600;
+        const CAPTION_HEAP: u64 = 0x20;
+        host_sys::fake::reset();
+        host_sys::fake::map(0x8500_0000, 0x5_0000);
+        // each record's save: none, a manual save or an autosave
+        let place = |save: &dyn Fn(u64) -> Option<u8>| {
+            for i in 0..50u64 {
+                let rec = RECS + STRIDE * i;
+                assert!(mem::write::<u64>(PTRS, 8 * i, rec) && mem::write::<u8>(rec, l::REC_STATE, l::REC_READY));
+                assert!(mem::write::<u32>(rec, l::REC_SLOT, i as u32));
+                assert!(mem::write::<u64>(rec, CAPTION_HEAP, if i < 13 { HEAPS + 0x100 * i } else { 0 }));
+                assert!(mem::write::<u8>(rec, l::REC_USABLE, if save(i).is_some() { 0xff } else { 0xfc }));
+                assert!(mem::write::<u8>(rec, l::REC_AUTOSAVE, save(i).unwrap_or(0)));
+            }
+        };
+        assert!(mem::write::<u8>(MGR, l::MGR_STATE, l::MGR_READY) && mem::write::<u8>(MGR, l::MGR_MQ_MODE, 0));
+        assert!(mem::write::<u32>(MGR, l::MGR_NORMAL, 50) && mem::write::<u32>(MGR, l::MGR_NORMAL + 4, 50));
+        assert!(mem::write::<u64>(MGR, l::MGR_NORMAL + 8, PTRS));
+
+        // the 13 records with a heap all hold a save, the 37 others none: no room for a new one
+        place(&|i| (i < 13).then_some(0));
+        let (recs, _) = list_records(MGR).expect("the records read");
+        let (list, new) = entries(&recs);
+        assert_eq!(list.len(), 13);
+        assert_eq!(
+            new, -1,
+            "Save as New picked slot {new}, whose record has no caption heap (+0x20 = 0): its card would be blank (#3509)"
+        );
+        assert_eq!(
+            slots::has_free(MGR),
+            Some(false),
+            "only records without a caption heap are unused: the list is full, no Save as New (#3509)"
+        );
+
+        // one record with a heap unused (the others autosaves): the new save goes there, as before
+        place(&|i| (i < 12).then_some(1));
+        let (recs, _) = list_records(MGR).expect("the records read");
+        assert_eq!(entries(&recs).1, 12, "the free slot whose record has a heap");
+        assert_eq!(slots::has_free(MGR), Some(true));
+
+        // a manual save in a record without a heap (made before): a blank card, not one to save over
+        place(&|i| match i {
+            0..=5 => Some(0),
+            20 => Some(0),
+            _ => None,
+        });
+        let (recs, _) = list_records(MGR).expect("the records read");
+        let slots: Vec<i32> = entries(&recs).0.iter().map(|e| e.1).collect();
+        assert_eq!(
+            slots,
+            [0, 1, 2, 3, 4, 5],
+            "the Save's list offers a save whose record has no caption heap: saved over, it stays a blank card (#3509)"
+        );
+    }
+
+    /// #3509's stopgap, the reserve-stopped case (the first 13 records with a caption heap): Save as New keeps the
+    /// autosaves' room among them, and with no record with a heap (Master Quest beside 50 normal ones) the list is
+    /// every manual save, as read.
+    #[test]
+    fn save_as_new_keeps_room_for_the_autosaves() {
+        let rec = |slot: i32, usable: bool, autosave: u8| ListRec { slot, usable, autosave, caption: slot < 13 };
+        let quest = |manual: i32, autos: i32| -> Vec<ListRec> {
+            (0..50).map(|s| rec(s, s < manual + autos, u8::from(s >= manual && s < manual + autos))).collect()
+        };
+        assert_eq!(entries_with(&quest(6, 0), 6).1, 6, "6 manual saves: a 7th");
+        assert_eq!(entries_with(&quest(7, 0), 6).1, -1, "7: the other 6 slots with a heap are the autosaves'");
+        assert_eq!(entries_with(&quest(7, 0), 1).1, 7, "one autosave kept: 12 manual saves");
+        assert_eq!(entries_with(&quest(12, 0), 1).1, -1);
+        assert_eq!(
+            entries_with(&quest(0, 12), 13).1,
+            12,
+            "more autosaves kept than slots with a heap: one manual save"
+        );
+        assert_eq!(entries_with(&quest(1, 0), 13).1, -1);
+        assert_eq!(entries_with(&quest(3, 6), 6).1, 9, "autosaves held count for nothing more");
+        // no record with a heap: every manual save offered, no new one
+        let mq: Vec<ListRec> = (0..50).map(|s| ListRec { caption: false, ..rec(s, s < 20, 0) }).collect();
+        let (list, new) = entries_with(&mq, 6);
+        assert_eq!((list.len(), new), (20, -1));
+        // has_free goes by the same rule (the run's autosaves: 6, or 9 as config's test sets them for a moment)
+        const MGR: u64 = 0x8700_0000;
+        const PTRS: u64 = MGR + 0x400;
+        const RECS: u64 = 0x8701_0000;
+        host_sys::fake::reset();
+        host_sys::fake::map(MGR, 0x5_0000);
+        assert!(mem::write::<u8>(MGR, l::MGR_STATE, l::MGR_READY) && mem::write::<u8>(MGR, l::MGR_MQ_MODE, 0));
+        assert!(mem::write::<u32>(MGR, l::MGR_NORMAL, 50) && mem::write::<u64>(MGR, l::MGR_NORMAL + 8, PTRS));
+        for i in 0..50u64 {
+            let r = RECS + 0x600 * i;
+            assert!(mem::write::<u64>(PTRS, 8 * i, r) && mem::write::<u32>(r, l::REC_SLOT, i as u32));
+            assert!(mem::write::<u64>(r, l::REC_CAPTION_HEAP, if i < 13 { 0x8704_0000 + 0x100 * i } else { 0 }));
+            assert!(mem::write::<u8>(r, l::REC_USABLE, if i < 7 { 0xff } else { 0xfc }));
+        }
+        assert_eq!(slots::has_free(MGR), Some(false), "7 manual saves: no Save as New, room kept for the autosaves");
     }
 }

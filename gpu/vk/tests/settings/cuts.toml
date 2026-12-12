@@ -1,0 +1,20 @@
+# Pieces of the settings code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[settings_handheld]
+source = "gpu/vk/vk_main.cpp"
+parts = [{between = ["hw.integrated = ", "\n    for (uint32_t i = 0; i < dev.memory.memoryHeapCount; i++)"]},
+         {between = ["    const char* deck = getenv(\"SteamDeck\");", "\n    hw.dlss_built"]}]
+
+[[settings_handheld.mutant]]
+name = "Steam's flag makes a handheld of a discrete card"
+replace = [["(deck && atoi(deck) == 1 && hw.integrated)", "(deck && atoi(deck) == 1)"]]
+
+# (batch 22) mkwvk_init's start, up to the instance: the settings taken before load_global
+[init_body_head]
+source = "gpu/vk/vk_main.cpp"
+between = ["static const MkwVkRenderer* init_body(const MkwVkHost* h) {", "    if (!create_instance()) {"]
+
+[[init_body_head.mutant]]
+name = "the host's settings not taken before load_global"
+replace = [["(void)apply_settings_snapshot(host->game_settings(), host->game_settings_at_start());", ";"]]

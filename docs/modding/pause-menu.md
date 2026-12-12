@@ -18,9 +18,12 @@ It needs the permission `ui.pausemenu` ("Can add a button to the game's pause me
 - **Room for two**, all mods together, and one a mod. Past either, `addButton` throws `LimitError`. Longshot's own
   [pause menu button](../../game/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
   switching it off in the Mods tab frees it.
-- **Choosing it** does nothing in the game itself: the mod hears `pressed`, and the pause menu stays open under
-  whatever the mod shows. While the cursor is on a mod's button the game does not see A at all: a choice the game made
-  of a button it does not know would leave the menu unable to close.
+- **It looks and sounds like the game's own buttons.** Its glow pulses while the cursor is on it, and choosing it
+  plays the game's click: the button's animation and the same sound as the Options button.
+- **Choosing it** does nothing else in the game: the mod hears `pressed` when the click animation has ended, as with
+  the game's own buttons, even if the cursor has moved on by then. A press during the animation is ignored. The pause
+  menu stays open under whatever the mod shows. While the cursor is on a mod's button the game does not see A at all: a
+  choice the game made of a button it does not know would leave the menu unable to close.
 - **Its text** is 1 to 48 bytes of UTF-8, shown as given. The game's own font draws it, so a language's letters show
   only where that font has them: look the text up with [`tGame`](i18n.md#the-games-language), in the language the game
   runs in, as the buttons around it are. To change it later, give it its new text with `button.setLabel(...)`: it shows
@@ -32,7 +35,8 @@ It needs the permission `ui.pausemenu` ("Can add a button to the game's pause me
 
 ## How the game side does it
 
-`game/crates/game-core/src/pause_buttons`, over five sites (`game/sites/sites.toml`, `pauseButtons.*`):
+`game/crates/game-core/src/pause_buttons`, over five sites of its own (`game/sites/sites.toml`, `pauseButtons.*`) and
+the menus' `menu.update`:
 
 - The page draws the panes its layout has, so two hidden panes are added to `PaSystemMenu_00` in memory, as the game
   reads it. No game file is written, the Button prompts' archive and a mod's layout files are left as they are, and a
@@ -41,3 +45,9 @@ It needs the permission `ui.pausemenu` ("Can add a button to the game's pause me
 - As the System page makes its own five buttons, one is made on each taken slot, and its pane shown.
 - While the cursor is on one, the host keeps A from the game and counts its presses, each for its button
   (`hos_pad_menu_button`, `host/pad_mods.c`).
+- The game starts and stops the glow's pulse, a button's `CursorLoop` animation, only for its own five buttons, so
+  `pauseButtons.state` does it for a mod's as the cursor comes and goes.
+- A press's click is made at the entry of the pause screen's update (`menu.update`), in the frame the press is read:
+  the button's `Decide` animation, and the UI sound with the suffix `_decide` under the Options button's control, so it
+  sounds like Options. The press is read there, once. When `Decide` has ended the button plays `Select` again (or
+  `UnSelect`, if the cursor has left it) and the press is given to the mod.

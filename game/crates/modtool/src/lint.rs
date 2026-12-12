@@ -13,7 +13,7 @@
 //! - the mod's own data: a JSON import (its `with { type: "json" }`, the file there, JSON, shipped) and each
 //!   `longshot/files` call with a literal path (the path's rules, the file or folder there, shipped, UTF-8 or JSON);
 //! - files of the game's own formats outside `romfs/`, which a package never carries (spec 12.5), and in `romfs/`,
-//!   which a review holds for a person's approval;
+//!   a warning that recommends an asset patch (the index shows a warning for whole game files);
 //! - `mod data`'s output anywhere in the folder ([`crate::gamedata`]);
 //! - budget hints (spec 7.5): scripts past the 2 MB a package's script may be, every-frame callbacks, an
 //!   `actors.list()` with no filter, a loop that cannot end.
@@ -67,6 +67,7 @@ const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
             ("notify", "ui.hud"),
             ("project", "state.read"),
             ("showActionPrompt", "ui.hud"),
+            ("setHudVisibility", "ui.hud"),
             ("useGame", "state.read"),
         ],
     ),
@@ -613,13 +614,16 @@ fn package(m: &ModDir, shipped: &[Shipped], report: &mut Report) {
         if crate::anim::authored(&f.path).is_some() {
             continue;
         }
-        if f.rel.starts_with("romfs/") {
+        if f.rel.starts_with("romfs/") || f.rel.starts_with("romfslite/") {
             report.warning(
                 "package.romfs",
                 Some(&f.rel),
                 format!(
-                    "{kind} in romfs/: a repository's review holds a release with replacement game files for a \
-                     person's approval; a file copied or edited from the game must never be shared (spec 12.5, 15.4)"
+                    "{kind} in {}: a whole game file, which the index shows a warning for; ship your changes as an \
+                     asset patch instead (`mod asset to-patch {}`, docs/modding/files.md#asset-patches), and never an \
+                     unmodified game file (spec 12.5, 15.4)",
+                    if f.rel.starts_with("romfs/") { "romfs/" } else { "romfslite/" },
+                    f.rel.split_once('/').map_or("", |(_, r)| r)
                 ),
             );
         } else {
@@ -833,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn the_games_own_files_are_refused_outside_romfs_and_held_for_approval_in_it() {
+    fn the_games_own_files_are_refused_outside_romfs_and_an_asset_patch_recommended_in_it() {
         let s = test_mod(
             "lint-game-files",
             json!({}),
@@ -841,7 +845,13 @@ mod tests {
         );
         let l = lint_of(s.path());
         assert!(has(&l, &["error data/thing.dat", "a SARC archive, outside romfs/"]), "{l:#?}");
-        assert!(has(&l, &["warning romfs/Pack/A.pack.zs", "in romfs/: a repository's review holds"]), "{l:#?}");
+        assert!(
+            has(
+                &l,
+                &["warning romfs/Pack/A.pack.zs", "in romfs/: a whole game file", "mod asset to-patch Pack/A.pack.zs"]
+            ),
+            "{l:#?}"
+        );
     }
 
     #[test]

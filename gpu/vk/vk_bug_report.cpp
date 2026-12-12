@@ -1,5 +1,5 @@
 // The Insert menu's Bug report: the picture asked for and the report sent to the builder, which writes it (vk_bug_report.h);
-// this PC's CPU and system. No Vulkan and no menu here: tests/test_bug_report.py compiles this file alone.
+// this PC's CPU and system. No Vulkan and no menu here: gpu/vk/tests/menu/bug_report.cpp compiles this file alone.
 #include "vk_bug_report.h"
 
 #include <chrono>

@@ -313,7 +313,7 @@ pub struct SettingDecl {
 ```
 
 - **Keys never change.** A system mod's setting keeps today's key exactly, so `longshot_options.ini` reads the same and
-  `tests/test_menu_ini_keys.py`'s FROZEN stays as it is. Settings with `Store::Options` are kept in the options file
+  `game/crates/api/tests/settings_keys.rs`'s FROZEN stays as it is. Settings with `Store::Options` are kept in the options file
   through the host, as today.
 - **The `HOS_OPT_*` ids go away** on the game side: code reads a typed setting by key (`cx.settings().get::<bool>("sprint")`).
   `legacy_id` is kept only so an input movie that recorded an option change by number still replays.
@@ -399,7 +399,7 @@ The CRT and colour-vision system mods (`game/mods/crt`, `game/mods/colour-vision
 (`effects/*.glsl`; their `.glsl.spv` compiled when Longshot is built, the `gen-shaders` crate, into `gen/shaders/mods`,
 and installed beside them under the system mods' trust hash). They stay Rust mods only because
 their settings are Insert-menu rows with options-file lines (`crt_filter`, `crt_lines`, `colour_vision`, frozen in
-`tests/test_menu_ini_keys.py`), which a script mod's settings have not. The renderer has no CRT or colour-vision pass,
+`game/crates/api/tests/settings_keys.rs`), which a script mod's settings have not. The renderer has no CRT or colour-vision pass,
 and no fixed pass kind of a system mod's.
 
 **What stays the engine's**, and why:

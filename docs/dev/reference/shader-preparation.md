@@ -177,7 +177,7 @@ every draw of its program with it.
 
 ## Testing it
 
-- `python -I -B tests/test_prepare_journal.py`: the writer compiled alone and killed inside an entry; what it writes
+- `gpu/vk/tests/prepare/prepare_journal.cpp`: the writer compiled alone and killed inside an entry; what it writes
   is `builder/crates/build-driver/tests/data/prepare_journal.txt`, which the supervisor's tests read back; the game's
   own reader on the lines the supervisor appends.
 - `cargo test -p build-driver supervisor` (in `builder/`): the policy against a stand-in game that dies or hangs in

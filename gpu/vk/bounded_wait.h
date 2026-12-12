@@ -3,7 +3,7 @@
 // nothing moving. vk_draw.cpp precompile_at_create (RX_VK_LOAD=create, the default): on RDNA 1 cards (AMD's Windows driver,
 // the mesh programs through the compute fallback) a start without it can sit at 0%, "Loading the shader cache", for good.
 // RX_VK_LOAD=start's precompile has the same bound.
-// Standard library only: tests/test_bounded_wait.py
+// Standard library only: gpu/vk/tests/pipeline/bounded_wait.cpp
 #pragma once
 #include <atomic>
 #include <chrono>

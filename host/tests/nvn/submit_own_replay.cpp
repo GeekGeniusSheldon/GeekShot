@@ -1,0 +1,540 @@
+// gpu/vk/vk_replay.cpp's NOP_BIND_PROGRAM and NOP_BIND_TEX cases and the programs bound after their release (cut), over
+// the host's queue (submit_own_host.c): each case's replay checks that a submission replays its own submit's binds.
+#include <algorithm>
+#include <atomic>
+#include <cstdarg>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <chrono>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include "rx_nvn.h"
+#include "longshot_env.h"
+
+extern "C" {
+void fx_open(void);
+nvn_prog *fx_prog(void);
+void fx_arrays(uint64_t k);
+uint64_t fx_recording(void);
+void fx_submit(uint64_t h);
+void fx_flush(void);
+const uint64_t *fx_job(uint64_t i, int *n);
+void fx_free_dead(void);
+int fx_live(uint64_t h);
+const uint8_t *fx_bind_program(uint64_t *hw, int null_prog);
+extern void (*fx_away)(void);
+extern void (*fx_pushed_then)(void);
+void fx_submit_twice(uint64_t h);
+void fx_watch_mark(uint64_t h);
+long fx_late_marks(void);
+long fx_replayed_in_lock(void);
+uint64_t fx_token_now(void);
+void fx_token_on(uint64_t h);
+uint64_t fx_mark(uint64_t h);
+uint64_t fx_mark_position(uint64_t h);
+void fx_before_hold(void (*f)(void));
+void fx_release(uint64_t h);
+void fx_pause_next_read(void);
+int fx_paused_now(void);
+void fx_go_on(void);
+long fx_lock_waits(void);
+void fx_yield(void) { std::this_thread::yield(); }
+void fx_present(void);
+uint64_t fx_inline_hw(void);
+extern uint64_t fx_pushed, fx_replayed;
+extern int fx_frees;
+}
+
+constexpr int kNvnStages = 8;
+static void logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void logf(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    std::printf("log: ");
+    std::vprintf(fmt, ap);
+    std::printf("\n");
+    va_end(ap);
+}
+static void log_stage_bind(uint32_t op, int stage) { (void)op, (void)stage; }
+static std::mutex replay_mu;
+static int fx_erased;   // (program_released's: the program codes let go)
+static uint64_t fx_erased_serial;
+static void program_released(const nvn_prog *p) { fx_erased++, fx_erased_serial = p->serial; }
+struct KeptDropped {   // (HOS_NVN_PROG_KEEP's kept code: host/tests/nvn/program_keep.cpp)
+    size_t programs = 0, bytes = 0, now = 0;
+};
+static KeptDropped program_kept_drop(bool (*)(uint64_t)) { return {}; }
+struct State {
+    nvn_prog prog{};
+    bool has_prog = false;
+    uint64_t bind_gen = 0;
+    uint64_t tex[kNvnStages][128]{}, samp[kNvnStages][128]{}, img[kNvnStages][32]{};
+    uint64_t tex_gen[kNvnStages]{};
+    NVNbufferRange bufs[2]{};   // (the fixture's: the deferred ranges as the replay found them in the record)
+};
+static State state;   // (the replay's: the default queue's state and the others')
+static std::unordered_map<uint64_t, State> qstates;
+#include "cut/nvn_own_replay_head.inc"
+static constexpr bool kReal = true;   // (apply_state<true>: the replay, not plan_run's walk ahead of it)
+static void replay(const uint8_t *p, State &s) {
+    for (;;) {
+        nvn_op_hdr h;
+        std::memcpy(&h, p, sizeof h);
+        if (h.op == NOP_END) return;
+        const uint8_t *a = p + 8;
+        const uint32_t avail = h.size - 8;
+        const uint32_t op = h.op;   // (apply_state's name for it)
+        switch (h.op) {
+#include "cut/nvn_own_replay_cases.inc"
+        case NOP_BIND_BUFS: {   // (the fixture's: the replay's own case needs its whole state; the ranges are what it reads)
+            const auto b = payload<nvn_p_bind_bufs>(a, avail);
+            std::memcpy(s.bufs, b.r, sizeof s.bufs);
+            break;
+        }
+        default: break;
+        }
+        p += h.size;
+    }
+}
+static int fails;
+#define CHECK(x, ...) do { if (!(x)) { std::printf(__VA_ARGS__); std::printf("\n"); fails++; } } while (0)
+static State replay_job(uint64_t i) {   // (the render thread reaches submission i)
+    int n = 0;
+    const uint64_t *h = fx_job(i, &n);
+    State s;
+    for (int k = 0; k < n; k++) replay(reinterpret_cast<const uint8_t *>(h[k]), s);
+    fx_replayed = i + 1;
+    return s;
+}
+static void own(const State &s, uint64_t k, const char *which) {   // (the handles and ranges of fx_arrays(k))
+    CHECK(s.tex[1][0] == 0x100 * k + 1 && s.tex[1][1] == 0x100 * k + 2,
+          "FAIL: own: %s replays texture handles %#llx %#llx, its submit's were %#llx %#llx", which,
+          (unsigned long long)s.tex[1][0], (unsigned long long)s.tex[1][1], (unsigned long long)(0x100 * k + 1),
+          (unsigned long long)(0x100 * k + 2));
+    CHECK(s.bufs[0].address == 0x10000 * k && s.bufs[1].address == 0x10000 * k + 0x100 && s.bufs[0].size == 0x40 * k &&
+          s.bufs[1].size == 0x80 * k,
+          "FAIL: own: %s replays buffer ranges %#llx+%#llx %#llx+%#llx, its submit's were %#llx+%#llx %#llx+%#llx", which,
+          (unsigned long long)s.bufs[0].address, (unsigned long long)s.bufs[0].size, (unsigned long long)s.bufs[1].address,
+          (unsigned long long)s.bufs[1].size, (unsigned long long)(0x10000 * k), (unsigned long long)(0x40 * k),
+          (unsigned long long)(0x10000 * k + 0x100), (unsigned long long)(0x80 * k));
+}
+
+int submit_own_case(const char *k) {
+    fx_open();
+    if (!std::strcmp(k, "resubmit") || !std::strcmp(k, "held") || !std::strcmp(k, "replayed") || !std::strcmp(k, "same")) {
+        const bool held = !std::strcmp(k, "held"), between = !std::strcmp(k, "replayed"), same = !std::strcmp(k, "same");
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        if (between) {
+            if (held) fx_flush();
+            const State s0 = replay_job(0);
+            own(s0, 1, "the first submission");
+        }
+        if (!same) fx_arrays(2);   // (the game fills the arrays for its next frame)
+        fx_submit(r);
+        if (held) fx_flush();
+        CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+        if (!between) own(replay_job(0), 1, "the first submission");
+        int n = 0;
+        const uint64_t second = fx_job(1, &n)[0];
+        const bool copied = second != r;
+        const bool want_copy = !between && !same && env_on_or("HOS_NVN_DEFER_COPY", 1);
+        CHECK(copied == want_copy, "FAIL: the second submission %s a copy of the recording", copied ? "replays" : "does not replay");
+        if (copied) {   // (the copy goes once the replay passes the second submission, not before)
+            fx_free_dead();
+            CHECK(fx_frees == 0, "FAIL: the copy was let go before the replay passed its submission");
+        }
+        own(replay_job(1), same ? 1 : 2, "the second submission");
+        fx_free_dead();
+        CHECK(fx_frees == (copied ? 1 : 0), "FAIL: %d blocks let go after the replay, %d wanted", fx_frees, copied ? 1 : 0);
+        CHECK(fx_live(r), "FAIL: the game's recording was let go");
+        CHECK(fx_replayed_in_lock() == 0, "FAIL: own: a submit asked how far the replay is while it held resolve_lock (%ld times): "
+              "the back end may wait for a present's mutex there", fx_replayed_in_lock());
+        if (!fails) std::printf("PASS: %s: each submission replays its own submit's binds%s\n", k, copied ? " (the second from a copy, let go after it)" : "");
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "concurrent-write")) {   // (two threads: one resolves the recording in place, paused inside the write)
+        static uint64_t r;
+        static std::atomic<bool> other_done{false};
+        fx_arrays(1);
+        r = fx_recording();
+        fx_submit(r);
+        own(replay_job(0), 1, "the first submission");
+        fx_arrays(2);   // (the replay passed it: the next submit resolves the recording in place)
+        std::thread writer([] { fx_pause_next_read(); fx_submit(r); });
+        for (int t = 0; t < 20000 && !fx_paused_now(); t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(fx_paused_now(), "FAIL: the writer's submit did not reach its resolve's buffer read");
+        std::thread other([] { fx_submit(r); other_done = true; });
+        for (int t = 0; t < 20000 && !other_done && !fx_lock_waits(); t++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        CHECK(!other_done, "FAIL: own: the other thread's submit read the recording's deferred binds while the first wrote them in "
+              "place (its resolve stopped between the texture and the buffer binds)");
+        CHECK(other_done || fx_lock_waits(), "FAIL: the other thread's submit neither waited nor finished");
+        fx_go_on();
+        writer.join();
+        other.join();
+        CHECK(fx_pushed == 3, "FAIL: %llu submissions pushed, not 3", (unsigned long long)fx_pushed);
+        if (fails) return 1;
+        for (uint64_t i = 1; i < 3; i++) own(replay_job(i), 2, "a submission of the two threads");
+        if (!fails) std::printf("PASS: %s: a submit waits while another writes the recording's deferred binds\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "release-held") || !std::strcmp(k, "release-submitting")) {
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        if (!std::strcmp(k, "release-held")) {   // (HOS_NVN_HOLD=1)
+            fx_submit(r);   // (held: its mark names the next flush)
+            fx_release(r);   // (AddControlMemory over its control memory: after, what is pushed and held now)
+            fx_present();   // (another thread's push before the flush: the held submission comes after it)
+            fx_flush();
+            CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+            replay_job(0);
+            fx_free_dead();
+            CHECK(fx_frees == 0, "FAIL: own: the released recording was let go once the replay passed the present, before its "
+                  "held submission (the second)");
+        } else {
+            fx_away = [] { fx_release(r); fx_free_dead(); };   // (another thread's AddControlMemory, between resolve and push)
+            fx_submit(r);
+            CHECK(fx_pushed == 1, "FAIL: %llu submissions pushed, not 1", (unsigned long long)fx_pushed);
+            CHECK(fx_frees == 0, "FAIL: own: the released recording was let go while a submission between its resolve and its "
+                  "push names it");
+            fx_free_dead();
+            CHECK(fx_frees == 0, "FAIL: own: the released recording was let go before the replay passed its submission");
+        }
+        if (fails) return 1;
+        own(replay_job(fx_pushed - 1), 1, "the recording's submission");
+        fx_free_dead();
+        CHECK(fx_frees == 1, "FAIL: %d blocks let go after the replay passed the recording's submission, 1 wanted", fx_frees);
+        if (!fails) std::printf("PASS: %s: a released recording is let go once the replay passed its own submission\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "release-pushed")) {   // (released right after the push, the replay past it, before the submit marks)
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        fx_pushed_then = [] {   // (another thread: the replay passes the push, the game releases the recording, a walk)
+            own(replay_job(0), 1, "the submission");
+            fx_release(r);
+            fx_free_dead();
+        };
+        fx_submit(r);
+        CHECK(fx_pushed == 1, "FAIL: %llu submissions pushed, not 1", (unsigned long long)fx_pushed);
+        CHECK(fx_frees == 0, "FAIL: own: the released recording was let go between its submission's push and its mark (the mark "
+              "lands after the free)");
+        if (fails) return 1;
+        fx_free_dead();   // (the replay idle at that submission, its mark settled on it)
+        CHECK(fx_frees == 1, "FAIL: own: the released recording stays after the replay passed its submission and its mark "
+              "settled (%d let go, 1 wanted): the walk waits for the replay to move", fx_frees);
+        if (!fails) std::printf("PASS: %s: a recording released before its mark is let go at the walk after it settled\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "unheld")) {   // (HOS_NVN_DEFER_COPY=0: rewritten in place while the first waits, not held)
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        fx_submit(r);
+        fx_arrays(2);
+        fx_pushed_then = [] { fx_watch_mark(r); };   // (from the second push on, an access to its mark that holds no token counts)
+        fx_submit(r);
+        CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+        int n = 0;
+        CHECK(fx_job(1, &n)[0] == r, "FAIL: the second submission replays a copy, though HOS_NVN_DEFER_COPY=0");
+        CHECK(fx_late_marks() == 0, "FAIL: own: the second submission read the recording's mark after its push though it did not "
+              "hold it (%ld times): a release once the replay passed both could have let it go", fx_late_marks());
+        replay_job(0);
+        replay_job(1);
+        fx_free_dead();   // (the replay passed both: a copy would go now, the game's recording must not)
+        CHECK(fx_frees == 0, "FAIL: own: the game's recording, rewritten in place without its token, was let go as a copy once the "
+              "replay passed it (%d let go)", fx_frees);
+        if (!fails) std::printf("PASS: %s: a recording rewritten in place without its token is not read after the push, nor let go\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-inplace") || !std::strcmp(k, "held-inplace-token")) {   // (HOS_NVN_HOLD=1, HOS_NVN_DEFER_COPY=0)
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        if (!std::strcmp(k, "held-inplace")) {
+            fx_submit(r);   // (held: its mark names the first flush)
+            fx_arrays(2);
+            fx_before_hold([] { fx_flush(); });   // (another thread's flush, between the second's resolve and its hold)
+            fx_submit(r);   // (rewritten in place without the token, the first waiting; held for the second flush)
+        } else {
+            fx_before_hold([] {   // (between the first's resolve, its token on the recording, and its hold: another thread)
+                fx_arrays(2);
+                fx_submit(r);   // (rewritten in place without the token: the first holds it)
+                fx_flush();
+            });
+            fx_submit(r);
+        }
+        CHECK(fx_pushed == 1, "FAIL: %llu submissions pushed, not 1", (unsigned long long)fx_pushed);
+        CHECK(fx_mark_position(r) == ~0ull, "FAIL: own: the recording's mark settled at the first flush's pushes (%llu) while a "
+              "submission of it is still held: a release that read the pushes before the next flush and the held count after it "
+              "lets it go once the replay passes the first", (unsigned long long)fx_mark_position(r));
+        if (fails) return 1;
+        fx_flush();
+        CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+        int n = 0;
+        CHECK(fx_job(0, &n)[0] == r && fx_job(1, &n)[0] == r, "FAIL: a submission replays a copy, though HOS_NVN_DEFER_COPY=0");
+        CHECK(fx_mark_position(r) == 2, "FAIL: own: the recording's mark is at %llu after the last flush, not its pushes (2)",
+              (unsigned long long)fx_mark_position(r));
+        if (!fails) std::printf("PASS: %s: a recording rewritten in place while held waits for the flush of its last submission\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "unheld-twice")) {   // (HOS_NVN_DEFER_COPY=0: twice in one submission, the first not held)
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        fx_arrays(2);
+        fx_submit_twice(r);   // (the first rewrites it in place, not held; the second finds those arrays and holds it)
+        CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+        CHECK(fx_mark(r) == 2, "FAIL: own: the recording's mark is %#llx after a submission that held it at its second "
+              "occurrence, its push (2) wanted: a token left on it keeps the recording once released", (unsigned long long)fx_mark(r));
+        if (!fails) std::printf("PASS: %s: the occurrence that holds the recording marks it\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "twice")) {   // (one submission names the recording twice; released right after the push)
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        fx_pushed_then = [] {   // (another thread: the replay passes the push, the game releases the recording)
+            fx_watch_mark(r);
+            own(replay_job(0), 1, "the submission");
+            fx_release(r);
+        };
+        fx_submit_twice(r);
+        CHECK(fx_pushed == 1, "FAIL: %llu submissions pushed, not 1", (unsigned long long)fx_pushed);
+        CHECK(fx_late_marks() == 0, "FAIL: own: the submission read the recording's mark again after its first mark settled it "
+              "(%ld times): released and passed by the replay, a walk of the dead list between the two would have let it go",
+              fx_late_marks());
+        CHECK(fx_mark(r) == 1, "FAIL: the recording's mark is %#llx, its push (1) wanted", (unsigned long long)fx_mark(r));
+        fx_free_dead();
+        CHECK(fx_frees == 1, "FAIL: %d blocks let go after the replay passed the submission, 1 wanted", fx_frees);
+        if (!fails) std::printf("PASS: %s: a recording twice in a submission is marked once\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "copied")) {
+        static uint64_t r;
+        fx_arrays(1);
+        r = fx_recording();
+        fx_submit(r);
+        fx_arrays(2);
+        fx_away = [] { fx_token_on(r); };   // (the recording's block used again, between the copy and the mark)
+        fx_submit(r);   // (a copy: the first waits)
+        int n = 0;
+        CHECK(fx_job(1, &n)[0] != r, "FAIL: the second submission does not replay a copy");
+        CHECK(fx_mark(r) == fx_token_now(), "FAIL: own: the copy's submission wrote its recording after the copy (%#llx there, "
+              "%#llx wanted)", (unsigned long long)fx_mark(r), (unsigned long long)fx_token_now());
+        own(replay_job(0), 1, "the first submission");
+        own(replay_job(1), 2, "the second submission");
+        if (!fails) std::printf("PASS: %s: a copy's submission leaves its recording alone once copied\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "first")) {
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_arrays(2);   // (rewritten before the first submit)
+        fx_submit(r);
+        own(replay_job(0), 2, "the first submission");
+        if (!fails) std::printf("PASS: %s: the first submit's binds\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "settle")) {
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);   // (the recording itself)
+        fx_arrays(2);
+        fx_submit(r);   // (a copy: the first waits)
+        own(replay_job(0), 1, "the first submission");
+        fx_submit(r);   // (the replay passed the recording's own submission: in place; the copy's still waits)
+        fx_submit(r);   // (the arrays as the recording has them now)
+        int n = 0;
+        CHECK(fx_job(1, &n)[0] != r, "FAIL: the second submission does not replay a copy");
+        CHECK(fx_job(2, &n)[0] == r, "FAIL: own copy: the third submission replays a copy, though the replay passed every "
+              "submission that replays the recording itself");
+        CHECK(fx_job(3, &n)[0] == r, "FAIL: own copy: the fourth submission replays a copy, its arrays unchanged");
+        for (uint64_t i = 1; i < 4; i++) own(replay_job(i), 2, "a later submission");
+        CHECK(fx_live(r), "FAIL: the game's recording was let go");
+        if (!fails) std::printf("PASS: %s: the recording is resolved in place again once its own submission was replayed\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-settle")) {   // (HOS_NVN_HOLD=1)
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        fx_flush();
+        own(replay_job(0), 1, "the first submission");
+        fx_arrays(2);
+        const uint64_t other = fx_recording();
+        for (uint64_t frame = 0; frame < 2; frame++) {   // (another recording held first, then this one, a flush, the replay)
+            fx_submit(other);
+            fx_submit(r);
+            fx_flush();
+            int n = 0;
+            CHECK(fx_job(2 + 2 * frame, &n)[0] == r, "FAIL: own copy: frame %llu's submission replays a copy, though the replay "
+                  "passed the recording's own flush", (unsigned long long)frame);
+            for (uint64_t i = 1 + 2 * frame; i < 3 + 2 * frame; i++) own(replay_job(i), 2, "a later submission");
+        }
+        CHECK(fx_live(r), "FAIL: the game's recording was let go");
+        if (!fails) std::printf("PASS: %s: a held recording is resolved in place once its flush was replayed\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-behind")) {   // (HOS_NVN_HOLD=1)
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        fx_flush();
+        own(replay_job(0), 1, "the first submission");
+        const uint64_t other = fx_recording();
+        fx_submit(other);
+        fx_flush();   // (another flush, not replayed yet)
+        fx_arrays(2);
+        fx_submit(r);
+        fx_flush();
+        int n = 0;
+        CHECK(fx_job(2, &n)[0] == r, "FAIL: own copy: the recording's second submission replays a copy, though the replay "
+              "passed its own flush (only a later one waits)");
+        own(replay_job(1), 1, "the other recording's submission");
+        own(replay_job(2), 2, "the second submission");
+        if (!fails) std::printf("PASS: %s: a held recording is read against its own flush\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-late")) {   // (HOS_NVN_HOLD=1)
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        fx_arrays(2);
+        fx_submit(r);   // (a copy: the first is held)
+        fx_present();   // (another thread's push before the flush: the held ones come after it)
+        fx_flush();
+        CHECK(fx_pushed == 3, "FAIL: %llu submissions pushed, not 3", (unsigned long long)fx_pushed);
+        int n = 0;
+        CHECK(fx_job(2, &n)[0] != r, "FAIL: own: the second submission does not replay a copy");
+        if (fails) return 1;
+        for (uint64_t i = 0; i < 2; i++) {
+            const State s = replay_job(i);
+            if (i == 1) own(s, 1, "the first submission");
+            fx_free_dead();
+            CHECK(fx_frees == 0, "FAIL: own copy: let go when the replay had passed %llu submissions, its own is the third",
+                  (unsigned long long)fx_replayed);
+        }
+        own(replay_job(2), 2, "the second submission");
+        fx_free_dead();
+        CHECK(fx_frees == 1, "FAIL: %d blocks let go after the replay, 1 wanted", fx_frees);
+        if (!fails) std::printf("PASS: %s: the copy is let go after its own submission\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "held-release")) {   // (HOS_NVN_HOLD=1)
+        fx_arrays(1);
+        const uint64_t r = fx_recording();
+        fx_submit(r);
+        unsigned char *pre = reinterpret_cast<unsigned char *>(r) - 32, zero[32] = {};   // (copy_prefix, before the handle)
+        std::memset(pre, 0, sizeof zero);   // (released and gone on since the submit: a mark raised by the flush would show)
+        fx_flush();
+        own(replay_job(0), 1, "the submission");
+        CHECK(!std::memcmp(zero, pre, sizeof zero),
+              "FAIL: own: the flush wrote the game's recording, which the game may have released since its submit");
+        if (!fails) std::printf("PASS: %s: the flush leaves the game's recording alone\n", k);
+        return fails ? 1 : 0;
+    }
+    if (!std::strcmp(k, "concurrent") || !std::strcmp(k, "concurrent-same")) {
+        static bool same;
+        static uint64_t r;
+        same = !std::strcmp(k, "concurrent-same");
+        fx_arrays(1);
+        r = fx_recording();
+        fx_away = [] {   // (another thread, between this submission's resolve and its push)
+            if (!same) fx_arrays(2);
+            fx_submit(r);
+        };
+        fx_submit(r);
+        CHECK(fx_pushed == 2, "FAIL: %llu submissions pushed, not 2", (unsigned long long)fx_pushed);
+        int n = 0;
+        CHECK(fx_job(0, &n)[0] != r, "FAIL: own: the other thread's submission replays the recording, which the first holds "
+              "from its resolve to its mark");
+        CHECK(fx_job(1, &n)[0] == r, "FAIL: the first submission does not replay the recording");
+        own(replay_job(0), same ? 1 : 2, "the other thread's submission");
+        fx_arrays(3);
+        fx_submit(r);   // (the first still waits: a copy; the other's copy, replayed, goes now)
+        CHECK(fx_job(2, &n)[0] != r, "FAIL: own: the third submission replays the recording while the first waits");
+        CHECK(fx_frees == 1, "FAIL: own copies: %d let go at the next submission that made one, 1 wanted (the replayed one)",
+              fx_frees);
+        own(replay_job(1), 1, "the first submission");
+        own(replay_job(2), 3, "the third submission");
+        fx_free_dead();
+        CHECK(fx_frees == 2, "FAIL: %d blocks let go after the replay, 2 wanted", fx_frees);
+        CHECK(fx_live(r), "FAIL: the game's recording was let go");
+        if (!fails) std::printf("PASS: %s: a submission holds the recording from its resolve to its mark\n", k);
+        return fails ? 1 : 0;
+    }
+    const bool on_queue = !std::strcmp(k, "program-queue");   // (the program case on a game queue's state, not the replay's)
+    if (on_queue) k = "program";
+    if (!std::strcmp(k, "program") || !std::strcmp(k, "program-same") || !std::strcmp(k, "program-released") ||
+        !std::strcmp(k, "inline")) {
+        const bool released = !std::strcmp(k, "program-released");
+        nvn_prog *p = fx_prog();
+        p->magic = 0x474f5250, p->nstage = 2, p->serial = 0x11, p->sd[0] = {0x7000, 0x8000}, p->sd[1] = {0x7100, 0x8100};
+        if (!std::strcmp(k, "inline")) {
+            const uint64_t hw = fx_inline_hw();
+            CHECK(hw == 8 + sizeof(nvn_p_bind_program), "FAIL: own size: the called recording's program bind adds %llu bytes "
+                  "to GetCommandMemoryUsed, %zu wanted (as at the bind)", (unsigned long long)hw, 8 + sizeof(nvn_p_bind_program));
+            if (!fails) std::printf("PASS: %s: a called program bind counts as at the bind\n", k);
+            return fails ? 1 : 0;
+        }
+        uint64_t hw = 0;
+        const uint8_t *rec = fx_bind_program(&hw, 0);
+        uint8_t stream[512];
+        nvn_op_hdr hd;
+        std::memcpy(&hd, rec, sizeof hd);
+        CHECK(hd.op == NOP_BIND_PROGRAM && hd.size + 8 <= sizeof stream, "FAIL: the bind's record is op %u size %u", hd.op, hd.size);
+        if (fails) return 1;
+        std::memcpy(stream, rec, hd.size);
+        const nvn_op_hdr end{NOP_END, 8};
+        std::memcpy(stream + hd.size, &end, sizeof end);
+        CHECK(hw == 8 + sizeof(nvn_p_bind_program), "FAIL: the bind counts %llu bytes of command memory, %zu wanted",
+              (unsigned long long)hw, 8 + sizeof(nvn_p_bind_program));
+        const nvn_prog old = *p;   // (set_shaders releases the old serial before it sets the new; the release runs in submit order)
+        if (released) do_program_released(&old);   // (its job before this submission's replay)
+        if (!std::strcmp(k, "program") || released)   // (nvnProgramSetShaders on the same object after the bind: new code, a new serial)
+            p->serial = 0x12, p->sd[0] = {0x9000, 0xa000}, p->sd[1] = {0x9100, 0xa100};
+        State &s = on_queue ? qstates[7] : state;   // (the program stays bound after the submission)
+        replay(stream, s);
+        CHECK(s.has_prog && s.prog.serial == 0x11 && s.prog.sd[0].data == 0x7000 && s.prog.sd[1].control == 0x8100,
+              "FAIL: own program: the draw uses serial %#llx (code %#llx), the bind's was serial 0x11 (code 0x7000)",
+              (unsigned long long)s.prog.serial, (unsigned long long)s.prog.sd[0].data);
+        if (!std::strcmp(k, "program")) do_program_released(&old);   // (its job after the replay: the draw had its code)
+        release_rebound();   // (a present, do_present under replay_mu: still the queue's program)
+        CHECK(fx_erased == (released ? 1 : !std::strcmp(k, "program") ? 1 : 0),
+              "FAIL: own program code: let go at a present while the queue's state still names it (%d releases)", fx_erased);
+        uint8_t nobind[512];   // (the queue's next submission: nvnCommandBufferBindProgram(nullptr), recorded)
+        uint64_t nb_hw = 0;
+        const uint8_t *nb_rec = fx_bind_program(&nb_hw, 1);
+        nvn_op_hdr nb{};
+        if (nb_rec) std::memcpy(&nb, nb_rec, sizeof nb);
+        CHECK(nb_rec && nb.op == NOP_BIND_PROGRAM && nb.size + 8 <= sizeof nobind, "FAIL: own program: the null bind "
+              "(nvnCommandBufferBindProgram(nullptr)) recorded %s op %u size %u, not a bind", nb_rec ? "" : "nothing:", nb.op,
+              nb.size);
+        if (fails) return 1;
+        std::memcpy(nobind, nb_rec, nb.size);
+        std::memcpy(nobind + nb.size, &end, sizeof end);
+        replay(nobind, s);
+        CHECK(!s.has_prog, "FAIL: the null bind left a program bound");
+        for (int present = 0; present < 2; present++) release_rebound();
+        const int want = released || !std::strcmp(k, "program") ? 2 : 0;
+        CHECK(fx_erased == want && (!want || fx_erased_serial == 0x11),
+              "FAIL: own program code: %d releases (the last serial %#llx), %d wanted: %s", fx_erased,
+              (unsigned long long)fx_erased_serial, want, released ? "serial 0x11's at its release, and once again at a present "
+              "once the null bind let it go" : want ? "the game's release, and once again at a present once the null bind let it go "
+              "(the queue's state had it bound at the release)" : "none");
+        if (!fails) std::printf("PASS: %s: the draw uses the program as it was at its bind\n", k);
+        return fails ? 1 : 0;
+    }
+    std::fprintf(stderr, "unknown case %s\n", k);
+    return 2;
+}

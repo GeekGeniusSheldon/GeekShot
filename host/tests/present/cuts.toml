@@ -1,0 +1,40 @@
+# Pieces of the present's code (host/nn_vi.c, host/nvn_native.c) its checks compile (tests/README.md, "Cuts").
+
+[present_nowait]
+source = "host/nvn_native.c"
+parts = [{block = "int nvn_present_nowait("}, {block = "int hos_site_present_event_poll("}]
+
+[present_queue_mark]
+source = "host/nvn_native.c"
+parts = [{between = ["static _Thread_local int detached_queue_wait_next;", "int nvn_detached_take_present_wait(void) {"]},
+         {block = "int nvn_detached_take_present_wait(void) {"}]
+
+[trace_pacing_type]
+source = "host/nn_vi.c"
+between = ["typedef struct {\n    int cap, movie, menu_mhz, title, loading;", "/* (the time between"]
+
+[trace_vi]
+source = "host/nn_vi.c"
+parts = [{between = ["int hos_vi_present_trace_enabled(", "void hos_vi_native_presented("]},
+         {between = ["static int64_t present_period(", "\nstatic int64_t present_slack("]},
+         {between = ["static int64_t present_slack(", "\n"]}, {block = "void hos_vi_native_presented("}]
+
+[trace_present]
+source = "host/nvn_native.c"
+block = "NV(nvnQueuePresentTexture) {"
+
+[[trace_present.mutant]]
+name = "the renderer's end is not timed"
+replace = [["phases[2] = hos_now_ns();", "phases[2] = (hos_now_ns(), phases[1]);"]]
+
+[trace_close_win]
+source = "host/hos_close.c"
+parts = [{block = "void hos_close_finish(void) {"}, {block = "void hos_window_closed_exit("}]
+
+[trace_quit_win]
+source = "host/control.c"
+block = "static void game_quit("
+
+[trace_stop_win]
+source = "host/windows_stop.c"
+block = "static DWORD WINAPI stop_worker("

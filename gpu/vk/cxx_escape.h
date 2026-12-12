@@ -16,7 +16,7 @@
 // - any other: the renderer's FATAL line and exit code 3 (as vk_replay.cpp replay_fatal), which the crash window shows.
 // Only std::exception is caught, never catch (...): a catch-all could take a foreign exception (an access violation, a driver's
 // MSVC exception 0xe06d7363) away from the host's crash record, which needs its backtrace.
-// No game, window or GPU needed: tests/test_cxx_escape.py runs it with hooks of its own.
+// No game, window or GPU needed: gpu/vk/tests/fatal/cxx_escape.cpp runs it with hooks of its own.
 #pragma once
 #include <atomic>
 #include <cstdio>

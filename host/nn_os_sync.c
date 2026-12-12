@@ -196,7 +196,7 @@ static Obj *find_dead_locked(uint64_t key) {
    quarter of them live: the table is rehashed where it is, at its size. The game makes and finalizes objects at new heap
    addresses all the time, each leaving a tombstone; doubling at every half-full table (=0, as before) grew it, the objects
    a full table holds and the old tables (kept for find_unlocked's readers) for the whole session, about 7 MB a minute in
-   a memory tour (tests/test_obj_table_bounded.py). In place, a lookup without the lock reads a slot emptied or refilled
+   a memory tour (host/tests/sync/obj_table.). In place, a lookup without the lock reads a slot emptied or refilled
    meanwhile: an object is never freed and obj_is checks its identity, so it either finds its object or misses, and the
    locked lookup answers a miss */
 static int compact_on(void) {
@@ -279,7 +279,7 @@ static void insert_locked(Obj *o, int64_t *compact_ns) {
 
 /* Whether o is key's object of that kind, read without table_lock (the caches, find_unlocked): its key and kind as one
    identity, of one life, in one load of its identity word (obj_ident), so a kind of one identity never pairs with a key
-   of another, whatever happened between (tests/test_obj_cache_size.py, reuse: a reassignment after each of a lookup's
+   of another, whatever happened between (host/tests/sync/obj_cache., reuse: a reassignment after each of a lookup's
    loads). An object is given another identity (a spare given to another address, a tombstone made again at its
    address) only as a tombstone, whose word is 0 (obj_kind_set), and gets the new word last, with release; a new object
    has 0 until then. What it returns was that address's object of that kind when it was read, and stays so until the
@@ -341,9 +341,9 @@ static Obj *obj_mutex(uint64_t key, int kind) {
    main thread and 2 % of the main thread's samples in the Market (RTX 3090, 5900X). Four ways a set (a set is one
    64-byte line), the oldest way replaced, and the set chosen by a mixing hash: the fixed cache's multiply-and-shift
    sends mutexes at a power-of-two stride (an array of slots) to few entries, and even 16384 entries of it missed 1,880
-   of a 4,000-slot walk at a 0x80 stride every pass (tests/test_obj_cache_size.py). Unset, empty or not a number: 16384;
+   of a 4,000-slot walk at a 0x80 stride every pass (host/tests/sync/obj_cache.). Unset, empty or not a number: 16384;
    HOS_OBJ_CACHE=0: the fixed cache, as before. A thread that ends leaves its cache (entries x 16 bytes); the log line
-   counts the caches made. What obj_nockpt reaches runs under mw_lock in WaitAny's scan (tests/test_multiwait_wake.py:
+   counts the caches made. What obj_nockpt reaches runs under mw_lock in WaitAny's scan (host/tests/sync/multiwait_wake.cpp:
    only calls that keep the core): the counting is the thread's own there, and the sums and the log line are made by
    obj() (obj_cache_flush), which no lock holder calls. HOS_OBJ_CACHE=sets: OBJ_CACHE_SETS, the set-associative cache
    (obj_lookup_sets), read with the size, once (no string compare on the lookup's path) */
@@ -365,7 +365,7 @@ static int obj_cache_entries(const char *v) {
 /* HOS_NO_OBJ_CACHE and HOS_OBJ_CACHE, read once, as one atomic word: -1 not read yet, OBJ_CACHE_OFF no cache, 0 the fixed
    cache, OBJ_CACHE_SETS, or a size. Two first lookups at once may both read them; both store the same value. A lookup
    reads the word inline, a load and a compare, as main read its two statics; the switches are read out of line, by the
-   first lookup (tests/test_obj_cache_size.py: no lookup calls obj_cache_mode_read) */
+   first lookup (host/tests/sync/obj_cache.: no lookup calls obj_cache_mode_read) */
 #define OBJ_CACHE_OFF (-2)
 static int obj_cache_mode = -1;
 static __attribute__((noinline, cold)) int obj_cache_mode_first(void) {
@@ -515,7 +515,7 @@ typedef struct { uint32_t tag[8], id[8]; } ObjSet;
    ending thread with its thread-locals still there, ExitThread too. Not a fiber's slot (FLS): a guest fiber is a Win32
    fiber that may run on several threads in turn and that the game may delete while the thread that ran it runs on
    (hos_thread.c, fibers), and its slot's callback would free the cache under that thread
-   (tests/test_obj_cache_size.py, fiber). Elsewhere a pthread key's destructor (the POSIX layer's ExitThread is
+   (host/tests/sync/obj_cache., fiber). Elsewhere a pthread key's destructor (the POSIX layer's ExitThread is
    pthread_exit), the key made once. A lookup after it on that thread (another exit callback) goes without */
 static _Thread_local ObjSet *obj_sets;   /* (64-byte aligned, in obj_sets_raw) */
 static _Thread_local void *obj_sets_raw;
@@ -1313,7 +1313,7 @@ HLE(_ZN2nn2os25FinalizeConditionVariableEPNS0_21ConditionVariableTypeE) { drop(A
    was changed before the waiter took the mutex, and the waiter sees it when it checks. Every count-in has its
    count-out, in cv_leave under cv->lk, on every way out of Wait and TimedWait, a timeout included: a waiter woken and
    not yet out still counts (a signal then takes the lock, as before), and the count never drifts up to turn the early
-   return off. HOS_CV_SIGNAL_ALWAYS=1: every signal takes the lock, as before (tests/test_cv_signal_early.py) */
+   return off. HOS_CV_SIGNAL_ALWAYS=1: every signal takes the lock, as before (host/tests/sync/cv_signal_early.c) */
 static int cv_signal_always(void) {
     static int v = -1;   /* (atomic: the first signals of several threads read it at once) */
     int on = __atomic_load_n(&v, __ATOMIC_RELAXED);

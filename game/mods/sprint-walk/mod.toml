@@ -15,13 +15,15 @@ id = "walk_mode"
 type = "choice"
 label = "Walk mode"
 help = "How the Walk key makes Link walk with the movement keys: while it is held, or from one press to the next. It is Caps Lock unless the Controls page changes it."
-options = ["Hold", "Toggle"]
+options = [
+  { label = "Hold", hint = "Link walks while the Walk key is held." },
+  { label = "Toggle", hint = "One press of the Walk key walks, the next runs again." },
+]
 default = 0
 place = { tab = "controls", section = "keyboard_mouse", order = 60 }
 store = "options"
 legacyId = 49
 presetExempt = true
-hints = ["Link walks while the Walk key is held.", "One press of the Walk key walks, the next runs again."]
 
 [[settings]]
 id = "walk_speed"

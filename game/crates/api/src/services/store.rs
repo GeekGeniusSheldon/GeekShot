@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use crate::bindings::{
-    PermissionsApi, SaveProfile, SaveStart, SettingsApi, StorageSaveApi, StorageSaveFlagsApi, StorageSavesApi,
-    StoreApi, StoreBinding, TitleSkip,
+    PermissionsApi, SaveProfile, SaveSlot, SaveStart, SettingsApi, StorageSaveApi, StorageSaveFlagsApi,
+    StorageSavesApi, StoreApi, StoreBinding, TitleSkip,
 };
 use crate::call::{CallCx, Context, Promise};
 use crate::error::{ApiError, ApiResult};
@@ -194,6 +194,21 @@ impl StorageSavesApi for Services {
     }
     fn start(&self, _cx: &mut CallCx<'_>) -> ApiResult<SaveStart> {
         Ok(crate::save_start::start_here())
+    }
+    fn slots(&self, _cx: &mut CallCx<'_>) -> ApiResult<Vec<SaveSlot>> {
+        let run = self.saves.borrow();
+        let Some(base) = run.base.as_deref() else { return Ok(Vec::new()) };
+        let root = match run.profile.folder.as_deref() {
+            Some(folder) => crate::profiles::profiles_dir(base).join(folder),
+            None => base.to_path_buf(),
+        };
+        Ok(crate::save_start::slots(&root)
+            .into_iter()
+            .map(|(slot, saved_at)| SaveSlot {
+                slot: i64::from(slot),
+                saved_at: i64::try_from(saved_at).unwrap_or(i64::MAX),
+            })
+            .collect())
     }
     fn title_skip(&self, _cx: &mut CallCx<'_>) -> ApiResult<TitleSkip> {
         Ok(crate::title_skip::state())

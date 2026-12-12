@@ -21,6 +21,7 @@ mod game_types;
 mod gfx;
 mod hooks;
 mod input;
+mod layered;
 mod memory;
 mod menu;
 mod net;
@@ -148,6 +149,18 @@ static ONE_GAME: Mutex<()> = Mutex::new(());
 /// Runs the tests of the mod at `dir` (the tests whose name holds `filter`), a game for each; `echo` prints the mod's
 /// log as it is written, `print` each test's result as it ends.
 pub fn run(dir: &Path, filter: Option<&str>, echo: bool, print: &mut dyn FnMut(&str)) -> Result<Run> {
+    run_picked(dir, filter, echo, print, None)
+}
+
+/// [`run`], of the tests `pick` takes by their name alone (`None`: each): the runner lists the names first, in a game
+/// that runs none, and the others are never started.
+pub fn run_picked(
+    dir: &Path,
+    filter: Option<&str>,
+    echo: bool,
+    print: &mut dyn FnMut(&str),
+    pick: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Run> {
     // (mod.toml, as the game finds it, as JSON text)
     let file = api::manifest::file::read(dir, usize::MAX)
         .map_err(|e| Error::Failed(e.to_string()))?
@@ -174,7 +187,25 @@ pub fn run(dir: &Path, filter: Option<&str>, echo: bool, print: &mut dyn FnMut(&
     let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
     let root = std::fs::canonicalize(dir).map_err(|e| Error::io(dir, e))?;
     let mut out = Run { id: manifest.id.clone(), tests: Vec::new() };
-    let mut k = 0;
+    // (the tests picked, by their number among those the filter keeps: the names listed by a run that picks none)
+    let picked: Option<Vec<usize>> = pick.map(|pick| {
+        let mut session = session::Session::new(&root, Arc::clone(&manifest));
+        let listed = session.run(files.clone(), filter, u32::MAX as usize, &mut |_| {});
+        drop(session);
+        match listed.ok().and_then(|r| r["names"].as_array().cloned()) {
+            Some(names) => {
+                names.iter().enumerate().filter(|(_, n)| pick(n.as_str().unwrap_or_default())).map(|(k, _)| k).collect()
+            }
+            // (no list: the runner could not run; the first test's run says why)
+            None => vec![0],
+        }
+    });
+    let mut at = 0;
+    let mut k = match &picked {
+        Some(p) if p.is_empty() => return Ok(out),
+        Some(p) => p[0],
+        None => 0,
+    };
     loop {
         let mut session = session::Session::new(&root, Arc::clone(&manifest));
         let mut lines: Vec<String> = Vec::new();
@@ -235,7 +266,15 @@ pub fn run(dir: &Path, filter: Option<&str>, echo: bool, print: &mut dyn FnMut(&
             print(&line(&r));
             out.tests.push(r);
         }
-        k += 1;
+        if let Some(p) = &picked {
+            at += 1;
+            match p.get(at) {
+                Some(&next) => k = next,
+                None => break,
+            }
+        } else {
+            k += 1;
+        }
         if u64::try_from(k).unwrap_or(u64::MAX) >= total {
             break;
         }

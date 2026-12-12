@@ -20,7 +20,7 @@ own data on this PC", low risk). The members are listed in [the reference](refer
 
 | Scope | Lives | For | Quota |
 |---|---|---|---|
-| `global` | With the mod, for all play on this PC | Caches, records, totals across every save | 16 MB |
+| `global` | With the mod, across ordinary profiles or within one pack | Caches, records, totals across every save | 16 MB |
 | `profile` | With the mod list the game was started with | Settings-like state for one set of mods | 4 MB |
 | `save` | With the save slot | Anything that is part of a playthrough | 4 MB a slot |
 
@@ -52,6 +52,10 @@ starts, so `storage.global.get(k)` reads the same in Lua as in JavaScript (faili
 
 A **profile** is the launcher's: each launcher profile has its own list of mods (its `profile.json`), so `profile`
 data is one profile's. A game started without a profile (no `LONGSHOT_PROFILE`) shares the profile "default".
+
+A [mod pack](mod-packs.md) keeps **all three scopes** to itself. Even `global` is shared only between
+playthroughs of the same installed pack. The same mod in the parent profile or a second pack starts with
+its own data. An update changes the release while leaving the player's stores in place.
 
 Every call answers at once: reads come from memory, and writes go to the disk in the background. `global` and `profile`
 are written about a second after their last change, and when the game closes; `save` is written when the game saves
@@ -277,8 +281,7 @@ The fake game keeps storage the way the game does, and a test drives the game's 
 
 ## On the disk
 
-Under the user folder, beside the game's `save` folder and never inside it (`save/` is under the saves' folder, a launcher
-profile's `saves/` when there is one, else the user folder):
+Without a launcher profile, all three scopes live under the user folder, beside the game's `save/` folder.
 
 ```
 <user folder>/modstore/
@@ -288,6 +291,19 @@ profile's `saves/` when there is one, else the user folder):
   save/<user id>/slot_NN/.profiles/<profile>/<owner>~<name>.json
                                                      save, of slot NN of a save profile (below)
 ```
+
+A launcher profile keeps the `save` scope under `<profile>/saves/modstore/`. An installed pack has two
+roots of its own. Here `<pack>` stands for `<profile>/modpacks/<folder>`.
+
+| Scope | Directory in a pack |
+|---|---|
+| `global` | `<pack>/modstore/global/` |
+| `profile` | `<pack>/modstore/profile/default/` |
+| `save` | `<pack>/saves/modstore/save/<user id>/slot_NN/` |
+
+Each pack has one list, so its profile directory is always `default`. Moving the pack leaves its stored data
+reachable. When backing up a pack, keep both `modstore/` and `saves/` with it. Copying just the game's
+`saves/save/` omits the mods' per-slot data.
 
 The user folder is the one the game keeps its saves in (`~/.local/share/longshot` on Linux, `%APPDATA%\Longshot`
 with the launcher on Windows: [where Longshot keeps saves](../user/updates-and-saves.md#where-longshot-keeps-them)). Each file is
@@ -362,7 +378,13 @@ Written and tested without the game. These rest on the game's own save code and 
   autosave or Save as New makes the destination folder after asking for the save. `save.loaded` does not fire for
   that save. If the game makes a different slot folder without asking for a save, its data starts empty.
 - **The save request.** The data is taken at the save request site (the one Transition autosave uses), at the next
-  frame; requests the game makes elsewhere fall back to the data as it is when the save is written.
+  frame; requests the game makes elsewhere fall back to the data as it is when the save is written. The save manager
+  holds back the requests made shortly after a load or a save, and never writes them: a request's snapshot waits 10
+  seconds for its save, then is let go, and a later save the game makes without a request, such as the pause menu's
+  Save, keeps the data as it is then. The cutoff is when the save's `progress.sav` closes, not when the game commits
+  it: a file closed within those 10 seconds takes the request's snapshot, even if its commit comes later; one closed
+  after them takes the data as it is then. (A game that reports no close, such as modtool's test game, is judged at
+  the commit.)
 - **The title screen.** It is seen through `game.state()`'s `mode` (`"title"`). If that mode is late or missed at the
   title, a new game started after playing another slot, without a restart and in a slot the game does not make anew,
   begins with that slot's data.

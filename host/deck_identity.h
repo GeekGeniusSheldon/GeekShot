@@ -11,7 +11,7 @@
    does not say anything about the GPU: a policy about the render node (the clock rules, gpu/vk/vk_gpu_clock.cpp) still has
    to look at the card itself, and a player who spoofs these files - there are shims for it, vendor included - is choosing
    the Deck's picture, not fooling anything else.
-   Pure apart from deck_identity_read's one file read: tests/test_video_order.py compiles the name half. */
+   Pure apart from deck_identity_read's one file read: host/tests/display/video_order.c compiles the name half. */
 #pragma once
 
 #include <stdio.h>

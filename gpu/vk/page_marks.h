@@ -2,7 +2,7 @@
 // touched a page. invalidate_quick (vk_replay.cpp) reads two of them on the game's thread with its virtual core held: the
 // pages a write-back of GPU results ever landed on (vk_memory.cpp wb_pages_note) and the pages of a texture the GPU wrote
 // that was ever listed for its texels' write-back (vk_texture.cpp vw_note). A range with neither has nothing in it that
-// invalidate waits for. Kept apart so the marks are checked without the renderer (tests/test_invalidate_quick.py).
+// invalidate waits for. Kept apart so the marks are checked without the renderer (gpu/vk/tests/replay/invalidate_quick.cpp).
 //
 // The order: a writer marks with a release before it lets go of the lock under which it notes what the mark stands for, and
 // a reader loads with an acquire. A reader that is ordered after the note by anything (a lock, an event, a wait for the GPU)

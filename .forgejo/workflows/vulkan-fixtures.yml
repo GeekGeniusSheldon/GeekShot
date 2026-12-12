@@ -29,12 +29,13 @@ jobs:
         run: |
           start=$SECONDS
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++ mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev vulkan-tools
-          dpkg-query -W -f '${Package}=${Version}\n' g++ mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev libvulkan1 vulkan-tools
-          g++ --version
+          # (--strict configures every check, so every tool a check needs: the SPIR-V headers, glslang and spirv-val too)
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev vulkan-tools spirv-headers spirv-tools glslang-tools
+          dpkg-query -W -f '${Package}=${Version}\n' clang cmake ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev libvulkan1 vulkan-tools spirv-headers spirv-tools glslang-tools
+          clang++ --version
           python3 --version
           echo "Vulkan package setup: $((SECONDS - start)) seconds"
-      - name: Run every authored Vulkan fixture
+      - name: Run the device checks (ctest label gpu)
         shell: bash
         run: |
           # Ubuntu's older Mesa uses lvp_icd.x86_64.json; newer packages use lvp_icd.json.
@@ -45,5 +46,7 @@ jobs:
             echo "::error::expected exactly one lavapipe ICD, found ${#icds[@]}"
             exit 1
           fi
-          export VK_DRIVER_FILES="${icds[0]}" VK_ICD_FILENAMES="${icds[0]}"
-          env -u FORGEJO_TOKEN -u GITHUB_TOKEN python3 -I -B tests/run_vulkan_fixtures.py --cxx g++ --headers /usr/include --device llvmpipe
+          export VK_DRIVER_FILES="${icds[0]}" VK_ICD_FILENAMES="${icds[0]}" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          # (the packages' headers; --strict: a missing header or tool, a check that skips or no gpu check at all fails)
+          export LONGSHOT_VULKAN_HEADERS=/usr/include LONGSHOT_SPIRV_HEADERS=/usr/include
+          LS_GPU=1 env -u FORGEJO_TOKEN -u GITHUB_TOKEN python3 -I -B tests/test.py renderer -L gpu --strict

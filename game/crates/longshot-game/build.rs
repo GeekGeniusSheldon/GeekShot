@@ -147,8 +147,12 @@ fn render_reshade(packs: &[ReShade]) -> String {
 fn read(folder: &Path, name: String, at: &str, json: PathBuf) -> Found {
     let cargo = folder.join("Cargo.toml");
     let hooks = folder.join("src/hooks.rs");
+    // (only the files there: cargo runs a build script again each time a file it names is missing, and the walk of
+    // game/mods above (its rerun-if-changed) sees one added)
     for f in [&cargo, &folder.join("mod.toml"), &hooks] {
-        println!("cargo::rerun-if-changed={}", f.display());
+        if f.exists() {
+            println!("cargo::rerun-if-changed={}", f.display());
+        }
     }
     let package = format!("sysmod-{name}");
     let krate = cargo.is_file().then(|| {

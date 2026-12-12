@@ -164,10 +164,11 @@ kind = "int"
 since = "0.1"
 min = -2147483648
 max = 2147483647
-doc = """A counter, 32 bits and signed in the game. Written in place (game_core::flags' set_int), as \
-Longshot knows no setter of the game's for Int flags: the game sees the new value at once. Whether the save's copy takes \
-it then or at the game's own next change of the flag is not yet checked in the game (a switch written in place is \
-not saved, as the Debug tab's teleport found, which is why switches go through the setter)."""
+doc = """A counter, 32 bits and signed in the game. Written through the game's own Int adder (game_core::flags' \
+add_int_queued) with its difference from the value it has (the value this frame's writes queued, else the live one), \
+which queues the live value and the save's copy, applied at the game's next update: the next save keeps it (#3719). \
+A difference beyond the adder's 32 bits is given in parts. Link's life and magic are written in place (set_int): \
+they are kept up against his own records frame by frame, and whether the save's copy takes them is not yet checked."""
 
 # ---- the deny list: flags no mod writes ----
 # Each is a flag Longshot itself drives or relies on, or one whose change the game cannot recover from. The host
@@ -211,7 +212,8 @@ its kind too.)"""
 
 # ---- ranges: flags whose values are bounded more than their kind ----
 # field: the PlayerState field the same value is (player.state() reads it, player.set's record of changes writes it).
-# maxFlag, maxField: a flag (and its PlayerState field) that bounds the value from above, read at the call.
+# maxFlag, maxField: a flag (and its PlayerState field) that bounds the value from above, read at the call; maxField alone when
+# the bound is a flag with no name (the wallet's size).
 
 [[range]]
 flag = "PlayerStatus.Life"
@@ -229,8 +231,7 @@ flag = "PlayerStatus.CurrentRupee"
 field = "rupees"
 since = "0.1"
 min = 0
-max = 999
-doc = """The rupees Link carries, from 0 to 999, a three-digit count. His wallet's size is read now \
-(`player.state().maxRupees`), but this bound stays 999: a count above the wallet the player has is the game's to \
-handle, and whether it clamps it is not yet checked in the game, so a mod that means to stay within the wallet checks \
-`maxRupees` itself."""
+max = 1000
+maxField = "maxRupees"
+doc = """The rupees Link carries, from 0 to his wallet's size (`maxRupees`: 200, 500 or 1000 rupees). More would show \
+rupees he cannot hold and be saved."""

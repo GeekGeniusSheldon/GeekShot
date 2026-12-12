@@ -33,7 +33,8 @@ Longshot, Hookshot and the emulators that run the game keep the same files, so a
 | 7 to 50 | `slot_12, 14, 16, ... 98` | `slot_13, 15, 17, ... 99` |
 
 So a folder number is not a slot number past `slot_11`: slot i (0 up) of the normal game is folder `i` below 6, else
-`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`game/mods/save-slots/src/files.rs`). A tool
+`12 + 2(i - 6)`; of Master Quest `6 + i` below 6, else `13 + 2(i - 6)` (`game/crates/api/src/save_start.rs`'s
+`file_slot`, which the save slots mod's `src/files.rs` re-exports; its `quest_slot` is the inverse). A tool
 that places, imports or lists saves goes by this (the launcher's free-slot placement assumes the game's 6). An emulator,
 or Hookshot, sees the game's 12 folders alone: the others travel with an export, unused there.
 
@@ -93,7 +94,7 @@ How it works:
   target's `slot_*` are replaced, and its `account.sav` and `option.sav` when the source has them (`--keep-settings`
   keeps `option.sav`).
 
-`tests/test_longshot_saves.py` covers discovery for every program, the copies, backups and checks on made-up saves,
+`tests/py/test_longshot_saves.py` covers discovery for every program, the copies, backups and checks on made-up saves,
 including the Windows rules run on Linux.
 
 ## Saves in the repository

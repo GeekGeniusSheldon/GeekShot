@@ -88,6 +88,9 @@ pub struct Game {
     pub ui: Arc<super::ui::FakeUi>,
     /// The content stage's result (`game.content`), `None` before it ran or with no content module.
     pub content: Option<serde_json::Value>,
+    /// What the content stage's result was made with: the mod's grants and the values of its settings marked
+    /// `restart`. A start with others runs the module again, as the game's kept plan is made again.
+    pub content_key: Option<String>,
     /// The game's data `content.read` reads (`game.contentData`), the content stage's texts over it.
     pub reader: Arc<super::reader::FakeReader>,
     /// The actors with a pack in the fake RomFS (`game.romfs.actors`), `None`: every one.
@@ -121,6 +124,9 @@ pub struct Game {
     /// with it, before the play a test's first steps set up). A later start (`game.turnOn()`) is a restart in the same
     /// playthrough, which sees the game's phase as it is.
     pub title_told: bool,
+    /// This session's new game has begun (its save closed, its run's settings ended): at the first start of any mod in
+    /// it, the tested mod's even when its switch is off then, so a later turnOn() does not begin it again.
+    pub new_game_begun: bool,
     /// A hot reload the test asked for (`game.hotReload`), at the next step.
     pub reload_wanted: Option<api::watch::Reason>,
     /// The hot reloads made (`game.reloads`).
@@ -218,6 +224,7 @@ impl Game {
         self.net = super::net::Net::default();
         self.restart_wanted = true;
         self.title_told = false;
+        self.new_game_begun = false;
         self.log_from = self.rings.lines(&api::ModId::new(self.id.as_str()), 0).len();
     }
 }
@@ -320,8 +327,9 @@ impl Session {
         let worker_rings: WorkerRings = Arc::default();
         let made = Arc::clone(&worker_rings);
         let beside = rings.clone();
-        let workers: script::worker::WorkerServices = Arc::new(move || {
+        let workers: script::worker::WorkerServices = Arc::new(move |id, root| {
             let mut s = Services::new(config(&worker_disk, Arc::new(api::settings::options::MemOptions::default())));
+            s.set_mod_root(id, Some(root.to_path_buf()));
             let r = beside.beside();
             made.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(r.clone());
             s.set_log_rings(r);
@@ -366,6 +374,7 @@ impl Session {
             worker_rings: Arc::clone(&worker_rings),
             ui,
             content: None,
+            content_key: None,
             reader,
             romfs_actors: None,
             sites: super::own_sites::Sites::default(),
@@ -381,6 +390,7 @@ impl Session {
             disk: Arc::clone(&disk),
             restart_wanted: false,
             title_told: false,
+            new_game_begun: false,
             reload_wanted: None,
             reloads: 0,
             log_from: 0,
@@ -499,6 +509,22 @@ impl Session {
         self.scripts.tests_step(&self.main, &mut self.services, kind, info, STEP_NS);
     }
 
+    /// What the content stage's result is kept by, besides the mod's files (which a test does not change): its grants
+    /// and its settings marked `restart`, each id with its value now (the game's plan key, `api::loader::stage`).
+    fn content_key(&self, id: &ModId, manifest: &ModManifest, grants: &Grants) -> String {
+        use api::bindings::Permission;
+        let s = &self.services;
+        // (the grants the declarations need, as the game's key holds them: content.add, content.patch and save.flags;
+        // the game's also asks that the run plays in the mod's flags profile, which the fake game's stage does not)
+        let held = [Permission::ContentAdd, Permission::ContentPatch, Permission::SaveFlags].map(|p| grants.holds(p));
+        let mut key = format!("{held:?}");
+        for r in manifest.settings.iter().filter(|r| r.restart) {
+            let v = s.settings.borrow().value(&s.storage.borrow(), id.as_str(), manifest, &r.id);
+            key.push_str(&format!("\n{}={}", r.id, v.as_deref().unwrap_or("(none)")));
+        }
+        key
+    }
+
     /// The mod's start, as the loader makes it: its grants, its services' state, its entry run.
     fn start_mod(&mut self) -> Result<(), String> {
         let (id, root, manifest, grants, entry, settings, system) = {
@@ -548,6 +574,15 @@ impl Session {
         };
         resolved.push((id.clone(), Arc::clone(&manifest)));
         self.services.set_resolved(resolved);
+        let new_game = !std::mem::replace(&mut self.game.borrow_mut().new_game_begun, true);
+        if new_game {
+            // (a new game's start, as the game's: on the title, no save open (a save's settings at their defaults), a
+            // new run (a run's settings at theirs), before any mod starts: the system and added mods' settings the test
+            // gave are set at their starts below, the mod's own before its content stage)
+            let s = &self.services;
+            s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            s.settings.borrow_mut().run_end();
+        }
         self.start_systems();
         super::beside::start_stand_ins(&self.main, &mut self.services, &self.game);
         self.start_added(false, true);
@@ -556,16 +591,37 @@ impl Session {
         }
         self.services.perms.get_mut().listed(id.as_str(), Some(list.as_str()), system);
         self.services.set_mod_root(&id, Some(root.clone()));
-        // (the content stage: once, before the entry, as the loader runs it at the game's start; its module runs with
-        // the mod's grants, every permission it requires among them)
+        // (the content stage: before the entry, as the loader runs it at the game's start; its module runs with the
+        // mod's grants, every permission it requires among them, and its manifest known, so its settings.get reads the
+        // mod's settings as in the game. Once a game: a later game's start (game.fresh()) keeps what it made while the
+        // grants and the settings marked restart are the same, as the game keeps its plan, and runs it again when one
+        // changed; a start in the same game (turnOn) keeps it, as the game makes its content at its own start only)
+        self.services.set_manifest(&id, Some(Arc::clone(&manifest)));
+        // (the settings the test gave before this start are the player's, stored before the game starts: the content
+        // stage and its key read them, as the game's do; one not to be set yet (a save's, with no save open) is set
+        // once the mod has started)
+        let settings: Vec<(String, String)> = settings
+            .into_iter()
+            .filter(|(key, json)| !self.services.menu_setting(&self.main, id.as_str(), key, Some(json.as_str())))
+            .collect();
+        // (a permission it requires and lacks: checked at each game's start before a kept plan is taken, as the loader
+        // checks it before the plan's key; such a start keeps nothing)
+        let missing: Vec<String> = manifest
+            .all_permissions()
+            .filter(|(p, optional)| !optional && !grants.iter().any(|g| g == *p))
+            .map(|(p, _)| p.to_string())
+            .collect();
+        let key =
+            manifest.content.as_ref().filter(|_| missing.is_empty()).map(|_| self.content_key(&id, &manifest, &grants));
+        let stage = {
+            let g = self.game.borrow();
+            g.content.is_none() || (new_game && (key.is_none() || g.content_key != key))
+        };
         if let Some(module) = manifest.content.clone()
-            && self.game.borrow().content.is_none()
+            && stage
         {
-            let missing: Vec<String> = manifest
-                .all_permissions()
-                .filter(|(p, optional)| !optional && !grants.iter().any(|g| g == *p))
-                .map(|(p, _)| p.to_string())
-                .collect();
+            // (what an earlier stage declared is let go first: a stage that fails or is refused leaves none of it)
+            self.services.content_forget(&id);
             let report = if missing.is_empty() {
                 self.services.perms.get_mut().started(id.as_str(), grants.clone());
                 let lang = manifest.default_language.clone().unwrap_or_default();
@@ -578,8 +634,16 @@ impl Session {
                 serde_json::json!({ "names": {}, "results": [], "plan": null, "outputs": {}, "problems": [],
                     "error": format!("it waits for the player to grant: {}", missing.join(", ")) })
             };
+            // (a stage that failed keeps no plan, as the loader saves none: the next game's start runs the module again;
+            // its declarations are let go, as the loader lets them go)
+            let failed = !report["error"].is_null();
+            if failed {
+                self.services.content_forget(&id);
+            }
             self.game.borrow().reader.staged(&report["outputs"]);
-            self.game.borrow_mut().content = Some(report);
+            let mut g = self.game.borrow_mut();
+            g.content = Some(report);
+            g.content_key = if failed { None } else { key };
         }
         // (the build's list of the mod's own sites, read as the game reads it at start: once a game)
         let not_built = self.game.borrow().sites_not_built.clone();
@@ -611,6 +675,9 @@ impl Session {
             self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         // (the title skip, as game_init arms it: the mod's system.titleSkip toggle as the game starts)
+        // (the built-in mods' loading set, `api::system::set_loading`, is the game's alone and one for the process: a
+        // mod test's skip reads the save slots' folders as off. Setting it here would leak into the next test of the
+        // process, so a test of the title skip with save slots' folders stays for the game.)
         if let Some(key) = manifest.system.as_ref().and_then(|b| b.title_skip.as_deref()) {
             let s = &self.services;
             let on = s.settings.borrow().native_get(&self.main, &s.storage.borrow(), id.as_str(), key).ok();

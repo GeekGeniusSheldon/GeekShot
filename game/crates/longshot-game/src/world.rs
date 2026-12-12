@@ -322,7 +322,7 @@ mod tests {
     use super::*;
 
     /// The layout `game.h`'s `GameWorldDraw` has on a 64-bit target, which the renderer's fixture checks too
-    /// (`tests/test_gfx_world.py`).
+    /// (`gpu/vk/tests/world/`).
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn a_draw_is_laid_out_as_game_h_says() {

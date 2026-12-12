@@ -44,7 +44,7 @@
 //
 // What it keeps: a record a page (4 KB), only for pages a capture took or the GPU wrote, and counters. Its own mutex,
 // taken last and never held over a call out: any thread may call in. Pure: no Vulkan, no renderer headers.
-// Tests: tests/test_mem_check.py drives it with made-up events, one sequence per rule.
+// Tests: gpu/vk/tests/memory/mem_check.cpp drives it with made-up events, one sequence per rule.
 #pragma once
 #include <cstdarg>
 #include <cstddef>

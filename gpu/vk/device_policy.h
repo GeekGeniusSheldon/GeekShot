@@ -2,7 +2,7 @@
 // PC's RAM and CPU count, the OS. DeviceFacts is what create_device (vk_main.cpp) learns of the PC, once, before the device
 // is made. device_policy() turns the facts into the defaults, with no switch read: what each rule gives this PC unset.
 // device_policy_log() prints both at the start ("vk: policy:" lines), so one log shows everything a PC got for being what
-// it is. Plain code with no Vulkan calls (the headers for the enums only), so tests/test_device_policy.py runs it on
+// it is. Plain code with no Vulkan calls (the headers for the enums only), so gpu/vk/tests/device/device_policy.cpp runs it on
 // made-up PCs and pins every field on each.
 //
 // The rules are moving here in steps. A field marked "read" is what its site uses: the default by the facts, then its
@@ -13,7 +13,7 @@
 // draws; 5, device creation; 7, the mirrors' family and what is known only after the device is made. (Step 6, the shader
 // translation's, is done: vk_shader.cpp reads its fields here. That file is in the translator's stamp and this one is
 // not, so a rule changed here reaches the program cache only through the values translator_stamp folds: a field the
-// translation reads must be folded there, and tests/test_device_policy.py checks that each one is.)
+// translation reads must be folded there, and gpu/vk/tests/device/device_policy.cpp checks that each one is.)
 // The sizes that go by the driver's allowance are worked out from the allowance at the start (allowed_at_start); their
 // sites ask the same rule (policy_rule) with the allowance at their own first call, after the renderer has allocated, so
 // a site's number can be lower than the log's.
@@ -484,6 +484,11 @@ struct DevicePolicy {
     // faulted one (that driver's hang). By the driver, not the vendor: RADV's and AMDVLK's builds are not held.
     // RX_VK_DRIVER_FAULTS=2 on any GPU, read at the site. Read (vk_draw.cpp)
     bool fault_gate_serial = false;
+    // AMD's proprietary driver: its compute compiles start only as the available memory holds them (compute_gate.h
+    // weight_amd), as 12 to 24 at once, about 1.6 GB each, froze 16 GB PCs paging (#3621, #3692, #3657, #3396). On any PC:
+    // where the memory is there, as many run as before. The compute_compiles_at_once setting (RX_VK_COMPUTE_AT_ONCE) over
+    // it, read at the site. Read (vk_draw.cpp compute_compiles)
+    bool compute_gate_amd = false;
     // AMD's Windows driver on Navi 21 to 23 (mesh_mode.h's list): task + mesh draws through the compute fallback, as the
     // native path timed out (Hookshot 996; seen on driver 0x800161, and no later driver is known to end it). Where the
     // card has mesh shaders and buffer device addresses. RX_VK_TASK_MESH_FALLBACK. Site (vk_main.cpp create_device), step 5
@@ -813,6 +818,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     // (corrected: AMD's Windows driver, whose hang this is, and not the vendor, which also held RADV's and AMDVLK's
     // builds to one at a time. To go back: f.amd())
     p.fault_gate_serial = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
+    p.compute_gate_amd = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
     // (Mesa's Intel driver has its own limit: its compiler did not finish the 29,000- and 80,000-phi stages, fallback_size_policy.h)
     p.fallback_phi_limit = f.radv_gcn() ? fallback_size::kRadvGcnPhiLimit
                            : f.driver_id == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA ? fallback_size::kIntelPhiLimit : 0;
@@ -1086,6 +1092,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("amd_retry_no_optimizer", p.amd_retry_no_optimizer);
         l.flag("amd_cloth_no_optimizer", p.amd_cloth_no_optimizer);
         l.flag("fault_gate_serial", p.fault_gate_serial);
+        l.flag("compute_gate_amd", p.compute_gate_amd);
         l.flag("task_mesh_fallback", p.task_mesh_fallback, false, "0x800161");
         l.add(" mesh_mode=%s fallback_phi_limit=%u", p.mesh_mode == 2 ? "compute" : "automatic", (unsigned)p.fallback_phi_limit);
         l.flag("intel_compile_gate", p.intel_compile_gate);

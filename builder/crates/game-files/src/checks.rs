@@ -88,16 +88,18 @@ pub fn check(nup: Option<&Path>, exefs: Option<&Path>) -> Result<(bool, String, 
             let t = nup.pick_title(None)?;
             let main =
                 nup.part(t, Part::Exefs).into_iter().find(|(n, _)| n == "main").ok_or_else(|| {
-                    Error::player("not_a_module", "This .nup has no game executable (no exefs/main).")
+                    Error::player("not_a_module", "This package has no game executable (no exefs/main).")
                 })?;
             let head = nup.head(main.1, 0x60)?;
             if head.len() < 0x60 || head[..4] != *b"NSO0" {
-                return Err(Error::player("not_a_module", "The .nup's exefs/main is not a game executable."));
+                return Err(Error::player("not_a_module", "The package's exefs/main is not a game executable."));
             }
             build_core::key::to_hex(&head[0x40..0x60])
         }
         (None, Some(e)) => main_build_id(e)?,
-        (None, None) => return Err(Error::player("no_game_files", "Choose your .nup, or the dump's exefs folder.")),
+        (None, None) => {
+            return Err(Error::player("no_game_files", "Choose your .nup, your .nx or the dump's exefs folder."));
+        }
     };
     let short = id[..8.min(id.len())].to_string();
     Ok(if id.starts_with(SUPPORTED_BUILD) {

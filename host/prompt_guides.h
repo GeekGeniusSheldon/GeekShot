@@ -1,7 +1,7 @@
 /* The System page's controller guide (pause menu > System, "Basic Controls"), laid out from the controls at run time:
    which label rows go where, one bar and one line per group of labels, the frames round the controls, all in the guide
    textures' pixels (ControllerGuide_Pro_00, 1555x1511, BC4), then drawn and encoded for the game's own texture. Pure
-   computation: no game, no host state (tests/test_prompt_guides.py compiles it alone). host/prompts.c feeds it the
+   computation: no game, no host state (host/tests/prompts/guides.cpp compiles it alone). host/prompts.c feeds it the
    page and the face's parts (prompts/guides.bin, nx2/prompt_assets.py) and writes the results into the game's copy. */
 #ifndef PROMPT_GUIDES_H
 #define PROMPT_GUIDES_H

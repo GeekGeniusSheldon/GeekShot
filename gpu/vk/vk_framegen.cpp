@@ -1467,7 +1467,7 @@ VkImage framegen_scale(VkCommandBuffer cmd, VkImageView src, VkImage image, uint
     }
     // (the window at the checked picture's own size, one picture pixel a window pixel: Catmull-Rom's and Lanczos' weights
     // are 0 at every other pixel there, so their 16 taps and weights a pixel came to the picture's own pixel, within less
-    // than half an 8-bit step (tests/test_fg_scale_sharpen.py): the pass reads that pixel instead, exactly (fg_scale.comp's
+    // than half an 8-bit step (gpu/vk/tests/framegen/fg_scale.cpp): the pass reads that pixel instead, exactly (fg_scale.comp's
     // mode 3, one texelFetch). Not beside an ultrawide menu, either side: its soft edge mixes the filter's own result)
     const bool one_to_one = source.w == dw && source.h == dh && !wide.side;
     const int filter = opts.upscale;   // (read once: the pass's mode and its log line, as the menu may change it meanwhile)

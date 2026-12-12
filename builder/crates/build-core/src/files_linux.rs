@@ -15,7 +15,7 @@
 //! - MKDIR, DELETE, RMDIR and RENAME open the parent folder that way, then act on its one name (`mkdirat`, `unlinkat`,
 //!   `renameat2`): a link there is made, removed or renamed itself, never followed;
 //! - LIST gives a folder's descriptor (the game lists it with `fdopendir`); STAT is not served: Landlock leaves `stat`
-//!   and `access` alone (the game's own call never fails with `EACCES` for it; tests/test_builder_files_linux.py).
+//!   and `access` alone (the game's own call never fails with `EACCES` for it; tests/py/test_builder_integration.py).
 //!
 //! A reply's data after the result: `u32` the errno the game's call sets (0 when done). An OK OPEN or LIST has the
 //! descriptor beside it ([`crate::channel::send_with_fd`]); nothing else does.

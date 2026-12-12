@@ -12,17 +12,15 @@ system = { enabled = "always", required = true }
 [[settings]]
 id = "layout_preset"
 type = "choice"
-options = ["Nintendo", "Xbox / PC", "Swap Face", "Switch 2 Pro", "Custom", "Auto"]
-hints = [
-  "The Switch's order: A on the right, B at the bottom, X at the top, Y on the left.",
-  "A at the bottom (action and talk), B on the right, X on the left, Y at the top.",
-  "A at the bottom, B on the right; X and Y as on the Switch.",
-  "For a Switch 2 Pro Controller, or any Switch pad: every button its own (the sticks, shoulders, triggers, + and -, the D-pad too, whatever was bound before), and the Switch's button icons.",
-  "Bindings of your own, from the Controls page.",
-  "Follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers.",
+options = [
+  { label = "Nintendo", hint = "The Switch's order: A on the right, B at the bottom, X at the top, Y on the left." },
+  { label = "Xbox / PC", hint = "A at the bottom (action and talk), B on the right, X on the left, Y at the top." },
+  { label = "Swap Face", hint = "A at the bottom, B on the right; X and Y as on the Switch." },
+  { label = "Switch 2 Pro", hint = "For a Switch 2 Pro Controller, or any Switch pad: every button its own (the sticks, shoulders, triggers, + and -, the D-pad too, whatever was bound before), and the Switch's button icons." },
+  { label = "Custom", hint = "Bindings of your own, from the Controls page.", hidden = true },
+  { label = "Auto", hint = "Follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers." },
 ]
 default = 5
-notPickable = [4]
 label = "Layout preset"
 help = "Which face button is which. Rebinding a face button on the Controls page chooses a fixed layout."
 store = "options"
@@ -33,15 +31,14 @@ place = { tab = "controls_page" }
 [[settings]]
 id = "button_prompts"
 type = "choice"
-options = ["Auto", "Switch", "Xbox", "PlayStation 4", "PlayStation 5", "Steam Deck", "Keyboard"]
-hints = [
-  "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no controller, it shows the keyboard's.",
-  "The Switch's buttons.",
-  "An Xbox controller's.",
-  "A PlayStation 4 controller's.",
-  "A PlayStation 5 controller's.",
-  "A Steam Deck's.",
-  "The keys and mouse buttons your controls put each action on.",
+options = [
+  { label = "Auto", hint = "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no controller, it shows the keyboard's." },
+  { label = "Switch", hint = "The Switch's buttons." },
+  { label = "Xbox", hint = "An Xbox controller's." },
+  { label = "PlayStation 4", hint = "A PlayStation 4 controller's." },
+  { label = "PlayStation 5", hint = "A PlayStation 5 controller's." },
+  { label = "Steam Deck", hint = "A Steam Deck's." },
+  { label = "Keyboard", hint = "The keys and mouse buttons your controls put each action on." },
 ]
 label = "Button prompts"
 help = "The button icons the game shows, in its texts and menus: those of this controller, for the buttons your controls put each action on."
@@ -56,11 +53,10 @@ id = "mouse_camera"
 switch = "HOS_MOUSE_NATIVE"
 switchValues = ["0", "1", ""]
 type = "choice"
-options = ["As the stick", "Native", "Off"]
-hints = [
-  "The mouse stands in for the right stick, with its curve and top speed.",
-  "The mouse turns the camera itself, one to one, as in a PC game. The aim, the locked-on aim, riding and event cameras too, and the aim starts where the view looks.",
-  "The mouse plays no part: a click in the window doesn't capture it. For a controller or the keyboard alone.",
+options = [
+  { label = "As the stick", hint = "The mouse stands in for the right stick, with its curve and top speed." },
+  { label = "Native", hint = "The mouse turns the camera itself, one to one, as in a PC game. The aim, the locked-on aim, riding and event cameras too, and the aim starts where the view looks." },
+  { label = "Off", hint = "The mouse plays no part: a click in the window doesn't capture it. For a controller or the keyboard alone." },
 ]
 default = 1
 label = "Mouse camera"
@@ -158,11 +154,10 @@ place = { tab = "controls", section = "controller", order = 50 }
 [[settings]]
 id = "invert_aim_x"
 type = "choice"
-options = ["Same as camera", "Off", "On"]
-hints = [
-  "Aiming turns left and right on the right analog stick as Invert camera X says.",
-  "Aiming is not inverted left and right, whatever Invert camera X says.",
-  "Aiming is inverted left and right, whatever Invert camera X says.",
+options = [
+  { label = "Same as camera", hint = "Aiming turns left and right on the right analog stick as Invert camera X says." },
+  { label = "Off", hint = "Aiming is not inverted left and right, whatever Invert camera X says." },
+  { label = "On", hint = "Aiming is inverted left and right, whatever Invert camera X says." },
 ]
 default = 0
 label = "Invert aiming X"
@@ -175,11 +170,10 @@ place = { tab = "controls", section = "controller", order = 51 }
 [[settings]]
 id = "invert_aim_y"
 type = "choice"
-options = ["Same as camera", "Off", "On"]
-hints = [
-  "Aiming moves up and down on the right analog stick as Invert camera Y says.",
-  "Aiming is not inverted up and down, whatever Invert camera Y says.",
-  "Aiming is inverted up and down, whatever Invert camera Y says.",
+options = [
+  { label = "Same as camera", hint = "Aiming moves up and down on the right analog stick as Invert camera Y says." },
+  { label = "Off", hint = "Aiming is not inverted up and down, whatever Invert camera Y says." },
+  { label = "On", hint = "Aiming is inverted up and down, whatever Invert camera Y says." },
 ]
 default = 0
 label = "Invert aiming Y"
@@ -192,10 +186,9 @@ place = { tab = "controls", section = "controller", order = 52 }
 [[settings]]
 id = "ocarina_controls"
 type = "choice"
-options = ["Switch 2", "N64 / GameCube"]
-hints = [
-  "The ocarina's notes on L, R, A, Y and X, as the game has them.",
-  "A and the right stick play the notes, as A and the C buttons did: A plays the low D, and the stick pushed down plays F, right A, left B and up the high D. While the ocarina is out, the stick plays notes instead of turning the camera, and L, R, Y and X play none.",
+options = [
+  { label = "Switch 2", hint = "The ocarina's notes on L, R, A, Y and X, as the game has them." },
+  { label = "N64 / GameCube", hint = "A and the right stick play the notes, as A and the C buttons did: A plays the low D, and the stick pushed down plays F, right A, left B and up the high D. While the ocarina is out, the stick plays notes instead of turning the camera, and L, R, Y and X play none." },
 ]
 label = "Ocarina controls"
 help = "Which buttons play the ocarina's notes. The Ocarina note rows of the Controls page still play theirs with either."
@@ -247,9 +240,21 @@ abi = ["host"]
 place = { tab = "controls", section = "keyboard_mouse", order = 10 }
 
 [[settings]]
-id = "stick_dead_zone"
-type = "choice"
-options = ["Default (24%)", "5%", "10%", "15%", "20%", "30%"]
+id = "stick_dead_zone_percent"
+type = "slider"
+min = 0
+max = 50
+step = 1
+default = 20
+unit = "%"
+legacyChoice = { id = "stick_dead_zone", options = [
+  { label = "Default (24%)", value = 24 },
+  { label = "5%", value = 5 },
+  { label = "10%", value = 10 },
+  { label = "15%", value = 15 },
+  { label = "20%", value = 20 },
+  { label = "30%", value = 30 },
+] }
 label = "Stick dead zone"
 help = "How far a stick moves from center in any direction before the game sees it. Lower for a precise stick, higher for one that drifts. The game's own dead zone still follows."
 store = "options"
@@ -503,10 +508,9 @@ textWhen = [
   { when = "gyro == 0", text = "Off (no controller)" },
 ]
 type = "choice"
-options = ["Off", "On"]
-hints = [
-  "The sticks alone aim.",
-  "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope.",
+options = [
+  { label = "Off", hint = "The sticks alone aim." },
+  { label = "On", hint = "Switch Pro controllers and pads in Switch mode, DualSense and DualShock 4. The value says whether the connected pad has a gyroscope." },
 ]
 default = 1
 label = "Motion controls"
@@ -896,3 +900,27 @@ help = "Puts every binding on this page back to its default."
 confirm = "Put every binding back to its default?"
 verb = "Reset"
 place = { tab = "controls_page", section = "bindings", order = 330 }
+
+[[settings]]
+id = "minimap_button"
+type = "choice"
+options = [{ label = "Off" }, { label = "D-pad down" }]
+default = 0
+label = "Minimap button"
+help = "Hold D-pad down for 0.35 s to show or hide the minimap during gameplay. Tap to change boots. This overrides D-pad down Toggle. Off follows the game's interface setting."
+store = "options"
+presetExempt = true
+abi = ["host"]
+place = { tab = "controls", section = "controller", order = 107 }
+
+[[settings]]
+id = "minimap"
+type = "choice"
+options = [{ label = "Game" }, { label = "Shown" }, { label = "Hidden" }]
+default = 0
+label = "Minimap visibility"
+help = "The last choice made with the minimap button."
+hidden = true
+store = "options"
+presetExempt = true
+abi = ["host"]

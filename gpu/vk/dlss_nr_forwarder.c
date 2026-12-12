@@ -13,7 +13,7 @@
 //
 // Each result goes into a volatile local before it is returned: a plain `return fn(...)` may compile to a tail call (a
 // jump), and the model would then see the renderer as its caller. disable_tail_calls says the same to clang. (The OptiScaler
-// DLSS-NR fork found both the check and the tail-call trap; tests/test_dlss_nr_forwarder.py checks the caller each call
+// DLSS-NR fork found both the check and the tail-call trap; gpu/vk/tests/dlss/nr_forwarder_calls.cpp checks the caller each call
 // sees.) Ported from the Bloodborne port's gpu/dlss_bridge/dlssnr_forwarder.cpp, as C: no C++ runtime in it.
 
 #include <stddef.h>   // (wchar_t)
@@ -22,7 +22,7 @@
 #include <windows.h>
 #define NR_EXPORT __declspec(dllexport)
 #define NR_CALL __cdecl
-#else   // (tests/test_dlss_nr_forwarder.py also builds it as a shared library on Linux: the same calls)
+#else   // (gpu/vk/tests/dlss/nr_forwarder_calls.cpp also builds it as a shared library on Linux: the same calls)
 #define NR_EXPORT __attribute__((visibility("default")))
 #define NR_CALL
 #endif

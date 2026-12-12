@@ -1,0 +1,35 @@
+# Pieces of the mesh fallback's code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+[fallback_buffers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["struct TlsOwned {", "\n\n// ---- (longshot) RX_VK_PROF_FINE"] },
+  { between = ["struct FallbackBuffers {", "thread_local VkBuffer fallback_draw_records"] },
+  { block = "uint64_t fallback_buffer_address(" },
+  { block = "bool fallback_buffers_of(" },
+  { between = ["struct FallbackRetired {", "uint32_t fallback_overlap_draws();"] },
+  { block = "bool fallback_slot_buffers_of(" },
+]
+
+[fallback_hold]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["static bool writes_memory(const Program& p) {", "static bool fallback_list_held("] },
+  { block = "static bool fallback_list_held(" },
+]
+
+[[fallback_hold.mutant]]
+name = "the colour draw does not release its list's hold"
+replace = [
+  ["    else fallback_held.erase(list);\n", "\n"],
+]
+
+[fallback_capacity_buffers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["struct TlsOwned {", "\n\n// ---- (longshot) RX_VK_PROF_FINE"] },
+  { between = ["struct FallbackBuffers {", "thread_local VkBuffer fallback_draw_records"] },
+  { block = "uint64_t fallback_buffer_address(" },
+  { block = "bool fallback_buffers_of(" },
+]

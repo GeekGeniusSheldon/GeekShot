@@ -1,0 +1,42 @@
+# Pieces of the host the A/B's check compiles (tests/README.md, "Cuts").
+
+[hos_ab_decls]
+source = "host/hos.h"
+between = ["extern int hos_ab_side_now;", "void hos_ab_end(void);"]
+
+[hos_ab_collect_wide]
+source = "host/rx_backend.c"
+between = ["    static int wide_set = -1;", "#if HOS_MARKS_VECTOR"]
+end_first = true
+
+[hos_ab_c]
+source = "host/hos_ab.c"
+whole = true
+
+[[hos_ab_c.mutant]]
+name = "warm-up ignored"
+replace = [["t < p->t0 + p->warm) return -1;", "t < p->t0) return -1;"]]
+
+[[hos_ab_c.mutant]]
+name = "sides swapped"
+replace = [["/ p->period) & 1);", "/ p->period) & 1) ^ 1;"]]
+
+[[hos_ab_c.mutant]]
+name = "no settle after a flip"
+replace = [["to_ns - start < AB_SETTLE_NS ? 2 : 0", "to_ns - start < 0 ? 2 : 0"]]
+
+[[hos_ab_c.mutant]]
+name = "a frame across a flip not a transition"
+replace = [["from_ns < start || ", ""]]
+
+[[hos_ab_c.mutant]]
+name = "the name not checked"
+replace = [["return (e & 1) && side == 1 ? ab.value : normal;", "return side == 1 ? ab.value : normal;"]]
+
+[[hos_ab_c.mutant]]
+name = "a period of 0 accepted"
+replace = [["ab_seconds(f[1], len[1], 1, 3600,", "ab_seconds(f[1], len[1], 0, 3600,"]]
+
+[[hos_ab_c.mutant]]
+name = "a value that is no number accepted"
+replace = [["|| end != b + len[0] ||", "||"]]

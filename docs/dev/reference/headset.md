@@ -3,7 +3,7 @@
 The **VR Headset** row (key `headset`) shows the game in an OpenXR headset: on a screen set in the room, at the headset's own rate, whatever
 the game's. The code is `gpu/vk/vk_headset.cpp` (the runtime, the session and its thread), `gpu/vk/vk_headset_picture.cpp`
 (the game's picture, copied on the thread that presents) and `gpu/vk/headset_rules.h` (the decisions, checked without a
-game by `tests/test_headset_rules.py`). `gpu/vk/vk_headset.h` is all the rest of the renderer calls.
+game by `gpu/vk/tests/headset/headset_rules.cpp`). `gpu/vk/vk_headset.h` is all the rest of the renderer calls.
 
 ## Off
 
@@ -48,12 +48,12 @@ the screen is black, so a frame always has a layer.
 The runtime may use the session's queue inside the calls XR_KHR_vulkan_enable names, so each is made through `held()`, under
 `dev.present_mu` as the replay's own submits are, one call at a time and never across a wait (`xrWaitFrame`,
 `xrWaitSwapchainImage`, the fence). The thread records into a command buffer of its own, outside the recorder
-(`tests/test_recorder_sync.py`).
+(`gpu/vk/tests/recorder/recorder_sync.cpp`).
 
 | Case | What happens |
 |---|---|
 | The headset taken off, the runtime pausing (STOPPING) | The session ends, the game goes on in its window; it begins again when the runtime is ready |
 | The session or the runtime lost, or the player quits it there | The headset is over for this run (one warn line); the game goes on in its window |
 | A call of the thread fails | The same, the line names the call |
-| The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`tests/test_headset_lifetime.py`) |
+| The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`gpu/vk/tests/headset/headset_close_gpu.cpp`) |
 | The GPU lost | As without a headset |

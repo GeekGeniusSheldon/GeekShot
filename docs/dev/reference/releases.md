@@ -270,10 +270,10 @@ tagged:
 - **Build and play:** with the launcher, build that nightly from their own copy and play to the title screen; then
   update to it from the nightly before, so the launcher installs it by its delta.
 - **Note what Windows says:** nothing is signed, so record what SmartScreen and the antivirus do.
-- **Run the Windows-only checks:** `python -I -B tests/run_all.py --strict` on Windows' Python (the checks Linux skips
-  name why in their `RUN_ALL_SKIP`), and from a Visual Studio 2022 developer prompt
-  `cl /nologo /std:c++17 /W4 /WX /EHsc gpu\vk\tests\present_rect_test.cpp && present_rect_test.exe` and
-  `python -I -B tests/test_invalidate_vcore.py --cxx cl`.
+- **Run the Windows-only checks:** `mise run test -- --strict` on Windows (the checks Linux skips
+  are the ones that declare `NEEDS windows`; `tests/README.md`), and from a Visual Studio 2022 developer prompt
+  `cl /nologo /std:c++17 /W4 /WX /EHsc gpu\vk\tests\present_rect.cpp && present_rect.exe` and
+  `host/tests/threads/invalidate_vcore.cpp` built with `cl` as well.
 
 A failure is an issue and blocks the stable.
 
@@ -330,7 +330,7 @@ README](https://git.magicbean.dev/MagicBeanAdmin/Release#records-of-every-releas
 [tools.lock](../../../tools.lock) is the one list of what builds the game and the builder: the compilers, the libraries,
 Rust, glslang and shaderc. The [build-tools](../../../builder/crates/build-tools/README.md) crate reads and installs it, for
 `longshot-builder`, the Longshot Launcher (a copy of the crate) and developers (`mise run tools`, `dev.py`). mise keeps
-developers' own tools and tasks; its Rust is this list's version (`tests/test_mise_build.py`).
+developers' own tools and tasks; its Rust is this list's version (`tests/py/test_mise_build.py`).
 
 ```text
 tool <name> <version> <system> <sha256> <size> <dest> <prefix> <url> [<url> ...]
@@ -406,7 +406,7 @@ and developers run. Making them is for whoever bumps a pin. A bump is two pull r
 1. **The pin.** Change it (the version and its SHA-256) in `builder/tools/pins.sh`, and its recipe if what it keeps
    changes, with its `LLVM_TRIM` or `LLVM_MINGW_TRIM` for a trimmed toolchain. For llvm-mingw, also
    `LLVM_MINGW_LINUX_SHA256` there, the same release's Linux build CI cross-builds with (`scripts/longshot_builder.py
-   llvm-mingw` reads both; `tests/test_windows_on_linux.py` checks tools.lock's line is that release). Try it locally
+   llvm-mingw` reads both; `tests/py/test_windows_on_linux.py` checks tools.lock's line is that release). Try it locally
    with `builder/tools/docker.sh --check <system>/<name>` (Ubuntu 22.04 in a container; `builder/tools/make.sh` on an
    Ubuntu 22.04 PC), and on the pull request's branch with the Check tools workflow (`tools-check.yml`), which makes it
    twice and uploads nothing. Check nothing made from the game is in it, and build the game with it: `make.sh` writes the
@@ -440,7 +440,7 @@ RenHDrum isn't a tool either: it is part of the game's Rust, built into `liblong
 `third_party/renhdrum` by [`game/crates/renhdrum`](../../../game/crates/renhdrum/Cargo.toml). A newer RenHDrum: its
 `PROVENANCE.md` says how. **A newer Rust, or glslang:**
 their lines in `tools.lock` (no archive to make), and `mise.toml`'s Rust, the same version. **A newer shaderc:** the crate
-in `Cargo.toml` and `Cargo.lock`, `SHADERC_SYS_VER` and its SHA-256 in `pins.sh` (`tests/test_tools_pins.py` holds them
+in `Cargo.toml` and `Cargo.lock`, `SHADERC_SYS_VER` and its SHA-256 in `pins.sh` (`tests/repo/tests/tools_pins.rs` holds them
 to Cargo.lock's), then the two archives as any other. cargo does not notice another archive of the same crate version: `cargo clean -p
 shaderc-sys` in a target folder kept from before.
 
@@ -542,7 +542,7 @@ Every pin it takes (Rust, the tools, the crates) is the source's own; where a to
 ## RecompLauncher
 
 [RecompLauncher](https://recomplauncher.com) can install and build Longshot through `recomplauncher.json`
-(`tests/test_recomplauncher_json.py`). A release carries it in `longshot-builder-<v>-<platform>-recomplauncher.zip`, made
+(`builder/crates/launcher-profile/tests/recomplauncher_json.rs`). A release carries it in `longshot-builder-<v>-<platform>-recomplauncher.zip`, made
 by the publish job from the platform's full file (the workflow's `scripts/recomplauncher.py`, the same bytes as
 `longshot-packager release recomplauncher` makes) and uploaded with it: `SHA256SUMS` names both. RecompLauncher only finds releases on GitHub, so a
 player adds the zip to it by hand.

@@ -1,5 +1,5 @@
-//! The base and the patch against the C they were ported from (`tests/oracles/prompts_base.c`, built with its driver
-//! `tests/oracles/prompts_base_test.c` when a C compiler is there), and on their own.
+//! The base and the patch against the C they were ported from (`tests/support/oracles/prompts_base.c`, built with its driver
+//! `tests/support/oracles/prompts_base_test.c` when a C compiler is there), and on their own.
 
 use super::*;
 
@@ -183,8 +183,8 @@ fn oracle(dir: &std::path::Path) -> Option<std::path::PathBuf> {
     let exe = dir.join("prompts_base_test");
     let built = std::process::Command::new(&cc)
         .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
-        .arg(repo.join("tests/oracles/prompts_base_test.c"))
-        .arg(repo.join("tests/oracles/prompts_base.c"))
+        .arg(repo.join("tests/support/oracles/prompts_base_test.c"))
+        .arg(repo.join("tests/support/oracles/prompts_base.c"))
         .arg("-o")
         .arg(&exe)
         .status()

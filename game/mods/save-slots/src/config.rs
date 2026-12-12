@@ -5,8 +5,8 @@
 //! the mod in this run (`api::system::loads_at_start`), with the autosave setting as the options file holds it
 //! (`api::settings::options::early_line`). It holds for the run; a change applies after a restart.
 //!
-//! On, the manager holds 50 slots a quest ([`crate::files`] names their folders): manual saves have no limit but that
-//! one, autosaves are kept to the setting. Nothing shows until the player asks for a second manual save (Save as New):
+//! On, the manager holds 50 slots a quest ([`crate::files`] names their folders): the available caption heaps limit
+//! new manual saves. Autosaves follow the setting. Nothing shows until the player asks for a second manual save (Save as New):
 //! with one, Save is the game's own. Off (the mod switched off in the Mods tab), the game is as it shipped.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};

@@ -1,5 +1,5 @@
 // (longshot) The compaction's rules (on unless RX_VK_COMPACT=0; vk_texture.cpp's compact_step and the texture budget), apart from Vulkan so
-// that tests/test_vram_compact.py can run them.
+// that gpu/vk/tests/texture/vram_compact.cpp can run them.
 //
 // The driver counts VMA's blocks whole. An evicted texture's memory stays inside its block (32 MB: vk_vma.cpp's image_block), so the count keeps what the
 // cache gave up: at DLAA 2560 x 1440 on a 12 GB card the count sat at 10.0 of the 10.9 GB the driver allows with 1.4-1.7 GB of it

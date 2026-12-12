@@ -1,7 +1,7 @@
 // Colour vision's tests, on the fake game (Longshot.exe mod test game/mods/colour-vision; cargo test -p modtool runs
 // them too): the output effect it makes for each mode, what the Rust mod it replaced made (one pass in nits, full
 // floats, after the CRT filter), its row in the Insert menu and its line in longshot_options.ini. The pixels, normal and
-// HDR, are tests/test_output_fx_parity.py's and test_colour_vision.py's (the same shader).
+// HDR, are gpu/vk/tests/colour/colour_vision.cpp's (the same shader).
 
 import type { FakeGame, Tests } from "longshot/testing";
 import { MODES, ORDER, modeOf, options } from "../src/correct.ts";

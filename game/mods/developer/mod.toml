@@ -66,12 +66,11 @@ place = { tab = "debug", section = "input_recording" }
 [[settings]]
 id = "drift_correction"
 type = "choice"
-options = ["Off", "Every update", "Every second", "Every 5 s"]
-hints = [
-  "Off: a replay puts nothing back, so it shows exactly where the game first goes its own way.",
-  "Link and the camera are put back on the recording at every update while Link is within 1 m of it.",
-  "Link and the camera are put back on the recording once a second while Link is within 1 m of it.",
-  "Link and the camera are put back on the recording every 5 seconds while Link is within 1 m of it.",
+options = [
+  { label = "Off", hint = "Off: a replay puts nothing back, so it shows exactly where the game first goes its own way." },
+  { label = "Every update", hint = "Link and the camera are put back on the recording at every update while Link is within 1 m of it." },
+  { label = "Every second", hint = "Link and the camera are put back on the recording once a second while Link is within 1 m of it." },
+  { label = "Every 5 s", hint = "Link and the camera are put back on the recording every 5 seconds while Link is within 1 m of it." },
 ]
 default = 1
 label = "Drift correction"
@@ -163,11 +162,10 @@ hintWhen = [
   { when = "env.RX_VK_RECORDER", text = "%s is set: it chooses for this run.", vars = ["'RX_VK_RECORDER'"] },
 ]
 type = "choice"
-options = ["Auto", "On", "Off"]
-hints = [
-  "On with 4 or more processor cores for the game, the recorder thread alone with fewer or without buffer-pool mirrors, Off where ruled out.",
-  "The picture is drawn on threads of its own while the game goes on to its next frame. Still being tested: it can show flashes.",
-  "The picture is drawn on the game's own thread, as before.",
+options = [
+  { label = "Auto", hint = "On with 4 or more processor cores for the game, the recorder thread alone with fewer or without buffer-pool mirrors, Off where ruled out." },
+  { label = "On", hint = "The picture is drawn on threads of its own while the game goes on to its next frame. Still being tested: it can show flashes." },
+  { label = "Off", hint = "The picture is drawn on the game's own thread, as before." },
 ]
 label = "Threaded rendering"
 help = "Draws the picture on threads of its own, beside the game's, on a processor with threads to spare. Applies after a restart."
@@ -191,10 +189,9 @@ place = { tab = "debug", after = "save_pipeline_list", order = 60 }
 [[settings]]
 id = "game_queue_priority"
 type = "choice"
-options = ["Off", "Low"]
-hints = [
-  "No priority asked: the game's GPU work at the driver's own, as on every PC by default.",
-  "With NVIDIA's driver on Windows and frame generation at 2x or more at the start: its frames more even, but the game much slower while another program uses the GPU. Nothing is asked elsewhere.",
+options = [
+  { label = "Off", hint = "No priority asked: the game's GPU work at the driver's own, as on every PC by default." },
+  { label = "Low", hint = "With NVIDIA's driver on Windows and frame generation at 2x or more at the start: its frames more even, but the game much slower while another program uses the GPU. Nothing is asked elsewhere." },
 ]
 label = "Game queue priority"
 help = "The GPU priority asked for the game's own work. Low can make frame generation's frames more even with NVIDIA's driver on Windows, at a large cost while another program uses the GPU. Applies after a restart."
@@ -210,8 +207,11 @@ place = { tab = "debug", after = "save_pipeline_list", order = 5 }
 id = "robust_buffers"
 switch = "RX_VK_ROBUST"
 type = "choice"
-options = ["Auto", "Off", "On"]
-hints = ["On, on every card.", "Can be faster on some NVIDIA cards.", "Always on."]
+options = [
+  { label = "Auto", hint = "On, on every card." },
+  { label = "Off", hint = "Can be faster on some NVIDIA cards." },
+  { label = "On", hint = "Always on." },
+]
 label = "Robust buffers"
 help = "Bounds-checked buffer reads: a read past a buffer's end is dropped instead of stopping the GPU. Applies after a restart."
 store = "options"

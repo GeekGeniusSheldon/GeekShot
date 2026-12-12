@@ -1,6 +1,6 @@
 // (Ported from #1151, Drommedhar's emissive lights thread, GPL.)
 // The lantern lights (vk_rt_emitters.cpp, docs/dev/reference/ray-tracing.md, Lantern lights): lights of our own for the glowing bulbs the game draws and gives no lamp
-// the ray tracing passes could use. The rules, with no Vulkan in them, so that tests/test_rt_emitters.py builds and runs them without the game.
+// the ray tracing passes could use. The rules, with no Vulkan in them, so that gpu/vk/tests/rt/rt_emitters.cpp builds and runs them without the game.
 //
 // The bulb. The game's lanterns are drawn as a small blended ball by an unlit program: its fragment stage stores four words of the draw's constant block as the colour and
 // the alpha (rt_emit_spirv.h finds that from the program's SPIR-V), its vertex stage places the ball with the object block's matrix alone (not the origin the lit programs'

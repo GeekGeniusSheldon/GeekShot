@@ -71,6 +71,7 @@ export default defineConfig({
         { label: 'Settings', slug: 'settings' },
         { label: 'Updates & saves', slug: 'saves' },
         { label: 'Mods', slug: 'mods' },
+        { label: 'Mod packs', slug: 'mod-packs' },
         { label: 'Advanced setup', slug: 'settings/advanced' },
       ] },
       { label: 'News', items: [

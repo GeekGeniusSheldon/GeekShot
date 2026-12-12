@@ -21,6 +21,7 @@ mod cmd;
 mod components;
 pub mod cx;
 mod declarations;
+pub mod download;
 pub mod emulators;
 pub mod error;
 pub mod files;
@@ -33,6 +34,7 @@ pub mod media;
 mod moddir;
 pub mod modhook;
 mod mods_state;
+pub mod packs;
 mod progress_ops;
 pub use mods_state::{LoadingMod, loading_mods, trust_from};
 mod native;
@@ -88,6 +90,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         compare)
     anim <file.gltf> [--out FILE] [--fps 30] [--loop] [--name NAME]
                                         a glTF's animations as an animation file the game reads
+    asset <extract|diff|edit|status|to-patch> [path...] [--mod DIR] [--force]
+                                        changed game files as asset patches (romfs/<path>.lspatch), edited in
+                                        extracted-assets/ (your game's files: never shipped)
     skeleton --model <ModelProjectName>.<FmdbName> [--out FILE.skeleton.gltf]
                                         a model's skeleton from your own game, to animate against (never ship it)
     sites port [folder] --to IMAGE [--from IMAGE] [--write] [--json]
@@ -185,12 +190,14 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "doctor" => cmd::doctor::run_doctor(rest, cx, out),
         "allow" => cmd::allow::run(rest, cx, out),
         "vendor" => cmd::vendor::run(rest, cx, out),
+        "modpack" | "fits" | "version-info" => packs::run(command, rest, cx, out),
         "pack" => cmd::pack::run(rest, cx, out),
         "shaders" => cmd::shaders::run(rest, cx, out),
         "anim" => cmd::anim::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),
+        "asset" => cmd::asset::run(rest, cx, out),
         "serve" => cmd::serve::run(rest, cx, out),
         "source" => cmd::source::run(rest, cx, out),
         "show" => cmd::show::run(rest, cx, out),

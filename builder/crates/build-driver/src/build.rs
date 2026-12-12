@@ -735,7 +735,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             // (an older build's system mods: embedded in the program now, never read from there; its RenHDrum
             // library: part of the game now)
             let library = rel == "renhdrum.so" || rel == "renhdrum.dll";
-            made || library || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
+            // (the name of a dump read in place, which the game reads before anything else: out in the swap itself)
+            let noted = rel == build_core::game_layout::ROMFS_NOTE;
+            made || noted || library || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))
@@ -765,7 +767,13 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         }
         std::fs::create_dir_all(&dir).at(&dir)?;
     }
-    let n = folder::install(&p.out, &files, &fetched.pins, &remove, base)?;
+    // (a dump's romfs/ moves once the files are staged, just before they are swapped in, and back when that fails)
+    let (n, (record_game, tree)) = folder::install_with(&p.out, &files, &fetched.pins, &remove, base, || {
+        let record = folder::RecordGame::set(&p.out, &o.game)?;
+        Ok((record, folder::RomfsSwap::begin(&p.out, romfs.romfs_dir)?))
+    })?;
+    tree.commit();
+    record_game.keep();
     // (the swap went in: what the game folder has of the builder's that this build is not, out now, never before)
     let gone = folder::after_swap(&p.out, &romfs.remove, romfs.romfs_dir);
     if !gone.is_empty() {
@@ -775,7 +783,7 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
         r.warn(
             "romfs_folder_kept",
             format!(
-                "{} is a romfs folder the builder did not make, and the game reads it before your .nup's files. It was \
+                "{} is a romfs folder the builder did not make, and the game reads it before your package's files. It was \
                  left as it is: move it out of the game folder unless it is meant to be played.",
                 p.out.join("romfs").display()
             ),
@@ -1099,11 +1107,11 @@ pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> R
             game_files::romfs::identity(&build_core::game_layout::data(out).join(game_files::romfs::INDEX_FILE))
     {
         let n = game_files::nup::Nup::open(nup)?;
-        if n.len != len || n.toc_sha256 != toc {
+        if n.indexed_len() != len || n.toc_sha256 != toc {
             return Err(Error::player(
                 "not_the_same_nup",
                 format!(
-                    "{} is not the .nup the game folder {} was built from (its size or its table of contents differ). \
+                    "{} is not the package the game folder {} was built from (its size or its table of contents differ). \
                      Build the game folder again from it instead.",
                     nup.display(),
                     out.display()
@@ -1111,23 +1119,51 @@ pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> R
             ));
         }
     }
-    // (in place: a developer's command, or a game folder whose game is already built)
-    let placed = st.game.romfs(game, out, &build_core::game_layout::data(out), r)?;
+    // (staged apart, then swapped in with the romfs folder as a build's finish does: a swap that fails leaves the
+    // game folder reading what it read before)
+    let staging = out.join(format!(".longshot-index.{}", std::process::id()));
+    std::fs::create_dir(&staging).at(&staging)?;
+    let placed = swap_index_in(game, out, &staging, st, r);
+    let _ = fsx::remove_tree(&staging);
+    let placed = placed?;
     // (only the index's own removals: nothing was installed, so an old builder's game in `bin/` stays playable)
     let gone = folder::index_removals(out, &placed.remove, placed.romfs_dir);
     if !gone.is_empty() {
         r.log(format!("the game folder: {} removed (the index has none of them)", gone.join(", ")));
     }
     r.log(format!("romfs: {} files, {:.1} GB", placed.files, placed.bytes as f64 / GB as f64));
-    if let Ok(mut rec) = Record::read(out)
-        && matches!(rec.game, GameSource::Nup(_))
-        && &rec.game != game
-    {
-        rec.game = game.clone();
-        rec.write(out)?;
+    Ok(())
+}
+
+/// The read stage's romfs into `staging`, then into the game folder `out`, all of it or nothing.
+fn swap_index_in(
+    game: &GameSource,
+    out: &Path,
+    staging: &Path,
+    st: &Stages,
+    r: &Reporter,
+) -> Result<stages::RomfsPlaced> {
+    let placed = st.game.romfs(game, out, staging, r)?;
+    let data = build_core::game_layout::data(out);
+    let files: Vec<(PathBuf, PathBuf)> =
+        fsx::files_under(staging)?.into_iter().map(|rel| (staging.join(&rel), data.join(rel))).collect();
+    let remove: Vec<PathBuf> = placed
+        .remove
+        .iter()
+        .filter(|rel| fsx::relative_ok(rel))
+        .map(|rel| data.join(rel))
+        .filter(|dst| !files.iter().any(|f| &f.1 == dst))
+        .collect();
+    // (the record, which names what the folder reads, is part of the swap too: written first, put back if it fails)
+    let (_, (record, tree)) = folder::install_with(out, &files, &[], &remove, None, || {
+        let record = folder::RecordGame::set(out, game)?;
+        Ok((record, folder::RomfsSwap::begin(out, placed.romfs_dir)?))
+    })?;
+    tree.commit();
+    if record.keep() {
         r.log(format!("the game folder's record now names {}", game_name(game)));
     }
-    Ok(())
+    Ok(placed)
 }
 
 fn game_name(game: &GameSource) -> String {

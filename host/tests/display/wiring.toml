@@ -1,0 +1,105 @@
+# The game window's wiring (tests/README.md): text a source must have.
+
+# (test_cursor_hidden_linux: SDL3's and SDL2's cursor calls are looked up)
+[[rule]]
+file = "host/hos_sdl.c"
+has = ['*(FARPROC *)&f.ShowCursor = GetProcAddress(m, "SDL_ShowCursor");',
+       'if (three) *(FARPROC *)&f.HideCursor = GetProcAddress(m, "SDL_HideCursor");']
+why = "the cursor's show and hide calls are found in SDL2 and SDL3"
+
+# (test_display_pointer: the renderer is handed the host's UI hit rectangles' receiver)
+[[rule]]
+file = "host/rx_backend.c"
+has = [".ui_hits = hos_display_ui_hits,"]
+why = "MkwVkHost.ui_hits reaches host/display's hit test"
+
+# (test_fullscreen_monitor_platform: SDL's display calls looked up; the game's start keeps the SDL init's shape)
+[[rule]]
+file = "host/hos_sdl.c"
+has = ["SDL_GetDisplays", "SDL_GetNumVideoDisplays", "SDL_GetDisplayName", "SDL_SetWindowPosition"]
+why = "the monitor list and the fullscreen target need these SDL2 and SDL3 calls"
+
+[[rule]]
+file = "host/hos_main.c"
+has = ["if (hos_screen_ratio <= 0.0f)"]
+why = "the game's start keeps the screen's shape the SDL init set"
+
+# ---- (batch 31-32) the Insert menu's mouse and Restart now ----
+[[rule]]
+file = "game/crates/longshot-game/src/menu_input.rs"
+has = ["host::menu_mouse(free, esc_opened)"]
+why = "the menu tells the window it opened or closed"
+
+[[rule]]
+file = "host/display.c"
+has = ["PostMessageA(hwnd, WM_APP + 8, free != 0", "int hos_mouse_pointer(MkwVkPointer *out)", "captured_before_menu",
+       "void hos_window_restart(void) { if (hwnd) PostMessageA(hwnd, WM_APP + 9, 0, 0); }"]
+why = "Windows lets the mouse go while the menu is open, gives the capture back, gives the renderer the free mouse, and posts Restart now"
+
+[[rule]]
+file = "host/posix/display_sdl.c"
+has = ["WM_APP + 8", "int hos_mouse_pointer(MkwVkPointer *out)", "captured_before_menu",
+       "void hos_window_restart(void) { hos_posix_post_message(WM_APP + 9, 0, 0); }", "WM_APP + 9", "hos_restart_ask();"]
+why = "SDL's window does the same as Windows' for the menu's mouse and Restart now"
+
+[[rule]]
+file = "gpu/vk/vk_api.h"
+has = ["int (*pointer)(MkwVkPointer *out);"]
+why = "the free mouse reaches the renderer's UI"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = [".pointer = hos_mouse_pointer,"]
+why = "the host's table gives the renderer the window's pointer"
+
+[[rule]]
+file = "game/crates/api/src/services/settings_host.rs"
+has = ["text_json(\"Takes effect after a restart\")", "fn restart_pending(&self)"]
+why = "a changed value that takes a restart is tagged in its help"
+
+[[rule]]
+file = "game/crates/api/src/services/menu_input.rs"
+has = ["if toggle && self.open && self.held", "self.asked = true", "std::mem::take(&mut self.close_wanted)"]
+why = "the menu holds the close while the game asks about the restart"
+
+[[rule]]
+file = "game/crates/api/src/services/devices.rs"
+has = ["\"restart\" => host::window_restart(),"]
+why = "Restart now asks the host to restart"
+
+[[rule]]
+file = "host/hos_close.c"
+lacks = ["CreateProcessW(", "execve(", "execvp(", "/proc/self/cmdline", "GetCommandLineW()"]
+why = "only the builder starts the game: the close starts no process"
+
+[[rule]]
+file = "host/hos_main.c"
+lacks = ["freopen(path, \"w\", stderr)"]
+why = "the builder makes the game's log (build_core::game_log), not the game"
+
+[[rule]]
+file = "builder/crates/crash/src/facts.rs"
+has = ["\"] vk: no Vulkan device (cause \"", "\"] vk: no Vulkan 1.3 GPU\"", "\"nvidia-rt\"", "\"nvidia-unloaded\"", "\"nvidia-vulkan\"",
+       "\"] display: the renderer did not start\"", "real-time", "standard kernel", "NVIDIA's kernel module isn't loaded",
+       "Restart your PC", "NVIDIA's kernel module is loaded", "Vulkan", "found no graphics card"]
+why = "the builder's crash window reads the no-GPU line, each cause the probe writes, and the displays' line, with each cause's advice"
+
+# (test_video_order: display_sdl.c asks hos_video_order.h, which takes the Deck from deck_identity.h)
+[[rule]]
+file = "host/posix/display_sdl.c"
+has = ['#include "../hos_video_order.h"', "hos_sdl_video_order(", "hos_sdl_is_deck()", "SteamGameId", "SteamAppId",
+       'hos_env_set("SteamGameId")', "gamescope"]
+lacks = ['"wayland,x11"', '"x11,wayland"']
+why = "the order is asked of hos_video_order.h for a Steam start (an empty SteamGameId is no start) on a Deck, gamescope apart"
+
+[[rule]]
+file = "host/hos_video_order.h"
+has = ['"wayland,x11"', '"x11,wayland"', '#include "deck_identity.h"', "deck_identity_name(product)"]
+why = "the orders live in one place and take the Deck models from deck_identity.h"
+
+[[rule]]
+file = "host/deck_identity.h"
+has = ["Jupiter", "Galileo", "/sys/devices/virtual/dmi/id/product_name", "if (!deck_vendor_is_valve()) return DECK_ID_UNKNOWN;",
+       '"/sys/devices/virtual/dmi/id/sys_vendor"', '"/sys/devices/virtual/dmi/id/board_vendor"']
+lacks = ['strstr(product, "Jupiter")', 'strstr(product, "Galileo")']
+why = "a Deck is its firmware's model with Valve as its maker, the model matched whole"

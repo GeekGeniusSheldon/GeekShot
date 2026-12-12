@@ -1,0 +1,48 @@
+# Pieces of host/pad_sdl.c and its neighbours the pads' checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[pads_motion_policy]
+source = "host/pad_sdl.c"
+between = ["        if (!pads[i].gc || !pads[i].motion) continue;\n        any = 1;", "    /* (longshot) the builder's HID reader runs while"]
+
+[[pads_motion_policy.mutant]]
+name = "a sensor left on after a failed enable is never turned off"
+replace = [["(pads[i].motion_on != want || (!want && pads[i].motion_enabled))", "(pads[i].motion_on != want)"]]
+
+[pads_touchpad]
+source = "gpu/vk/vk_api.h"
+between = ["enum { HOS_PAD_TOUCHPAD", "\n"]
+
+[pads_sprint_enum]
+source = "host/nn_hid.c"
+block = "enum { SPRINT_KEY = 1"
+
+[pads_after_menu]
+source = "host/nn_hid.c"
+parts = [{block = "static void pads_stick_in("}, {block = "static uint64_t hud_pad_mask("},
+         {block = "static uint64_t bound_pad_buttons("}, {between = ["static volatile LONG pad_raw_now;", "uint32_t hos_pad_raw("]},
+         {block = "static int pad_sprint_down("},
+         {block = "void hos_stick_range("},
+         {between = ["static volatile LONG xinput_pads_now;", "static void pads_read("]}, {block = "static void pads_read("}]
+
+[pads_menu_block]
+source = "host/nn_hid.c"
+block = "{   /* (longshot) while the Insert menu is open the pads are its own"
+
+[pads_headphones]
+source = "host/hos_sdl.c"
+parts = [{between = ["#define PAD_REMOTE(value)", "\n"]}, {between = ["#define PAD_REMOTE_VOID(action)", "\n"]},
+         {block = "void hos_sdl_pad_close(void *pad) {"}, {between = ["static void *hp_dev, *hp_pad;", "#undef CALL"]}]
+
+[[pads_headphones.mutant]]
+name = "closing a pad keeps its jack reader"
+replace = [["pad_headphones_forget(pad);", ""]]
+
+[pads_start]
+source = "host/pad_sdl.c"
+block = "static int pads_start(void)"
+
+[pads_ocarina]
+source = "host/nn_hid.c"
+parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "uint32_t hos_pad_raw("]}, {block = "uint32_t hos_pad_raw("},
+         {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
+         {block = "static void oc_notes(void)"}, {block = "static uint64_t oc_pad_word("}, {block = "static uint64_t pad_right_stick_way("}]

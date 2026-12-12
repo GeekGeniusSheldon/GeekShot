@@ -2,7 +2,7 @@
 //! it, Heart protection, Invincible, No-clip flight, Double-tap to fly, Free camera and Movement speed, shown while Enable cheats is on (the tools that
 //! act, Mark position to the inventory, are [`crate::debug_tab`]'s). Their labels and help are the old menu's.
 //!
-//! **Enable cheats** keeps its key (`debug_tools`, in `tests/test_menu_ini_keys.py`'s FROZEN): the menu saved it, so it
+//! **Enable cheats** keeps its key (`debug_tools`, in `game/crates/api/tests/settings_keys.rs`'s FROZEN): the menu saved it, so it
 //! is still kept in the options file. It had no option number.
 //!
 //! **The cheat rows** were never saved: the menu's table gave them no value to write (`Row::value` null), so each run

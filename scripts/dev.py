@@ -34,8 +34,11 @@ Your own in-game check groups, built only as far as the change needs (scripts/de
                                             mods only (no build: HOS_SYSTEM_MODS_DIR), a pack on the shared base or a
                                             whole build; the groups merged into launches, each a shared-mode job
 Only the tests a change reaches, as one build job (scripts/devtools/testchanged.py):
-    dev.py test-changed [--base REV] [--dry-run]   cargo test -p of the changed crates and their dependents, and the
-                                            Python tests run_all.py --changed picks (also `mise run test-changed`)
+    dev.py test-changed [--base REV] [--dry-run] [PART ...] [-R ...]
+                                            tests/test.py --changed (more arguments go to it): the C/C++ checks Ninja
+                                            rebuilt, those labelled reads and the last runs' failures, the changed
+                                            crates, their dependents and repo-checks, the Python tests (also `mise run
+                                            test-changed`)
 Routes, input recordings for tests and dev.py ab (scripts/devtools/routes.py):
     dev.py route record --save NAME --name ROUTE    play it once from a repository save: to assets/routes/
     dev.py route check | list               a route holds only what a route may; the routes
@@ -84,7 +87,10 @@ def main(argv):
         i = argv.index("--")
         argv, command = argv[:i], argv[i + 1:]
     p = parser()
-    a = p.parse_args(argv)
+    a, rest = p.parse_known_args(argv)   # (test-changed hands what it does not know to tests/test.py: parts, -R ...)
+    if rest and not getattr(a, "takes_rest", False):
+        p.error("unrecognized arguments: %s" % " ".join(rest))
+    a.rest = rest
     if command and not getattr(a, "takes_command", False):
         p.error("only `queue run`, `builder`, `cargo` and `base-locked` take a command after --")
     a.command = command

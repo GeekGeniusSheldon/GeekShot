@@ -71,14 +71,14 @@ HLE(_ZN2nn2vi10InitializeEv) {}
 
 /* nn::vi::OpenDefaultDisplay(nn::vi::Display**) -> Result */
 HLE(_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE) {
-    if (!display) display = hos_sys_alloc(0x100, 16);
+    if (!display) display = hos_sys_xalloc(0x100, 16);
     G64(ARG(0)) = display;
     RET(0);
 }
 
 /* nn::vi::CreateLayer(nn::vi::Layer**, nn::vi::Display*) -> Result */
 HLE(_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE) {
-    if (!layer) layer = hos_sys_alloc(0x100, 16);
+    if (!layer) layer = hos_sys_xalloc(0x100, 16);
     G64(ARG(0)) = layer;
     RET(0);
 }
@@ -131,7 +131,7 @@ HLE(_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE) { RET(0); }
    native NVN layer only keeps the pointer) */
 HLE(_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE) {
     static uint64_t window;
-    if (!window) window = hos_sys_alloc(0x100, 16);
+    if (!window) window = hos_sys_xalloc(0x100, 16);
     G64(ARG(0)) = window;
     hos_log("vi: GetNativeWindow -> %#llx", (unsigned long long)window);
     RET(0);

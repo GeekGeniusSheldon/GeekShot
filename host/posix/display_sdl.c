@@ -12,6 +12,7 @@
    the game gets none of it; the capture it had comes back when the menu closes. */
 #include "../hos.h"
 void hos_input_clear_toggles(void);
+void hos_fast_forward_key_down(void), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
 #include "../hos_sdl.h"
 
 /* (the window's app id: an applications menu entry for the game names it as its StartupWMClass) */
@@ -101,6 +102,11 @@ static uint32_t ptr_held;
 static float ptr_ev_x, ptr_ev_y;   /* (the pointer's point as the window's events last gave it, in their order: the wheel's,
                                       whose event carries none on SDL2; window-thread only) */
 static int menu_open;   /* window-thread only */
+/* (whether SDL has said the window has the focus: 0 until its first focus-gained event, unlike hos_posix_window[0],
+   which starts at 1 for the gates that take the window as in front until told otherwise. Fast-forward toggle takes the
+   control bridge's F3 only with it, so a press while the launcher has the window hidden at startup never counts;
+   window-thread only) */
+static int focus_reported;
 static void *window;
 /* SDL window operations run on the main thread. One game frame requests the reveal. */
 static int launcher_window;
@@ -1281,12 +1287,15 @@ void hos_display_loop(void) {
                     }
                     break;
                 case HOS_SDL_EV_FOCUS_GAINED:
+                    focus_reported = 1;
                     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);   /* (read on the game's thread) */
                     gm_focus_changed(1);
                     hos_background_focus_changed();   /* (Pause in background: a held game goes on at once) */
                     break;
                 case HOS_SDL_EV_FOCUS_LOST:
                     gm_focus_changed(0);
+                    focus_reported = 0;
+                    hos_fast_forward_focus_lost();
                     hos_input_clear_toggles();
                     __atomic_store_n(&hos_posix_window[0], 0, __ATOMIC_RELEASE);
                     hos_background_focus_changed();
@@ -1316,6 +1325,13 @@ void hos_display_loop(void) {
                         void hos_keyboard_note_dropped(void);
                         const int counts = hos_keyboard_counts(0);
                         if (!e.repeat && !counts) hos_keyboard_note_dropped();
+                        /* (Fast-forward toggle: this window's presses alone, as Windows' WM_KEYDOWN notes them. The control
+                           bridge's only once SDL has said the window has the focus (focus_reported): pressed unfocused,
+                           or while the window is still hidden at startup, it would turn on with no focus loss to come
+                           and turn it off) */
+                        if (!e.repeat && counts && !(mod & 0x300) && (!e.bridge || focus_reported) &&
+                            ui_key_vk(e.key, scancode) == VK_F3)
+                            hos_fast_forward_key_down();
                         if (ui_key_vk(e.key, scancode) == VK_ESCAPE && counts) {   /* Esc, a remapped one too (it may open the Insert menu: the capture comes back) */
                             if (!menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
                             mouse_capture(0);

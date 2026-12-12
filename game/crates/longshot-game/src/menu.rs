@@ -1,7 +1,7 @@
 //! The game's settings as the Insert menu shows them (`game.h`'s `GameSettingRow` and `game_setting*`): every setting
 //! of the native system mods, as the settings service publishes them (`api::settings::MenuHandle`), laid out by their
 //! sections; the renderer draws them in place by key and sets them as the player does. The rows' data is the
-//! settings' own: their keys are the options file's lines (`tests/test_menu_ini_keys.py`'s FROZEN), never changed
+//! settings' own: their keys are the options file's lines (`game/crates/api/tests/settings_keys.rs`'s FROZEN), never changed
 //! here. (They are not #2411's `GameMenuRow`s, `game/menu/rows.c`'s static data: a setting is its mod's, declared by
 //! it and gone with it, so the two kinds of row have names of their own.)
 //!
@@ -137,12 +137,19 @@ fn startup_rows() -> Arc<Vec<MenuRow>> {
         let on: Vec<(String, bool)> =
             rows.iter().map(|r| (format!("{}:{}", r.mod_id, r.key), int_of(&r.value) != 0)).collect();
         let decls = crate::registry::NATIVE_MODS.iter().flat_map(|m| m.manifest().settings.iter());
+        let mut shown_if = Vec::with_capacity(rows.len());
         for (r, d) in rows.iter_mut().zip(decls) {
-            if let Some(other) = d.shown_if.as_deref() {
-                let full = if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) };
-                r.shown = on.iter().find(|(k, _)| *k == full).is_none_or(|(_, v)| *v);
+            let full = d
+                .shown_if
+                .as_deref()
+                .map(|other| if other.contains(':') { other.to_owned() } else { format!("{}:{other}", r.mod_id) });
+            if let Some(full) = &full {
+                r.shown = on.iter().find(|(k, _)| k == full).is_none_or(|(_, v)| *v);
             }
+            shown_if.push(full);
         }
+        // (and hidden behind a hidden one, as the published rows are)
+        api::settings::hide_rows_behind_hidden(&mut rows, &shown_if);
         Arc::new(rows)
     }))
 }

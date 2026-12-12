@@ -1,4 +1,4 @@
-// Writes tests/texdecode_astc_vectors.vec: random 16-byte ASTC blocks, each with what ARM's astcenc decodes it to (a 64-bit
+// Writes gpu/vk/tests/texture/texdecode_astc_vectors.vec: random 16-byte ASTC blocks, each with what ARM's astcenc decodes it to (a 64-bit
 // FNV-1a of the 8-bit RGBA output, in the linear and in the sRGB mode) and whether astcenc calls it an error block. Run by
 // scripts/gen_texdecode_astc_vectors.py, which builds this against an astcenc you have; astcenc is not part of this repository.
 // The blocks are random numbers (a fixed seed, so the file regenerates the same), never game data.

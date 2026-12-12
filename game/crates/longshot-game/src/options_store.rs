@@ -2,7 +2,7 @@
 //! settings (`game/mods/<area>`, [`api::settings::AREA_MODS`]) in it, each by its declaration's [`Codec`].
 //!
 //! The file reads the same as the renderer's did, so a player's file keeps its meaning and its keys
-//! (`tests/test_menu_ini_keys.py`'s FROZEN):
+//! (`game/crates/api/tests/settings_keys.rs`'s FROZEN):
 //!
 //! - **Lines kept in place.** A document is the file's lines in order; a value set changes its own line in place, a
 //!   new one goes at the end, and every line the game does not know (a mod's not loaded, the controls' `pad_` and
@@ -255,6 +255,42 @@ pub fn parse_size(text: &str) -> (u32, u32) {
     }
 }
 
+/// A slider that was a choice (`legacyChoice`): its old line's option, as the number it meant, put under the slider's own
+/// line before anything reads the file, and the old line taken out, so the value is the same for the menu, the host's
+/// snapshot and the file written next. A file that has the slider's own line keeps it; an old option the choice had
+/// none of (an index past its list) is left out, the default.
+pub fn migrate_legacy_pairs(pairs: &mut BTreeMap<String, String>, decls: &[SettingDecl]) {
+    for d in decls {
+        let Some((old, was)) = d.native.legacy_choice.as_ref() else { continue };
+        let Some(text) = pairs.remove(old.as_str()) else { continue };
+        if pairs.contains_key(d.key.as_ref()) {
+            continue;
+        }
+        if let Some(&(_, value)) = usize::try_from(atoi(&text)).ok().and_then(|i| was.get(i)) {
+            pairs.insert(d.key.to_string(), value.to_string());
+        }
+    }
+}
+
+/// [`migrate_legacy_pairs`] over a document's lines.
+pub fn migrate_legacy_choices(doc: &mut OptionsDoc, decls: &[SettingDecl]) -> bool {
+    let mut moved = false;
+    for d in decls {
+        let Some((old, was)) = d.native.legacy_choice.as_ref() else { continue };
+        let Some(text) = doc.value_text(old).map(str::to_owned) else { continue };
+        doc.remove(old);
+        moved = true;
+        if doc.value_text(d.key.as_ref()).is_some() {
+            continue;
+        }
+        let at = usize::try_from(atoi(&text)).ok();
+        if let Some(&(_, value)) = at.and_then(|i| was.get(i)) {
+            doc.set(d.key.as_ref(), &value.to_string());
+        }
+    }
+    moved
+}
+
 /// The area mods' settings that the options file keeps, as the file holds them now: each read by its codec, a
 /// missing line its default.
 #[must_use]
@@ -328,6 +364,10 @@ fn line_key(d: &SettingDecl) -> std::borrow::Cow<'_, str> {
 
 /// A number held to the setting's range, as the renderer's reader held it.
 fn held(d: &SettingDecl, n: i64) -> i64 {
+    // (a slider's preset is held whole though it lies off the slider's range: Dynamic res. target's Auto, 0)
+    if d.native.presets.iter().any(|p| p.value == n) {
+        return n;
+    }
     let (lo, hi) = range(d);
     let n = lo.map_or(n, |lo| n.max(lo));
     hi.map_or(n, |hi| n.min(hi))

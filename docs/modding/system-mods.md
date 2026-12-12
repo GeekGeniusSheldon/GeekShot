@@ -11,7 +11,7 @@ The first one is [`system/mod-inspector`](#the-mod-inspector), a debugger and pr
 (docs/dev/reference/settings-declarations.md): plain UI code that reads the game with `useHost` (`longshot/ui`), again
 when the engine says something it shows changed; the engine compares, caches and slices the rendering, so a system mod
 never polls or counts frames. So are the CRT filter (`system/crt`) and Colour vision
-(`system/colour-vision`), each an output effect of `longshot/gfx` with its shaders in `effects/`, and Area names
+(`system/colour-vision`), and Picture adjustment (`system/colour-adjust`: brightness, contrast, saturation and gamma), each an output effect of `longshot/gfx` with its shaders in `effects/`, and Area names
 (`system/area-names`), a HUD banner over `longshot/game`'s state: their settings keep the Insert menu's keys and rows
 (`store = "options"` and a `"place"`, as any mod's may: [settings](settings.md#the-options-file)). A built-in mod is
 TypeScript unless it truly needs native code ([Built-in Rust mods](#built-in-rust-mods) says which do, and why).
@@ -344,7 +344,7 @@ switch decides and the line is not looked at.
 | `modsMaySet`, Let mods set my Discord status | off | (new: [other mods](#other-mods-and-the-discord-status)) |
 
 The old lines are not read: a player's texts from before the mod start again at their defaults. The Insert menu's row
-is gone: its key `discord_status` is retired, never reused (`tests/test_menu_ini_keys.py`'s `RETIRED`). It has no menu
+is gone: its key `discord_status` is retired, never reused (`game/crates/api/tests/settings_keys.rs`'s `RETIRED`). It has no menu
 row and no place:
 the Mods tab switches the mod (`game/mods/discord/README.md`). `HOS_SYSTEM_MODS_OFF=discord` keeps the mod off for the run, and
 `LONGSHOT_SET=system/discord:appId=<id>` sets the application id for the run, over the `appId` setting.

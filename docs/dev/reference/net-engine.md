@@ -5,7 +5,7 @@ How script mods reach the network (the Modding API spec, sections 9.4 and 12.7).
 `host/net_engine.h` (what the game calls) and `host/net_frame.h` (the messages, plain C); the game's side of
 `longshot/net` (the mods' grants, limits and promises) is the game side's `services::net`
 (`game/crates/api/src/services/net.rs`), which reaches the engine through `host/net_link.c` (`game_host.h`'s
-`hos_net_*`). The builder's engine is its Rust port, `builder/crates/net-broker`, served by `build_driver::net`; `tests/test_net_engine.py` checks the C engine's address rule. The same engine and link carry `longshot/ipc`'s local connections (a Unix socket, a Windows named
+`hos_net_*`). The builder's engine is its Rust port, `builder/crates/net-broker`, served by `build_driver::net`; `host/tests/net/` checks the C engine's address rule. The same engine and link carry `longshot/ipc`'s local connections (a Unix socket, a Windows named
 pipe: [Local endpoints](#local-endpoints-longshotipc) below; authors read [the `longshot/ipc` guide](../../modding/ipc.md)).
 
 ## What runs where

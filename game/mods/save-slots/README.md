@@ -1,6 +1,6 @@
 # Save slots (`system/save-slots`)
 
-As many manual saves as you like and a set number of autosaves, picked or overwritten in the game's own save list. A
+Multiple manual saves and a set number of autosaves, picked or overwritten in the game's own save list. A
 core feature on the mod architecture: a built-in Rust mod ([system mods](../../../docs/modding/system-mods.md#built-in-rust-mods)),
 on for everyone, whose sites change the game's outcome on its worker threads and call the game's own functions, which no
 script may. A player who keeps one save sees nothing change.
@@ -8,11 +8,12 @@ script may. A player who keeps one save sees nothing change.
 ## What the player sees
 
 - **Pause > System tab**: beside the game's prompts, **X Save as New** (Space on the keyboard), shown whenever the tab
-  is open and a slot is free. X saves the game into a new slot through the game's own Save (its confirm, its picture).
-  With all 50 slots of the quest held there is no prompt and X does nothing: Save, with its list, saves over one.
+  is open and a new save has a slot to go into (while some caption records have no heap, below, the slots with one and
+  the autosaves' room kept). X saves the game into a new slot through the game's own Save (its confirm, its picture).
+  With no such slot there is no prompt and X does nothing: Save, with its list, saves over one.
 - **Pause > Save** with none or one manual save is the game's own: the confirm, the one save overwritten. With two or
   more it opens the save list: the manual saves, newest first, the cursor on the newest. Its prompts are the System
-  tab's, in its order: **A Select** on a save, **B Back**, **X Save as New** while a slot is free. A and X open the
+  tab's, in its order: **A Select** on a save, **B Back**, **X Save as New** while a new save has a slot. A and X open the
   game's own confirm in the list's place, as Save does with one save: the card of the game as it is now, its Save and
   Back, the game's own saving; it saves over the picked save (A) or into a new slot (X, titled "Save as New"). Back
   there returns to the list.
@@ -34,6 +35,51 @@ developer's [saves reference](../../../docs/dev/reference/saves.md#the-files)). 
 (its caption manager is sized then, before any mod starts): the mod loads in that run, or the game is its own
 (switched off in the Mods tab, Built in > Save slots).
 
+**Caption heaps (#3509).** The game makes each slot's caption heap (its picture and text) out of one parent it sized
+for its own 12 records, so only the first 13 records made have one, and a save in any other record was drawn as a blank
+card that could not be loaded. The mod now makes the missing heaps itself: the game's own create runs first, and when
+it returns nothing the heap is made one level up, in ModuleSystem. Normal gets one for every record at boot (37 more,
+30 MiB); Master Quest gets its first 13 records, as many as the game gives Normal, so a fresh Master Quest game has
+room for 13 saves too (10 more than the game's three, about 8.1 MiB), and each record whose slot holds a save on disk at
+boot, and one for each record a save made in play loads into. A save already in such a
+record draws and loads again at the next boot, nothing in its files changes (the log says how many heaps were made, the
+saves found on disk and the room left).
+
+**The cap stays.** The extra heaps are made only while ModuleSystem keeps a reserve. At the records' creation that is
+596 MiB: the room the game's module heaps and render-target pool take *after* the records (about 581 MiB at 7680x2160)
+and a margin. The saves come first: the mod reads which slots of each quest hold a save (the mounted account,
+as the title skip does), and an unused record gets its heap only while the room for the records ahead of it is
+kept too (the saves' records made after it, and for a normal record also Master Quest's free ones, which are all made
+after the normal loop), so empty normal slots never take the room of a Master Quest save or of its first 13 free
+records. The picture step's site runs
+once the game's room is taken (about 10 s in), so there only a 16 MiB margin is kept. 7680 x 2160 is the largest
+picture the game's output takes (a developer's `HOS_WIDE_MAX_PX` can ask for more, untested). There a profile with no
+Master Quest save asks for 50 extras (40.6 MiB) and 49 fit with the reserve intact: the order is the saves' records,
+then Master Quest's first 13 and normal's first 13, then normal's unused records past 13 last, so the last unused
+normal record is refused (normal 49 of its 50 records heaped), a fresh Master Quest game still has room for 13 saves
+at that picture, and play keeps about 15 MiB. Past that the
+extras stop at the reserve, normal's unused records past 13 first, which the log says ("an extra caption heap was refused at boot"). A
+save made in play into a record without a heap gets one at the load site while its 16 MiB margin holds (none at 7680 x
+2160 once the boot's extras are made; Save as New goes only into a record with one); past that it loads as a blank card,
+which the log says too ("a save's caption heap was refused as it loaded").
+
+The picture workers serialize the heap check, reserve check, creation and publication. A waiting worker
+gives up its virtual core. Unrelated ModuleSystem allocations can still change the available space.
+
+Save as New goes only into a record with a heap; when none is left, it does what it does with every slot held (no X
+prompt, the ordinary Save). The Save's list offers only the saves in records with a heap, and the choosers go by the
+same records, wherever their slot numbers are (Master Quest's are its free ones and its saves'): an ordinary Save
+goes over the save the list shows, and a new save takes a slot no save holds, refreshed into an unused record with a
+heap. Save as New leaves the autosaves as many of those records as are kept (with 13 heaps, at least one manual save: with 6
+autosaves, 7 manual saves; with 12 or more, one). The autosaves in turn leave one of them for a manual save, so a game
+played on autosaves alone still has a slot with a heap for its first Save. An autosave that cannot use those records
+can use an empty overflow slot. Refresh preserves the last manual heap by assigning free heaps to the lowest
+unheld slot numbers, just like the chooser. Overflow autosaves count toward the limit. Once full, only an
+eligible autosave rotates. An ordinary Save with every visible record occupied by autosaves can use an empty
+overflow slot. If none remains it leaves hidden manual saves intact. Lowering the number of autosaves later does not give Save as New their
+slots back: the autosaves already made stay where they are. With every record of a quest heaped (normal, below the
+largest output) none of this limits anything: every slot is the choosers'.
+
 ## How
 
 | Part | Where |
@@ -48,9 +94,10 @@ developer's [saves reference](../../../docs/dev/reference/saves.md#the-files)). 
 | What runs at each site | [`src/hooks.rs`](src/hooks.rs) |
 | The build's fields, hashes and numbers | [`src/layout.rs`](src/layout.rs) |
 
-The caption manager is made as the game boots, before any mod starts. Its two sites are engine callbacks (installed
-at the game side's start, `longshot-game`'s `NATIVE_ENGINE`), which read the autosave count from the options file as the
-game side read it (`api::settings::options::early_line`) and only when the loader's scan loads the mod in this run
+The caption manager is made as the game boots, before any mod starts. Its two sites and the two that give its records
+a caption heap are engine callbacks (installed at the game side's start, `longshot-game`'s `NATIVE_ENGINE`): the
+manager's read the autosave count from the options file as the game side read it
+(`api::settings::options::early_line`) and only when the loader's scan loads the mod in this run
 (`api::system::loads_at_start`). The three folder sites are engine callbacks for the same reason: the game names its
 files from its boot on. The choosers and the refresh are engine callbacks too (outcome sites); they stand
 aside while the run's counts are the game's. The save list's sites take the mod's handlers while it runs.
@@ -63,6 +110,8 @@ The sites, all the mod's own ([`sites.toml`](sites.toml), each row's comment say
 |---|---|---|---|---|
 | `save.captionMgrSize` | `f_80ee9370`, the caption manager's create | replace `mov w0, #0xb8` (engine) | asks for 16 bytes more a slot | the manager holds two arrays of 6 record pointers inside it |
 | `save.captionMgrMade` | the same, after its constructor `f_80ee8d00` | replace `mov x0, x20` (engine) | points both arrays (normal, Master Quest) at N places in the tail | the game makes one record a place, and lists as many as the array's max |
+| `save.captionHeap` | `f_80bd1590`, a record's create, the `bl` that makes its "CaptionData" | replace (engine) | the game's create first; when GameUI has no room, the heap made in its parent (ModuleSystem) while it keeps the reserve | GameUI's heap is sized for 12 records: with 50 a quest the 14th and up had none (#3509) |
+| `save.captionHeapLoad` | `f_80bce850`, the picture step at a record's load | entry, can return (engine) | a record that holds a save but has no heap gets one before the step reads it | Master Quest's saved records (and any the reserve stopped) would have their "loadable" bit cleared otherwise |
 | `save.chooseAuto` | `f_830506a0`, Save_ChooseSlot | entry, can return (engine) | chooses the autosave's slot over N ([`choose_auto`](src/choose.rs)) and writes it as the game does | the game's walk is over 6 slots, unrolled |
 | `save.chooseManual` | `f_83310630`, SeqQueryGameDataGetManualSaveIndex's evaluate | entry, can return (engine) | the player's pick, else the game's rule over N; the game's notice of a changed output | the same, for the manual save |
 | `save.captionRefresh` | `f_80bce300`, a saved slot's caption refreshed | entry, can return (engine) | finds the slot's record over N, refreshes it, sets the latest, sorts | the game looks among the first 6 places only: past 6 it refreshed a null record |

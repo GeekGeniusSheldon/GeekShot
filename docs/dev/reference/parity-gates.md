@@ -13,7 +13,7 @@ leave the game playing exactly as before. The parity gates are how a pull reques
 
 This page is gates 3 to 5. They need your own game, and they run the game: they are local checks like the in-game
 runs in [Run the game for a test](../developing.md#run-the-game-for-a-test), not game-free ones. The game-free
-checks of the script itself are `tests/test_parity_gates.py`.
+checks of the script itself are `tests/py/test_parity_gates.py`.
 
 ## When they are required
 

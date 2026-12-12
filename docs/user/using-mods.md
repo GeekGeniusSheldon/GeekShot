@@ -7,9 +7,16 @@ your own.
 > **Back up your saves first.** A mod can change what gets saved, and removing it later doesn't undo that. See
 > [where Longshot keeps them](updates-and-saves.md#where-longshot-keeps-them).
 
+## Mod packs
+
+A [mod pack](mod-packs.md) brings a set of mods, their versions, load order and settings together. Each
+pack has its own saves. Choose **Mod packs** in the launcher to try one, or **Home → Mod pack → None**
+to return to your usual mods and saves.
+
 ## Install a mod
 
-Open the launcher's **Mods** page from the tabs at the top.
+For ordinary mods, open **Mods** from the tabs at the top. The screenshot predates the **Mod packs**
+tab. To add a mod to just one pack, choose **Mod packs → Installed → your pack → Mods**.
 
 <a href="images/guide/launcher-mods.png">
 
@@ -38,6 +45,10 @@ copy in yourself starts **off**: switch it on in the list.
 [longshot-mods.magicbean.dev](https://longshot-mods.magicbean.dev)). Every release in it was checked before it was
 added, and some kinds, such as a mod that replaces game files, were also looked at by a person. That doesn't mean a mod
 works or is harmless: what the launcher asks you still applies ([Mods and safety](#mods-and-safety)).
+
+On a listing, **Open in the launcher** uses the mod id to find it in the launcher. Your browser may
+ask to open Longshot. You still choose whether to install. If nothing opens, use **Copy id** and
+search under **Mods → Add mods**, or [add the downloaded file](#add-a-mod-you-downloaded) when available.
 
 It needs an up-to-date launcher and game build. The launcher's nightlies from 2026-12-10, and its next release, ask
 for your sources as below. Mods published since then show only in a game built by a builder that reads Longshot Mods

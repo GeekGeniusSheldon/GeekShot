@@ -1,0 +1,17 @@
+
+# ---- (batch 22) actor turf's private lists ----
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_SIM_TURF_POOLS, kill, bool,"]
+lacks = ["RX_VK_SIM_TURF_SUBSTOCK"]
+why = "actor turf's lists have their kill switch, and no switch shrinks them below the game's size (#2174)"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/frontend/ir/opcodes.inc"
+has = ["OPCODE(StorageBufferLength,"]
+why = "the private lists' caps read the descriptor's runtime length"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_memory.cpp"
+has = ["EmitStorageBufferLength"]
+why = "the private lists' caps read the descriptor's runtime length"

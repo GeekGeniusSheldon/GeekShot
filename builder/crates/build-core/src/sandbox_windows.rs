@@ -2447,7 +2447,7 @@ mod tests {
         assert_eq!(r.grants.len(), 1);
         assert_eq!(r.keep(&[r"C:\G\bin\deeper".into()]), 1, "a grant above a never folder goes too");
 
-        // (tests/test_sandbox_windows.py's hostile records, each refused whole)
+        // (host/tests/sandbox/win_plan.c's hostile records, each refused whole)
         let head = RECORD_HEAD;
         for body in [
             "sid\tS-1-15-2-1\ngrant\tread\tC:\\G\n",

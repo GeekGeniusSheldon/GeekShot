@@ -1,11 +1,20 @@
 //! A release's safety tier, as `search` and `details` give it: its risk (the riskiest of its permissions, by the
 //! schema's tiers: `low`, `medium`, `high`, `unsafe`), whether it is of the unsafe tier, and whether it replaces game
-//! files (its `romfs/`, as the release says).
+//! files (a whole file in its `romfs/` or `romfslite/`, as the release says: [`replaces_game_file`]).
 
 use api::bindings::Risk;
 use api::manifest::permission;
 
 use crate::repo::Release;
+
+/// Whether a mod's file (its path in the mod, with `/`) is a whole game file, what `replaces_game_files` says: a file
+/// of `romfs/` or `romfslite/` but an asset patch (`.lspatch`, the author's changes alone). A release of patches
+/// alone (asset patches, `romfs_ext/`'s IPS patches and stubs, typed patches) does not replace game files.
+#[must_use]
+pub fn replaces_game_file(path: &str) -> bool {
+    (path.starts_with("romfs/") || path.starts_with("romfslite/"))
+        && !path.to_ascii_lowercase().ends_with(content::binpatch::EXTENSION)
+}
 
 /// The rank of a risk, low first.
 fn rank(r: Risk) -> u8 {
@@ -64,5 +73,12 @@ mod tests {
         assert_eq!(risk_of(&s(&["no-such-permission"])), Risk::Unsafe, "unknown is never safe");
         let r = Release { permissions: s(&["exefs"]), replaces_game_files: true, ..Release::default() };
         assert_eq!(of(&r), ("unsafe", true, true));
+    }
+
+    #[test]
+    fn asset_patches_are_not_whole_game_files() {
+        assert!(replaces_game_file("romfs/UI/a.zs") && replaces_game_file("romfslite/a.bin"));
+        assert!(!replaces_game_file("romfs/UI/a.zs.lspatch") && !replaces_game_file("romfs/UI/a.zs.LSPATCH"));
+        assert!(!replaces_game_file("romfs_ext/a.bin.ips") && !replaces_game_file("patches/a.json"));
     }
 }

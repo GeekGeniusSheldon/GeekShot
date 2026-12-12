@@ -36,6 +36,7 @@ test('the declarations supply the published menu help, section and restart flag'
   const find = name => groups.flatMap(group => group.settings).find(setting => setting.name === name);
   assert(groups.find(group => group.name === 'HUD')?.settings.some(setting => setting.name === 'Ultrawide menus'));
   assert.match(find('Field of view').summary, /100% is the original view/);
+  assert(find('Label distance').badges.includes('While chest and Skulltula labels are on'));
   assert.equal(find('Skip title screen').restart, true);
 });
 
@@ -158,7 +159,7 @@ test('upstream value, label and section-name edits flow through without another 
     .map(heading => heading.label);
   const pages = keys => PAGES.filter(page => keys.includes(page.key)).map(page => page.label);
   assert.deepEqual(groups.filter(group => group.tab === 'Graphics').map(group => group.name),
-    [...headings('graphics'), ...pages(['graphics_post'])]);
+    headings('graphics'));
   assert.deepEqual(groups.filter(group => group.tab === 'Display').map(group => group.name),
     [...headings('display'), ...pages(['hdr_custom'])]);
   assert.deepEqual(groups.filter(group => group.tab === 'Gameplay').map(group => group.name),
@@ -179,6 +180,12 @@ test('missing tables, incomplete cells, added/removed/reordered rows stop public
     /Unrecognized menu row: volume/);
 });
 
+test('ReShade follows Gamma in Display’s Picture section', () => {
+  const picture = readMenuRows(menu).filter(row => row.tab === 'Display' && row.section === 'picture');
+  assert.deepEqual(picture.slice(-4).map(row => row.key),
+    ['picture_gamma', 'reshade_preset', 'reshade_user_pick', 'reshade_rescan']);
+});
+
 test('ReShade actions and user selector are accounted for', () => {
   const settings = readGraphicsSettings(page, menu).flatMap(group => group.settings);
   for (const name of ['User preset file', 'Rescan ReShade presets'])
@@ -186,13 +193,13 @@ test('ReShade actions and user selector are accounted for', () => {
   assert.throws(() => readGraphicsSettings(page.replaceAll('with User selected', 'when selected'), menu), /no condition for User preset file/);
 });
 
-test('the Simulated turf link, the menu\'s own, has its card in the Detail section', () => {
+test('the View Distance & Vegetation link, the menu\'s own, has its card in the Detail section', () => {
   const groups = readGraphicsSettings(page, menu);
-  const setting = groups.find(group => group.name === 'Detail').settings.find(setting => setting.name === 'Simulated turf');
-  assert.equal(setting.id, 'setting-simulated-turf');
+  const setting = groups.find(group => group.name === 'Detail').settings.find(setting => setting.name === 'View Distance & Vegetation');
+  assert.equal(setting.id, 'setting-view-distance-vegetation');
 });
 
-test('the Volumetric Fog link follows Simulated turf in Graphics Detail', () => {
+test('the Volumetric Fog link follows View Distance & Vegetation in Graphics Detail', () => {
   const rows = readMenuRows(menu);
   const turf = rows.findIndex(row => row.key === 'sim_turf_settings');
   assert(turf >= 0);
@@ -240,7 +247,7 @@ test('the menu\'s rows are the declarations as the menu lays them out, each hidd
     'Customize HUD Placement', 'Customize FPS Counter']) assert.equal(row(name).shown, false, name);
   assert.equal(row('Fullscreen').shown, true);
   // (the menu's own lines and links are rows too; the bindings' grid is not, and the Debug tab is left out)
-  assert(row('Microphone level') && row('Motion') && row('Simulated turf'));
+  assert(row('Microphone level') && row('Motion') && row('View Distance & Vegetation'));
   assert(!rows.some(row => row.key.startsWith('bind_') || row.key === 'debug_tools'));
   assert.equal(row('GPU device').restart, true);
   assert.equal(row('Fullscreen').restart, false);

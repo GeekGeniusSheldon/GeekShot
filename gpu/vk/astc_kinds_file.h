@@ -1,5 +1,5 @@
 // (longshot, smoothness) What the ASTC blocks of a content were found to be (all opaque: RX_VK_ASTC_BC1; all gray:
-// RX_VK_ASTC_BC5), kept on disk for the next run (vk_texture.cpp uses it; tests/test_astc_kinds_file.py). The game makes the
+// RX_VK_ASTC_BC5), kept on disk for the next run (vk_texture.cpp uses it; gpu/vk/tests/texture/astc_kinds_file.cpp). The game makes the
 // same textures every run, and reading their blocks when one is made took ~600 ms a run on the replay thread on an RTX 5080's
 // PC (2400-3300 reads, 7 ms at most): known from the last run, a texture's blocks are read no more, only hashed, which its first
 // upload does anyway (storage_hash). Kept by the content's hash (its bytes, size and footprint): 64 bits, a whole hash, since a

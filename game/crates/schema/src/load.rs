@@ -1835,10 +1835,10 @@ fn load_writes(d: &Table, records: &[Record], namespaces: &[Namespace], version:
         if lo > hi {
             return fail(at, "min is above max");
         }
-        if r.contains_key("maxFlag") != r.contains_key("maxField") {
+        if r.contains_key("maxFlag") && !r.contains_key("maxField") {
             return fail(
                 at,
-                format!("maxFlag and maxField go together (the flag, and the {WRITES_RECORD} field it is)"),
+                format!("a maxFlag comes with its maxField (the flag, and the {WRITES_RECORD} field it is; a flag with no name has the field alone)"),
             );
         }
         for k in ["field", "maxField"] {

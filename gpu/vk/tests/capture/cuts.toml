@@ -1,0 +1,228 @@
+# Pieces of the screenshot and capture code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check
+# needs belongs in a small header it can include.
+
+[capture_made_recording]
+source = "gpu/vk/vk_replay.cpp"
+between = ["            if (made_src && !made_shot_init())", "            if (shot) {"]
+
+[capture_dims_gate]
+source = "gpu/vk/vk_replay.cpp"
+between = ["if (src && (dev.offscreen || shots) && offscreen_init())", " {"]
+
+[capture_present_tail]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const bool pending_preview =", "\n}"]
+
+[capture_made_read]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        if (shot && made_src && made_map) {", "        } else if (shot)"]
+
+[capture_framelog_collect]
+source = "gpu/vk/vk_replay.cpp"
+between = ["void framelog_collect(int slot) {", "    {   // (a picture blown out"]
+
+[capture_pending_shot]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct PendingShot {"
+
+[capture_consume]
+source = "gpu/vk/vk_replay.cpp"
+between = ["if (pending.on && (shot || completed() >= pending.value))", "\n"]
+
+[capture_normal_copy_line]
+source = "gpu/vk/vk_replay.cpp"
+between = ["vkCmdCopyImageToBuffer(r.cmd, shot_image,", "\n"]
+
+[capture_rearm]
+source = "gpu/vk/vk_replay.cpp"
+between = ["pending = {true, value, presents", "\n"]
+
+[cap_free_async_on]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool cap_free_async_on() {"
+
+[cap_free_queue]
+source = "gpu/vk/vk_memory.cpp"
+between = ["std::mutex cap_gone_mu;", "void cap_buf_free("]
+
+[copy_pair]
+source = "gpu/vk/vk_memory.cpp"
+between = ["struct CopyPair {", "\n"]
+
+[copy_part_struct]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct CopyPart {"
+
+[copy_part_fn]
+source = "gpu/vk/vk_memory.cpp"
+block = "void copy_part(const CopyPart& w)"
+
+[copy_helpers_struct]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct CopyHelpers {"
+
+[copy_nt]
+source = "gpu/vk/vk_memory.cpp"
+block = "__attribute__((noinline)) void* copy_nt("
+
+[append_capture_copy]
+source = "gpu/vk/vk_memory.cpp"
+block = "void append_capture_copy("
+
+[cap_arena_pressure]
+source = "gpu/vk/vk_memory.cpp"
+block = "void memory_capture_arena_pressure()"
+
+[cap_size_get]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "uint64_t cap_buf_size(" },
+  { block = "bool cap_buf_get(" },
+]
+
+[refresh_pool_ranges]
+source = "gpu/vk/vk_memory.cpp"
+block = "void refresh_pool_ranges_locked()"
+
+[capture_setup_fns]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "bool shot_dimensions_ready()" },
+  { block = "bool offscreen_init()" },
+  { block = "bool made_shot_init()" },
+  { block = "void capture_host_read_barrier(" },
+]
+
+[capture_dims_setup]
+source = "gpu/vk/vk_replay.cpp"
+between = ["VkImage off_image =", "void image_barrier("]
+
+[[capture_dims_setup.mutant]]
+name = "a size past the device's limit taken"
+replace = [
+  ["dev.props.limits.maxImageDimension2D", "~0u"],
+]
+
+[capture_png]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "uint32_t crc32(" },
+  { block = "static bool write_png_file(" },
+  { block = "bool write_png(" },
+]
+
+[capture_shot_pixels]
+source = "gpu/vk/vk_replay.cpp"
+block = "std::shared_ptr<std::vector<uint8_t>> shot_pixels("
+
+[[capture_shot_pixels.mutant]]
+name = "a shot read before its invalidation"
+replace = [
+  ["invalidate_mapped(", "(void)("],
+]
+
+[capture_take]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "auto take = [&](uint64_t at_value, int64_t at_present) {",
+  "            // (RX_VK_DUMP_BLACK",
+]
+
+[capture_fence]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { between = [
+    "    const VkResult copy_ready = [&] { FpsRtWait rt_fence(-1);",
+    "    framelog_collect(log_slot);",
+  ] },
+  { between = ["    framelog_collect(log_slot);", "\n"] },
+]
+
+[capture_host_barrier]
+source = "gpu/vk/vk_replay.cpp"
+block = "void capture_host_read_barrier("
+
+[[capture_host_barrier.mutant]]
+name = "the copy's bytes not made visible to the host"
+replace = [
+  ["vkCmdPipelineBarrier2(", "(void)("],
+]
+
+[capture_normal_copy]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};\n                vkCmdCopyImageToBuffer(r.cmd, shot_image,",
+  "\n            }",
+]
+
+[capture_made_copy]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kShotW, kShotH, 1}};\n                vkCmdCopyImageToBuffer(r.cmd, made_image,",
+  "\n            }",
+]
+
+[capture_log_copy]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "const VkBufferImageCopy c{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {kLogW, kLogH, 1}};",
+  "        l.used =",
+]
+
+[capture_protect]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "if (pending.on && (pending.presents & 1)",
+  "\n                image_barrier(r.cmd, shot_image",
+]
+end_first = true
+
+[[capture_protect.mutant]]
+name = "a pending shot's slot written again before its pixels are owned"
+replace = [
+  ["pending.pixels = shot_pixels(pending.value, pending.presents);", ""],
+]
+
+[copy_helpers_rest]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "void copy_helper_main()" },
+  { block = "int capture_copy_helpers()" },
+  { block = "void copy_split(CopyPart whole" },
+  { block = "void copy_pages(const uint32_t* pages" },
+  { block = "void copy_pairs(const CopyPair* pairs" },
+]
+
+[cap_spares]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "uint64_t cap_buf_size(" },
+  { block = "bool cap_spare_place(" },
+  { block = "void cap_buf_free(" },
+  { block = "bool cap_buf_get(" },
+]
+
+[cap_prewarm]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "bool cap_spare_place(" },
+  { block = "void cap_buf_free(" },
+  { block = "void cap_exit_note(" },
+  { block = "int cap_prewarm_index(" },
+  { block = "void cap_spare_make(" },
+  { block = "void cap_prewarm_class(" },
+]
+
+[submitted_reads]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "int submitted_read_unlocked(" },
+  { block = "int64_t mapped_submitted_read_locked(" },
+  { block = "bool memory_read_as_submitted(" },
+  { block = "void memory_read_as_submitted_many(" },
+  { block = "uint64_t memory_page_stamp(" },
+]
+
+[[refresh_pool_ranges.mutant]]
+name = "large pools left out of widening"
+replace = [["dev.index_uint8 ? capture_pool_max() : UINT64_MAX", "capture_pool_max()"]]

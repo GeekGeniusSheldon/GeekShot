@@ -52,7 +52,7 @@ static uint64_t get_info(uint32_t id0, uint64_t id1, int *ok) {
     case 20: {   /* UserExceptionContextAddress: (longshot) the game's nn::os::SetDyingMessageRegionPrivate writes its
                     dying-message region into it; a zeroed page, made once */
         static uint64_t ctx_page;
-        if (!ctx_page) ctx_page = hos_sys_alloc(0x1000, 0x1000);
+        if (!ctx_page) ctx_page = hos_sys_xalloc(0x1000, 0x1000);
         return ctx_page;
     }
     case 21: return hos_total_memory;                      /* TotalNonSystemMemorySize */

@@ -86,7 +86,7 @@ SIZE2 = 552
 TRIANGLE_LIST = 3   # (VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: what a mesh draw is given, vk_draw.cpp kMeshDrawTopology)
 
 # A version 1 record's Vulkan format -> an NVN format vk_format (gpu/vk/vk_formats.cpp) makes it on every GPU: the formats a
-# target can be, ASTC and BC (no GPU renders into them) left out. tests/test_pipeline_states.py checks it against vk_formats.cpp,
+# target can be, ASTC and BC (no GPU renders into them) left out. tests/py/test_pipeline_states.py checks it against vk_formats.cpp,
 # gpu/render/nvn_api.h and the Vulkan headers
 V1_NVN = {
     4: 0x95, 5: 0x3c, 6: 0x98, 8: 0x3b, 9: 0x01, 10: 0x02, 13: 0x03, 14: 0x04, 16: 0x0d, 17: 0x0e, 20: 0x0f, 21: 0x10,

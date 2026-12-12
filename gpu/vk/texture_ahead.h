@@ -1,5 +1,5 @@
 // (longshot, smoothness) Textures prepared ahead of their first draw: the rules (vk_texture.cpp uses them; no Vulkan here;
-// tests/test_texture_ahead.py).
+// gpu/vk/tests/texture/texture_ahead.cpp).
 //
 // A texture is made and uploaded at the first draw that samples it, so after a save is loaded its area's textures all come
 // in the first frames after the loading screen: 700 to 1200 of them, two frames of about a second each on a Steam Deck. The

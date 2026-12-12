@@ -287,7 +287,8 @@
                       "enum": [
                         "romfs.read",
                         "memory.read",
-                        "stats.system"
+                        "stats.system",
+                        "hooks.call"
                       ]
                     }
                   }
@@ -303,7 +304,8 @@
                       "enum": [
                         "romfs.read",
                         "memory.read",
-                        "stats.system"
+                        "stats.system",
+                        "hooks.call"
                       ]
                     }
                   }
@@ -622,11 +624,28 @@
       "type": "array",
       "uniqueItems": true
     },
+    "icon": {
+      "description": "The mod's icon, a PNG or JPEG inside the mod (\"media/icon.png\"): square, 512x512 best, 256x256 at least; each side 16 to 4096 pixels, at most 4 MiB. The launcher and the mod index show it",
+      "maxLength": 1024,
+      "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
+      "type": "string"
+    },
     "id": {
       "description": "The mod's id, owner/name: each half 1 to 64 of a-z, 0-9, ., _ and -, starting and ending with a letter or a digit, no two of . _ - together. longshot/ and system/ are Longshot's own",
       "maxLength": 129,
       "pattern": "^[a-z0-9]+(?:[._-][a-z0-9]+)*/[a-z0-9]+(?:[._-][a-z0-9]+)*$",
       "type": "string"
+    },
+    "images": {
+      "description": "Pictures of the mod, at most 8, each a PNG or JPEG inside the mod: the first one is its cover. 16:9, 1920x1080 best; each side 16 to 4096 pixels, at most 4 MiB",
+      "items": {
+        "maxLength": 1024,
+        "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
+        "type": "string"
+      },
+      "maxItems": 8,
+      "type": "array",
+      "uniqueItems": true
     },
     "ipc": {
       "description": "(Longshot's own system mods only, for now) the local endpoints the mod may connect to: 1 to 32 patterns, \"unix:<path>\" or \"pipe:<name>\", with {a-b} ranges and $XDG_RUNTIME_DIR, $TMPDIR, $HOME. Needs the permission ipc, which needs it. Only with runtime",
@@ -645,6 +664,12 @@
       "maxLength": 128,
       "minLength": 1,
       "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+      "type": "string"
+    },
+    "longDescription": {
+      "description": "A UTF-8 Markdown file inside the mod (\"DESCRIPTION.md\"), at most 64 KiB: the mod's page shows it in place of description, which cards still show. README.md is not chosen for it on its own: name it to use it",
+      "maxLength": 1024,
+      "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
       "type": "string"
     },
     "multiplayer": {
@@ -777,6 +802,10 @@
             "description": "Can add a button to the game's pause menu"
           },
           {
+            "const": "ui.titlemenu",
+            "description": "Can replace the title screen's Continue and choose which of your saves it loads"
+          },
+          {
             "const": "ui.window",
             "description": "Can open its own windows"
           },
@@ -899,6 +928,10 @@
           {
             "const": "benchmark",
             "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
+          },
+          {
+            "const": "hooks.call",
+            "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1011,6 +1044,10 @@
             "description": "Can add a button to the game's pause menu"
           },
           {
+            "const": "ui.titlemenu",
+            "description": "Can replace the title screen's Continue and choose which of your saves it loads"
+          },
+          {
             "const": "ui.window",
             "description": "Can open its own windows"
           },
@@ -1133,6 +1170,10 @@
           {
             "const": "benchmark",
             "description": "(Longshot's own system mods only) Can restart the game into Longshot's benchmark and end the benchmark's run"
+          },
+          {
+            "const": "hooks.call",
+            "description": "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1507,7 +1548,6 @@
             "then": {
               "properties": {
                 "default": {
-                  "minimum": 0,
                   "type": "integer"
                 }
               },
@@ -2041,6 +2081,39 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "type": "string"
           },
+          "legacyChoice": {
+            "additionalProperties": false,
+            "description": "(Longshot's own area mods only; slider) the choice it was: its id before, and each of its options as { label, value }: a saved option becomes its value",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "id",
+              "options"
+            ],
+            "type": "object"
+          },
           "legacyId": {
             "description": "(Longshot's own system mods only, until input movies name settings by key) its old HOS_OPT_* number",
             "maximum": 65535,
@@ -2212,13 +2285,50 @@
             "type": "array"
           },
           "options": {
-            "description": "(choice) 1 to 1024 labels, none twice; the value is an option's index",
+            "description": "(choice) 1 to 1024 options, none twice, each a label or a table with a label; the value is an option's index, or its `value` when every option gives one",
             "items": {
-              "description": "An option's label",
-              "maxLength": 128,
-              "minLength": 1,
-              "pattern": "^[^\\x00-\\x1f\\x7f]*$",
-              "type": "string"
+              "oneOf": [
+                {
+                  "description": "An option's label",
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "(Longshot's own area mods only: value, needs, hidden) An option as a table: its label, hint, the value it stands for, the capability it needs and whether it is shown but never picked",
+                  "properties": {
+                    "hidden": {
+                      "type": "boolean"
+                    },
+                    "hint": {
+                      "description": "(Its line of help)",
+                      "maxLength": 1024,
+                      "minLength": 1,
+                      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                      "type": "string"
+                    },
+                    "label": {
+                      "description": "An option's label",
+                      "maxLength": 128,
+                      "minLength": 1,
+                      "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+                      "type": "string"
+                    },
+                    "needs": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "type": "object"
+                }
+              ]
             },
             "maxItems": 1024,
             "minItems": 1,
@@ -2302,6 +2412,31 @@
           "presetExempt": {
             "description": "Quality presets leave its row alone",
             "type": "boolean"
+          },
+          "presets": {
+            "description": "(Longshot's own area mods only; slider) named values of its scale: the menu lists them with a Custom after them, and shows the slider's field while the value is none of them",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "hint": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "label",
+                "value"
+              ],
+              "type": "object"
+            },
+            "maxItems": 1023,
+            "minItems": 1,
+            "type": "array"
           },
           "renamedFrom": {
             "anyOf": [

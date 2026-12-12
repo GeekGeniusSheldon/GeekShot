@@ -198,8 +198,9 @@ unsafe extern "C" {
     /// host/nn_fs.c: lets go of what `hos_fs_save_root` held.
     pub fn hos_fs_save_end();
     /// host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
-    /// committed with its caption (0 none), and when that was (hos_now_ns).
-    pub fn hos_fs_save_progress(begun: *mut u32, done: *mut u32, done_ns: *mut i64);
+    /// committed with its caption (0 none), and when that was (hos_now_ns). Returns 1 while a progress.sav writer is open
+    /// or the host is processing its close, else 0.
+    pub fn hos_fs_save_progress(begun: *mut u32, done: *mut u32, done_ns: *mut i64) -> c_int;
     /// host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
     /// 3 the heap, 4 an address region), 0 when it is not wholly mapped.
     pub fn hos_mem_region(addr: u64, size: u64) -> c_int;
@@ -383,15 +384,7 @@ unsafe extern "C" {
     pub fn hos_input_movie_action_taken(a: c_int);
     /// Link's position and facing (radians, atan2 of his facing's x and z; NaN when not read) after his update: 1 with
     /// `to` when he is to be put there, and `*to_face` the facing to turn him to (NaN: left as it is).
-    pub fn hos_input_movie_link(
-        pos: *const f32,
-        face: f32,
-        vel: *const f32,
-        to: *mut f32,
-        to_face: *mut f32,
-        to_vel: *mut f32,
-        exact: *mut c_int,
-    ) -> c_int;
+    pub fn hos_input_movie_link(pos: *const f32, face: f32, vel: *const f32, to: *mut f32, to_face: *mut f32, to_vel: *mut f32, exact: *mut c_int) -> c_int;
     /// The game clock in 60ths while a recording runs, else -1 (hos.h).
     pub fn hos_input_movie_clock() -> c_double;
     /// Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`).

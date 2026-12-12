@@ -1,0 +1,29 @@
+# The host's profilers' wiring (tests/README.md): text a source must have.
+
+# (test_slow_frames)
+[[rule]]
+file = "host/slow_frames.c"
+has = ['getenv("HOS_SAMPLE_ALL")']
+why = "HOS_SLOW_FRAMES stands down for HOS_SAMPLE_ALL (one sampler at a time)"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = ["host_main_thread_times"]
+why = "the host gives the frame trace the main thread's times"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["host->main_thread_times(mt)"]
+why = "the frame trace reads the main thread's times"
+
+[[rule]]
+file = "builder/crates/build-core/src/env_own.rs"
+has = ['"HOS_SLOW_FRAMES",', "PATH_BY_NAME.contains(&name)"]
+why = "longshot_env.txt refuses HOS_SLOW_FRAMES, a path (file-wide: was within PATH_BY_NAME's list)"
+
+# (left-3: test_hle_stats; the report's reads of counters other threads write)
+[[rule]]
+file = "host/hos_hostcall.c"
+has = ["__atomic_load_n(&h->listed, __ATOMIC_ACQUIRE)", "__atomic_load_n(&hos_hle_list, __ATOMIC_ACQUIRE)",
+       "__atomic_load_n(&h->calls, __ATOMIC_RELAXED)", "__atomic_load_n(&calls[i].calls, __ATOMIC_RELAXED)"]
+why = "HLE counters and their list are read atomically (another thread writes them)"

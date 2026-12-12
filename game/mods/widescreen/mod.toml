@@ -40,35 +40,33 @@ id = "ultrawide_menus"
 type = "choice"
 label = "Ultrawide menus"
 help = "With the Aspect ratio at the monitor's shape: the pause, item and map menus, and what shows beside them. Loading screens and pre-rendered movies, which draw no world either, get the same sides. Changes at once."
-options = ["Full width", "Centred, blurred sides", "Centred, black bars", "Extended"]
+options = [
+  { label = "Full width", hint = "The menus stretched over the whole screen, as before." },
+  { label = "Centred, blurred sides", hint = "The menus in the middle 16:9; beside them, what the game draws there, out of focus." },
+  { label = "Centred, black bars", hint = "The menus in the middle 16:9; black beside them." },
+  { label = "Extended", hint = "The menus at their 16:9 size, what sits at their sides moved out to the screen's edges." },
+]
 default = 1
 place = { tab = "gameplay", section = "hud", order = 20 }
 store = "options"
 legacyId = 102
 presetExempt = true
-hints = [
-  "The menus stretched over the whole screen, as before.",
-  "The menus in the middle 16:9; beside them, what the game draws there, out of focus.",
-  "The menus in the middle 16:9; black beside them.",
-  "The menus at their 16:9 size, what sits at their sides moved out to the screen's edges.",
-]
 
 [[settings]]
 id = "hud_layout"
 type = "choice"
 label = "HUD layout"
 help = "Where the gameplay HUD sits. Custom starts at the screen's edges and lets you place and resize its groups. Changes at once."
-options = ["Screen's edges", "Middle 16:9", "Custom"]
+options = [
+  { label = "Screen's edges", hint = "The hearts, the buttons and the minimap at the screen's own edges and corners." },
+  { label = "Middle 16:9", hint = "The HUD where it is at 16:9, in the middle (fitted to the width on a narrower screen)." },
+  { label = "Custom", hint = "Move and resize the hearts, buttons and minimap from their usual places." },
+]
 default = 0
 place = { tab = "gameplay", section = "hud", order = 10 }
 store = "options"
 legacyId = 71
 presetExempt = true
-hints = [
-  "The hearts, the buttons and the minimap at the screen's own edges and corners.",
-  "The HUD where it is at 16:9, in the middle (fitted to the width on a narrower screen).",
-  "Move and resize the hearts, buttons and minimap from their usual places.",
-]
 
 [[settings]]
 id = "hud_health_x"

@@ -392,8 +392,8 @@ mod tests {
             std::fs::write(dir.join("slot0/save.bin"), b"old").unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
             let r = fresh_profile(&root);
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-            // (root may remove it anyway)
+            // (root may remove it anyway: then there is nothing to give back)
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
             if dir.exists() {
                 let why = r.expect_err("not emptied: an error");
                 assert!(why.contains("could not be removed"), "{why}");

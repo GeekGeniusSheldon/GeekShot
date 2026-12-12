@@ -1,0 +1,19 @@
+# Pieces of the host's close its checks compile (tests/README.md, "Cuts").
+
+# (test_close_waits_for_save: the open-for-writing count, the last write's clock and the wait)
+[close_fs_writes]
+source = "host/nn_fs.c"
+parts = [{between = ["static int writes_open;", "void hos_fs_wait_writes(void) {"]}, {block = "void hos_fs_wait_writes(void) {"}]
+
+[[close_fs_writes.mutant]]
+name = "the close never waits"
+replace = [["void hos_fs_wait_writes(void) {", "void hos_fs_wait_writes(void) { return;"]]
+
+# (windows_stop's close chain: hos_close.c's end of a run and control.c's quit)
+[close_chain]
+source = "host/hos_close.c"
+parts = [{block = "void hos_close_finish(void)"}, {block = "void hos_window_closed_exit(void)"}]
+
+[close_quit]
+source = "host/control.c"
+block = "static void game_quit(void)"

@@ -20,10 +20,9 @@ place = { tab = "gameplay", section = "general" }
 [[settings]]
 id = "game_speed"
 type = "choice"
-options = ["Per frame", "Real time"]
-hints = [
-  "A step each frame: the game slows down whenever it runs below 60 fps.",
-  "Normal speed down to 15 fps, by taking longer steps.",
+options = [
+  { label = "Per frame", hint = "A step each frame: the game slows down whenever it runs below 60 fps." },
+  { label = "Real time", hint = "Normal speed down to 15 fps, by taking longer steps." },
 ]
 default = 1
 label = "Game speed"
@@ -35,14 +34,26 @@ place = { tab = "gameplay", before = "bug_report", order = 300 }
 [[settings]]
 id = "fast_forward_trigger"
 type = "choice"
-options = ["Off", "ZL", "ZR", "ZL + ZR", "F2"]
+options = ["Off", "ZL", "ZR", "ZL + ZR", "F3"]
 default = 0
 label = "Fast-forward trigger"
-help = "Hold this trigger or key to speed up gameplay while held."
+help = "Hold this trigger or key to speed up gameplay while held, or press it once with Fast-forward toggle on. ZL and ZR also Z-target and use items in this game."
 store = "options"
 presetExempt = true
 abi = ["host"]
-place = { tab = "gameplay", after = "game_speed", order = 301 }
+shownIf = "system/cheats:debug_tools"
+place = { tab = "cheats", after = "movement_speed", order = 31 }
+
+[[settings]]
+id = "fast_forward_toggle"
+type = "toggle"
+label = "Fast-forward toggle"
+help = "A press of the trigger turns fast-forward on and the next press turns it off, instead of holding it. Opening the menu, a mod taking input, switching to another window or changing the trigger turns it off."
+store = "options"
+presetExempt = true
+abi = ["host"]
+shownIf = "fast_forward_trigger"
+place = { tab = "cheats", after = "fast_forward_trigger", order = 32 }
 
 [[settings]]
 id = "fast_forward_speed"
@@ -53,12 +64,13 @@ step = 50
 default = 200
 unit = "%"
 label = "Fast-forward speed"
-help = "How fast gameplay runs while holding the fast-forward trigger."
+help = "How fast gameplay runs while fast-forward is on (its trigger held, or toggled on with Fast-forward toggle)."
 store = "options"
 presetExempt = true
 stopsAtEnds = true
 abi = ["host"]
-place = { tab = "gameplay", after = "fast_forward_trigger", order = 302 }
+shownIf = "system/cheats:debug_tools"
+place = { tab = "cheats", after = "fast_forward_toggle", order = 33 }
 
 [[settings]]
 id = "pause_in_background"

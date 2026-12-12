@@ -12,7 +12,7 @@ pub enum Dir {
     Saves,
     /// The game folder.
     Game,
-    /// The profile's manual mods: `mods/` in the folder `LONGSHOT_PROFILE` names (none without a profile).
+    /// The active mod pack's or profile's manual mods.
     Mods,
     /// The game folder's `cache/`.
     Cache,
@@ -36,7 +36,7 @@ pub fn dir(which: Dir) -> Option<PathBuf> {
             Dir::Game => {
                 crate::host_str(unsafe { crate::ffi::hos_game_folder() }).filter(|g| !g.is_empty()).map(PathBuf::from)
             }
-            Dir::Mods => switch("LONGSHOT_PROFILE").filter(|p| !p.is_empty()).map(|p| PathBuf::from(p).join("mods")),
+            Dir::Mods => mod_profile().map(|p| p.join("mods")),
             Dir::Cache => dir(Dir::Game).map(|g| g.join("cache")),
             Dir::SystemMods => dir(Dir::Game).map(|g| g.join("system_mods")),
         }
@@ -45,6 +45,18 @@ pub fn dir(which: Dir) -> Option<PathBuf> {
     {
         crate::fake::dir(which)
     }
+}
+
+/// The active mod pack. The builder supplies an absolute path only for a pack start.
+#[must_use]
+pub fn modpack() -> Option<PathBuf> {
+    switch("LONGSHOT_MODPACK").filter(|p| !p.is_empty()).map(PathBuf::from)
+}
+
+/// The profile that owns the list, manual mods and trust for this start.
+#[must_use]
+pub fn mod_profile() -> Option<PathBuf> {
+    modpack().or_else(|| switch("LONGSHOT_PROFILE").filter(|p| !p.is_empty()).map(PathBuf::from))
 }
 
 /// A mod's save profile's folder keeps the run's saves from now on (`hos_saves_profile`): [`Dir::Saves`] is it.

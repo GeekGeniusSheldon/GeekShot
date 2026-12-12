@@ -50,7 +50,9 @@ fn lsmod(files: &[(&str, &[u8])]) -> Vec<u8> {
             out.extend_from_slice(&0u16.to_le_bytes());
             if central {
                 out.extend_from_slice(&[0u8; 6]);
-                out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+                // (a name ending in '/' is a folder's entry)
+                let mode: u32 = if name.ends_with('/') { 0o040_755 } else { 0o100_644 };
+                out.extend_from_slice(&(mode << 16).to_le_bytes());
                 out.extend_from_slice(&offset.to_le_bytes());
             }
             out.extend_from_slice(name.as_bytes());
@@ -116,6 +118,21 @@ impl World {
             let env = Env { cx, net, id: 7, events: &|_| {}, cancelled: &|| false };
             perform(caller, op, &env)
         })
+    }
+
+    /// [`Self::op`] with the caller's cancel flag `cancelled` (asked as the op goes: a test's look at its middle).
+    fn op_watched(&self, op: Op, cancelled: &dyn Fn() -> bool) -> Result<Value, OpError> {
+        let net: Rc<dyn crate::net::Net> = self.net.clone();
+        self.b.with(|cx| {
+            let env = Env { cx, net, id: 7, events: &|_| {}, cancelled };
+            perform(Caller::Cli, op, &env)
+        })
+    }
+
+    /// The fetches' scratch folders in the cache now.
+    fn scratch_dirs(&self) -> Vec<std::path::PathBuf> {
+        let tmp = self.b.cache.path().join("mods").join("tmp");
+        std::fs::read_dir(tmp).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()
     }
 
     fn cli(&self, op: Op) -> Value {
@@ -753,6 +770,56 @@ fn install_plans_and_brings_its_dependencies() {
     assert_eq!(w.op(Caller::Cli, pick("a/broken", false)).unwrap_err().code, "not_found");
     let d = w.cli(Op::Details(DetailsArgs { id: "a/app".into(), source: None }));
     assert_eq!(d["versions"][0]["dependencies"], json!(["a/lib>=1.1.0", "?a/extra"]));
+}
+
+/// An installed mod's own listing (icon, images, long description) comes as absolute paths of its stored files, in
+/// `details`, `search` (the icon, when the index has none) and `installed`; a picture that is not one is left out, as
+/// one the mod lacks.
+#[test]
+fn an_installed_mods_listing_is_given_as_its_files() {
+    let w = World::new("listing");
+    let mut files = mod_files("a/pics", "1.0.0", "");
+    files[1].1 = crate::testing::toml_of(
+        r#"{"id": "a/pics", "name": "Pics", "version": "1.0.0", "icon": "media/icon.png",
+            "images": ["media/cover.png", "media/gone.png", "media/text.png"], "longDescription": "DESCRIPTION.md"}"#,
+    )
+    .into_bytes();
+    let (icon, cover) = (png(256, 256), png(1920, 1080));
+    files.push(("media/icon.png".into(), icon.clone()));
+    files.push(("media/cover.png".into(), cover.clone()));
+    files.push(("media/text.png".into(), b"not a picture".to_vec()));
+    files.push(("DESCRIPTION.md".into(), b"# Pics\n".to_vec()));
+    w.net.serve("https://cdn.example/pics.lsmod", lsmod(&borrowed(&files)));
+    let mods =
+        json!([{"id": "a/pics", "releases": [release("1.0.0", &hash(&files), "https://cdn.example/pics.lsmod")]}]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let read = |p: &Value| std::fs::read(p.as_str().unwrap_or_else(|| panic!("a path: {p}"))).unwrap();
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/pics".into(), source: None }));
+    assert_eq!((&d["icon"], &d["images"], &d["long_description"]), (&Value::Null, &json!([]), &Value::Null));
+    let _ = w.cli(Op::Install(Pick { id: "a/pics".into(), source: None, version: None, sha256: None, plan: false }));
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/pics".into(), source: None }));
+    assert_eq!(read(&d["icon"]), icon);
+    assert_eq!(d["images"].as_array().map(Vec::len), Some(1), "the file it lacks left out: {d}");
+    assert_eq!(read(&d["images"][0]), cover);
+    assert_eq!(read(&d["long_description"]), b"# Pics\n");
+    assert!(std::path::Path::new(d["icon"].as_str().unwrap()).is_absolute());
+    let r = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(read(&r["mods"][0]["icon"]), icon);
+    let i = w.cli(Op::Installed(InstalledArgs::default()));
+    let row = i["mods"].as_array().unwrap().iter().find(|m| m["id"] == "a/pics").expect("installed").clone();
+    assert_eq!(read(&row["icon"]), icon, "{row}");
+    assert_eq!(read(&row["images"][0]), cover, "{row}");
+    assert_eq!(read(&row["long_description"]), b"# Pics\n", "{row}");
+}
+
+/// A PNG's whole header, of this size: what a listing's picture is judged by.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut b = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    b.extend_from_slice(&w.to_be_bytes());
+    b.extend_from_slice(&h.to_be_bytes());
+    b.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    b
 }
 
 #[test]
@@ -1646,4 +1713,374 @@ fn a_mod_written_off_the_first_time_is_installed_over_without_replace() {
     w.cli(Op::Install(Pick { id: "o/hud".into(), source: None, version: None, sha256: None, plan: false }));
     assert_eq!(on(&w, "o/hud"), Some(true));
     assert!(matches!(w.pin("o/hud"), Some(Pin::Source { .. })));
+}
+
+/// A path given to an op, as the command line gives it.
+fn arg(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// F1: a mod added again, with --replace, from its own folder in the profile is read whole before that folder is
+/// replaced: before, the folder was removed first and its files with it.
+#[test]
+fn a_mod_added_again_from_its_own_folder_keeps_its_files() {
+    let w = World::new("readd-own");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("readd-own-src");
+    for (rel, bytes) in mod_files("me/own", "0.1.0", "") {
+        src.write(&format!("own/{rel}"), bytes);
+    }
+    w.cli(Op::AddFile(PathArgs { path: arg(&src.path().join("own")), ..PathArgs::default() }));
+    let own = dir.join("mods/me~own");
+    assert!(own.join("mod.toml").is_file());
+    let r = w.cli(Op::AddFile(PathArgs { path: arg(&own), replace: true, ..PathArgs::default() }));
+    assert_eq!(r["sha256"], hash(&mod_files("me/own", "0.1.0", "")));
+    assert!(own.join("mod.toml").is_file() && own.join("README.md").is_file(), "its files are still there");
+    assert_eq!(w.pin("me/own"), Some(Pin::Manual { path: "mods/me~own".into() }));
+    let left: Vec<_> = std::fs::read_dir(dir.join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "no folder left beside it: {left:?}");
+}
+
+/// F3: a package the game's own reader refuses (more entries than its limit) is never kept as a package in the profile,
+/// where the game and the store reopen it with their limits: it is added as a folder.
+#[test]
+fn a_package_past_the_game_s_limits_is_added_as_a_folder() {
+    let w = World::new("add-wide");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("add-wide-src");
+    let files = mod_files("me/wide", "1.0.0", "");
+    // (folders' entries: counted by the reader's limit, nothing to unpack)
+    let folders: Vec<String> = (0..=content::archive::MAX_ENTRIES).map(|i| format!("data/{i}/")).collect();
+    let mut entries = borrowed(&files);
+    entries.extend(folders.iter().map(|f| (f.as_str(), &b""[..])));
+    let f = src.write("wide.lsmod", lsmod(&entries));
+    assert!(content::archive::Archive::open(&f, None).is_err(), "past the game's limits");
+    let r = w.cli(Op::AddFile(PathArgs { path: arg(&f), ..PathArgs::default() }));
+    assert_eq!(r["sha256"], hash(&files));
+    assert_eq!(w.pin("me/wide"), Some(Pin::Manual { path: "mods/me~wide".into() }));
+    assert!(dir.join("mods/me~wide/mod.toml").is_file());
+    assert!(!dir.join("mods/me~wide.lsmod").exists());
+    // (one within them stays a package)
+    let small = mod_files("me/small", "1.0.0", "");
+    let f = src.write("small.lsmod", lsmod(&borrowed(&small)));
+    w.cli(Op::AddFile(PathArgs { path: arg(&f), ..PathArgs::default() }));
+    assert_eq!(w.pin("me/small"), Some(Pin::Manual { path: "mods/me~small.lsmod".into() }));
+}
+
+/// F6: what is kept is the package that was read and checked, even when the file given changes meanwhile (a download or
+/// a build writing it again): the add reads a copy of its own.
+#[test]
+fn the_package_kept_is_the_one_that_was_read() {
+    let w = World::new("add-staged");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("add-staged-src");
+    let one = mod_files("me/staged", "1.0.0", "first");
+    let first = lsmod(&borrowed(&one));
+    let f = src.write("staged.lsmod", &first);
+    let other = lsmod(&borrowed(&mod_files("me/staged", "2.0.0", "second, written over it")));
+    let written = std::cell::Cell::new(false);
+    // (the file written again as the add reads it: at the op's first look at its cancel flag)
+    let r = w
+        .op_watched(Op::AddFile(PathArgs { path: arg(&f), ..PathArgs::default() }), &|| {
+            if !written.replace(true) {
+                std::fs::write(&f, &other).unwrap();
+            }
+            false
+        })
+        .unwrap_or_else(|e| panic!("{}: {}", e.code, e.text));
+    assert!(written.get());
+    assert_eq!(r["sha256"], hash(&one));
+    assert_eq!(std::fs::read(dir.join("mods/me~staged.lsmod")).unwrap(), first, "the bytes read, not the new ones");
+}
+
+/// F4: a zip of a mod's folder with other entries beside it that never ship (a Mac's `__MACOSX/` of `._` files) is
+/// still that folder's mod: the top folder is chosen by the names that ship.
+#[test]
+fn a_wrapped_mod_with_mac_metadata_beside_it_is_found() {
+    let src = Scratch::new("wrapped-macos");
+    let files = mod_files("me/wrapped", "1.0.0", "");
+    let mut entries: Vec<(String, Vec<u8>)> = files.iter().map(|(p, b)| (format!("MyMod/{p}"), b.clone())).collect();
+    entries.push(("__MACOSX/MyMod/._mod.toml".into(), b"mac".to_vec()));
+    entries.push(("__MACOSX/._MyMod".into(), b"mac".to_vec()));
+    let f = src.write("wrapped.zip", lsmod(&borrowed(&entries)));
+    let m = crate::sources::read_package_file(
+        &f,
+        &src.path().join("scratch"),
+        &content::archive::Limits::default(),
+        None,
+        &|| false,
+    )
+    .unwrap_or_else(|e| panic!("{}: {}", e.code, e.text));
+    assert_eq!(m.id, "me/wrapped");
+    assert_eq!(m.sha256, hash(&files));
+}
+
+/// F5: a package's files keep the names its archive gives them, each unpacked into a file named by its place in the
+/// archive: a folder on a disk that ignores case would have given `assets/a` and `Assets/b` one spelling and so
+/// another content hash.
+#[test]
+fn a_package_s_files_keep_the_archive_s_names() {
+    let src = Scratch::new("package-names");
+    let mut files = mod_files("me/names", "1.0.0", "");
+    files.push(("assets/a.txt".into(), b"a".to_vec()));
+    files.push(("Assets/b.txt".into(), b"b".to_vec()));
+    let f = src.write("names.lsmod", lsmod(&borrowed(&files)));
+    let m = crate::sources::read_package_file(
+        &f,
+        &src.path().join("scratch"),
+        &content::archive::Limits::default(),
+        None,
+        &|| false,
+    )
+    .unwrap_or_else(|e| panic!("{}: {}", e.code, e.text));
+    let mut names: Vec<&str> = m.files.iter().map(|(r, _)| r.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Assets/b.txt", "README.md", "assets/a.txt", "mod.toml"]);
+    assert_eq!(m.sha256, hash(&files));
+    for (rel, data) in &m.files {
+        let mod_store::Data::File(p) = data else { panic!("{rel}: in memory") };
+        assert_eq!(p.parent(), Some(src.path().join("scratch").as_path()), "{rel}: {}", p.display());
+        assert!(p.file_name().unwrap().to_string_lossy().ends_with(".file"), "{rel}: named by its place");
+    }
+}
+
+/// F10: a package's unpacking and hashing look at the cancel flag, and a source cancelled while it was read is not
+/// added: before, a cancel after the download was seen only once the source was saved.
+#[test]
+fn a_cancel_while_a_package_is_unpacked_adds_nothing() {
+    let src = Scratch::new("package-cancel");
+    let f = src.write("c.lsmod", lsmod(&borrowed(&mod_files("me/c", "1.0.0", ""))));
+    let limits = content::archive::Limits::default();
+    let e = crate::sources::read_package_file(&f, &src.path().join("s"), &limits, None, &|| true).unwrap_err();
+    assert_eq!(e.code, "cancelled");
+    let w = World::new("source-cancel");
+    let url = "https://site.example/c-1.0.0.lsmod";
+    w.net.serve(url, std::fs::read(&f).unwrap());
+    // (cancelled once the first of the package's files is unpacked, the download done)
+    let unpacked = || {
+        w.scratch_dirs()
+            .iter()
+            .any(|d| walk(d).iter().any(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with(".file"))))
+    };
+    let e = w.op_watched(Op::SourceAdd(SourceAdd { url: url.into(), yes: true, ..SourceAdd::default() }), &unpacked);
+    assert_eq!(e.unwrap_err().code, "cancelled");
+    let sources = w.cli(Op::Sources(SourcesArgs::default()));
+    assert!(!sources.to_string().contains(url), "not added: {sources}");
+}
+
+/// Every file under `d`.
+fn walk(d: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+    }
+    out
+}
+
+/// F7: a mirror whose package has another content hash leaves nothing in the scratch folder while the next mirror is
+/// tried: each try's room is the next one's.
+#[test]
+fn a_mirror_with_other_files_takes_no_room_from_the_next() {
+    let w = World::new("mirror-room");
+    let good = mod_files("o/m", "1.0.0", "");
+    let other = mod_files("o/m", "1.0.0", "someone else's");
+    w.net.serve("https://bad.example/m.lsmod", lsmod(&borrowed(&other)));
+    w.net.serve("https://good.example/m.lsmod", lsmod(&borrowed(&good)));
+    let mods = json!([{"id": "o/m", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&good), "size": 1,
+        "files": [{"url": "https://bad.example/m.lsmod"}, {"url": "https://good.example/m.lsmod"}]}]}]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    // (looked at as the second mirror's package is unpacked: the first's folder must be gone)
+    let both = std::cell::Cell::new(false);
+    let seen = std::cell::Cell::new(false);
+    let r = w.op_watched(
+        Op::Install(Pick { id: "o/m".into(), source: None, version: None, sha256: None, plan: false }),
+        &|| {
+            for d in w.scratch_dirs() {
+                if d.join("file1").exists() {
+                    seen.set(true);
+                    if d.join("file0").exists() {
+                        both.set(true);
+                    }
+                }
+            }
+            false
+        },
+    );
+    assert_eq!(r.unwrap_or_else(|e| panic!("{}: {}", e.code, e.text))["version"], "1.0.0");
+    assert!(seen.get(), "the second mirror was tried");
+    assert!(!both.get(), "the first mirror's files were still in the scratch folder");
+}
+
+/// F11: an `.lsmod` source and its install fetch the package with the download (to the disk, up to 8 GiB), never with
+/// the small-file fetch held in memory under the old 512 MiB.
+#[test]
+fn an_lsmod_source_and_its_install_download_up_to_8_gib() {
+    let w = World::new("lsmod-cap");
+    let url = "https://site.example/big-1.0.0.lsmod";
+    let files = mod_files("o/big", "1.0.0", "");
+    w.net.serve(url, lsmod(&borrowed(&files)));
+    w.add(url);
+    w.cli(Op::Install(Pick { id: "o/big".into(), source: None, version: None, sha256: None, plan: false }));
+    let downloads = w.net.downloads.lock().unwrap().clone();
+    let fetched = w.net.log.lock().unwrap().iter().filter(|l| *l == url).count();
+    assert!(downloads.len() >= 2, "the source and the install: {downloads:?}");
+    assert!(downloads.iter().all(|(u, cap)| u == url && *cap == crate::download::DOWNLOAD_MAX), "{downloads:?}");
+    assert_eq!(fetched, downloads.len(), "every fetch of it a download");
+}
+
+/// F1 (round 2): when the new folder can't be put in place, the mod that was there is put back: it is moved aside,
+/// never removed, until the new one is in.
+#[test]
+fn a_failed_swap_puts_the_old_mod_back() {
+    let tmp = Scratch::new("swap-fails");
+    let to = tmp.write("mods/me~own/mod.toml", "old");
+    let to = to.parent().unwrap().to_path_buf();
+    let new = tmp.write("new/mod.toml", "new");
+    let new = new.parent().unwrap().to_path_buf();
+    let calls = std::cell::Cell::new(0);
+    let e = super::swap_in(&new, &to, &|a, b| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 2 { Err(std::io::Error::other("injected")) } else { std::fs::rename(a, b) }
+    })
+    .unwrap_err();
+    assert!(e.text.contains("injected"), "{}", e.text);
+    assert_eq!(std::fs::read_to_string(to.join("mod.toml")).unwrap(), "old", "the old mod is back");
+    let left: Vec<_> = std::fs::read_dir(tmp.path().join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "nothing left aside: {left:?}");
+    // (and when it goes through, the old one goes)
+    super::swap_in(&new, &to, &|a, b| std::fs::rename(a, b)).unwrap();
+    assert_eq!(std::fs::read_to_string(to.join("mod.toml")).unwrap(), "new");
+    let left: Vec<_> = std::fs::read_dir(tmp.path().join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+}
+
+/// F3 (round 2): a folder `mod add` writes is read back as the profile reads it before it takes the mod's place: one
+/// the profile would read as other files (here a test file, which a mod never ships) is refused, and the mod that was
+/// there stays.
+#[test]
+fn a_folder_the_profile_reads_otherwise_is_refused_and_the_old_mod_stays() {
+    let tmp = Scratch::new("folder-reread");
+    let to = tmp.write("mods/me~own/mod.toml", "old");
+    let to = to.parent().unwrap().to_path_buf();
+    let files: Vec<(String, Vec<u8>)> =
+        vec![("mod.toml".into(), b"id = \"me/own\"\n".to_vec()), ("test/a.test.ts".into(), b"x".to_vec())];
+    let data: Vec<(String, mod_store::Data)> =
+        files.iter().map(|(p, b)| (p.clone(), mod_store::Data::Bytes(b.clone()))).collect();
+    let e = super::write_files(&data, &to, &hash(&files)).unwrap_err();
+    assert!(e.text.contains("reads as other files"), "{}", e.text);
+    assert_eq!(std::fs::read_to_string(to.join("mod.toml")).unwrap(), "old");
+    let left: Vec<_> = std::fs::read_dir(tmp.path().join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "{left:?}");
+    // (the same files without it: written, and the profile's reader gives the hash)
+    let ok = &data[..1];
+    super::write_files(ok, &to, &hash(&files[..1])).unwrap();
+    assert_eq!(std::fs::read_to_string(to.join("mod.toml")).unwrap(), "id = \"me/own\"\n");
+}
+
+/// F16: a package the profile's reader would read as other files than the mod (its files in a top folder, or with
+/// files a mod never ships) is added as the mod's folder, never kept as a package whose hash would not be the mod's.
+#[test]
+fn a_package_the_profile_reads_otherwise_is_added_as_a_folder() {
+    let w = World::new("add-otherwise");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("add-otherwise-src");
+    // (a top folder)
+    let files = mod_files("me/wrapped", "1.0.0", "");
+    let inner: Vec<(String, Vec<u8>)> = files.iter().map(|(p, b)| (format!("MyMod/{p}"), b.clone())).collect();
+    let f = src.write("wrapped.lsmod", lsmod(&borrowed(&inner)));
+    let r = w.cli(Op::AddFile(PathArgs { path: arg(&f), ..PathArgs::default() }));
+    assert_eq!(r["sha256"], hash(&files));
+    assert_eq!(w.pin("me/wrapped"), Some(Pin::Manual { path: "mods/me~wrapped".into() }));
+    assert!(dir.join("mods/me~wrapped/mod.toml").is_file() && !dir.join("mods/me~wrapped.lsmod").exists());
+    // (files a mod never ships beside its own)
+    let files = mod_files("me/extra", "1.0.0", "");
+    let mut with: Vec<(String, Vec<u8>)> = files.clone();
+    with.push(("test/a.test.ts".into(), b"test".to_vec()));
+    with.push((".gitignore".into(), b"x".to_vec()));
+    let f = src.write("extra.lsmod", lsmod(&borrowed(&with)));
+    let r = w.cli(Op::AddFile(PathArgs { path: arg(&f), ..PathArgs::default() }));
+    assert_eq!(r["sha256"], hash(&files));
+    assert_eq!(w.pin("me/extra"), Some(Pin::Manual { path: "mods/me~extra".into() }));
+    assert!(!dir.join("mods/me~extra/test").exists(), "what never ships is not written");
+}
+
+#[test]
+fn pack_plan_and_install_can_use_a_pin_published_since_the_last_fetch() {
+    let mut w = World::new("pack-fresh-pin");
+    let index = "https://site.example/longshot-repo.json";
+    let url = "https://site.example/hud.lsmod";
+    let key = w.serve_repo(index, 1, &json!([]));
+    w.add(index);
+    let files = mod_files("o/hud", "1.0.0", "");
+    let content = hash(&files);
+    w.net.serve(url, lsmod(&borrowed(&files)));
+    w.serve_repo(index, 1, &json!([{"id":"o/hud","releases":[release("1.0.0",&content,url)]}]));
+    let text = format!(
+        r#"v=1
+id="o/practice"
+name="Practice"
+version="1.0.0"
+summary=""
+description=""
+longshot=">= 1.0.0"
+[[mods]]
+id="o/hud"
+version="1.0.0"
+sha256="{content}"
+repo="{index}"
+key="{key}"
+"#
+    );
+    let file = w._profiles.write("pack.lsmodpack", lsmod(&[("modpack.toml", text.as_bytes())]));
+    w.b.output = crate::OutputMode::Json;
+    crate::net::with_test(w.net.clone(), || {
+        for op in ["plan", "install"] {
+            let (r, text) = w.b.run(&["modpack", op, file.to_str().unwrap()]);
+            assert!(r.is_ok(), "{text}");
+            let doc: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(doc["result"]["missing"], json!([]));
+            assert_eq!(w.store().open("o/hud", "1.0.0").is_ok(), op == "install");
+        }
+        // Another pack must not replace the installed version's record behind the first pack.
+        let altered = mod_files("o/hud", "1.0.0", "changed");
+        let other = hash(&altered);
+        w.net.serve(url, lsmod(&borrowed(&altered)));
+        w.serve_repo(index, 1, &json!([{"id":"o/hud","releases":[release("1.0.0",&other,url)]}]));
+        let replacement = text.replace(&content, &other);
+        let file = w._profiles.write("different.lsmodpack", lsmod(&[("modpack.toml", replacement.as_bytes())]));
+        let (r, text) = w.b.run(&["modpack", "install", file.to_str().unwrap(), "--copy"]);
+        assert!(r.is_err() && text.contains("different hash"), "{text}");
+        assert!(matches!(w.store().check_pin("o/hud", "1.0.0", &content).unwrap(), mod_store::PinState::Ready(_)));
+    });
+}
+
+#[test]
+fn signed_pack_preview_shows_a_withdrawn_release_without_installing_it() {
+    let mut w = World::new("pack-withdrawn");
+    let index = "https://site.example/longshot-repo.json";
+    let url = "https://site.example/practice.lsmodpack";
+    let key = w.serve_repo(index, 3, &json!([]));
+    w.add(index);
+    let manifest =
+        b"v=1\nid='o/practice'\nname='Practice'\nversion='1.0.0'\nsummary=''\ndescription=''\nlongshot='>= 1.0.0'\n";
+    let files = [("modpack.toml", manifest.as_slice())];
+    w.net.serve(url, lsmod(&files));
+    let release = json!({"version":"1.0.0","sha256":crate::hash::of_files(files),"size":manifest.len(),
+        "mods":[], "longshot":">= 1.0.0", "withdrawn":true,"files":[{"url":url}]});
+    let bytes = serde_json::to_vec(&json!({"v":1,"name":"Example","key":key,"packs":[{
+        "id":"o/practice","name":"Practice","summary":"","description":"","releases":[release]
+    }]}))
+    .unwrap();
+    w.net.serve("https://site.example/longshot-packs.json.sig", sign(&keys(3).0, &bytes));
+    w.net.serve("https://site.example/longshot-packs.json", bytes);
+    w.b.output = crate::OutputMode::Json;
+    crate::net::with_test(w.net.clone(), || {
+        let (r, text) = w.b.run(&["modpack", "plan", "o/practice@1.0.0", "--source", index]);
+        assert!(r.is_ok(), "{text}");
+        assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["result"]["withdrawn"], true);
+        assert!(w.b.run(&["modpack", "plan", "o/practice", "--source", index]).0.is_err());
+        assert!(!w.b.profile_dir.as_ref().unwrap().join("modpacks").exists());
+    });
 }

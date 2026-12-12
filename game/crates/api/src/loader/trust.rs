@@ -44,7 +44,7 @@ pub fn from_ok(value: &str) -> bool {
 
 /// The permissions whose grant the trust file keeps: the unsafe tier's that a player's mod may hold. (`native` stays,
 /// so an old file's grant of it stays where it is; it grants nothing now.)
-pub const UNSAFE: [&str; 5] = ["memory.read", "memory.write", "hooks.unsafe", "native", "exefs"];
+pub const UNSAFE: [&str; 6] = ["memory.read", "memory.write", "hooks.unsafe", "hooks.call", "native", "exefs"];
 
 /// Why an edit of the trust file is refused. Its code is stable.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

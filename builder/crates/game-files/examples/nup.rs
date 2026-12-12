@@ -1,10 +1,10 @@
-//! A .nup listed, verified, its exefs extracted or its romfs indexed (a developer's look at one, its counts and sizes).
+//! A .nup or .nx listed, verified, its exefs extracted or its romfs indexed (a developer's look at one, its counts and sizes).
 //!
 //! ```text
 //! cargo run --release --example nup -- <file.nup>                                   list the titles
 //! cargo run --release --example nup -- <file.nup> verify [exefs|romfs]              check hashes and extents
 //! cargo run --release --example nup -- <file.nup> extract <dir> [exefs|romfs]       unpack (the newest title)
-//! cargo run --release --example nup -- <file.nup> index <game dir>                  index the romfs in place
+//! cargo run --release --example nup -- <file.nx>  index <game dir>                  index the romfs in place
 //! cargo run --release --example nup -- <file.nup> check                             the supported-build check
 //! ```
 //! Only counts and sizes are printed: nothing of the game.
@@ -22,7 +22,7 @@ fn part(a: Option<String>) -> Option<Part> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let path = PathBuf::from(args.next().ok_or("a .nup")?);
+    let path = PathBuf::from(args.next().ok_or("a .nup or .nx")?);
     let t0 = std::time::Instant::now();
     let nup = Nup::open(&path)?;
     match args.next().as_deref() {
@@ -77,17 +77,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             std::fs::create_dir_all(&game)?;
             let t = nup.pick_title(None)?.clone();
             let made = game_files::romfs::index(&nup, &t, &game, &mut |_| {})?;
-            // (the builder's stand-ins against the host's table for a romfs folder, game-core's fixes/damaged_files.rs: the same?)
+            // (compare the index to game-core's STAND_INS for a loose romfs, including pairs split over lines)
             let table = std::fs::read_to_string(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../../game-core's fixes/damaged_files.rs"
+                "/../../../game/crates/game-core/src/layout/fixes.rs"
             ))?;
             for st in &made.stand_ins {
-                let pair = format!("{{\"{}\", \"{}\"}}", st.damaged, st.with.as_deref().unwrap_or("-"));
-                println!(
-                    "stand-in: {}",
-                    if table.contains(&pair) { "the host table's" } else { "NOT the host table's" }
-                );
+                let damaged = format!("\"{}\",", st.damaged);
+                let with = format!("\"{}\"", st.with.as_deref().unwrap_or("-"));
+                let same = table.split_once(&damaged).is_some_and(|(_, rest)| rest.trim_start().starts_with(&with));
+                println!("stand-in: {}", if same { "the host table's" } else { "NOT the host table's" });
             }
             println!(
                 "{} files, {:.2} GB indexed; {} damaged, {} with stand-ins",
@@ -148,6 +147,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .filter(|(_, i)| nup.files[*i].codec == 1)
                 .map(|(_, i)| (nup.files[i].size, i))
                 .collect();
+            if packed.len() < 4 {
+                return Err("bench needs a NUP with at least four whole-file Zstandard frames".into());
+            }
             packed.sort();
             let (mut frames, mut sizes) = (Vec::new(), Vec::new());
             for &(size, i) in &packed {

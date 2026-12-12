@@ -1,0 +1,6 @@
+# The host's NFC wiring (tests/README.md): text a source must have.
+
+[[rule]]
+file = "host/nn_nfp.c"
+has = ["#define NFC_MAX 256", "qsort(nfc_files, (size_t)nfc_n, sizeof nfc_files[0], by_name);"]
+why = "the list holds 256 tags (list_cap.c's NFC_MAX), sorted by name after the folder is read"

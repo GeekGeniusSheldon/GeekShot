@@ -1,0 +1,29 @@
+# Pieces of the host's game side its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+# (game_call: game_call.c whole, so its "hos.h" is the stub's; hos_thread.c's virtual cores, the first of each)
+[gc_call]
+source = "host/game_call.c"
+parts = [{whole = true}]
+
+[gc_vcore]
+source = "host/hos_thread.c"
+parts = [{block = "int hos_vcore_away(void) {", unique = false}, {block = "void hos_vcore_back(void) {", unique = false},
+         {block = "int hos_vcore_held(void) {", unique = false}]
+
+# (game_image_arg: the main's argument loop)
+[game_image_arg]
+source = "host/hos_main.c"
+between = ["    for (int i = 1; i < argc; i++) {\n        if (!strcmp(argv[i], \"--romfs\") && i + 1", "    static char beside_image"]
+
+# (game_language: the host's desired language and the renderer's)
+[lang_ini_text]
+source = "host/nn_applet.c"
+block = "static int ini_text(const char *key, char *out, size_t size) {"
+
+[lang_desired]
+source = "host/nn_applet.c"
+between = ["static const struct { const char *code, *name; } languages[] = {", "HLE(_ZN2nn2oe18GetDesiredLanguageEv)"]
+
+[lang_menu]
+source = "gpu/vk/vk_lang.cpp"
+between = ["namespace {\nstruct GameLang {", "\nint lang_now() {"]

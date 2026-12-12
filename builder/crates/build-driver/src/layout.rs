@@ -81,7 +81,7 @@ pub(crate) fn cache_root_for<S: Into<std::ffi::OsString>>(windows: bool, get: im
 /// `\\server\share\...` for `\\?\UNC\server\share\...`; and paths requiring verbatim semantics as given. clang finds no header beside a source
 /// nor in an include folder spelt `\\?\...`, so a cache given so (a launcher's chosen folder, canonicalized) failed every
 /// compile of the sources unpacked in it.
-fn plain(p: PathBuf) -> PathBuf {
+pub(crate) fn plain(p: PathBuf) -> PathBuf {
     let Some(s) = p.to_str() else { return p };
     let Some(rest) = s.strip_prefix(r"\\?\") else { return p };
     let candidate = if let Some(unc) = rest.strip_prefix(r"UNC\") {

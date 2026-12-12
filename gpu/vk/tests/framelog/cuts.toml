@@ -1,0 +1,62 @@
+# Pieces of the frame logs' code (RX_VK_FRAME_LOG, the FrameLog capture, the frame trace) their checks compile
+# (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in a small header it can include.
+
+[framelog_present]
+source = "gpu/vk/vk_replay.cpp"
+block = "void frame_log_present() {"
+
+[log_hos_enum]
+source = "host/hos.h"
+between = ["enum { HOS_LOG_ERROR", "\n"]
+
+[log_line_cap]
+source = "host/hos_thread.c"
+between = ["enum { LOG_LINE_CAP", "\n"]
+unique = false
+
+[log_vk_enum]
+source = "gpu/vk/vk_internal.h"
+between = ["enum LogLevel", "\n"]
+
+[framelog_sample]
+source = "gpu/vk/vk_replay.cpp"
+between = ["l.used = true, l.at = ", ";"]
+
+[[framelog_sample.mutant]]
+name = "the sample is taken on the profiler's clock"
+replace = [
+  ["host->now_ns()", "prof_now()"],
+]
+
+[framelog_sink]
+source = "gpu/vk/vk_replay.cpp"
+replace = [
+  ["std::thread(", "FakeThread("],
+]
+parts = [
+  { block = "void framelog_resources_drop() {" },
+  { block = "void framelog_write(FILE* f) {" },
+  { block = "void framelog_enqueue(std::vector<uint8_t> rec) {" },
+  { block = "bool framelog_ready() {" },
+]
+
+[log_host]
+source = "host/hos_thread.c"
+parts = [
+  { block = "static const char *log_level_tag(int level) {" },
+  { block = "static void hos_vlog(int level, const char *fmt, va_list ap) {" },
+]
+
+[log_vk]
+source = "gpu/vk/vk_main.cpp"
+parts = [
+  { block = "static void vlogf(" },
+  { block = "void logf(const char* fmt, ...) {" },
+  { block = "void logf_at(LogLevel level, const char* fmt, ...) {" },
+]
+
+[[log_vk.mutant]]
+name = "a trace line written untagged"
+replace = [
+  ["void logf_at(LogLevel level, const char* fmt, ...) {", "void logf_at(LogLevel level, const char* fmt, ...) {\n    if (level == log_trace) level = log_info;"],
+]

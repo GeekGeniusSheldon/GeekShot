@@ -1,5 +1,5 @@
 //! The mouse look against a stand-in host that keeps host/mouse_native.c's half (its clock, the controller's
-//! handshake, the mouse's motion and the menu's rows) and a fake guest camera: the cases tests/test_mouse_native.py
+//! handshake, the mouse's motion and the menu's rows) and a fake guest camera: the cases host/tests/input/mouse_native.c
 //! checked of the C's `hos_mouse_camera`, with the same numbers.
 
 use super::*;

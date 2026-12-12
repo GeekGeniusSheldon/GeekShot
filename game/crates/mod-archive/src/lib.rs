@@ -110,6 +110,8 @@ pub const RATIO_FLOOR: u64 = 1 << 20;
 pub struct Limits {
     /// Entries in the central directory, folders included.
     pub max_entries: u32,
+    /// Only for a local .lsmodpack. A direct mods/*.lsmod member is read as another, ordinary archive.
+    pub mod_pack: bool,
     /// Bytes all entries unpack to together.
     pub max_total: u64,
     /// Bytes one entry unpacks to.
@@ -126,6 +128,7 @@ impl Default for Limits {
     fn default() -> Limits {
         Limits {
             max_entries: MAX_ENTRIES,
+            mod_pack: false,
             max_total: MAX_TOTAL,
             max_entry: MAX_ENTRY,
             max_ratio: MAX_RATIO,
@@ -638,7 +641,8 @@ impl Archive {
         self.manifest.is_some()
     }
 
-    /// Whether it has no manifest and a folder named romfs or exefs (any case) among the first four parts of a path:
+    /// Whether it has no manifest and a folder named romfs, romfslite, romfs_ext or exefs (any case) among the first
+    /// four parts of a path:
     /// an emulator mod's layout (docs/dev/reference/mods.md).
     #[must_use]
     pub fn is_emulator_mod(&self) -> bool {
@@ -650,7 +654,7 @@ impl Archive {
             parts.iter().take(4).enumerate().any(|(depth, p)| {
                 // (a folder: a part with more after it, or a folder entry's last part)
                 let folder = depth + 1 < parts.len() || e.folder;
-                folder && (*p == "romfs" || *p == "exefs")
+                folder && matches!(*p, "romfs" | "romfslite" | "romfs_ext" | "exefs")
             })
         })
     }
@@ -667,6 +671,14 @@ impl Archive {
             Ok(())
         })?;
         Ok(out)
+    }
+
+    /// Entry `i`'s bytes (a file), unpacked in order into `write` a part at a time, as [`Self::unpack`] unpacks it:
+    /// never more than its size says, its CRC checked, refused when its first bytes are another archive's. An error
+    /// `write` gives stops it.
+    pub fn extract(&self, i: usize, write: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> Result<(), ArchiveError> {
+        let e = self.entries.get(i).filter(|e| !e.folder).ok_or(ArchiveError::NoSuchFile)?;
+        zip::extract(&self.src, self.length, e, write)
     }
 
     /// The SHA-256 of the archive's bytes, as 64 lower-case hex digits.

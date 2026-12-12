@@ -35,8 +35,8 @@ The environment:
   - DLSS: when LONGSHOT_NGX_SDK is unset, the development folder's sdk/ngx-<linux|windows> (scripts/fetch.py dlss); with
     an SDK, the builds have DLSS (--upscaler dlss)
   - the development folder's config/dev_build.json: "env" (variables for every build), "game", "fsr" (always FSR 4). The
-    game: LONGSHOT_DEV_GAME, else "game", else the newest .nup in ~/Games (Windows also ~/Games/Longshot), a folder or
-    two down; a .nup or a dump folder with romfs/ and exefs/
+    game: LONGSHOT_DEV_GAME, else "game", else the newest .nup (then the newest .nx) in ~/Games (Windows also
+    ~/Games/Longshot), a folder or two down. A .nup, a .nx or a dump folder with romfs/ and exefs/
   - the stores every build shares: the development folder's store/ (LONGSHOT_STORE moves it)
 """
 import hashlib
@@ -44,6 +44,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -170,24 +171,32 @@ def game_roots():
 
 
 def game_source(c):
-    """The game, on this PC: a .nup, or a dump folder with romfs/ and exefs/ (longshot-builder's --game)"""
+    """The game, on this PC: a .nup, a .nx or a dump folder with romfs/ and exefs/ (longshot-builder's --game)"""
     named = os.environ.get("LONGSHOT_DEV_GAME") or c.get("game")
     if named:
         g = os.path.expanduser(named)
         if not (os.path.isfile(g) or (os.path.isdir(os.path.join(g, "romfs")) and os.path.isdir(os.path.join(g, "exefs")))):
-            die("the game %s is neither a .nup nor a folder with romfs/ and exefs/" % g)
+            die("choose a .nup, a .nx or a folder with romfs/ and exefs/ instead of %s" % g)
         return g
     found = []
     for games in game_roots():
         for top, dirs, files in os.walk(games) if os.path.isdir(games) else ():
             if top.count(os.sep) - games.count(os.sep) >= 2:   # (~/Games/<name>/<file>, ~/Games/<a>/<b>/<file> at most)
                 dirs[:] = []
-            found += [(os.path.getmtime(os.path.join(top, f)), os.path.join(top, f))
-                      for f in files if f.lower().endswith(".nup")]
+            for f in files:
+                if not f.lower().endswith((".nup", ".nx")):
+                    continue
+                path = os.path.join(top, f)
+                try:
+                    info = os.stat(path)
+                except OSError:   # a broken link or a file that went away during the walk
+                    continue
+                if stat.S_ISREG(info.st_mode):
+                    found.append((f.lower().endswith(".nup"), info.st_mtime, path))
     if not found:
-        die("no .nup here: set LONGSHOT_DEV_GAME (a .nup, or a dump folder with romfs/ and exefs/), or \"game\" in %s" %
+        die("no .nup or .nx here: set LONGSHOT_DEV_GAME (a .nup, a .nx or a dump folder with romfs/ and exefs/), or \"game\" in %s" %
             common.config_file(CONFIG))
-    return max(found)[1]
+    return max(found)[2]
 
 
 def ngx_sdk():

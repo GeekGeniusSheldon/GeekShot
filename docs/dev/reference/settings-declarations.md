@@ -64,7 +64,7 @@ recording page's buttons (`api::services::recordings`).
 
 | Field | |
 |---|---|
-| `key` | the setting's key in `settings.toml`, under its mod's table; it never changes (`tests/test_menu_ini_keys.py`'s FROZEN) |
+| `key` | the setting's key in `settings.toml`, under its mod's table; it never changes (`game/crates/api/tests/settings_keys.rs`'s FROZEN) |
 | `page`, `section` | its tab or page, and its heading (`""` the page's top) |
 | `after`, `before`, `order` | its place there ([rows in the Insert menu](../../modding/settings.md#rows-in-the-insert-menu)) |
 | `kind` | `toggle`, `choice`, `slider` (a number too), `button`, `text` (a colour and a keybind too) or `binding` (the TypeScript type has more kinds, which the service never sends) |
@@ -74,6 +74,7 @@ recording page's buttons (`api::services::recordings`).
 | `unit`, `displayScale` | a slider's unit and the factor its value is shown at; no unit when its values' texts are words (Native, Auto) |
 | `notPickable` | values shown but never picked (Layout preset's Custom), and each choice whose `choiceNeeds` capability this PC or build has not (an Upscaler or a frame generation maker that cannot run here): the list shows one only while it is the value, and a `set` of one is refused |
 | `shownOrder` | a choice's values in the order its list shows them (Render resolution's Auto, then lowest to highest); empty, as declared. Display only: the values, the saved settings, `hintWhen`'s `value`s and the renderer's steps keep their numbers, and Left and Right step through the order shown |
+| `presets` | (slider) its named values, `{ label, value, hint }` each, in the order the menu lists them (empty: none): the row is a dropdown of them and Custom, the slider under it while the value is none of them |
 | `opens` | the page a link opens |
 | `verb`, `confirm` | what a press does, and the question asked first (Reset to defaults) |
 | `picks` | (a button) a choice setting of the mod: the button's row opens a page of one button an option, and a press there sets the choice to it, then presses (Teleport, Time of day). The choice has no row of its own |
@@ -94,15 +95,19 @@ restart waiting, why an upscaler cannot run here) and `locked`, why it is locked
 (the Output resolution preview's countdown) are in the status (`question`, `previewSeconds`, which the game fills); the menu mod asks
 them in its own words and `answer(yes)` replies.
 
-**Save.** The button `save` asks the game for an autosave (`game_core::save_now`). `status().save` says which request
-it is and how it went; `saved` only once the host committed a `progress.sav` the game began after the request, with its
-caption. The power menu's Save and Quit presses `quit` only then, and its Save and Restart `restart`.
+**Save.** The `save` button requests an autosave through `game_core::save_now`. The power menu tracks the request by `status().save.run`. Save and Quit and Save and Restart proceed only after the host commits both the new `progress.sav` and its caption.
+
+The menu rejects a request before it reaches the game on the title screen (`title`), during loading (`loading`), during a conversation or cutscene (`cutscene`), or while the game's pause menu is open (`paused`). Closing the pause menu won't trigger a save. The reason appears in `status().save.why`.
+
+The menu checks once per frame. If at least two seconds have passed and the host still hasn't seen a new write, the menu reports `failed` with reason `busy` and cancels any pending quit or restart. A later commit cannot change that result. Until the write starts, the menu immediately reports `busy` for retries that pass the screen checks above.
+
+If the host sees a new write, the menu waits for it to commit until ten seconds after the request. While a `progress.sav` writer is open, the menu rejects new requests to preserve the pending mod data for that file. Once the writer closes, the player can retry a failed save even if the write never commits. Only a write that starts after the retry and commits by its deadline can satisfy it. For all other failures, `why` is empty.
 
 **Texts.** A text is a key and its values, never finished words: a literal is its English (`"Off"`), a formatted one
 `{ "key": "%d of %d", "vars": [3, 9] }`, each value a number, a string or a text of its own. `settings-host` gives each
 in the menu's language from the calling mod's strings, as its `t(key, vars)` would (`Services::text_for`). The menu's
 `test/text-keys.test.ts` checks every label the area mods and the layout give has a translation in every file, and
-`tests/test_i18n_complete.py` every text a shown row declares (label, help, choices, hints, the `*When` sentences,
+`game/crates/api/tests/i18n_complete.rs` every text a shown row declares (label, help, choices, hints, the `*When` sentences,
 confirm), the menu's and Mods tab's `t()` texts, the permissions' words and the engine's texts (a name, a developer
 tool's row and the cheats' place and item names stay English). What the
 engine draws itself (the menu frame's prompts, the start-up screen, the fallback menu) comes from

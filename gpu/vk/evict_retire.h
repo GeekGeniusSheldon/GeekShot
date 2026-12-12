@@ -1,5 +1,5 @@
 // A texture the GPU drew, evicted with a write-back: what each later pass does with it while its copies are on the GPU
-// (vk_texture.cpp's retiring list). tests/test_evict_retire.py
+// (vk_texture.cpp's retiring list). gpu/vk/tests/texture/evict_retire.cpp
 //
 // The write-back before an eviction submitted its copies and waited for them in the present job: the queue drained
 // behind it, and an RX 580's frame took 320 ms (tex_frame_ms 318.7, main_blocked_ms 317.8) for one texture. Now its copies

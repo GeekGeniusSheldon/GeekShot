@@ -1,7 +1,7 @@
 # Rupee Rain
 
 A debug mod that changes the game: while its switch is on, Link gets 5 rupees every half second, up to what his
-wallet holds (999 until the game's wallet is read), and then the mod turns its own switch off. The first example with
+wallet holds (it waits until the game's wallet is read), and then the mod turns its own switch off. The first example with
 the permission `state.write` ([Writes](../../writes.md)).
 
 What it shows:
@@ -21,7 +21,7 @@ The switch's name, `example.rupee-rain`, is made up for the example: a real debu
 name list, or turns itself on another way.
 
 Its tests ([test/rain.test.ts](test/rain.test.ts)) check that nothing happens while the switch is off, the rain's
-pace, that it stops when switched off, that it fills to 999 and never past it and then turns its switch off, that it
+pace, that it stops when switched off, that it fills to the wallet's size (500, the Giant's Wallet's 1000) and never past it and then turns its switch off, that it
 waits outside play, that a write lands after update, and what it meets without `player.set` or without `state.write`. They read
 `game.writes`, the fake game's record of every write.
 

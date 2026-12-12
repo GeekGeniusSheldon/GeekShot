@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // (longshot) VK_EXT_memory_priority's rule (RX_VK_MEMORY_PRIORITY, off by default), apart from Vulkan so that
-// tests/test_memory_priority.py can run it.
+// gpu/vk/tests/memory/memory_priority.cpp can run it.
 //
 // When other programs hold VRAM, or the card is too small for what is loaded, the system moves part of the game's device memory
 // out of VRAM (Windows: to shared memory, which the GPU reads over PCIe). It chooses what goes. The priority given with each

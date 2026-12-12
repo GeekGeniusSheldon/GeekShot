@@ -14,7 +14,7 @@ version = "0.1"
 # The namespaces, in the order the outputs list them. Each is the file <name>.toml beside this one. A namespace lives
 # in a module (below): its own `module` key, or by default the module of its top-level name ("longshot" is the module
 # "longshot", "game" and "game.flags" are "longshot/game"). A nested namespace is a member of its parent's object.
-namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "player", "storage", "storage.global", "storage.profile",
+namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.titleMenu", "player", "storage", "storage.global", "storage.profile",
               "storage.save", "storage.save.flags", "storage.saves", "items", "settings", "permissions", "dev", "i18n", "time", "input", "input.pad",
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
@@ -623,6 +623,12 @@ told = "Can add a button to the game's pause menu"
 since = "0.1"
 
 [[permission]]
+name = "ui.titlemenu"
+risk = "medium"
+told = "Can replace the title screen's Continue and choose which of your saves it loads"
+since = "0.1"
+
+[[permission]]
 name = "ui.window"
 risk = "low"
 told = "Can open its own windows"
@@ -907,3 +913,13 @@ since = "0.1"
 system = true
 # (#2501: the built-in benchmark, game/mods/benchmark. System only, as mods.host: the loader refuses it for a player's mod.
 # Added last, so no permission's number moved.)
+
+[[permission]]
+name = "hooks.call"
+risk = "unsafe"
+told = "Can run the game's own functions with values it chooses, which can run any code on your PC, as you, with full access to your files: only for mods whose source you trust"
+since = "0.1"
+raw = true
+# (A call of a function a mod's sites.toml names, api::services::calls. As much as memory.write: the game's code follows
+# the pointers it is given unchecked. Raw: what a function gives back can be any of the game's data. Not part of the
+# hooks tiers: hooks.unsafe does not hold it. Added last, so no permission's number moved.)

@@ -12,7 +12,7 @@
    Each NVIDIA override is classified individually, so player-chosen non-Steam settings (e.g. a
    custom __GL_SHADER_DISK_CACHE_PATH alongside Steam's steamapp_ app name) are preserved.
    Classification uses only the standard library; Windows also checks the live cache files
-   before dropping overrides. tests/test_win_steam_shader_env.py tests both decisions. */
+   before dropping overrides. host/tests/driver/steam_shader_env.cpp tests both decisions. */
 #pragma once
 #include <ctype.h>
 #include <stddef.h>

@@ -398,7 +398,7 @@ HLE(_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInf
 /* ToCalendarTimeInUtc(PosixTime const&) -> CalendarTime (8 bytes, in x0) */
 HLE(_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE) {
     static _Thread_local uint64_t tmp;
-    if (!tmp) tmp = hos_sys_alloc(8, 8);
+    if (!tmp) tmp = hos_sys_xalloc(8, 8);
     calendar(tmp, 0, (int64_t)G64(ARG(0)), 0);
     RET(G64(tmp));
 }
@@ -431,7 +431,7 @@ HLE(_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockS
 static uint64_t empty_font;
 HLE(_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE) { RET(1); }   /* SharedFontLoadState_Loaded */
 HLE(_ZN2nn2pl20GetSharedFontAddressENS0_14SharedFontTypeE) {
-    if (!empty_font) empty_font = hos_sys_alloc(0x1000, 0x1000);
+    if (!empty_font) empty_font = hos_sys_xalloc(0x1000, 0x1000);
     RET(empty_font);
 }
 HLE(_ZN2nn2pl17GetSharedFontSizeENS0_14SharedFontTypeE) { RET(0); }

@@ -1,0 +1,94 @@
+# The host's audio wiring (tests/README.md): text a source must have (or lack). Orders and counts are the checks' own.
+
+# (test_audio_mono: the Speaker layout row is system/audio's, Mono its fourth choice, live on stereo; #2434)
+[[rule]]
+file = "game/mods/audio/mod.toml"
+has = ['id = "audio_output"', '''options = [
+  { label = "Auto", hint = "5.1 when the selected/default output has 5.1 or more speakers at startup, else stereo." },
+  { label = "Stereo", hint = "Stereo, whatever the device has." },
+  { label = "5.1", hint = "5.1, whatever the device has. Mixed down on stereo speakers." },
+  { label = "Mono", hint = "The stereo average in both ears. Changes live on stereo output; restart from 5.1." },
+]''', 'label = "Speaker layout"']
+why = "system/audio declares the Speaker layout row the host's mix reads (Mono, the fourth, is audio_output 3)"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+lacks = ["t.option = "]
+why = "the host reads the game's snapshot for the mono mix, not an option the renderer sets (#2434 f)"
+
+[[rule]]
+file = "gpu/vk/settings/options.h"
+lacks = ["mono_audio"]
+why = "mono is the game's Speaker layout, not a renderer option"
+
+[[rule]]
+file = "gpu/vk/vk_api.h"
+lacks = ["HOS_OPT_MONO_AUDIO"]
+why = "no host option for mono: the game's snapshot carries it"
+
+# (test_audio_output_devices: the Output device is the game's, its id and name lines the game's)
+[[rule]]
+file = "game/crates/api/src/settings/service.rs"
+has = ['Codec::Device => Some(("audio_output_device_id", Some("audio_output_device_name"))),']
+why = "the game saves the Output device as its id and name lines"
+
+[[rule]]
+file = "game/crates/longshot-game/src/options_store.rs"
+has = ['Codec::Device => Some(("audio_output_device_id", Some("audio_output_device_name"))),']
+why = "the options store keeps the Output device as its id and name lines"
+
+[[rule]]
+file = "game/crates/api/src/services/devices.rs"
+has = ["output_forced()", "s.output_device_id", "if start || (output != self.output_want && !output_forced()) {",
+       "host::select_output(&self.output_want);"]
+why = "the game applies a change of Output device once, when it differs, unless a switch forces one"
+
+[[rule]]
+file = "host/audio_output_devices.c"
+has = ['#include "options_path.h"', "hos_options_file()", "DRV_QUERYFUNCTIONINSTANCEID", "calloc(total ? total : 1"]
+lacks = ["hos_game_path_a", "waveOutOpen", "SDL_OpenAudio"]
+why = "the host lists the outputs by their endpoint ids and reads the chosen one from the options file, opening nothing"
+
+[[rule]]
+file = "host/nn_audio.c"
+has = ["audio_mono(pcm, FRAME, out_channels, HOS_SETTING(audio_output, 0) == 3);"]
+why = "the mix reads Mono from the game's snapshot every frame"
+
+[[rule]]
+file = "builder/crates/build-compile/src/lib.rs"
+has = ['shader_stamp::stamp(&o.root.join("gpu/vk"))']
+why = "the builder stamps the renderer's shaders"
+
+[[rule]]
+file = "builder/crates/build-compile/src/plan.rs"
+has = ["-DLONGSHOT_SHADER_STAMP="]
+why = "the shader stamp reaches the compile"
+
+[[rule]]
+file = "game/mods/audio/mod.toml"
+has = ['id = "output_device"', 'codec = "device"', 'choicesFrom = "audioOutputs"', 'id = "microphone"']
+why = "system/audio declares the Output device (its choices the host's outputs) and the microphone, on the Audio tab"
+
+# (test_audio_in: the game keeps the chosen microphone by its name and tells the host)
+[[rule]]
+file = "game/crates/api/src/services/devices.rs"
+has = ["host::select_mic(", "let mic = mic_key(&c_text(&s.microphone_id));"]
+why = "the saved microphone is read through mic_key and told to the host (devices.rs's own tests run the choice)"
+
+# ---- (batch 31-32) the microphone test: its rows' live meter is the renderer's status, nothing saved ----
+[[rule]]
+file = "game/crates/api/src/services/devices.rs"
+has = ["s.mic_state = self.mic_state;", "s.mic_levels = self.mic_levels.map(|l| l.clamp(0, 1000));",
+       "(self.mic_state, self.mic_levels) = host::mic_test(self.mic_testing, s.microphone_gain);"]
+why = "the test's state and levels are the game's status, its gain the game's setting read as it runs"
+
+[[rule]]
+file = "game/crates/api/src/services/settings_host.rs"
+has = ["\"state\": s.map_or(0, |s| s.mic_state),", "s.mic_levels[1].clamp(0, 1000)"]
+why = "settings-host hands the menu mod the microphone's meter"
+
+[[rule]]
+file = "game/mods/audio/mod.toml"
+has = ["id = \"microphone_gain\"\ntype = \"slider\"\nmin = 0\nmax = 400\nstep = 10\n",
+       "]\ntype = \"button\"\nlabel = \"Test microphone\"\n"]
+why = "system/audio declares the gain (0-400 by 10, saved) and the test (a button, nothing saved) on the Audio tab"

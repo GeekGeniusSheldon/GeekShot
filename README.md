@@ -68,6 +68,7 @@ The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.de
 | [Advanced setup](docs/user/advanced.md) | Build options, DLSS, FSR 4 and XeSS, `longshot_env.txt`, the command line |
 | [Updates and saves](docs/user/updates-and-saves.md) | Updates, profiles, moving saves to and from emulators and Hookshot, where the files go, what Longshot connects to |
 | [Mods](docs/user/using-mods.md) | Installing, ordering and checking mods |
+| [Mod packs](docs/user/mod-packs.md) | Playing, updating and sharing packs with their own saves |
 
 ## Features
 

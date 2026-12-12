@@ -110,7 +110,12 @@ mod tests {
             assert_eq!(get(key)["place"]["tab"].as_str(), Some("ray_tracing_settings"), "{key} on the settings page");
         }
         let names: Vec<_> = PRESETS.iter().map(|p| p.0).chain(["Custom"]).collect();
-        let options: Vec<_> = get(PRESET)["options"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
+        let options: Vec<_> = get(PRESET)["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o.as_str().unwrap_or_else(|| o["label"].as_str().unwrap()))
+            .collect();
         assert_eq!(options, names);
         assert_eq!(get(PRESET)["default"].as_i64(), Some(0));
         // (each preset's values are the rows' own: a choice's index, a toggle's 0 or 1)

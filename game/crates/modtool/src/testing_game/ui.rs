@@ -11,7 +11,7 @@ use game_ui::draw::Frame;
 use game_ui::events::{Event, Kind as Ev, Payload};
 use game_ui::input::{Input, button, flag, nav};
 use game_ui::menu_layout::Screen;
-use game_ui::reference::{Picture, Textures};
+use game_ui::reference::Textures;
 use serde_json::{Value as J, json};
 
 /// The target the fake game draws at.
@@ -29,7 +29,10 @@ struct Inner {
     size: [u32; 2],
     events: Vec<Event>,
     textures: Textures,
-    picture: Option<Picture>,
+    /// The last frame drawn, made a picture only when a test asks for one (`snapshot`): its textures are `textures` as
+    /// they were taken for it, as no later frame came. Most frames are never looked at, and a 1080p picture of each
+    /// was most of the menu's tests' time.
+    frame: Option<Frame>,
     /// The page the test hosts as the Insert menu hosts one (`game.ui.host`): its input is the menu's.
     host: Option<Host>,
     /// The Compact menu setting, which the compact key or button flips, and its asks acted on.
@@ -51,7 +54,7 @@ impl Default for Inner {
             size: SIZE,
             events: Vec::new(),
             textures: Textures::default(),
-            picture: None,
+            frame: None,
             host: None,
             compact: false,
             compacts: 0,
@@ -119,9 +122,9 @@ impl UiSink for FakeUi {
     }
 }
 
-fn draw(g: &mut Inner, f: &Frame) {
-    g.textures.take(f);
-    g.picture = Some(game_ui::reference::render(f, &g.textures));
+fn draw(g: &mut Inner, f: Frame) {
+    g.textures.take(&f);
+    g.frame = Some(f);
 }
 
 impl FakeUi {
@@ -133,7 +136,7 @@ impl FakeUi {
                 input.host = Some(h.clone());
             }
             if let Some(f) = g.core.tick(&input, g.size[0], g.size[1]) {
-                draw(g, &f);
+                draw(g, f);
             }
             // (compact: the setting flipped, the menu's page laid out so from the next present, as the game's)
             let asks = g.core.output().compacts;
@@ -498,7 +501,9 @@ impl FakeUi {
                 Ok(J::Null)
             }
             "snapshot" => {
-                let png = with(|g| g.picture.as_ref().map(Picture::png).unwrap_or_default());
+                let png = with(|g| {
+                    g.frame.as_ref().map(|f| game_ui::reference::render(f, &g.textures).png()).unwrap_or_default()
+                });
                 // (its bytes, which fake.js makes a Uint8Array: what the guide and the tests read)
                 Ok(J::Array(png.into_iter().map(J::from).collect()))
             }

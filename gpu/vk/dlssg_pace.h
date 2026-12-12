@@ -26,7 +26,7 @@
 
 namespace mkwvk::dlssg_pace {
 
-// The switches' defaults, in microseconds (tests/test_dlssg_pace.py reads them here)
+// The switches' defaults, in microseconds (gpu/vk/tests/dlssg/dlssg_pace.cpp reads them here)
 constexpr int64_t kHoldUs = 13000;     // RX_VK_DLSSG_HOLD
 constexpr int64_t kGridUs = 1500;      // RX_VK_DLSSG_HOLD_GRID
 constexpr int64_t kToggleUs = 22000;   // RX_VK_DLSSG_TOGGLE, where the screen's VRR floor is not read

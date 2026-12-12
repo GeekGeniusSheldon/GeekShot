@@ -1,0 +1,6 @@
+# host/hos_sdl.c's wiring (tests/README.md): text a source must have.
+
+[[rule]]
+file = "host/hos_sdl.c"
+has = ["return pad_endpoint_by_name(pad);"]
+why = "off Windows a DualSense's sound card is found by name (#3003)"

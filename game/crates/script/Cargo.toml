@@ -27,6 +27,7 @@ cc.workspace = true
 host-sys = { workspace = true, features = ["fake"] }
 guest = { workspace = true, features = ["fake"] }
 game-sites = { workspace = true, features = ["fake"] }
+mod-store.workspace = true
 
 [lints]
 workspace = true

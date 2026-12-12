@@ -1,0 +1,7 @@
+# The movies' decoder's wiring (tests/README.md): text a source must have.
+
+# (test_video_input_limit: the codecs' submission-ready event is the decoder's)
+[[rule]]
+file = "host/nn_video.c"
+has = ["{ RET(ready_event(c)); }"]
+why = "each codec's submission-ready event is its decoder's (was: exactly three)"

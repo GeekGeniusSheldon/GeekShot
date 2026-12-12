@@ -1,0 +1,7 @@
+# The renderer's fatal ends (tests/README.md): a C++ exception out of it, a lost device.
+ls_test(cxx_escape SOURCES cxx_escape.cpp NO_DOCTEST WARN)
+ls_test(device_lost_exit SOURCES device_lost_exit.cpp NO_DOCTEST)
+ls_test(lost_wait_said SOURCES lost_wait_said.cpp NO_DOCTEST CUTS lost_wait_pieces lost_wait_fns NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers WARN)
+# (batch 19-20: a refused C++ allocation waits, then stops the game through the host, issue 1280)
+ls_test(renderer_new_handler SOURCES renderer_new_handler.cpp NO_DOCTEST CUTS rnh_head rnh_body FLAGS -O1 WARN)

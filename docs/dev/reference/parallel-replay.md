@@ -3,7 +3,7 @@
 The render thread replays every command buffer of a frame on its own ([the renderer's threads](threads.md)). Where it is
 the limit, a frame could go faster with a second thread recording some of a submission's parts. This page is the design
 for that, the part of it that is in the code (the part plan and its check), and what is left. The code is
-`gpu/vk/vk_replay.cpp`: `apply_state`, `plan_run`, `plan_check`; the test is `tests/test_part_plan.py`.
+`gpu/vk/vk_replay.cpp`: `apply_state`, `plan_run`, `plan_check`; the test is `gpu/vk/tests/replay/part_plan.cpp`.
 
 ## Why one thread now
 
@@ -153,7 +153,7 @@ starts in has). A helper would take its cuts from the plan, not from `maybe_spli
 
 ## Checking
 
-- `python -I -B tests/test_part_plan.py --cxx clang++`: the walk, cut from the source, on op streams against a model of
+- `gpu/vk/tests/replay/part_plan.cpp`: the walk, cut from the source, on op streams against a model of
   the replay, and the replay's hook (`plan_at`) op by op, with 24 controls that must fail (a snapshot one op late, no
   stop at a wait, uniform updates of no bytes counted, the walk's queries noted for the part, a live condition taken as
   exact, a condition's words not read (either word, or a snapped one's own), no cut exact, a draw that opens no pass, a

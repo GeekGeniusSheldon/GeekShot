@@ -4,10 +4,10 @@ CI is Forgejo Actions (`.forgejo/workflows/`): it runs the checks; [MagicBeanAdm
 deploys the website. No check needs the game: every one is game-free.
 
 **Run CI's checks yourself:** `mise run ci` runs what CI checks on every change: the pinned test tools (`test-deps`),
-every game-free check (`tests/run_all.py --strict`, the same line CI runs in parts) and the website's build and checks
-(`scripts/website_check.sh`). `mise run test` runs the checks alone, and takes `run_all.py`'s arguments; `mise run lint`
-runs pre-commit and actionlint as the `lint` job does. `tests/run_all.py --container` runs the checks in the CI
-image itself ([below](#the-ci-images)).
+every game-free check (`tests/test.py --strict`) and the website's build and checks (`scripts/website_check.sh`).
+`mise run test` runs the checks alone, and takes `tests/test.py`'s arguments ([tests/README.md](../../../tests/README.md));
+`mise run lint` runs pre-commit and actionlint as the `lint` job does. `mise run test -- --container` runs the checks
+in the CI image itself ([below](#the-ci-images)).
 
 ## Forgejo Actions
 
@@ -34,8 +34,8 @@ request is ready, the most expensive checks only on `main`.
 | Tier | When | Jobs |
 |---|---|---|
 | **Fast** | every pull request event, work in progress too; `main` | `plan`, `lint`, `third-party`, `website`, `quick` |
-| **Full** | a pull request that is not WIP; `main` | `build`, then `rust`, `windows-compile`, `renderer` and `tests` (in parts). A pull request's runs what it touches ([below](#what-a-pull-request-runs)), `main`'s everything |
-| **Main** | a push to `main`; a run by hand with **tier** `main` | Full, and in the same jobs: the renderer for Windows and with AMD FSR 4 on both, the checks that declare `RUN_ALL_ALONE`, the builder end to end; the Rust tests again in release (`rust-release`), the checks' timings (`times`), every cache write |
+| **Full** | a pull request that is not WIP; `main` | `build`, `rust`, `windows-compile` and `tests` at once, `renderer` after `build`. A pull request's `rust` runs what it touches ([below](#what-a-pull-request-runs)), `main`'s everything |
+| **Main** | a push to `main`; a run by hand with **tier** `main` | Full, and in the same jobs: the renderer for Windows and with AMD FSR 4 on both, the builder end to end; the Rust tests again in release (`rust-release`); every check's must-fail variants and the C/C++ coverage report (`tests-extra`); every cache write |
 
 A run by hand (*Actions > CI > Run workflow*, any branch) takes a **tier**: `fast`, `full` or `main`. `main` is how a
 branch tries what only `main` runs; it writes no cache.
@@ -44,18 +44,18 @@ branch tries what only `main` runs; it writes no cache.
 
 | Job | Tier | What it does |
 |---|---|---|
-| `plan` | every run | What the rest needs ([scripts/ci_changes.py](../../../scripts/ci_changes.py), the base's on a pull request; never the pull request's own): the tier, what [passes through](#an-edit-runs-nothing-twice), whether the compiling jobs, the renderer and its FSR 4 compile are needed ([below](#what-a-pull-request-runs)), `main`'s tests parts (3), whether caches are written; the [CI images](#the-ci-images); mise.toml's Rust |
+| `plan` | every run | What the rest needs ([scripts/ci_changes.py](../../../scripts/ci_changes.py), the base's on a pull request; never the pull request's own): the tier, what [passes through](#an-edit-runs-nothing-twice), whether the compiling jobs, the renderer and its FSR 4 compile are needed ([below](#what-a-pull-request-runs)), whether caches are written; the [CI images](#the-ci-images); mise.toml's Rust |
 | `lint` | Fast | pre-commit on the changed files, ShellCheck on `scripts/`, actionlint |
 | `third-party` | Fast | `scripts/check_third_party.py` and the guide screenshots' source review |
 | `website` | Fast | the website's checks (`scripts/website_check.sh`), its `dist/` kept for the [preview](#the-websites-preview) |
-| `quick` | Fast | rustfmt; `cargo clippy --workspace --all-targets -- -D warnings` (modtool in an invocation of its own, as `mise run rust`): cargo check and more, so the workspace is checked once a push and Full has no clippy; on a pull request, the game-free checks the change touches that took 30 s or less on `main` (`run_all.py --changed <base> --budget 30 --skip-alone --strict`, by the newest timings `main` left, else the committed `tests/run_all_times.json`) |
-| `build` | Full | what the later jobs would each build, [built once](#the-build-artifact): the generated shaders, `longshot-builder` (dev; release on `main` or for a picked check that runs it), crash's `record_child`, the tests' libraries (`run_all.py --build-libs`); on a ready pull request, the checks `tests` runs and in how many parts ([scripts/ci_test_parts.py](../../../scripts/ci_test_parts.py)) |
+| `quick` | Fast | rustfmt; `cargo clippy --workspace --all-targets -- -D warnings` (modtool in an invocation of its own, as `mise run rust`): cargo check and more, so the workspace is checked once a push and Full has no clippy; the Python tools' tests but the lifter semantics check (each module in a process of its own, seconds; that check, which needs a built builder, is `tests`') |
+| `build` | Full | what the later jobs would each build, [built once](#the-build-artifact): the generated shaders, `longshot-builder` (dev; release too on `main`), crash's `record_child` |
 | `rust` | Full, when code changes | the generated files compared (`schema-gen --check`, `ffi-gen --check`), `cargo nextest run` (with clang, lld and llvm-mc) and `cargo test --doc`: on a ready pull request the packages its files affect ([scripts/ci_rust_affected.py](../../../scripts/ci_rust_affected.py)), on `main` all; on `main`, the synthetic game end to end from the same build (`LONGSHOT_E2E=1`: the image's clang, which targets AArch64, and lld, or it fails) |
 | `rust-release` | Main, when code changes | the tests and doc tests again in cargo's release build (`cargo nextest run --release`, `cargo test --release --doc`): what only an optimized build shows, the system mods' script CPU ceilings among it. A job of its own, 90 minutes: with `rust`'s it did not fit in one job's time |
 | `windows-compile` | Full, when code changes | every unit of `host/`, `game/` and `gpu/` a player's Windows build compiles, with its flags, `-fsyntax-only` with llvm-mingw (`check_host_compile.py --dirs host,game,gpu`) |
 | `renderer` | Full, when the renderer changes | the renderer built alone (`longshot-builder dev compile --only renderer`, the build job's builder, tools.lock's compilers) for Linux, and again with AMD FSR 4 when the change touches it; on `main`, for Linux and Windows, each without and with AMD FSR 4, one after another |
-| `tests` | Full | `tests/run_all.py --strict --shard K/N` (`main`: every check, N 3; a ready pull request: the checks `build` picked, `--exact`, in its N parts) (1200 s a check; `--deadline` 10 minutes before the job's 90, so its summary is always printed), with the build job's builder, `record_child` and libraries; a pull request skips the checks that declare `RUN_ALL_ALONE` (they measure time or CPU) |
-| `times` | Main | each part's timings put together; a push to `main` saves them as the cache the next runs' parts split by, a run by hand keeps them as the artifact `run-all-times` (a day). Best effort: a part whose timings did not upload or download is left out, and with none at all nothing is kept; neither fails the run |
+| `tests` | Full | not after `build`: [the checks' programs](#the-checks-programs) built first, from its own checkout; then `tests/test.py cpp py --strict` ([tests/README.md](../../../tests/README.md)): every C/C++ check (CMake, Ninja through ccache, ctest) and the Python tools' tests, the lifter semantics check among them (its compiled modules cached as `lifter-semantics-<clang>-<the lifter's sources>`, written by a push to `main`, older entries restored), one job; then `repo-checks` (the repo-wide rules), whatever the pull request changed, docs alone too |
+| `tests-extra` | Main | after `build`, beside `tests`: every check's must-fail variants (`tests/test.py --mutants --strict`) and the C/C++ coverage report (`--coverage`, the artifact `coverage-<commit>`, 14 days); reads `tests`' compiler cache, writes none |
 | `Fast`, `Full` | every run | the summaries, `main`'s [required checks](#required-checks) |
 
 ### Gating: WIP, Fast and Full
@@ -119,7 +119,7 @@ another pull request's at the same head, or one on another base. The marker is t
 pass-through needs both.
 
 **Concurrency:** one group per pull request (or ref, per event), every event of it: an edit and a push share it, and
-only a `pull_request` event that isn't an edit cancels (`tests/test_ci_changes.py` holds `ci.yml` to this, and an edit's
+only a `pull_request` event that isn't an edit cancels (`tests/py/test_ci_changes.py` holds `ci.yml` to this, and an edit's
 plan to reading no more of its `changes` than the base). A push cancels whatever runs for
 the pull request, its head superseded. An edit cancels nothing: it queues behind the running run (Forgejo keeps one
 pending run per group), and plans once that run has ended, so a description edited right after `forge.py pr ready`
@@ -152,14 +152,30 @@ The `build` job builds what the later jobs would each build, and keeps it as the
 
 | In the artifact | The later jobs find it at |
 |---|---|
-| `longshot-builder`, cargo's dev build | `LONGSHOT_BUILDER` (`renderer`, the site-hook checks) |
-| `longshot-builder`, the release build: on `main`, and on a pull request only when the checks picked include one that runs it (`ci_test_parts.py`'s `RELEASE`) | `LONGSHOT_BUILDER_RELEASE` (`tests/test_lifter_semantics.py`), set only when it is there |
-| crash's `record_child` example | `LONGSHOT_RECORD_CHILD` (`tests/test_crash_record.py`) |
-| the tests' libraries (`run_all.py --build-libs`) | `LONGSHOT_TEST_LIBS` |
+| `longshot-builder`, cargo's dev build | `LONGSHOT_BUILDER` (`renderer`, `tests-extra`) |
+| `longshot-builder`, the release build: on `main` | `LONGSHOT_BUILDER_RELEASE`, set only when it is there |
+| crash's `record_child` example | `LONGSHOT_RECORD_CHILD` (`host/tests/crash`) |
 | `gen/shaders/`, the outputs its `STAMP` names, `toolchain/` (tools.lock's glslang and shaderc) | where `scripts/ci_shaders.sh` made them; glslang on `PATH` |
-| the newest timings `main` left, when there are some | `run_all.py --times`, the same for every part |
 
-The checks read those variables before they fall back to cargo, so a local run is unchanged.
+The checks read those variables before they fall back to cargo, so a local run is unchanged. `renderer` and
+`tests-extra` take it; `tests` does not wait for it ([below](#the-checks-programs)).
+
+### The checks' programs
+
+The `tests` job starts with the plan, beside `build`, not after it: it restores the `cargo-dev` cache, generates the
+shaders as `rust` does (`scripts/ci_shaders.sh`) and builds the programs its checks run in one step before them,
+from its own checkout ([scripts/ci_test_programs.sh](../../../scripts/ci_test_programs.sh)), so nothing it runs is
+another commit's, and the Python modules running at once wait on no cargo lock:
+
+| Built | The checks find it at |
+|---|---|
+| `longshot-builder`, cargo's dev build | `LONGSHOT_BUILDER` (the lifter semantics check) |
+| crash's `record_child` example | `LONGSHOT_RECORD_CHILD` (`host/tests/crash`) |
+| build-core's `files_serve_linux` (dev) and `files_client_linux` (dev and the `game` profile) | `LONGSHOT_BUILD_CORE_EXAMPLES`, the target folder (`test_builder_integration`) |
+| build-compile's `reshade_preprocessor`, release, in `target/checks` (apart from the release builder's `target/release`) | `LONGSHOT_RESHADE_PREPROCESSOR` (`scripts/reshade/check_fx.py`, `test_reshade_fx`) |
+
+Unset, each check builds its program with cargo as before. `rust` runs the same script on `main` before it saves
+`cargo-dev`, so a pull request's `tests` compiles only what it changed.
 
 ### Runners
 
@@ -175,8 +191,7 @@ MagicBeanDev's *Settings > Actions > Runners*, and run `forgejo-runner daemon`. 
 `ci` only.** The label is ours, not the runner's OS: any x86-64 Linux with Docker can carry it, mapped to the image above
 (`ci:docker://ghcr.io/catthehacker/ubuntu:act-24.04`). Until 2026-12-09 it was `ubuntu-latest` and `ubuntu-24.04`; the
 short jobs had a `quick` label and a runner of their own on the server until 2026-11-30. A Full run has up to six
-jobs at once (`rust`, `windows-compile`, `renderer` and three `tests` parts, after `build`; a pull request's often one
-part); a runner's `capacity` (its config) says how many of them it takes at a time.
+jobs at once (`build`, `rust`, `windows-compile` and `tests`, then `renderer`); a runner's `capacity` (its config) says how many of them it takes at a time.
 
 ### Caches
 
@@ -184,10 +199,12 @@ Each runner keeps its own cache (forgejo-runner's, on its disk): `ci.yml`'s jobs
 on a push to `main` (the plan's `save`; a run by hand writes nothing). forgejo-runner 13 keeps a pull request's writes to
 that pull request (its write isolation key, the pull request's ref `refs/pull/<n>/head`: an entry written with it is
 found only by runs with the same key, while every run also finds the entries written with none, by pushes and runs by
-hand), so a pull request can't put anything there that another run reads. The jobs that sign or publish a release read
+hand), so a pull request can't put anything there that another pull request's run reads. A pull request writes two
+entries of its own: its pass marker (below) and, on a runner that restored none of `main`'s, its `cargo-dev-pr<N>-`
+(the table below). The jobs that sign or publish a release read
 no cache at all; the jobs that build a release read only [their own](#the-releases-cache).
 
-**The one exception, the pass marker.** A pull request's `Full` summary saves `full-passed-<pull request>-<head>-<base>`
+**The pass marker.** A pull request's `Full` summary saves `full-passed-<pull request>-<head>-<base>`
 once its run passed Fast and Full in full ([An edit runs nothing twice](#an-edit-runs-nothing-twice)). It holds no build
 output, nothing any job runs or reads but `plan`'s check that it is there, and the write isolation key keeps it to that
 pull request: no other pull request's run finds it, so none can forge one for another, and the key's head and base keep
@@ -202,14 +219,12 @@ who may write to the repository, and no workflow here does.
 | Cache (key) | What it holds | Who reads it |
 |---|---|---|
 | `git-base` | main's tree, a bare repository at depth 1, with a copy of [scripts/ci_git_base.sh](../../../scripts/ci_git_base.sh) | every job that builds, and `website`: before `actions/checkout`, the copy's `seed` makes the workspace borrow its objects, so the fetch takes only what the commit adds (a lent runner fetched the whole tree, 26 MB, through Cloudflare in 2 to 4.5 minutes: now seconds). After the checkout every object is copied in and checked against its name (`git fsck`). Written by `build` |
-| `cargo-<name>-<Rust>-<Cargo.lock>-<commit>`: `cargo-dev`, `cargo-clippy`, `cargo-release-builder`, `cargo-rust-release` | cargo's registry crates (`/opt/cargo/registry`, the image's `CARGO_HOME`) and target folder, the workspace's own crates too. A checkout makes every file new, so [scripts/ci_source_times.py](../../../scripts/ci_source_times.py) records each file's SHA-256 before the save and dates the unchanged ones back after a restore, as [the release's cache](#the-releases-cache) does: cargo compiles again only the crates whose files changed. [scripts/ci_cargo_prune.py](../../../scripts/ci_cargo_prune.py) drops tests' scratch and incremental state and keeps the workspace's crates. Written by every push to `main` whose job succeeded (a failed build or test writes none, so no record says a file was built when it was not), an entry per commit; every run restores `main`'s newest by its prefix (the same lock, else the same Rust), so a pull request compiles only what changed since `main`'s last run | `cargo-dev`, the workspace's dev builds: written by `rust` (its tests' builds and, on `main`, the build job's `-p longshot-builder` and `record_child`), read by `build`, `windows-compile` and `tests`. `cargo-clippy`: `quick`. `cargo-release-builder` (`target/release` alone): `build`, restored only when the run builds the release builder (`main`, or a picked check runs it: the pick comes first), then dated back with both records at once (a file only when both builds have it as it is). `cargo-rust-release`: `rust-release` |
+| `cargo-<name>-<Rust>-<Cargo.lock>-<commit>`: `cargo-dev`, `cargo-clippy`, `cargo-release-builder`, `cargo-rust-release` | cargo's registry crates (`/opt/cargo/registry`, the image's `CARGO_HOME`) and target folder, the workspace's own crates too. A checkout makes every file new, so [scripts/ci_source_times.py](../../../scripts/ci_source_times.py) records each file's SHA-256 before the save and dates the unchanged ones back after a restore, as [the release's cache](#the-releases-cache) does: cargo compiles again only the crates whose files changed. [scripts/ci_cargo_prune.py](../../../scripts/ci_cargo_prune.py) drops tests' scratch and incremental state and keeps the workspace's crates. Written by every push to `main` whose job succeeded (a failed build or test writes none, so no record says a file was built when it was not), an entry per commit; every run restores `main`'s newest by its prefix (the same lock, else the same Rust), so a pull request compiles only what changed since `main`'s last run | `cargo-dev`, the workspace's dev builds: written by `rust` (and, on a runner that restored none, a pull request's own `cargo-dev-pr<N>-`, which only that pull request restores, after `main`'s) (its tests' builds and, on `main`, the build and tests jobs' programs, scripts/ci_test_programs.sh, the ReShade preprocessor's release build in `target/checks`), read by `build`, `windows-compile` and `tests`. `cargo-clippy`: `quick`. `cargo-release-builder` (`target/release` alone): `build`, restored only when the run builds the release builder (`main`, or a picked check runs it: the pick comes first), then dated back with both records at once (a file only when both builds have it as it is). `cargo-rust-release`: `rust-release` |
 | `<llvm-mingw>-archive`, `windows-tools-downloads-<tools.lock>` | the downloads, each checked by its size and SHA-256 when taken, written when missing | `windows-compile`; `renderer` (Windows, `main`) reads `<llvm-mingw>-archive` |
 | `renderer-tools-downloads-linux-x64-<tools.lock>` | tools.lock's archives the renderer compiles with (linux-x64's llvm, sysroot and headers; Windows' headers are the same archive), each checked by its size and SHA-256 when taken, written when missing | `renderer` |
 | `renderer-store-<system>-<renderer files>` | the renderer's compiled objects (`dev compile --store`), each by its key: its compiler, flags, source and headers (build-compile's store.rs), so an object of another tree is the one this compile would make. Written by a push to `main` whose renderer files have no entry yet, from an empty store, so an entry holds one tree's objects; a pull request restores the newest | `renderer` (Windows' on `main` only) |
-| `ccache-libs-<compilers>-<sources>` | ccache's objects of the tests' libraries (the sources: theirs and `tests/check_libs.py`, which has their flags); the nearest older key is restored | `build` |
-| `ccache-tests-<compilers>-<recompiler sources>` | ccache's objects of the checks' own compiles, one for every part, written by part 1; the nearest older key is restored | `tests` |
+| `ccache-tests-<compilers>-<main or pr<N>>-<date>-<run>` | ccache's objects of the C/C++ checks and their libraries. Each runner keeps its own caches: a run restores its pull request's newest, else `main`'s, and saves its own whenever more than a fifth of its compiles missed (the counts zeroed after the restore), so every runner warms its own. The first level: [the shared build cache](#the-shared-build-cache) is asked on a miss here (its ccache's version is in `<compilers>`) | `tests`, `tests-extra` (read only) |
 | `ccache-windows-compile-<llvm-mingw>-<host/, game/, gpu/, tools.lock>` | ccache's results of the `-fsyntax-only` compiles for Windows (`check_host_compile.py --launcher ccache`; `CCACHE_BASEDIR` the checkout and the work folder in it, the compiler checked by llvm-mingw's name, so the commands are the same every run); the nearest older key is restored | `windows-compile` |
-| `run-all-times-<run>` | the checks' timings of a full run on `main`, its parts' put together by `times`; the newest is restored | `build`, which hands it to every part in [the artifact](#the-build-artifact), and `quick` (its `--budget`); none, and they go by the committed `tests/run_all_times.json` |
 | `full-passed-<pull request>-<head>-<base>` | a pull request's pass marker, one line (above): written by that pull request's `Full` summary, not by `main` | `plan` of that pull request's `edited` runs, the exact key alone |
 
 A runner's cache is its own, so a job that restores nothing (a new runner, or `main`'s first run after a lock changed)
@@ -219,6 +234,40 @@ every runner finds what any of them saved; that is the runners' setup, not `ci.y
 `ci.yml`'s jobs run with `CARGO_INCREMENTAL=0` and `CARGO_PROFILE_DEV_DEBUG=0`: incremental state is only ever written in
 CI, and the dev builds link faster without debug info (a failing test still names its file and line).
 
+### The shared build cache
+
+`ci-cache.magicbean.dev` is one build cache for every runner: a Cloudflare Worker over R2 (its source and rules are
+magicbean-infra's `ci-cache/`), serving ccache's HTTP remote storage and sccache's WebDAV. A compile any runner did is
+a download on the others, so a new runner, or one that missed `main`'s last run, is warm too. The per-runner caches
+above stay as they are and come first; this one is asked on their misses. [scripts/ci_cache.sh](../../../scripts/ci_cache.sh)
+sets it up in each job that compiles: `quick`, `build`, `rust`, `rust-release` and `windows-compile` (sccache as
+`RUSTC_WRAPPER`), `tests` (sccache, and ccache for the C/C++ checks), `tests-extra` (ccache). Its pinned downloads:
+sccache, and ccache 4.14 with its HTTPS storage helper (`ccache-storage-http-go`), since the image's ccache 4.9 has no
+HTTPS. Each job prints sccache's statistics at its end (ccache's are in its own statistics step).
+
+- **Who writes.** A push to `main` only, with its job's Forgejo OIDC token (`enable-openid-connect: true`; audience
+  `ci-cache.magicbean.dev`, fetched right before the compiles, valid about an hour), which the Worker checks. Pull
+  requests all come from forks, and Forgejo gives a fork's run no job token, so no pull request writes.
+- **Who reads.** Every run, with its runner's token, `LONGSHOT_CI_CACHE_TOKEN` in the runner's `config.yml`
+  (`runner.envs`; a runner owner asks an admin for one). Runner tokens only read; a fork's run gets no secret, so
+  `ci.yml` uses none. A pull request's first run is warm from `main`'s compiles on any runner, its re-runs from its
+  runner's own caches too.
+- **Without a token**, or when the cache doesn't answer, the job says so in a notice and builds with its runner's own
+  caches, as before. A failing cache never fails a build: ccache's errors are misses, and sccache runs with
+  `SCCACHE_IGNORE_SERVER_IO_ERROR=1`. ccache waits seconds at most on a slow cache; sccache has no request timeout of
+  its own, so a cache that accepts connections and then hangs would hold Rust compiles until the job's timeout. The
+  job token lasts about an hour: a longer job (`rust-release` cold) stops writing near its end, and the next push to
+  `main` fills in the rest.
+- **Secrets.** Tokens are masked in the logs and never in a URL: ccache reads its token from a netrc file under
+  `$RUNNER_TEMP`, so its log (uploaded with the job's logs) holds none. sccache's is the job's environment variable
+  `SCCACHE_WEBDAV_PASSWORD`: a pull request's runs have only the runner's read-only token there.
+- **Cleanup.** The bucket's lifecycle rule drops every object after 30 days; `main`'s pushes write again what is
+  still used.
+- **Paths.** sccache keys a Rust compile on its absolute paths; [scripts/ci_fixed_path.sh](../../../scripts/ci_fixed_path.sh)
+  puts every checkout at one path, so every runner's keys match. ccache hashes relative to `CCACHE_BASEDIR`.
+- **Not for what ships.** Releases, nightlies and deploys never use it: only `ci.yml`'s checks set it up
+  (`tests/py/test_ci_cache.py` checks the other workflows don't).
+
 ### The CI images
 
 Every `ci.yml` job that needs more than Python runs in one of two images (`container: image:`), so no job installs
@@ -226,20 +275,21 @@ anything:
 
 | Image | Jobs | Parts (layers) | Size |
 |---|---|---|---|
-| `git.magicbean.dev/magicbeandev/longshot-ci-checks:<tag>` | `quick`, `build`, `rust`, `rust-release`, `windows-compile`, `renderer`, `tests` | `system` (g++, clang, lld, llvm-mc, the sanitizer runtimes, spirv-tools, ccache, cmake, libdav1d: 943 MB), `python` (the tests' packages, pre-commit: 181 MB), `headers` (the SPIR-V and Vulkan headers), `node` (138 MB), `tools` (actionlint, ShellCheck, gitleaks: 37 MB), `rust` (mise.toml's Rust, minimal, rustfmt and clippy: 667 MB; mise.toml's cargo-nextest: 37 MB) | 2.1 GB |
+| `git.magicbean.dev/magicbeandev/longshot-ci-checks:<tag>` | `quick`, `build`, `rust`, `rust-release`, `windows-compile`, `renderer`, `tests`, `tests-extra` | `system` (g++, clang, lld, llvm-mc, the sanitizer runtimes, spirv-tools, ccache, cmake, libdav1d, libvulkan-dev: 943 MB), `python` (the tests' packages, pre-commit: 181 MB), `headers` (the SPIR-V and Vulkan headers), `node` (138 MB), `tools` (actionlint, ShellCheck, gitleaks: 37 MB), `rust` (mise.toml's Rust, minimal, rustfmt and clippy: 667 MB; mise.toml's cargo-nextest: 37 MB) | 2.1 GB |
 | `git.magicbean.dev/magicbeandev/longshot-ci-lite:<tag>` | `lint`, `website` | `system-lite` (git, curl, Python: 128 MB), `python`, `node`, `tools`, `hooks` (pre-commit's hooks fetched: 63 MB) | 0.6 GB |
 
 (Sizes unpacked, on the 78 MB Ubuntu base. `node` is in both: the actions run in it.)
 [scripts/linux/ci_setup.sh](../../../scripts/linux/ci_setup.sh) installs every part, the one list, each removing its
 own caches (apt's lists, docs and translations, pip's); [scripts/linux/checks.Dockerfile](../../../scripts/linux/checks.Dockerfile)
-has a stage per image and a `RUN` per part on its pinned Ubuntu 24.04, and `tests/run_all.py --container` builds
+has a stage per image and a `RUN` per part on its pinned Ubuntu 24.04, and `mise run test -- --container` builds
 `checks` locally (`scripts/linux/checks.sh`). Every download is pinned: the distribution's signed lists for apt,
 mise.lock's files and SHA-256 for Node, actionlint, ShellCheck, gitleaks and cargo-nextest, [scripts/ci_rust.sh](../../../scripts/ci_rust.sh)'s
 pinned rustup for Rust. gitleaks is mise.toml's prebuilt release, run by pre-commit's `gitleaks-system` hook: the
 `golang` hook built it with a Go toolchain it downloaded, 300 MB.
 
 - **A tag is its inputs' hash** ([scripts/linux/ci_image.sh](../../../scripts/linux/ci_image.sh) `tag NAME`: the
-  image's name, the Dockerfile, `ci_setup.sh`, `ci_image.sh`, `ci_rust.sh`, `fetch_commit.sh`, `mise.toml`,
+  image's name, the Dockerfile, `ci_setup.sh`, `ci_image.sh`, `ci_rust.sh`, `fetch_commit.sh`, `mise.toml`'s
+  `[tools]` table (the one part of it an image is made from: a task's or a comment's edit keeps `main`'s image),
   `mise.lock`, `.pre-commit-config.yaml`). `ci.yml`'s `plan` job hashes the commit's inputs and asks the registry
   for both tags, anonymously (the organization is public: no credentials are needed to pull).
 - **A change to the inputs checks itself without pushing.** Its tags are not in the registry yet, so its jobs run on
@@ -288,27 +338,18 @@ is one of `FSR4` (`gpu/vk/vk_fsr4*`, `gpu/vk/fsr4_*`, `third_party/fidelityfx/`,
 own files). Anything unsure runs them too. `lint`, `third-party`, `quick`, `build`, `tests` and the website's checks
 run whatever the files (the checks and the site read files from all over the repository).
 
-**What `tests` and `rust` run of a ready pull request.** `main` runs everything; a ready pull request's Full runs what
-its files can break, from the merge base with its base ([scripts/ci_merge_base.sh](../../../scripts/ci_merge_base.sh);
-not found in 2000 commits, everything):
+**What `rust` runs of a ready pull request.** `main` runs everything; a ready pull request's Full runs what its files
+can break, from the merge base with its base ([scripts/ci_merge_base.sh](../../../scripts/ci_merge_base.sh); not found
+in 2000 commits, everything). `tests` runs every check every time: with ccache and Ninja it is minutes, and a check
+can read files it doesn't name.
 
-- `tests`: the `build` job lists every check (`run_all.py --list --strict --skip-alone`) and the ones `run_all.py
-  --changed <base>` picks (a check that names a changed file, or whose `RUN_ALL_READS` or libraries match one; a change
-  to `tests/run_all.py` or a shared test helper picks them all), and [scripts/ci_test_parts.py](../../../scripts/ci_test_parts.py)
-  adds every check of 10 s or less by `main`'s timings, whatever it reads: the checks that scan a whole tree (the docs'
-  links, the game's boundary, the switches) name no file, and the cheap checks together are about a tenth of the run.
-  The parts follow the time: 3 × its share of the whole run's time, rounded up (one part for most pull requests). They
-  are picked in `build`, which the parts wait for anyway, rather than in `plan`: `plan` runs the base's scripts on a
-  sparse checkout, with no tests and no git history. When the pick is every check it is `main`'s run, three parts. A
-  docs-only pull request is picked the same way (its documents' checks and the cheap ones); its compiling jobs are
-  skipped as before. A check that reads a changed file without naming it, and takes over 10 s, is missed here and
-  caught by `main`'s run: give it a `RUN_ALL_READS`.
 - `rust`: [scripts/ci_rust_affected.py](../../../scripts/ci_rust_affected.py) maps each changed file to the local package
   whose folder holds it (from `cargo metadata`), adds the packages whose Rust names a changed file that is not Rust (an
   `include_str!` of `scripts/release_keys.json`, a test's fixture, `docs/modding/examples`) and those that compile a
   changed Rust file of another's as their own (a `#[path = "..."]` or an `include!`: build-core's files clients take
   longshot-game's `builder_link/files.rs`), then every package that depends on those, by any kind of dependency. A
-  renamed file counts by both its paths (`git diff --no-renames`), as it does for `run_all.py --changed`. `Cargo.lock`, the workspace's `Cargo.toml`, `.cargo/`, the Rust
+  renamed file counts by both its paths (`git diff --no-renames`), as it does for `tests/test.py --changed` (git's
+  `--no-renames`; with jj, both sides of `jj diff --summary`'s renames). `Cargo.lock`, the workspace's `Cargo.toml`, `.cargo/`, the Rust
   (`mise.toml`), `tools.lock`, `ci.yml` and the CI scripts, or a file in no package's folder outside `docs/`, `website/`,
   `tests/`, `scripts/` and the top-level documents (`gpu/`, `host/`, `assets/`, ...), make it the whole workspace.
   The packages are a nextest filterset over the whole workspace's build (`-E 'package(=a) | ...'`), not `-p`: `-p`
@@ -318,9 +359,9 @@ not found in 2000 commits, everything):
 
 **The workspace compiled once a push.** `quick`'s clippy is the one check of the workspace (cargo check is part of
 it); Full's `rust` has none. The dev builds' cache is one, `cargo-dev`, written by `rust` on `main` with what `build`
-builds too, so on a pull request each job compiles only the crates changed since `main`'s newest run. `build` keeps its
-own builds rather than moving them into `rust` after its tests: the tests' parts, `renderer` and `windows-compile` start
-when `build` ends, a few minutes, not after the workspace's tests; with a warm cache what the two jobs both compile is
+and `tests` build too (scripts/ci_test_programs.sh), so on a pull request each job compiles only the crates changed
+since `main`'s newest run. `build` keeps its own builds rather than moving them into `rust` after its tests: `renderer`
+starts when `build` ends, a few minutes, not after the workspace's tests; with a warm cache what the two jobs both compile is
 only the pull request's own crates, and a cold one (a new lock) is `main`'s, once.
 
 ### The website's preview

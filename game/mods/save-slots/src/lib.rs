@@ -98,6 +98,19 @@ mod tests {
         for (s, _) in hooks::ENGINE_CALLBACKS {
             assert!(!hooks::HANDLERS.iter().any(|(h, ..)| h == s), "{s}");
         }
-        assert_eq!(hooks::ENGINE_CALLBACKS.len() + hooks::HANDLERS.len(), 26, "its 22 sites and 2 of the core's");
+        assert_eq!(hooks::ENGINE_CALLBACKS.len() + hooks::HANDLERS.len(), 28, "its 24 sites and 4 of the core's");
+    }
+
+    /// #3509: the game makes a record's "CaptionData" heap only while its own parent has room (its first 13 records),
+    /// so a save in any other is a blank card that cannot be loaded. The mod makes the missing heaps through these
+    /// two sites: one at each record's creation, one as a record whose save loads gets one first.
+    #[test]
+    fn the_missing_caption_heaps_have_a_site_each() {
+        for site in ["save.captionHeap", "save.captionHeapLoad"] {
+            assert!(
+                hooks::ENGINE_CALLBACKS.iter().any(|(s, _)| *s == site),
+                "{site}: without it the records past the game's heap room stay blank (#3509)"
+            );
+        }
     }
 }

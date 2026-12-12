@@ -1,0 +1,148 @@
+# Pieces of the shader preparation's code its checks compile (tests/README.md, "Cuts").
+
+# (prepare_workers: the CPUs the process may use, the PC's count stood in)
+[prepare_usable_cpus]
+source = "gpu/vk/vk_progcache.cpp"
+block = "unsigned usable_cpus() {"
+replace = [["std::thread::hardware_concurrency()", "fake_hw"]]
+
+[[prepare_usable_cpus.mutant]]
+name = "every CPU of the PC, not the affinity mask's"
+replace = [["return n < 64 ? std::clamp(n, 1u, all) : all;", "return all;"]]
+
+[prepare_half_cpus]
+source = "gpu/vk/vk_progcache.cpp"
+block = "unsigned half_cpus() {"
+replace = [["std::thread::hardware_concurrency()", "fake_hw"]]
+
+# (prepare_screen_sequence: the screen worker's steps and the console start's)
+[prepare_screen_steps]
+source = "gpu/vk/vk_main.cpp"
+between = ["const bool update = prepare_is_update();   // (an update, RX_VK_PREPARE_BACKGROUND=1", "SetEvent(prep_ended);"]
+
+[[prepare_screen_steps.mutant]]
+name = "the screen's worker leaves out the state list"
+replace = [["if (update) state_list_run();   // (the shipped list's pipelines, as a start with no screen makes them)", ""]]
+
+[prepare_console_steps]
+source = "gpu/vk/vk_main.cpp"
+parts = [{between = ["const bool update = prepare_is_update();   // (an update: what", "        if (update) prepare_background();"]},
+         {between = ["        if (update) prepare_background();", "\n"]}]
+
+# (prepared_stamps: the prepared file's record, its reader, writer and check)
+[prepared_for]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct PreparedFor {", "} // namespace"]
+end_first = true
+
+[[prepared_for.mutant]]
+name = "the warmed stamp not handed on"
+replace = [["now->warmed = had.stamp == stamp ? had.warmed : 0;", "now->warmed = 0;"]]
+
+# (prepare_cache_save: the --prepare-shaders run, a prepared seed's reuse, the predicted keys' readers)
+[predicted_readers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool predicted_keys_read(std::vector<uint64_t>& keys)"}, {block = "bool predicted_complete()"},
+         {block = "const std::vector<uint64_t>& predicted_keys()"}]
+
+[prepare_already]
+source = "gpu/vk/vk_draw.cpp"
+block = 'if (why == PrepareWhy::None && !env_on("RX_VK_PREPARE_AGAIN")) {'
+
+[prepare_only_run]
+source = "gpu/vk/vk_main.cpp"
+block = "if (prepare_only()) {"
+
+[[prepare_only_run.mutant]]
+name = "the prediction run though it completed"
+replace = [["predict_pending()", "true"]]
+
+# (prepare_stall_predict, prepare_stall_watchdog: predict_run, and the --prepare-shaders run's watchdog with its log)
+[stall_predict_run]
+source = "gpu/vk/vk_draw.cpp"
+block = "void predict_run("
+
+[stall_level]
+source = "gpu/vk/vk_internal.h"
+between = ["enum LogLevel", ";"]
+
+[stall_log]
+source = "gpu/vk/vk_main.cpp"
+parts = [{block = "int64_t steady_ms() {"}, {block = "static void vlogf("}, {block = "void logf(const char* fmt, ...) {"}]
+# (the check's clock runs kClockScale times fast: its seconds-long limits pass in a quarter of the time)
+replace = [["time_since_epoch()).count();", "time_since_epoch()).count() * kClockScale;"]]
+
+[stall_watchdog]
+source = "gpu/vk/vk_main.cpp"
+parts = [{between = ["struct PrepareSeen {", "void prepare_watchdog() {"]}, {block = "void prepare_watchdog() {"}]
+# (the same fast clock: its CPU time and its one-second look scaled as steady_ms, so a busy CPU still reads as busy)
+replace = [["return ms(kernel) + ms(user);", "return (ms(kernel) + ms(user)) * kClockScale;"],
+           ["return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;", "return ((int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000) * kClockScale;"],
+           ["Sleep(1000);", "Sleep(1000 / kClockScale);"]]
+
+# (test_quit_not_crash: the steps' markers as vk_draw.cpp writes them, and the close's files and stop, vk_main.cpp)
+[qnc_precompile]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const std::string running = pipe_notes_path() + \".running\";", "done_marker{running};"]
+
+[qnc_warm_head]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const std::string warming = precompile_built_path() + \".warming\";", "// (by program, in the notes' order"]
+
+[qnc_warm_tail]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (all && !prepare_stopped()) {"
+
+[qnc_predict_head]
+source = "gpu/vk/vk_draw.cpp"
+between = ["int began = 0;", "size_t programs = 0;"]
+
+[qnc_predict_tail]
+source = "gpu/vk/vk_draw.cpp"
+between = ["// (gone on: what is stuck is left to play", "driver_cache_log(\"after"]
+
+[qnc_libraries]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (libraries) {"
+
+[qnc_markers_close]
+source = "gpu/vk/vk_main.cpp"
+between = ["    crash_markers::close", "();"]
+
+[[qnc_markers_close.mutant]]
+name = "the close does not put the steps' files back"
+replace = [["crash_markers::close", "[] {}"]]
+
+[qnc_stop]
+source = "gpu/vk/vk_main.cpp"
+block = "if (prep_running.load() && !prepare_stopped()) {"
+
+# (batch 21) the shaders seed: its reader, the programs read in already, the compute programs' pointers, a variant's modules
+[seed_open]
+source = "gpu/vk/vk_shader.cpp"
+block = "size_t seed_open() {"
+
+[seed_loaded_variants]
+source = "gpu/vk/vk_shader.cpp"
+block = "size_t loaded_variants("
+
+[[seed_loaded_variants.mutant]]
+name = "a failed program counted as kept"
+replace = [["!p->failed", "true"]]
+
+[seed_cs_layout]
+source = "gpu/vk/vk_bank.cpp"
+parts = [{between = ["struct CsLayout {", "\nCsLayout cs_layout_of("]}, {block = "CsLayout cs_layout_of("}, {block = "bool seed_cs_buffer_word("}]
+
+[seed_types]
+source = "gpu/vk/vk_shader.h"
+parts = [{between = ["struct Stage {", "\n/// A texture handle the stage reads"]}, {block = "struct Program {"}]
+
+[seed_variant_of]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "static const Program* seed_variant_made("}, {block = "const Program* seed_variant_of("}]
+
+# (batch 22) the start's progress through the load at create
+[start_create_branch]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (programs_load_at_create()) {"

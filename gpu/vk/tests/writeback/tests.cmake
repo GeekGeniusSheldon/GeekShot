@@ -1,0 +1,16 @@
+# The write-back checks (tests/README.md): what the GPU wrote copied back to guest memory, its shadows, spans and pages.
+ls_test(wb_cpu_words_fast SOURCES cpu_words_fast.cpp CUTS wb_cpu_words_fast INCLUDES "${REPO}/gpu/vk" FLAGS -O2 WARN)
+ls_test(wb_vram_pressure SOURCES vram_pressure.cpp WARN)
+ls_test(wb_learn SOURCES wb_learn.cpp WARN)
+ls_test(wb_diff_split SOURCES diff_split.cpp CUTS wbd_split FLAGS -O1 WARN)
+ls_test(wb_shadow_follows_sync SOURCES shadow_follows_sync.cpp CUTS wb_shadow_follows INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN)
+ls_test(wb_shadow_remake SOURCES shadow_remake.cpp CUTS wb_shadow_remake DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -O1 WARN)
+ls_test(wb_stale_shadow SOURCES stale_shadow.cpp CUTS wb_stale_reports INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN TIMEOUT 120)
+ls_test(wb_pending_capture SOURCES pending_capture.cpp CUTS wbp_shadows wbp_plan wbp_refresh wbp_collect wbp_take_report INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable -Wno-unused-function)
+ls_test(wb_observation_lifetime SOURCES observation_lifetime.cpp CUTS wb_observe NO_DOCTEST INCLUDES "${REPO}/gpu/vk/compat" DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -O2 WARN)
+ls_test(wb_pages SOURCES wb_pages.cpp CUTS wb_pages_table WARN)
+ls_test(wb_spans SOURCES wb_spans.cpp CUTS wb_spans_code NO_DOCTEST FLAGS -O1 -w)
+ls_test(wb_source SOURCES wb_source.cpp)
+# The generated diff shader on a device (LS_GPU=1)
+ls_test(wb_diff_observations_gpu SOURCES wb_diff_observations_gpu.cpp NO_DOCTEST NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk"
+        LIBS ${CMAKE_DL_LIBS} FLAGS -O2 -Wno-missing-field-initializers WARN LABELS gpu TIMEOUT 40)

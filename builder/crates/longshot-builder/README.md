@@ -46,18 +46,17 @@ with. It parses the command line and hands the work to `build-driver`.
   - [`profile_cmd.rs`](src/dev/profile_cmd.rs): `profile --map <profile_map.txt> --raw <counts> ... [--into <profile>]
     --out <profile>`: a run's raw counts made a guest profile;
   - [`site_hooks.rs`](src/dev/site_hooks.rs): `site-hooks --tables <game> --build <build id> --out <file.ll>
-    <name>=<site>...`: hook sites as the lift lowers them, each a function a C test calls, for the site tests
-    (`tests/sitehooks.py`; docs/dev/reference/builder.md, "Building and checking the builder");
+    <name>=<site>...`: hook sites as the lift lowers them, each a function a C test calls, for C tests of a
+    host callback (docs/dev/reference/builder.md, "Building and checking the builder");
   - [`words.rs`](src/dev/words.rs): `words --in <file> --pc <hex> --out <file.ll> --list <file> [--count-checks]`:
-    each word as a function of its own, for `tests/test_lifter_semantics.py`;
+    each word as a function of its own, for `tests/py/test_lifter_semantics.py`;
   - `tools`: `tools.lock`, the build tools the builder carries: `check [--require]`, `install <folder> --system <s>`,
     `add`, `make <folder> --out <archive>` (build-driver's [`tools/cli.rs`](../build-driver/src/tools/cli.rs), which
     `longshot-packager tools` runs too; docs/dev/reference/releases.md, "tools.lock").
 
 ## Used by / uses
 
-Used by nothing in the workspace (it is the program); `tests/test_lifter_semantics.py` runs `dev words`, the site tests
-(`tests/sitehooks.py`) `dev site-hooks`; CI, tools-check.yml and Release's Longshot tools workflow run `dev tools`. Uses `build-driver`,
+Used by nothing in the workspace (it is the program); `tests/py/test_lifter_semantics.py` runs `dev words`; CI, tools-check.yml and Release's Longshot tools workflow run `dev tools`. Uses `build-driver`,
 `build-core`, `build-assets` (`dev share`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
 `profile` and `sites`.
 

@@ -1,4 +1,4 @@
-//! The game's side of the builder's file service on Linux, alone, for tests/test_builder_files_linux.py: the game's
+//! The game's side of the builder's file service on Linux, alone, for tests/py/test_builder_integration.py: the game's
 //! own client (game/crates/longshot-game/src/builder_link/slots.rs and files.rs, the same files the game builds) as a
 //! static library that exports `game_builder_file_fd`, linked into a test program with host/hos_file_linux.c and the
 //! game's `--wrap` flags; and two calls of Rust's std::fs, to see the link's wraps reach the standard library's calls.

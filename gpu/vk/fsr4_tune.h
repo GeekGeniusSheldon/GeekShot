@@ -1,5 +1,5 @@
 // AMD FSR 4's passes, tuned as the library hands them to the driver (vk_fsr4.cpp): plain functions over SPIR-V, no Vulkan
-// calls, so tests/test_fsr4_tune.py builds and runs them as they are.
+// calls, so gpu/vk/tests/fsr4/ builds and runs them as they are.
 //
 // Measured on an RX 6700 XT, Adrenalin 26.10.1, Windows 11 (FSR 4.1.2, 720p -> 1440p, raw AMD 9.01 ms SDR / 8.11 ms HDR),
 // each change checked against AMD's own output on that driver (passes 1, 2, 4, 5, 10, 12 and HDR postpass bit-exact; SDR

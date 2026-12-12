@@ -115,10 +115,13 @@ pub(crate) fn open_romfs(cx: &BuilderCx<'_>) -> Result<Box<dyn Romfs>> {
         // index of a `.nup` in its data folder, an unpacked dump's romfs linked in it. Files left at the version
         // folder's top are read only without them: a stale one there must not stand for the build played
         let game = crate::mods_state::Places::of(cx, cx.profile_dir.clone()).game_dir;
-        for (idx, romfs) in [
-            (build_core::game_layout::data(&game).join(game_files::romfs::INDEX_FILE), game.join("romfs")),
-            (v.join(game_files::romfs::INDEX_FILE), v.join("romfs")),
-        ] {
+        for (data, romfs) in [(build_core::game_layout::data(&game), game.join("romfs")), (v.clone(), v.join("romfs"))]
+        {
+            // (a dump read where it is, which the game reads before anything else)
+            if let Some(dump) = build_core::game_layout::romfs_noted(&data.join(build_core::game_layout::ROMFS_NOTE)) {
+                return Ok(Box::new(Folder::new(&dump).map_err(failed)?));
+            }
+            let idx = data.join(game_files::romfs::INDEX_FILE);
             if idx.is_file() {
                 return Ok(Box::new(Indexed(game_files::romfs::Index::open(&idx).map_err(failed)?)));
             }

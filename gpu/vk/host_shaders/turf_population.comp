@@ -32,6 +32,7 @@ layout(push_constant) uniform Controls {
     uint dispatch_base;
     uint mode;
     float fade_power;
+    uint layout_word;
 } pc;
 
 float density_at(float distance_fraction) {
@@ -147,6 +148,12 @@ void main() {
     uint count = min(end - start, 256u);
     for (uint index = gl_LocalInvocationIndex; index < count; index += gl_WorkGroupSize.x) {
         uint patch_record = records + 3 * (start + index);
+        // A patch can have two layouts the game chooses between: its blade writer keeps a record with bit 30 of the
+        // third word only while c3+0x60 has 0x20000, one with bit 29 only while it hasn't. Both drawn overlap and
+        // flash (Lake Hylia by the entrance to Zora's Domain).
+        uint layouts = terrain[patch_record + 2] & 0x60000000u;
+        uint shown = (pc.layout_word & 0x20000u) != 0u ? 0x40000000u : 0x20000000u;
+        if ((layouts & ~shown) != 0u) continue;
         uint position = terrain[patch_record];
         uint footprint = footprint_bin((terrain[patch_record + 1] >> 16) & 255u);
         vec2 pos = fma(horizontal_bytes(position), vec2(tile_size / 256.0), origin);

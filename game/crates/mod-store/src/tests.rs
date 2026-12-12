@@ -244,3 +244,109 @@ fn a_package_is_read_from_the_package_and_put_whole() {
     let r = store.put_package(&meta("a.b", "1.0.0"), &archive, t0()).unwrap();
     assert_eq!(r.hash, m.hash(), "the same hash from the package and from the store");
 }
+
+#[test]
+fn a_full_disk_is_said_as_no_space() {
+    let full = || std::io::Error::from(std::io::ErrorKind::StorageFull);
+    assert_eq!(Error::io("/c/mods/blobs/x", full()).code(), "no_space");
+    let blob = blobstore::Error::Io { path: "/c/mods/blobs/x".into(), source: full() };
+    assert_eq!(Error::Blob(blob).code(), "no_space");
+    assert_eq!(Error::io("/c/mods/x", std::io::Error::other("other")).code(), "failed");
+}
+
+/// The process's peak resident memory (Linux's `VmHWM`), in bytes.
+#[cfg(target_os = "linux")]
+fn peak_rss() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kb = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap().trim().trim_end_matches(" kB");
+    kb.trim().parse::<u64>().unwrap() * 1024
+}
+
+/// A stored zip written to `path` a part at a time: `mod.toml`, then `data/big.dat` of `len` bytes of 7, never in
+/// memory whole. Its content hash.
+#[cfg(target_os = "linux")]
+fn write_big_zip(path: &std::path::Path, len: u32) -> String {
+    use content::archive::Digest as _;
+    use std::io::Write as _;
+    let manifest = b"api = \"0.1\"\n";
+    let chunk = vec![7u8; 1 << 20];
+    let (mut crc, mut sha) = (content::crc::Crc32::default(), content::archive::Sha256::new());
+    let mut left = len as usize;
+    while left > 0 {
+        let n = left.min(chunk.len());
+        crc.update(&chunk[..n]);
+        sha.update(&chunk[..n]);
+        left -= n;
+    }
+    let (crc, digest) = (crc.value(), format!("{:x}", sha.finalize()));
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let mut central = Vec::new();
+    let mut at = 0u32;
+    let entries: [(&str, u32, u32); 2] =
+        [("mod.toml", content::crc::crc32(manifest), manifest.len() as u32), ("data/big.dat", crc, len)];
+    for (name, crc, size) in entries {
+        let head = |sig: u32, out: &mut Vec<u8>, central: bool, offset: u32| {
+            out.extend_from_slice(&sig.to_le_bytes());
+            if central {
+                out.extend_from_slice(&20u16.to_le_bytes());
+            }
+            out.extend_from_slice(&20u16.to_le_bytes());
+            out.extend_from_slice(&0x0800u16.to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            out.extend_from_slice(&0u32.to_le_bytes());
+            out.extend_from_slice(&crc.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&size.to_le_bytes());
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes());
+            if central {
+                out.extend_from_slice(&[0u8; 6]);
+                out.extend_from_slice(&(0o100_644u32 << 16).to_le_bytes());
+                out.extend_from_slice(&offset.to_le_bytes());
+            }
+            out.extend_from_slice(name.as_bytes());
+        };
+        let mut local = Vec::new();
+        head(0x0403_4b50, &mut local, false, at);
+        head(0x0201_4b50, &mut central, true, at);
+        out.write_all(&local).unwrap();
+        if name == "mod.toml" {
+            out.write_all(manifest).unwrap();
+        } else {
+            let mut left = size as usize;
+            while left > 0 {
+                let n = left.min(chunk.len());
+                out.write_all(&chunk[..n]).unwrap();
+                left -= n;
+            }
+        }
+        at += local.len() as u32 + size;
+    }
+    out.write_all(&central).unwrap();
+    out.write_all(&0x0605_4b50u32.to_le_bytes()).unwrap();
+    out.write_all(&[0u8; 4]).unwrap();
+    out.write_all(&2u16.to_le_bytes()).unwrap();
+    out.write_all(&2u16.to_le_bytes()).unwrap();
+    out.write_all(&(central.len() as u32).to_le_bytes()).unwrap();
+    out.write_all(&at.to_le_bytes()).unwrap();
+    out.write_all(&0u16.to_le_bytes()).unwrap();
+    out.flush().unwrap();
+    let man = content::archive::sha256_hex(manifest);
+    mods_stamp::tree_hash_of_digests([("data/big.dat", digest.as_str()), ("mod.toml", man.as_str())])
+}
+
+/// F16: a package's files are hashed as they unpack, a part at a time: an entry of 512 MiB is never read into memory
+/// whole (before, `PackageFiles::open` read each entry into a buffer of its size, up to 4 GiB). Each test runs in a
+/// process of its own (nextest), so the process's peak is this test's.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_package_s_large_entry_is_hashed_without_holding_it() {
+    let s = Scratch::new("package-large-entry");
+    let lsmod = s.path().join("a.lsmod");
+    let want = write_big_zip(&lsmod, 512 << 20);
+    let before = peak_rss();
+    let m = PackageFiles::open(&lsmod, None).unwrap();
+    let grew = peak_rss().saturating_sub(before);
+    assert_eq!(m.hash(), want);
+    assert!(grew < 64 << 20, "the peak grew by {grew} bytes opening it");
+}

@@ -1,0 +1,132 @@
+/* What host/nn_fs.c and hos_close.c's hos_close_finish call from the rest of the runtime, for save_commit.cpp; failure
+   injection at the Win32 boundary (linked with --wrap) and a count of save_lock's takes. */
+#include "hos.h"
+#include <windows.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+unsigned char test_guest[2 * 1024 * 1024];
+char test_logs[1024 * 1024];
+int hos_trace, hos_hle_stats, test_fail_renames, test_crash_apply, test_apply_count;
+int test_fail_journal_move, test_fail_journal_delete, test_committed_deletes, test_save_locks;
+/* save_lock's events in order: one counter for every event; the first ask (a take called) and the first get (the take
+   returned) since the check zeroed them, and test_save_lock_event() for the check's own (its release) */
+int test_save_lock_seq, test_save_lock_asked, test_save_lock_got;
+int test_save_lock_event(void) { return __atomic_add_fetch(&test_save_lock_seq, 1, __ATOMIC_SEQ_CST); }
+static void first(int *at) {
+    int zero = 0;
+    const int now = test_save_lock_event();
+    __atomic_compare_exchange_n(at, &zero, now, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+}
+void hos_hle_counted(HleCount *h, void (*fn)(Ctx *c), Ctx *c) { (void)h, fn(c); }
+void game_save_note(int kind, const char *rel) { (void)kind, (void)rel; }
+
+static pthread_rwlock_t *test_save_lock;
+int __real_pthread_rwlock_wrlock(pthread_rwlock_t *lock);
+int __real_pthread_rwlock_rdlock(pthread_rwlock_t *lock);
+int __wrap_pthread_rwlock_wrlock(pthread_rwlock_t *lock) {
+    if (!test_save_lock) test_save_lock = lock;   /* (the first mount takes save_lock first) */
+    if (lock != test_save_lock) return __real_pthread_rwlock_wrlock(lock);
+    __atomic_fetch_add(&test_save_locks, 1, __ATOMIC_SEQ_CST);
+    first(&test_save_lock_asked);
+    const int r = __real_pthread_rwlock_wrlock(lock);
+    first(&test_save_lock_got);
+    return r;
+}
+int __wrap_pthread_rwlock_rdlock(pthread_rwlock_t *lock) {
+    if (lock != test_save_lock) return __real_pthread_rwlock_rdlock(lock);
+    __atomic_fetch_add(&test_save_locks, 1, __ATOMIC_SEQ_CST);
+    first(&test_save_lock_asked);
+    const int r = __real_pthread_rwlock_rdlock(lock);
+    first(&test_save_lock_got);
+    return r;
+}
+void test_hold_save_lock(void) { __real_pthread_rwlock_wrlock(test_save_lock); }
+void test_release_save_lock(void) { pthread_rwlock_unlock(test_save_lock); }
+/* 1 when no thread holds save_lock, read or write (a refused hos_fs_save_root must leave it so) */
+int test_save_lock_free(void) {
+    if (pthread_rwlock_trywrlock(test_save_lock)) return 0;
+    pthread_rwlock_unlock(test_save_lock);
+    return 1;
+}
+
+/* (the builder's hello: TEST_SAID_<key> in the environment) */
+int game_builder_said(const char *key, char *out, size_t cap) {
+    char name[64];
+    snprintf(name, sizeof name, "TEST_SAID_%s", key);
+    const char *v = getenv(name);
+    if (!v) return -1;
+    const size_t n = strlen(v);
+    if (n + 1 > cap) return -2;
+    memcpy(out, v, n + 1);
+    return (int)n;
+}
+void hos_log(const char *fmt, ...) {
+    size_t at = strlen(test_logs);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(test_logs + at, sizeof test_logs - at, fmt, ap);
+    va_end(ap);
+    at = strlen(test_logs);
+    if (at + 1 < sizeof test_logs) test_logs[at] = '\n', test_logs[at + 1] = 0;
+}
+void hos_fatal(Ctx *c, const char *fmt, ...) { (void)c, (void)fmt; abort(); }
+int hos_vcore_away(void) { return 0; }
+void hos_vcore_back(void) {}
+int hos_commit(uint64_t a, uint64_t n) { return a < sizeof test_guest && n <= sizeof test_guest - a; }
+int64_t hos_now_ns(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+void hos_sleep_ns(int64_t n) { (void)n; }
+int hos_mods_romfs(const char *r, char *o, size_t n) { (void)r, (void)o, (void)n; return 0; }
+int hos_mods_dir_extras(const char *r, const char *b, void (*f)(void *, const char *, int, uint64_t), void *a) {
+    (void)r, (void)b, (void)f, (void)a; return 0;
+}
+int hos_blank_cached_icon(const char *g, const char *h) { (void)g, (void)h; return 0; }
+int hos_ultrawide_redirect(const char *g, char *o, size_t n) { (void)g, (void)o, (void)n; return 0; }
+int hos_stand_in_damaged(const char *g, char *p, size_t n) { (void)g, (void)p, (void)n; return 0; }
+void hos_movie_opened(const char *g) { (void)g; }
+size_t hos_zs_frame(void *d, size_t cap, const void *s, size_t n) { (void)d, (void)cap, (void)s, (void)n; return 0; }
+size_t hos_zs_frame_head(void *d, size_t cap, const void *s, size_t n) { (void)d, (void)cap, (void)s, (void)n; return 0; }
+
+static int ends(const char *s, const char *end) {
+    const size_t n = strlen(s), m = strlen(end);
+    return n >= m && !strcmp(s + n - m, end);
+}
+BOOL __real_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags);
+BOOL __wrap_MoveFileExA(LPCSTR a, LPCSTR b, DWORD flags) {
+    if (ends(a, ".journal") && test_fail_journal_move) return SetLastError(ERROR_ACCESS_DENIED), FALSE;
+    if (ends(a, ".longshot-new")) {
+        if (test_crash_apply && ++test_apply_count == test_crash_apply) _exit(86);
+        if (test_fail_renames) return test_fail_renames--, SetLastError(ERROR_ACCESS_DENIED), FALSE;
+    }
+    return __real_MoveFileExA(a, b, flags);
+}
+/* (a rename's retries wait 50 ms each, 20 times: a failure injected for good made each such Commit a second long.
+   A millisecond keeps them a wait without the second; nothing here counts the time) */
+void __real_Sleep(DWORD ms);
+void __wrap_Sleep(DWORD ms) { __real_Sleep(ms > 1 ? 1 : ms); }
+BOOL __real_DeleteFileA(LPCSTR path);
+BOOL __wrap_DeleteFileA(LPCSTR path) {
+    if (strstr(path, "/save/")) test_committed_deletes++;
+    if (ends(path, ".journal") && test_fail_journal_delete) return SetLastError(ERROR_ACCESS_DENIED), FALSE;
+    return __real_DeleteFileA(path);
+}
+
+/* (hos_close_finish's other calls: what it waits for is nn_fs.c's) */
+void hos_log_flush(void) {}
+void hos_input_movie_close(void) {}
+void hos_pad_speaker_shutdown(void) {}
+void hos_sdl_vibration_shutdown(void) {}
+void hos_ab_end(void) {}
+void game_shutdown(void) {}
+void hos_net_finish(void) {}
+void hos_crash_clean_end(void) {}
+#include "cut/fs_close_finish.inc"

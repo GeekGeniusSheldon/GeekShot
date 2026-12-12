@@ -1,0 +1,148 @@
+# Pieces of vk_shader.cpp its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[shader_parse_code]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  {between = ["constexpr uint32_t kControlMagic", "/// A stage's package"]},
+  {between = ["struct Code {", "/// Whether this is a control section"]},
+  {block = "uint64_t code_key("},
+  {block = "Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t key) {"},
+  {block = "Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area) {"},
+]
+
+[[shader_parse_code.mutant]]
+name = "the capture refuses the program at the word"
+replace = [["            native.pop_back();\n", "            return c.why = \"the branch goes outside the program\", c;\n"]]
+
+[subgroup_internal]
+source = "gpu/vk/vk_internal.h"
+parts = [
+  {between = ["inline bool pins_32(", "/// (longshot) Where a storage buffer binding starts"]},
+  {between = ["inline uint64_t storage_binding_align()", "/// A range of guest memory"]},
+]
+
+[subgroup_profiles]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  {between = ["Shader::Profile make_profile(", "Shader::HostTranslateInfo host_info()"]},
+  {between = ["const Shader::Profile& profile()", "const std::vector<SharedCode>& codes_of("]},
+]
+
+[subgroup_stamp]
+source = "gpu/vk/vk_shader.cpp"
+between = ["    const uint32_t lanes[]", "    // (the records keep Shader::Info"]
+
+[subgroup_warp]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_warp.cpp"
+parts = [
+  {between = ["Id HostThreadId(", "Id GuestLane("]},
+  {between = ["bool UseShuffleFallback(", "Id ShuffleAbsolute("]},
+]
+
+# (test_early_fragment_tests: the control section's head, Code, and the choice of early fragment tests, #1463)
+[shader_early_code]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{between = ["constexpr uint32_t kControlSize", "\n"]}, {block = "struct Code {"}]
+
+[shader_early_head]
+source = "gpu/vk/vk_shader.cpp"
+between = ["Code parse_code(const uint8_t* ctl, const std::vector<uint8_t>& area, uint64_t key) {", "    const bool graphics = st != 5;"]
+end_first = true
+replace = [["Code parse_code(", "Code parse_head("]]
+
+[shader_early_choice]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "bool early_fragment_tests_on() {"}, {block = "bool fragment_tests_early("}]
+
+[[shader_early_choice.mutant]]
+name = "a program that writes depth is tested first"
+replace = [["fs.early_fragment_tests && !stores_frag_depth &&", "fs.early_fragment_tests &&"]]
+
+# (global_table_loop: when the storage buffer tables are searched in a loop)
+[table_loop_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool table_loop_wanted("
+
+[[table_loop_wanted.mutant]]
+name = "the loop without dynamic indexing"
+replace = [[") && dynamic_indexing;", ");"]]
+
+# (test_nonuniform_image_arrays: the profile's nonuniform indexing by the GPU's features, and the stamp's word for it)
+[nonuniform_profile]
+source = "gpu/vk/vk_shader.cpp"
+between = ["Shader::Profile make_profile(", "Shader::HostTranslateInfo host_info()"]
+
+[nonuniform_binding_align]
+source = "gpu/vk/vk_internal.h"
+between = ["inline uint64_t storage_binding_align()", "/// A range of guest memory"]
+
+[nonuniform_stamp]
+source = "gpu/vk/vk_shader.cpp"
+between = ["    // (and which descriptor arrays the GPU indexes nonuniformly", "    // (RX_VK_GP_, not RX_VK_GP"]
+
+# (test_not_translated_counts: each reason a program is not translated counted past its 30 named lines)
+[fail_counts]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{between = ["constexpr char network_left_out[] =", "\n"]},
+         {between = ["std::atomic<int64_t> st_translated, st_failed, st_translate_ns;", "\n"]},
+         {between = ["constexpr int64_t kFailNamed = 30;", "\n"]},
+         {between = ["std::atomic<int64_t> st_left_out, st_not_translated, st_mesh_not_translated, st_stage_failed;", "\n"]}]
+
+[fail_translate_catch]
+source = "gpu/vk/vk_shader.cpp"
+between = ["        p.failed = true;\n        const bool trial = forced", "\n    st_translate_ns"]
+end_first = true
+
+[fail_mesh_catch]
+source = "gpu/vk/vk_shader.cpp"
+between = ["        p.failed = true;\n        st_failed++;\n        if (st_mesh_not_translated", "\n    st_translate_ns"]
+
+[fail_lines]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "void seed_stage_failed(const Code& c, uint64_t program) {"}, {block = "void shader_fail_lines() {"}]
+
+# (batch 11: a stage's code read and lowered once at its first use)
+[live_readers]
+source = "gpu/vk/vk_shader.cpp"
+between = ["\nCode parse_code(", "/// A control section and its code"]
+unique = false
+
+[live_codes]
+source = "gpu/vk/vk_shader.cpp"
+between = ["std::unordered_map<uint64_t, std::vector<SharedCode>> codes;", "\n"]
+
+[live_codes_of]
+source = "gpu/vk/vk_shader.cpp"
+block = "const std::vector<SharedCode>& codes_of(const NvnState& s) {"
+
+
+[live_stage_array]
+source = "gpu/vk/vk_shader.cpp"
+between = ["    SharedCode stage_code[8];", "\n"]
+
+[live_job]
+source = "gpu/vk/vk_shader.cpp"
+between = ["        return raw->failed ? nullptr : raw;\n    }\n    struct Job {", "    return raw;\n}"]
+replace = [["        return raw->failed ? nullptr : raw;\n    }\n", ""]]
+
+# (batch 21-22) the 32-lane pin and its compute call; the shader module guard
+[pin_subgroup]
+source = "gpu/vk/vk_draw.cpp"
+block = "void pin_subgroup("
+
+[pin_compute_call]
+source = "gpu/vk/vk_draw.cpp"
+between = ["if (compute_pin_needed(p)) pin_subgroup(st,", "\n"]
+
+[guarded_shader_module]
+source = "gpu/vk/vk_draw.cpp"
+block = "__declspec(noinline) VkResult guarded_shader_module("
+
+# (batch 23-24: a stage's translation pools, reused by its thread, freed when their squash is refused)
+[translation_pools]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{between = ["struct Pools {", "\n};\n"]}, {block = "std::vector<std::unique_ptr<Pools>>& spare_pools() {"},
+         {between = ["constexpr size_t kSparePoolBytes", ";\n"]}, {between = ["struct Translation {", "\n};\n"]}]
+replace = [["std::vector<std::unique_ptr<Pools>>& spare_pools() {", "};\nstd::vector<std::unique_ptr<Pools>>& spare_pools() {"],
+           ["struct Translation {", ";\nstruct Translation {"]]

@@ -67,7 +67,7 @@ fn prepare_file(path: Option<&str>, text: &str) {
 
 /// `<profile>\<name>` (host/longshot_profile.h `longshot_profile_path`, made whole): `None` without a profile.
 fn profile_part(env: &Env, name: &str, cwd: &Path) -> Option<String> {
-    let p = env.get("LONGSHOT_PROFILE")?;
+    let p = env.get("LONGSHOT_MODPACK").or_else(|| env.get("LONGSHOT_PROFILE"))?;
     let mut n = p.len();
     while n > 1 && matches!(p.as_bytes()[n - 1], b'\\' | b'/') {
         n -= 1;
@@ -137,7 +137,7 @@ fn args_of(args: &[String]) -> Args {
 /// The profile's saves folder made and tried (host/save_dir.h `hos_save_dir_check_from`): `None` when there is no
 /// profile or it cannot be used (the game then refuses to start, and says why).
 fn saves_of(env: &Env) -> Option<String> {
-    let p = env.get("LONGSHOT_PROFILE")?;
+    let p = env.get("LONGSHOT_MODPACK").or_else(|| env.get("LONGSHOT_PROFILE"))?;
     let mut n = p.len();
     while n > 1 && matches!(p.as_bytes()[n - 1], b'\\' | b'/') {
         n -= 1;
@@ -215,6 +215,18 @@ fn nup_of(image: Option<&str>, game: &str, cwd: &Path) -> Option<String> {
         index = format!("{dir}\\data\\longshot_romfs.idx"); // (an organized folder's, #2708)
     }
     exists(&index).then(|| nup_named(Path::new(&index))).flatten().and_then(|n| whole(Some(&n), cwd))
+}
+
+/// The note beside the image (the game folder's when started with nothing) and the dump's romfs folder it names,
+/// when that is the dump the game folder was built from.
+fn noted_romfs(image: Option<&str>, game: &str) -> Option<(String, String)> {
+    let dir = match image {
+        Some(im) => Path::new(im).parent()?.to_path_buf(),
+        None => crate::game_layout::data(Path::new(game)),
+    };
+    let note = dir.join(crate::game_layout::ROMFS_NOTE);
+    let romfs = crate::game_layout::romfs_granted(Path::new(game), &note)?;
+    Some((note.to_str()?.to_owned(), romfs.to_str()?.to_owned()))
 }
 
 /// The settings' own folder: the file's parent when that is named `settings`, else none (no folder of its own:
@@ -344,10 +356,11 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     let os_args: Vec<std::ffi::OsString> = cmd.get_args().map(std::ffi::OsStr::to_owned).collect();
     let user = crate::user_folder::user_of(Path::new(cmd.get_program()), &os_args, &cwd, &get, false, &mut notes)
         .and_then(|u| u.to_str().map(str::to_owned));
+    // (a dump read where it is, named beside the image, before any romfs folder: host/hos_main.c)
+    let noted = a.romfs.is_none().then(|| noted_romfs(image_arg(&a, &cwd).as_deref(), &game)).flatten();
     let romfs = match &a.romfs {
         Some(r) => whole(Some(r), &cwd),
-        None if beside => Some(format!("{game}\\romfs")),
-        None => None,
+        None => noted.as_ref().map(|n| n.1.clone()).or_else(|| beside.then(|| format!("{game}\\romfs"))),
     };
     let image = whole(a.image.as_deref(), &cwd);
 
@@ -355,6 +368,13 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     // profile.json, the items journal; and the profile's trust.json, which it reads)
     // (settings.toml made empty: the game reads an empty one as none, and an older Longshot's file beside it into it)
     prepare_file(settings.and_then(Path::to_str), "");
+    let modpack = whole(env.get("LONGSHOT_MODPACK"), &cwd);
+    let mut pack_release = None;
+    if let Some(dir) = &modpack {
+        make_dirs(&format!(r"{dir}\settings"));
+        make_dirs(&format!(r"{dir}\modstore"));
+        pack_release = profile_part(&env, "release", &cwd).filter(|d| is_dir(Some(d)));
+    }
     let mods_list = profile_part(&env, "profile.json", &cwd);
     let trust = profile_part(&env, "trust.json", &cwd);
     if let Some(u) = &user {
@@ -368,7 +388,7 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
     // folder's in every run)
     let items_per_save_tree =
         crate::game_layout::has_feature(Path::new(&game), crate::game_layout::ITEMS_PER_SAVE_TREE);
-    if !(items_per_save_tree && (save_dir.is_some() || env.get("LONGSHOT_PROFILE").is_some())) {
+    if modpack.is_none() && !(items_per_save_tree && (save_dir.is_some() || env.get("LONGSHOT_PROFILE").is_some())) {
         prepare_file(plan::items_file(user.as_deref()).as_deref(), "");
     }
     if save_dir.as_deref().is_some_and(|s| share_root(s) > 0) {
@@ -444,12 +464,15 @@ pub(crate) fn plan_for(cmd: &std::process::Command, settings: Option<&Path>) -> 
         items_per_save_tree,
         // (the settings folder read alone: its file is the builder's to write, the channel's settings_write)
         settings_dir,
+        modpack,
+        pack_release,
         mods_list: mods_list.filter(|p| exists(p)),
         mods_trust: trust.filter(|p| exists(p)),
         mods_dir,
         dev_mods,
         mod_store,
         romfs: romfs.filter(|r| is_dir(Some(r))),
+        romfs_note: noted.map(|n| n.0),
         image: image.filter(|i| exists(i)),
         nup: nup_of(image_arg(&a, &cwd).as_deref(), &game, &cwd),
         local_appdata: local.clone(),

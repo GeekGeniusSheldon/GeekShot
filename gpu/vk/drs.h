@@ -1,6 +1,6 @@
 // (longshot) Continuous framegen-aware host Dynamic Resolution Scaling (DRS) for Render resolution = Auto
 // (opts.resolution == 0; RX_VK_DRS=0 turns it off and restores the game's own dynamic resolution).
-// Pure deterministic controller: no Vulkan, no menu, no file writes. Checked by tests/test_drs.py.
+// Pure deterministic controller: no Vulkan, no menu, no file writes. Checked by gpu/vk/tests/upscale/drs.cpp.
 //
 // Unlike auto_settings::tune() (one-shot hardware profiler for Auto (this PC)), DRS runs continuously whenever
 // Render resolution is Auto (including with Frame Generation and Custom presets) without ever mutating the saved
@@ -67,11 +67,11 @@ inline int min_percent_for_option(int option) {
     }
 }
 
-/// Map the `drs_target` option to a native frame rate: 0 = Auto (the FPS cap, no higher than the display's refresh with
-/// V-Sync; the refresh when uncapped), else a fixed rate.
-inline int target_fps_for_option(int option) {
-    static const int rates[] = {0, 30, 40, 45, 48, 50, 60, 72, 80, 90, 100, 120, 144, 165, 180, 240};   // (the Game frame rate cap's rates)
-    return option > 0 && option < (int)(sizeof rates / sizeof rates[0]) ? rates[option] : 0;
+/// The `drs_target_fps` setting as a native frame rate: 0 = Auto (the FPS cap, no higher than the display's refresh with
+/// V-Sync; the refresh when uncapped), else the rate itself (a preset's or the player's own, 20 to 240: a lower one
+/// counts as 20, past the top as 240).
+inline int target_fps_for_option(int fps) {
+    return fps <= 0 ? 0 : std::clamp(fps, 20, 240);
 }
 
 enum class Action : int { Inactive = 0, Hold = 1, StepDown = 2, StepUp = 3 };
@@ -88,7 +88,7 @@ struct Sample {
     int upscaler = upscaler_rows::GAME;
     int saved_resolution = 0;   // opts.resolution (DRS runs ONLY when == 0)
     int min_percent = kMinPercent;   // floor percentage from opts.drs_min_scale (33..75)
-    int target_fps = 0;         // opts.drs_target as a rate: 0 = Auto (the cap / the display's refresh)
+    int target_fps = 0;         // opts.drs_target_fps as a rate: 0 = Auto (the cap / the display's refresh)
     bool integrated_gpu = false;
     bool enabled = true;        // RX_VK_DRS != 0
 };

@@ -1,0 +1,8 @@
+# The render targets' wiring (tests/README.md): text a source must have. Rules inside one function or an order are
+# target_wiring.cpp's.
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ['SETTING(RX_VK_TARGET_REUSE_MEMORY, "system/memory-settings:target_reuse_memory")',
+       'SETTING(RX_VK_POOL_IDLE, "system/memory-settings:target_pool_idle_presents")']
+why = "the take by size and the pool's idle wait are switches with their settings"

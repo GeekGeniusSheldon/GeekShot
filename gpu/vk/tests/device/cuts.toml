@@ -1,0 +1,430 @@
+# Pieces of the device code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[gcn_shared_warp_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool shared_warp_wanted("
+
+[driver_choice_load_global]
+source = "gpu/vk/vk_main.cpp"
+block = "bool load_global() {"
+
+[device_load_global]
+source = "gpu/vk/vk_main.cpp"
+block = "bool load_global()"
+
+[maxwell_bc4_hook]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (dev.policy.maxwell_bc4_pass_split"
+
+[[maxwell_bc4_hook.mutant]]
+name = "the pass not ended before the matching draw"
+replace = [
+  ["end_pass(cmd);", ""],
+]
+
+[coopmat_probe]
+source = "gpu/vk/vk_coopmat.cpp"
+parts = [
+  { block = "bool wmma16_result_matches(" },
+  { block = "bool run_shader(" },
+]
+
+[[coopmat_probe.mutant]]
+name = "a dispatch that may still run has its buffer destroyed when the wait gives up"
+replace = [
+  ["if (submitted && !ok) {", "if (false) {"],
+]
+
+[qp_priority]
+source = "gpu/vk/vk_main.cpp"
+between = [
+  "    VkDeviceQueueGlobalPriorityCreateInfoKHR queue_priority[2]",
+  "    // (longshot) Intel XeSS's features",
+]
+
+[qp_made]
+source = "gpu/vk/vk_main.cpp"
+between = ["    VkResult made = vkCreateDevice(", "    if (made != VK_SUCCESS) {"]
+
+[[qp_made.mutant]]
+name = "a refused device not made again without the level"
+replace = [
+  ["for (auto& x : qs) x.pNext = nullptr;", ""],
+]
+
+# (gpu_clock's check: the rules (gpu/vk/gpu_clock.h) and the waits' timing (vk_gpu_clock.h), whole, so that the handheld
+# APU check's negative controls below can change the rules; the waits' header takes the rules' cut for gpu_clock.h, so the
+# check holds one copy of them)
+[gpu_clock_rules]
+source = "gpu/vk/gpu_clock.h"
+whole = true
+
+# (each behaviour control names the check meant to catch it: GPU_CLOCK_MUTANT_CATCH, a part of that check's failure text,
+# defined by its second replace. Where that check fails (gpu_clock.cpp: among its failures; gpu_clock_device.cpp: its
+# first), the run prints GPU_CLOCK_MUTANT_CAUGHT and the text and exits 1 (gpu_clock_mutant.h), and its output wants that
+# line: a run that fails elsewhere or crashes is no catch. A layout control must be refused by the build at its
+# static_assert)
+[[gpu_clock_rules.mutant]]
+name = "the unit limit off by one"
+replace = [
+  ["if (a.cus > kHandheldCus)",
+   "if (a.cus > kHandheldCus + 1)"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"17 compute units: not\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: 17 compute units: not"
+
+[[gpu_clock_rules.mutant]]
+name = "the FUSION check dropped"
+replace = [
+  ["if (!a.fusion) return",
+   "if (false) return"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"not an APU, in a laptop: not\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: not an APU, in a laptop: not"
+
+[[gpu_clock_rules.mutant]]
+name = "the battery check dropped"
+replace = [
+  ["if (!a.battery) return",
+   "if (false) return"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"the same APU with no battery: not\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the same APU with no battery: not"
+
+[[gpu_clock_rules.mutant]]
+name = "a 256-bit bus let through"
+replace = [
+  ["if (a.bus_bits >= kWideBusBits)",
+   "if (a.bus_bits > kWideBusBits)"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"a 16-unit Strix Halo, 256-bit bus: not\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a 16-unit Strix Halo, 256-bit bus: not"
+
+[[gpu_clock_rules.mutant]]
+name = "the check not asked at the start"
+replace = [
+  ["f.handheld = io.handheld();",
+   "(void)io;"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"not a handheld-class APU: checked, the driver's own\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: not a handheld-class APU: checked, the driver's own"
+
+[[gpu_clock_rules.mutant]]
+name = "adaptive taken on any AMD GPU"
+replace = [
+  ["if (!f.deck && !f.handheld)",
+   "if (!f.deck && !f.amd)"],
+  ["#pragma once",
+   "#pragma once\n#define GPU_CLOCK_MUTANT_CATCH \"adaptive on another AMD GPU: not measured, left to the driver, said\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: adaptive on another AMD GPU: not measured, left to the driver, said"
+
+[gpu_clock_waits]
+source = "gpu/vk/vk_gpu_clock.h"
+whole = true
+replace = [['#include "gpu_clock.h"', '#include "cut/gpu_clock_rules.inc"']]
+
+[gpu_clock_device]   # (the whole file, its renderer headers declared by the check)
+source = "gpu/vk/vk_gpu_clock.cpp"
+whole = true
+replace = [
+  ['#include "settings/settings.h"', ""],
+  ['#include "vk_internal.h"', ""],
+  # (the rule's tick, 500 ms, scaled by 1/20 so the check runs in seconds and can share the machine: the check's kTickMs,
+  # its game's waits scaled alike; the rule's times in ns (settling, hold) stay the code's, the check moves its clock)
+  ["do std::this_thread::sleep_for(std::chrono::milliseconds(500));", "do std::this_thread::sleep_for(std::chrono::milliseconds(25));"],
+]
+
+[[gpu_clock_device.mutant]]
+name = "the rule's thread ticks without its sleep"
+replace = [
+  ["do std::this_thread::sleep_for(std::chrono::milliseconds(25));", "do std::this_thread::yield();"],
+]
+
+[[gpu_clock_device.mutant]]
+name = "the game's waits not sampled once a late read back confirms the standard"
+replace = [
+  ["gpu_clock_adapting.store(true, std::memory_order_relaxed);\n        logf(\"vk: GPU clock: adaptive: the power level reads back", "gpu_clock_adapting.store(false, std::memory_order_relaxed);\n        logf(\"vk: GPU clock: adaptive: the power level reads back"],
+]
+
+# (the handheld APU check's negative controls in the device code: each fails the check where its GPU_CLOCK_MUTANT_CATCH says, as the rules' above)
+[[gpu_clock_device.mutant]]
+name = "a controller's battery taken as the system's"
+replace = [
+  ['return strcmp(scope, "Device") != 0;',
+   "return 1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"an APU on a desktop, a controller's battery: checked, nothing opened for a state\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: an APU on a desktop, a controller's battery: checked, nothing opened for a state"
+
+[[gpu_clock_device.mutant]]
+name = "a battery of scope System refused"
+replace = [
+  ['return strcmp(scope, "Device") != 0;',
+   'return strcmp(scope, "Device") != 0 && strcmp(scope, "System") != 0;'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a battery of scope System: handheld\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a battery of scope System: handheld"
+
+[[gpu_clock_device.mutant]]
+name = "a scope whose read is refused taken as the system's battery"
+replace = [
+  ["if (!read) return 0;",
+   "if (!read) return 1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a scope whose read is refused (a device going away): not the system's battery\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a scope whose read is refused \\(a device going away\\): not the system's battery"
+
+[[gpu_clock_device.mutant]]
+name = "a scope that cannot be opened taken as none"
+replace = [
+  ["if (!s) return errno == ENOENT ? -1 : 0;",
+   "if (!s) return -1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a scope that cannot be opened (ENODEV): not the system's battery\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a scope that cannot be opened \\(ENODEV\\): not the system's battery"
+
+[[gpu_clock_device.mutant]]
+name = "a supply gone between its type and its scope taken as the system's battery"
+replace = [
+  ['if (says < 0) says = read_line(p, type, sizeof type) && !strcmp(type, "Battery");',
+   "if (says < 0) says = 1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were"
+
+[[gpu_clock_device.mutant]]
+name = "a supply still being added taken as the system's battery"
+replace = [
+  ["says = added ? system_scope(q, scope, sizeof scope) : 0;",
+   "says = system_scope(q, scope, sizeof scope);"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a controller being added (no scope, no power folder yet): not the system's battery\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a controller being added \\(no scope, no power folder yet\\): not the system's battery"
+
+[[gpu_clock_device.mutant]]
+name = "a supply added during the check: its scope not asked again"
+replace = [
+  ["says = added ? system_scope(q, scope, sizeof scope) : 0;",
+   "says = added ? -1 : 0;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were"
+
+[[gpu_clock_device.mutant]]
+name = "the scan stopped at the first battery"
+replace = [
+  ["found = says > 0;",
+   "found = says > 0;\n            break;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a controller listed before the battery: the battery still found\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a controller listed before the battery: the battery still found"
+
+[[gpu_clock_device.mutant]]
+name = "a scope there but not readable on the second ask taken as none"
+replace = [
+  ['if (says < 0) says = read_line(p, type, sizeof type) && !strcmp(type, "Battery");',
+   'if (says < 0 || (says == 0 && !*scope)) says = read_line(p, type, sizeof type) && !strcmp(type, "Battery");'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a controller being added (no scope, no power folder yet): not the system's battery\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a controller being added \\(no scope, no power folder yet\\): not the system's battery"
+
+[[gpu_clock_device.mutant]]
+name = "the type read again after a scope that said no"
+replace = [
+  ["says = added ? system_scope(q, scope, sizeof scope) : 0;",
+   "says = added ? system_scope(q, scope, sizeof scope) : 0;\n                if (says == 0) (void)read_line(p, type, sizeof type);"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a controller being added: its power folder asked, its type read once\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a controller being added: its power folder asked, its type read once"
+
+[[gpu_clock_device.mutant]]
+name = "a supply's power folder left open"
+replace = [
+  ["if (added) closedir(added);",
+   "(void)0;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a Phoenix handheld, Adaptive: checked, then Adapt's start: the calls were"
+
+[[gpu_clock_device.mutant]]
+name = "the hwmon scan stopped at the first other entry"
+replace = [
+  ['if (strncmp(e->d_name, "hwmon", 5)) continue;',
+   'if (strncmp(e->d_name, "hwmon", 5)) break;'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a power file: its limit in the log\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a power file: its limit in the log"
+
+[[gpu_clock_device.mutant]]
+name = "the supplies folder left open at a battery of scope System"
+replace = [
+  ["int says = system_scope(q, scope, sizeof scope);",
+   "int says = system_scope(q, scope, sizeof scope);\n            if (says > 0) return true;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"every case closed each folder it opened\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: every case closed each folder it opened"
+
+[[gpu_clock_device.mutant]]
+name = "the probe's node as descriptor 0 left open"
+replace = [
+  ["            ::close(fd);\n        }\n        a.battery",
+   "            if (fd > 0) ::close(fd);\n        }\n        a.battery"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the node as descriptor 0: closed right after its device info\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the node as descriptor 0: closed right after its device info"
+
+[[gpu_clock_device.mutant]]
+name = "the hwmon folder left open with no power file read"
+replace = [
+  ["        closedir(d);\n        return uw >= 0 ? uw : there ? -2 : -1;",
+   "        if (uw < 0) return there ? -2 : -1;\n        closedir(d);\n        return uw >= 0 ? uw : there ? -2 : -1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a power file that is not a number: its folder closed\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a power file that is not a number: its folder closed"
+
+[[gpu_clock_device.mutant]]
+name = "the node as descriptor 0 not asked"
+replace = [
+  ["        const int fd = open();\n        if (fd >= 0) {",
+   "        const int fd = open();\n        if (fd > 0) {"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the node as descriptor 0: its device info read\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the node as descriptor 0: its device info read"
+
+[[gpu_clock_device.mutant]]
+name = "FUSION beside other flags refused"
+replace = [
+  ["a.fusion = (flags & kFusion) != 0;",
+   "a.fusion = flags == kFusion;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"Adaptive, an APU with no battery: not handheld-class, said\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: Adaptive, an APU with no battery: not handheld-class, said"
+
+[[gpu_clock_device.mutant]]
+name = "any flag taken for FUSION"
+replace = [
+  ["a.fusion = (flags & kFusion) != 0;",
+   "a.fusion = flags != 0;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a discrete card: not an APU\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a discrete card: not an APU"
+
+[[gpu_clock_device.mutant]]
+name = "the hwmon folder left open"
+replace = [
+  ["        closedir(d);\n        return uw >= 0 ? uw : there ? -2 : -1;",
+   "        return uw >= 0 ? uw : there ? -2 : -1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a power file: its folder closed\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a power file: its folder closed"
+
+[[gpu_clock_device.mutant]]
+name = "the node left open when its query is refused"
+replace = [
+  ["                a.read = true, a.fusion = (flags & kFusion) != 0;\n            }\n            ::close(fd);",
+   "                a.read = true, a.fusion = (flags & kFusion) != 0;\n                ::close(fd);\n            }"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the device info refused: the node closed, no folder left open\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the device info refused: the node closed, no folder left open"
+
+[[gpu_clock_device.mutant]]
+name = "the request's size and query swapped"
+replace = [
+  ["    uint64_t pointer;\n    uint32_t size, query;",
+   "    uint64_t pointer;\n    uint32_t query, size;"],
+]
+build_fails = true   # (a layout the kernel fixes: the check's static_assert refuses it)
+build_error = "static assertion failed.*vk_gpu_clock\\.cpp's device-info query is the kernel's uapi"
+
+[[gpu_clock_device.mutant]]
+name = "the memory bus read at another offset"
+replace = [["kBusAt = 180", "kBusAt = 184"]]
+build_fails = true   # (a layout the kernel fixes: the check's static_assert refuses it)
+build_error = "static assertion failed.*vk_gpu_clock\\.cpp's device-info query is the kernel's uapi"
+
+[[gpu_clock_device.mutant]]
+name = "no battery asked for"
+replace = [
+  ["a.battery = battery();",
+   "a.battery = true;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"the OLED's PCI device under another name, Adaptive: not the Deck, checked as an APU\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: the OLED's PCI device under another name, Adaptive: not the Deck, checked as an APU"
+
+[[gpu_clock_device.mutant]]
+name = "a power file that is not a number said as none"
+replace = [
+  ["                else there = true;",
+   "                else (void)there;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a power file that is not a number: unavailable\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a power file that is not a number: unavailable"
+
+[[gpu_clock_device.mutant]]
+name = "a power file that cannot be opened said as none"
+replace = [
+  ["            } else if (errno != ENOENT) {",
+   "            } else if (false) {"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a power file that cannot be opened: unavailable\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a power file that cannot be opened: unavailable"
+
+[[gpu_clock_device.mutant]]
+name = "renderD128's power file read whatever the node"
+replace = [
+  ['"/sys/dev/char/%lld:%lld/device/hwmon", (long long)props.renderMajor, (long long)props.renderMinor);',
+   '"/sys/dev/char/%lld:128/device/hwmon", (long long)props.renderMajor);'],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a second render node (226:129): its own power file read\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a second render node \\(226:129\\): its own power file read"
+
+[[gpu_clock_device.mutant]]
+name = "a hwmon folder refused said as none"
+replace = [
+  ["if (!d) return errno == ENOENT ? -1 : -2;",
+   "if (!d) return -1;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a hwmon folder that cannot be opened: unavailable\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a hwmon folder that cannot be opened: unavailable"
+
+[[gpu_clock_device.mutant]]
+name = "a hwmon listing that fails said as none"
+replace = [
+  ["        if (uw < 0 && errno) there = true;",
+   "        if (false) there = true;"],
+  ['#include "vk_gpu_clock.h"',
+   "#include \"vk_gpu_clock.h\"\n#define GPU_CLOCK_MUTANT_CATCH \"a hwmon folder whose listing fails: unavailable\""],
+]
+output = "GPU_CLOCK_MUTANT_CAUGHT: a hwmon folder whose listing fails: unavailable"

@@ -1,6 +1,6 @@
 /* (longshot) The headset's choices as plain functions (gpu/vk/vk_headset.cpp, vk_headset_picture.cpp): where the screen stands,
    which copy of the game's picture is written and shown, what a session state asks for. No Vulkan and no OpenXR:
-   tests/test_headset_rules.py compiles them as they are. Metres, right-handed, x right, y up, -z ahead, as OpenXR's spaces. */
+   gpu/vk/tests/headset/headset_rules.cpp compiles them as they are. Metres, right-handed, x right, y up, -z ahead, as OpenXR's spaces. */
 #pragma once
 
 #include <cmath>

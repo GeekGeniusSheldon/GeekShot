@@ -1061,7 +1061,7 @@ def repo_save_problems(root):
         for n in sorted(dirs + files):
             if n in GAME_MADE:
                 problems.append("%s: %s is made by the game and never shipped (it could carry a player's settings)"
-                                % (os.path.relpath(os.path.join(folder, n), root), n))
+                                % (os.path.relpath(os.path.join(folder, n), root).replace(os.sep, "/"), n))
     names = sorted(os.listdir(root))
     saves = []
     for n in names:

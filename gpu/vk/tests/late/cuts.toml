@@ -1,0 +1,426 @@
+# Pieces of the late pages' code (vk_memory.cpp: captures, write-back pages, the late fix) its checks compile
+# (tests/README.md, "Cuts"). Each is debt: these belong in a header the checks can include.
+
+[late_wbpages]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct WbPages {"
+
+[late_capture]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct Capture {"
+
+[late_parts]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "uint64_t vk_parts_reached() {" },
+  { block = "uint64_t vk_part_seq(uint64_t part) {" },
+]
+
+[late_fix_build_fn]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool late_fix_build(Capture& c) {"
+
+[late_shadows_freed]
+source = "gpu/vk/vk_memory.cpp"
+block = "void late_fix_shadows_freed() {"
+
+[late_forget]
+source = "gpu/vk/vk_memory.cpp"
+block = "void shadows_forget_written() {"
+
+[late_rec_part]
+source = "gpu/vk/vk_memory.cpp"
+between = ["uint64_t rec_part() {", "void note_in_place_read("]
+
+[late_ahead_on]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool late_stamps_ahead_on() {"
+
+[late_rangewalk]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct RangeWalk {"
+
+[late_wbnote]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { between = [
+    "bool wb_spans_on() {",
+    "void wb_pages_note(uint64_t guest_lo, uint64_t guest_hi, uint64_t value, uint64_t part) {",
+  ] },
+  { block = "void wb_pages_note(uint64_t guest_lo, uint64_t guest_hi, uint64_t value, uint64_t part) {" },
+]
+
+[late_bypart]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "bool late_by_part_on() {" },
+  { block = "bool late_landed_by_part(uint64_t page, uint64_t done, uint64_t reached) {" },
+]
+
+[late_at_replay]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { block = "bool late_at_replay_on() {" },
+  { block = "bool late_at_replay_in_place() {" },
+  { block = "void capture_late_at_replay(Capture& c) {" },
+]
+
+[[late_at_replay.mutant]]
+name = "the take asks no part: a page whose part was done is added late"
+replace = [
+  ["return late_landed_by_part(pg, c.late_done, c.late_reached) ? c.late_done : wb_pages.get(pg);", "return wb_pages.get(pg);"],
+]
+
+[late_fix_section]
+source = "gpu/vk/vk_memory.cpp"
+between = [
+  "// ---- the late pages' fix (longshot, 2026-11-13) ----",
+  "bool late_fix_pipe_ready() {",
+]
+
+[late_emit_fill]
+source = "gpu/vk/vk_memory.cpp"
+between = [
+  "    for (uint64_t key : stamp_unfilled) {",
+  "    if (!late_fixes.empty()) {\n        // (each page's shadow and stamps still",
+]
+
+[late_cpu_read]
+source = "gpu/vk/vk_memory.cpp"
+parts = [
+  { between = ["constexpr uint64_t kPartWaitGuard", "void late_fix_cpu_read("] },
+  { block = "void late_fix_cpu_read(uint32_t page, VkBuffer buffer, uint8_t* slot, uint32_t off, uint32_t len) {" },
+]
+
+[late_mrv]
+source = "gpu/vk/vk_memory.cpp"
+block = "void memory_recording_value(uint64_t value, uint64_t completed) {"
+
+[[late_mrv.mutant]]
+name = "the newest recording not kept"
+replace = [
+  ["    if (value > mem_rec_high) mem_rec_high = value;\n", ""],
+]
+
+[late_decls]
+source = "gpu/vk/vk_memory.cpp"
+between = ["constexpr unsigned kStampShift = 16;", "void stamps_drop_unused() {"]
+
+[[late_decls.mutant]]
+name = "a refused block's kept buffer lost"
+replace = [
+  ["    if (dead) stamp_dead(it->second.b.buf, it->second.b.alloc, it->second.at);\n", "    (void)dead;\n"],
+]
+
+[[late_decls.mutant]]
+name = "a refused block's kept buffer destroyed before the recording it went in is done"
+replace = [
+  ["    if (dead) stamp_dead(it->second.b.buf, it->second.b.alloc, it->second.at);\n", "    if (dead) stamp_dead(it->second.b.buf, it->second.b.alloc, 0);\n"],
+]
+
+[[late_decls.mutant]]
+name = "buffers to destroy out of the budget before they are"
+replace = [
+  ["    dead_stamps.push_back({buf, alloc, value, true});\n    stamp_dying += kStampBlock;\n", "    dead_stamps.push_back({buf, alloc, value, false});\n"],
+]
+
+[[late_decls.mutant]]
+name = "a block a write-back stamps not dated by it"
+replace = [
+  ["std::max({it->second.late, mem_rec_value, mem_rec_high})", "it->second.late"],
+]
+
+[[late_decls.mutant]]
+name = "a block a write-back stamps dated by a held present's older recording"
+replace = [
+  ["std::max({it->second.late, mem_rec_value, mem_rec_high})", "std::max(it->second.late, mem_rec_value)"],
+]
+
+[[late_decls.mutant]]
+name = "the switch ignored for a write-back's stamp"
+replace = [
+  ["if (use && late_stamps_reclaim_on()) it->second.late", "if (use) it->second.late"],
+]
+
+[late_head]
+source = "gpu/vk/vk_memory.cpp"
+between = ["constexpr uint64_t kStampIdle = 1024;", "bool stamp_block_make("]
+
+[[late_head.mutant]]
+name = "a block let go kept in the budget, its room not there at once"
+replace = [
+  ["kind == StampMake::own && stamp_bytes + kStampBlock > kStampMax && stamp_blocks_reclaim())\n        return stamp_bytes + stamp_dying + kStampBlock <= kStampMax;", "kind == StampMake::own && stamp_bytes + kStampBlock > kStampMax)\n        stamp_blocks_reclaim();"],
+]
+
+[[late_head.mutant]]
+name = "the switch ignored at the budget"
+replace = [
+  ["if (late_stamps_reclaim_on() && kind == StampMake::own && stamp_bytes", "if (kind == StampMake::own && stamp_bytes"],
+]
+
+[[late_head.mutant]]
+name = "the blocks made ahead letting idle blocks go at the full budget"
+replace = [
+  ["bool stamp_room(StampMake kind) {", "bool stamp_room(StampMake kind) {\n    if (kind == StampMake::ahead) kind = StampMake::own;"],
+]
+
+[[late_head.mutant]]
+name = "more let go while room is coming"
+replace = [
+  ["kind == StampMake::own && stamp_bytes + kStampBlock > kStampMax && stamp_blocks_reclaim())", "kind == StampMake::own && stamp_blocks_reclaim())"],
+]
+
+[late_drop]
+source = "gpu/vk/vk_memory.cpp"
+block = "void stamps_drop_unused() {"
+
+[[late_drop.mutant]]
+name = "a dead pool's kept buffers lost"
+replace = [
+  ["        for (const auto& [key, lg] : kv.second) stamp_dead(lg.b.buf, lg.b.alloc, lg.at);\n", ""],
+]
+
+[[late_drop.mutant]]
+name = "a dead pool's blocks dated by a held present's older recording"
+replace = [
+  ["counted ? std::max(mem_rec_value, mem_rec_high) : mem_rec_value", "mem_rec_value"],
+]
+
+[[late_drop.mutant]]
+name = "a dead pool's blocks out of the budget before they are destroyed"
+replace = [
+  ["        stamp_dying += counted ? kStampBlock : 0;\n", ""],
+]
+
+[[late_drop.mutant]]
+name = "a dead pool's blocks let go kept as let go"
+replace = [
+  ["        if (pi != imported.end() && pi->second.shadow) return false;\n", "        if ((void)pi, true) return false;\n"],
+]
+
+[late_make]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool stamp_block_make(Pool& p, uint64_t guest, StampMake kind = StampMake::own) {"
+
+[[late_make.mutant]]
+name = "a block come back in a new buffer, its kept one destroyed"
+replace = [
+  ["    if (as_was) b = lg->b;\n", "    if (as_was) {\n        b = lg->b;\n        stamp_dead(b.buf, b.alloc, lg->at);\n        if (!create_device_buffer(kStampBlock, 0, b.buf, b.alloc)) return false;\n    }\n"],
+]
+
+[[late_make.mutant]]
+name = "a block come back within the budget only"
+replace = [
+  ["    if (as_was) b = lg->b;\n", "    if (lg && !stamp_room(kind)) return false;\n    if (as_was) b = lg->b;\n"],
+]
+
+[[late_make.mutant]]
+name = "a block come back without its since"
+replace = [
+  ["    if (as_was) b = lg->b;\n", "    if (as_was) b = lg->b, b.since = 0;\n"],
+]
+
+[[late_make.mutant]]
+name = "a block come back without its pages' since"
+replace = [
+  ["    if (as_was) b = lg->b;\n", "    if (as_was) b = lg->b, std::fill(std::begin(b.page_since), std::end(b.page_since), 0);\n"],
+]
+
+[[late_make.mutant]]
+name = "a block come back as a new one, filled again"
+replace = [
+  ["const bool as_was = lg && lg->b.shadow == p.shadow;", "const bool as_was = false;"],
+]
+
+[[late_make.mutant]]
+name = "a block come back left for late_fix_emit to fill as well"
+replace = [
+  ["    if (!as_was) stamp_unfilled.push_back(key);\n", "    stamp_unfilled.push_back(key);\n"],
+]
+
+[[late_make.mutant]]
+name = "another shadow's block made again as it was"
+replace = [
+  ["const bool as_was = lg && lg->b.shadow == p.shadow;", "const bool as_was = lg != nullptr;"],
+]
+
+[[late_make.mutant]]
+name = "another shadow's block made again with an earlier shadow's pages' since"
+replace = [
+  ["    else if (lg) b.buf = lg->b.buf, b.alloc = lg->b.alloc;\n", "    else if (lg) b.buf = lg->b.buf, b.alloc = lg->b.alloc, std::copy(std::begin(lg->b.page_since), std::end(lg->b.page_since), b.page_since);\n"],
+]
+
+[[late_make.mutant]]
+name = "a late page's own block taken as made ahead"
+replace = [
+  ["StampMake kind = StampMake::own) {", "StampMake kind = StampMake::ahead) {"],
+]
+
+[[late_make.mutant]]
+name = "a block made dated by a held present's older recording"
+replace = [
+  ["b.late = std::max(mem_rec_value, mem_rec_high);", "b.late = mem_rec_value;"],
+]
+
+[[late_make.mutant]]
+name = "a key let go taken by another pool's block"
+replace = [
+  ["if (lo != p.lo) return false;", "if (lo != p.lo) continue;"],
+]
+
+[late_around]
+source = "gpu/vk/vk_memory.cpp"
+block = "void stamp_blocks_around(Pool& p, uint64_t guest) {"
+
+[[late_around.mutant]]
+name = "the blocks made ahead made as a late page's own"
+replace = [
+  ["stamp_block_make(p, b, StampMake::ahead);", "stamp_block_make(p, b, StampMake::own);"],
+]
+
+[late_stamps]
+source = "gpu/vk/vk_memory.cpp"
+between = ["struct LateFix {", "wb_cpu_words_fast::Stats st_cw_fast;"]
+
+[[late_stamps.mutant]]
+name = "a block let go with no stamps kept"
+replace = [
+  ["if (b.since && stamp_let_go[b.pool].try_emplace", "if (stamp_let_go[b.pool].try_emplace"],
+]
+
+[[late_stamps.mutant]]
+name = "a block whose fix is pending let go"
+replace = [
+  ["{ return std::binary_search(fixing.begin(), fixing.end(), e.second); }", "{ (void)e; return false; }"],
+]
+
+[[late_stamps.mutant]]
+name = "a block kept for its fix not looked at again before a whole idle time"
+replace = [
+  ["stamp_reclaim_next = kept || idle.size() > n ? mem_rec_value + 1 : next;", "(void)kept, stamp_reclaim_next = idle.size() > n ? mem_rec_value + 1 : next;"],
+]
+
+[[late_stamps.mutant]]
+name = "the idle blocks left by a batch not looked at again before a whole idle time"
+replace = [
+  ["stamp_reclaim_next = kept || idle.size() > n ? mem_rec_value + 1 : next;", "stamp_reclaim_next = kept ? mem_rec_value + 1 : next;"],
+]
+
+[[late_stamps.mutant]]
+name = "every idle block let go at once"
+replace = [
+  ["const size_t n = std::min({idle.size(), kStampBatch, room});", "const size_t n = std::min(idle.size(), room);"],
+]
+
+[[late_stamps.mutant]]
+name = "the newest idle blocks let go first"
+replace = [
+  ["std::nth_element(idle.begin(), idle.begin() + (ptrdiff_t)(n - 1), idle.end());", "std::nth_element(idle.begin(), idle.begin() + (ptrdiff_t)(n - 1), idle.end(), std::greater<>());"],
+]
+
+[[late_stamps.mutant]]
+name = "the next look put off past the oldest block's idle time"
+replace = [
+  ["else next = std::min(next, b.late + kStampIdle);", "else (void)0;"],
+]
+
+[[late_stamps.mutant]]
+name = "blocks let go one recording after their last use"
+replace = [
+  ["if (b.late + kStampIdle <= mem_rec_value && b.late <= stamp_taken_done)", "if (b.late < mem_rec_value && b.late <= stamp_taken_done)"],
+]
+
+[[late_stamps.mutant]]
+name = "blocks let go while a capture made before their last use is not taken"
+replace = [
+  [" && b.late <= stamp_taken_done) idle", ") idle"],
+]
+
+[[late_stamps.mutant]]
+name = "a block kept for a capture not taken not looked at again before a whole idle time"
+replace = [
+  ["next = std::min(next, mem_rec_value + 1);", "next = std::min(next, b.late + 2 * kStampIdle);"],
+]
+
+[[late_stamps.mutant]]
+name = "the budget not given back"
+replace = [
+  ["        stamp_bytes -= kStampBlock;\n        if (--stamp_pools", "        if (--stamp_pools"],
+]
+
+[[late_stamps.mutant]]
+name = "blocks let go though too few to make room"
+replace = [
+  ["if (idle.size() < need || !room) {", "if ((void)need, !room) {"],
+]
+
+[[late_stamps.mutant]]
+name = "their room not given back when they are destroyed"
+replace = [
+  ["        if (dead_stamps.front().counted) stamp_dying -= kStampBlock;\n", ""],
+]
+
+[[late_stamps.mutant]]
+name = "idle blocks let go dated by a held present's older recording"
+replace = [
+  ["const uint64_t at = std::max(mem_rec_value, mem_rec_high);", "const uint64_t at = mem_rec_value;"],
+]
+
+[[late_stamps.mutant]]
+name = "a block let go not kept as let go"
+replace = [
+  ["        if (b.since && stamp_let_go[b.pool].try_emplace(it->first, StampLetGo{b, at}).second)\n            stamp_let_go_n++;\n        else\n            stamp_dead(b.buf, b.alloc, at);\n", "        stamp_dead(b.buf, b.alloc, at);\n"],
+]
+
+[[late_stamps.mutant]]
+name = "a block let go kept without its shadow"
+replace = [
+  ["StampLetGo{b, at}", "StampLetGo{[&] { StampBlock k = b; k.shadow = VK_NULL_HANDLE; return k; }(), at}"],
+]
+
+[[late_stamps.mutant]]
+name = "a block let go kept without its pages' since"
+replace = [
+  ["StampLetGo{b, at}", "StampLetGo{[&] { StampBlock k = b; std::fill(std::begin(k.page_since), std::end(k.page_since), 0); return k; }(), at}"],
+]
+
+[[late_stamps.mutant]]
+name = "a block let go with no room kept for it to come back"
+replace = [
+  ["if (idle.size() < need || !room) {", "if (idle.size() < need || !(room || true)) {"],
+  ["const size_t n = std::min({idle.size(), kStampBatch, room});", "const size_t n = std::min({idle.size(), kStampBatch});"],
+]
+
+[[late_stamps.mutant]]
+name = "more let go than room is kept for"
+replace = [
+  ["const size_t n = std::min({idle.size(), kStampBatch, room});", "const size_t n = std::min({idle.size(), kStampBatch});"],
+]
+
+[[late_stamps.mutant]]
+name = "a block come back for another shadow"
+replace = [
+  ["if (lg->second.b.shadow != p.shadow || !stamp_block_make(", "if (!stamp_block_make("],
+]
+
+[[late_stamps.mutant]]
+name = "a buffer to destroy destroyed twice, another left"
+replace = [
+  ["destroy_buffer(dead_stamps.front().buf, dead_stamps.front().alloc);", "destroy_buffer(dead_stamps.back().buf, dead_stamps.back().alloc);"],
+]
+
+[[late_stamps.mutant]]
+name = "a refused block kept let go"
+replace = [
+  ["        st_lf_back_refused++;\n        stamp_let_go_erase(p.lo, key, true);\n", "        st_lf_back_refused++;\n"],
+]
+
+[late_defer_section]
+source = "gpu/vk/vk_memory.cpp"
+between = ["// ---- the late pages left to their reads (RX_VK_LATE_DEFER", "bool take_capture("]
+
+[[late_defer_section.mutant]]
+name = "a late page in a texture's storage left to its reads"
+replace = [
+  ["texture_storage_any(", "!texture_storage_any("],
+]

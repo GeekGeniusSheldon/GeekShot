@@ -1,0 +1,425 @@
+# Pieces of the host's input code (host/nn_hid.c) its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[input_hid_head]
+source = "host/nn_hid.c"
+between = ["#define PADS_IN_BACKGROUND_SETTING", "#define STYLE_FULLKEY"]
+
+[input_attr]
+source = "host/nn_hid.c"
+between = ["#define ATTR_CONNECTED", "\n"]
+
+[input_api_sw_bind]
+source = "gpu/vk/vk_api.h"
+parts = [{between = ["enum { HOS_SW_A", "\nenum { HOS_PAD_SOUTH"]}, {between = ["enum { HOS_BIND_PAD", "\n"]}]
+
+[input_api_pad]
+source = "gpu/vk/vk_api.h"
+block = "enum { HOS_PAD_SOUTH"
+
+[input_api_keys]
+source = "gpu/vk/vk_api.h"
+block = "enum { HOS_KEY_MOVE_UP"
+
+[input_sprint_blocked]
+source = "host/nn_hid.c"
+between = ["enum { SPRINT_BLOCKED", "\n"]
+
+[input_hid_state]
+source = "host/nn_hid.c"
+parts = [{between = ["static uint64_t flight_input;", "\n\n"]}, {block = "static int pad_sprint_down("}]
+
+[input_hid_read]
+source = "host/nn_hid.c"
+parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
+         {block = "static int game_in_front("},
+         {between = ["typedef struct { int64_t start_ms, end_ms;", "static void scripted_input("]}, {block = "static void scripted_input("},
+         {between = ["/* (the item carousel's steps)", "/* (end of the item carousel's steps) */"]},
+         {between = ["static SRWLOCK tap_lock = SRWLOCK_INIT;", "void hos_hid_tap("]}, {block = "void hos_hid_tap("},
+         {block = "static void host_taps(void) {"}, {block = "static void pads_stick_in("},
+         {block = "static int pads_in_background("}, {block = "static int mouse_vk_slot("},
+         {between = ["static int mouse_armed[5], mouse_counts[5];", "/* screen: one of the game's"]},
+         {block = "static void mouse_buttons_arm_screen("}, {block = "static void mouse_buttons_arm("},
+         {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
+         {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
+         {block = "static void read_input("}]
+
+[[input_hid_read.mutant]]
+name = "the pads are read behind another window without Controller in background"
+replace = [["return env ? !env_value_off(env) : menu != 0;", "return 1;"]]
+
+[input_hid_npad]
+source = "host/nn_hid.c"
+parts = [{block = "static void stick_witness("}, {block = "static void npad_states("}]
+
+[input_glue]
+source = "host/mkw_glue.c"
+parts = [{block = "uint64_t hos_title_input("}, {block = "uint64_t hos_frame_step_buttons("}]
+
+[input_left_stick]
+source = "host/nn_hid.c"
+block = "static uint64_t pad_left_stick_way("
+
+# (batch 12: typed text to the Insert menu's fields)
+[text_enums]
+source = "gpu/vk/vk_api.h"
+parts = [{between = ["enum { HOS_TEXT_KEY", "\n"]}, {between = ["enum { HOS_TEXT_OFF", "\n"]}]
+
+[text_host]
+source = "host/rx_backend.c"
+parts = [{between = ["enum { TEXT_QUEUE", "static int host_take_text("]}, {block = "static int host_take_text("}]
+
+[text_win_keys]
+source = "host/display.c"
+block = "        if (hos_text_focus()) {   /* (a text field"
+
+# (test_aim_invert: the pads' read, the stick's ranges and aim_invert, with read_input's pad block)
+[aim_touchpad]
+source = "gpu/vk/vk_api.h"
+between = ["enum { HOS_PAD_TOUCHPAD =", "\n"]
+
+[aim_hid]
+source = "host/nn_hid.c"
+parts = [{block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
+         {between = ["static volatile LONG pad_raw_now;", "uint32_t hos_pad_raw("]}, {between = ["enum { SPRINT_KEY = 1", "\n"]},
+         {block = "static int pad_sprint_down("}]
+
+[aim_hid_range]
+source = "host/nn_hid.c"
+parts = [{block = "void hos_stick_range("}, {between = ["static volatile LONG xinput_pads_now;", "static void pads_read("]}]
+
+[aim_hid_pads]
+source = "host/nn_hid.c"
+parts = [{block = "static void pads_stick_in("}, {block = "static void pads_read("}, {block = "static void aim_invert("}]
+
+[[aim_hid_pads.mutant]]
+name = "any item on ZR aims (the hammer too)"
+replace = [["(zr_item != RENHDRUM_ITEM_BOW && zr_item != RENHDRUM_ITEM_AIM_TOOL)", "(zr_item == RENHDRUM_ITEM_NONE)"]]
+
+[aim_pad_block]
+source = "host/nn_hid.c"
+block = "{   /* (longshot) while the Insert menu is open the pads are its own"
+
+# (test_alt_enter: Enter hidden under Alt; the window procedures' Alt cases, each alone)
+[alt_syschar_game]
+source = "host/display.c"
+between = ["case WM_SYSCHAR:   /* (every Alt character", "    case "]
+end_first = true
+
+[alt_syschar_pop]
+source = "host/display.c"
+between = ["case WM_SYSCHAR:   /* (as the game window's", "    case "]
+end_first = true
+
+[alt_syscommand_game]
+source = "host/display.c"
+between = ["case WM_SYSCOMMAND:\n", "    case "]
+end_first = true
+
+[alt_syscommand_pop]
+source = "host/display.c"
+between = ["case WM_SYSCOMMAND:   /* (as the game window's", "    case "]
+end_first = true
+
+# (test_bound_keys: the host's copy of the bindings, the mouse's buttons, the pads' buttons and the HUD shortcut)
+[bound_keys]
+source = "host/nn_hid.c"
+parts = [{between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
+         {block = "static int sampled_pad(int i, int k) {"},
+         {between = ["volatile uint64_t hos_oc_note_bits;", "/* The shortcut owns its physical inputs"]},
+         {block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
+         {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
+         {block = "static void hud_shortcut("}]
+
+# (batch 31-32: an SDL key-down reaches the key press queue on Linux)
+[kpq_api]
+source = "gpu/vk/vk_api.h"
+parts = [{between = ["enum { MKW_VK_KEY_PRESS_OWN", "\n"]}, {block = "static inline int mkw_vk_key_press_counts("}]
+
+[kpq_queue]
+source = "host/rx_backend.c"
+between = ["const char *hos_options_file(void);", "/* (longshot) the FPS counter's Breakdown"]
+replace = [["const char *hos_options_file(void);", "/* (hos_options_file) */"]]
+
+[kpq_keys]
+source = "host/posix/display_sdl.c"
+between = ["/* ---- keys: SDL's scancodes", "/* ---- (longshot) typed text"]
+
+[[kpq_keys.mutant]]
+name = "a held key's repeat is a press"
+replace = [["if (e->repeat || (e->mod & 0x300)", "if ((e->mod & 0x300)"]]
+
+[[kpq_keys.mutant]]
+name = "the bridge's key noted as the keyboard's"
+replace = [["if (vk && e->bridge) hos_vk_note_bridge_key_press", "if (0) hos_vk_note_bridge_key_press"]]
+
+[kpq_key_down]
+source = "host/posix/display_sdl.c"
+between = ["case HOS_SDL_EV_KEY_DOWN: {\n                    const int scancode", "case HOS_SDL_EV_MOUSE_DOWN: {"]
+
+[kpq_sdl_events]
+source = "host/hos_sdl.c"
+between = ["/* ---- events ---- */", "/* ---- sound ---- */"]
+
+# (batch 31-32: the keyboard row judged at the key's event, #1563)
+[kmo_policy]
+source = "host/nn_hid.c"
+block = "static int keyboard_counts("
+
+[kmo_record]
+source = "host/display.c"
+between = ["        const int first = !(lp & (1 << 30));\n        const int counts", "if (first && !counts && !way_out)"]
+
+[[kmo_record.mutant]]
+name = "a refused press recorded for the drain to judge"
+replace = [["if (first && (counts || way_out)) hos_vk_note_key_press", "if (first) hos_vk_note_key_press"]]
+
+# (batch 29-30, flight_shortcut: the buttons and the flight's double-tap)
+[input_flight]
+source = "host/nn_hid.c"
+parts = [{between = ["enum { B_A = 0", "};"]}, {between = ["static int flight_mode(void)", "/* Menu, capture, focus and rebinding"]}]
+replace = [["static int flight_mode(void)", "};\nstatic int flight_mode(void)"]]
+
+# (batch 31-32: input recordings, issue 1113: the glue with its platform stubbed)
+[input_movie_glue]
+source = "host/input_movie.c"
+whole = true
+replace = [["#include \"hos.h\"", ""], ["#include <windows.h>", ""], ["extern volatile LONG64 hos_present_count;", ""],
+           ["extern volatile uint32_t hos_frame_seconds_bits;", ""], ["extern volatile uint64_t hos_step_probe;", ""],
+           ["const char *hos_version(void);", ""], ["extern const char *hos_user_dir;", ""]]
+
+[ko_key]
+source = "host/nn_hid.c"
+block = "static int key("
+
+[[ko_key.mutant]]
+name = "the keyboard read while the menu holds the input"
+replace = [["return !hos_input_held() && keyboard_counts(vk)", "return keyboard_counts(vk)"]]
+
+[[kmo_policy.mutant]]
+name = "Auto counts the keyboard beside a pad"
+replace = [["return mode == 1 ? 1 : mode == 2 ? 0 : no_pad;", "return mode == 2 ? 0 : 1;"]]
+
+# (test_builder_pads_route: hos_sdl.c's routing of a pad's reads and outputs to the builder)
+[pads_remote_macro]
+source = "host/hos_sdl.c"
+between = ["#define PAD_REMOTE(value)", "\n"]
+
+[pads_remote_void]
+source = "host/hos_sdl.c"
+between = ["#define PAD_REMOTE_VOID(", "\n"]
+
+[pads_axis]
+source = "host/hos_sdl.c"
+block = "int16_t hos_sdl_pad_axis("
+
+[pads_outputs]
+source = "host/hos_sdl.c"
+parts = [{block = "int hos_sdl_pad_has_effect(void) {"}, {block = "int hos_sdl_pad_effect(void *pad,"}, {block = "int hos_sdl_pad_rumble_triggers("},
+         {block = "int hos_sdl_hid_can(void) {"}, {block = "void *hos_sdl_hid_open(const char *path) {"}, {block = "int hos_sdl_pad_hid_can(void *pad) {"},
+         {block = "void *hos_sdl_pad_hid_open(void *pad) {"}, {block = "int hos_sdl_hid_write(void *hid,"}, {block = "void hos_sdl_hid_close(void *hid) {"}]
+
+# (gyro_rearm: motion_poll's frozen-sensor block, up to its end, which the check puts back)
+[input_gyro_rearm]
+source = "host/pad_sdl.c"
+between = ["    /* (a gyroscope reading the very same values for over a second has stopped", "            same_since = 0;\n        }\n    }\n"]
+
+# (hid_bias: the learned biases kept by device)
+[input_hid_bias]
+source = "host/pad_sdl.c"
+between = ["#define MOTION_HID_BIASES 8", "static int motion_head, motion_count, motion_live;"]
+
+# (batch 31-32: a pad's motion counts when its buttons do)
+[motion_counts]
+source = "host/nn_hid.c"
+parts = [{block = "static int pads_in_background("}, {block = "static int motion_counts("}]
+
+[[motion_counts.mutant]]
+name = "motion counts behind another window"
+replace = [["return front || pads_in_background(env, menu);", "return 1;"]]
+
+# (batch 31-32: the mouse: native look's host half, - and =, the mouse as the right stick)
+[mouse_native_c]
+source = "host/mouse_native.c"
+whole = true
+
+[mouse_sens_keys]
+source = "host/nn_hid.c"
+parts = [{between = ["double hos_mouse_sens = 0;", "static void mouse_sens_keys("]}, {block = "static void mouse_sens_keys("}]
+
+[mouse_stick]
+source = "host/nn_hid.c"
+parts = [{between = ["enum { MOUSE_TICK_NS", "/* (game-core's menus.rs) A drag"]},
+         {between = ["static int invert = -1;", "static void mouse_setup(void)"]}, {block = "static void mouse_setup(void)"},
+         {between = ["/* (the item carousel's steps)", "/* (end of the item carousel's steps) */"]}, {block = "static int mouse_stick("}]
+
+# (stick_rest: pad_sdl.c's axes, seen at rest before they steer, inverted after, #1673 #2273)
+[stick_rest_filter]
+source = "host/nn_hid.c"
+block = "void hos_stick_range(int percent, int32_t v[4]) {"
+
+[stick_rest_loop]
+source = "host/pad_sdl.c"
+between = ["            /* (a worn stick resting just past", "            /* An axis held back above"]
+
+[[stick_rest_loop.mutant]]
+name = "a held axis steers without having rested"
+replace = [["if (!(pads[i].rested >> k & 1)) v[k] = 0;", ""]]
+
+[stick_axes]
+source = "host/pad_sdl.c"
+between = ["            const int inv_x = HOS_SETTING(invert_camera_x, 0);", "            for (int k = 0; k < 4; k++)\n                if ((v[k]"]
+
+[[stick_axes.mutant]]
+name = "inversion before the rest check admits a held phantom (#2273)"
+replace = [["            if (inv_x) v[2] = -v[2];\n            if (inv_y) v[3] = -v[3];\n", ""],
+           ["            v[3] = -v[3];\n", "            v[3] = -v[3];\n            if (inv_x) v[2] = -v[2];\n            if (inv_y) v[3] = -v[3];\n"]]
+
+# (text_policy: the Keyboard row against typed text and the paste shortcuts, #2434)
+[text_policy_counts]
+source = "host/nn_hid.c"
+block = "static int keyboard_counts("
+
+[text_policy_queue]
+source = "host/rx_backend.c"
+between = ["enum { TEXT_QUEUE", "int nvn_output_preview_request("]
+
+[[text_policy_queue.mutant]]
+name = "the row judged at the drain, not at the event"
+replace = [["    if (!(c & TEXT_PASTED) && !hos_keyboard_counts(0)) return;\n", ""]]
+
+[text_policy_clipboard]
+source = "host/display.c"
+parts = [{block = "static uint32_t clipboard_line("}, {block = "static void paste_clipboard("}]
+
+[text_policy_sdl]
+source = "host/posix/display_sdl.c"
+block = "static void text_key("
+
+[[text_policy_sdl.mutant]]
+name = "SDL's paste shortcut ignores the row"
+replace = [["if (!e->repeat && hos_keyboard_counts(0)) paste_clipboard();", "if (!e->repeat) paste_clipboard();"]]
+
+# (touchpad_menu, trigger_rest: pad_sdl.c's buttons and triggers)
+[pad_buttons_enum]
+source = "host/pad_sdl.c"
+block = "enum { BTN_A,"
+
+[pad_buttons_poll]
+source = "host/pad_sdl.c"
+between = ["            uint64_t sig = 0;\n            for (int k = BTN_A; k <= BTN_RIGHT; k++)", "            /* (longshot) A trigger presses once it has"]
+
+[pad_axes_enum]
+source = "host/pad_sdl.c"
+block = "enum { AX_LX"
+
+[trigger_pull]
+source = "host/pad_sdl.c"
+between = ["#define TRIGGER_REST_NS", "/* one poll: controllers plugged in or gone"]
+
+[[trigger_pull.mutant]]
+name = "seen let go once is enough"
+replace = [["#define TRIGGER_REST_NS 1000000000LL", "#define TRIGGER_REST_NS 1LL"]]
+
+[trigger_bits]
+source = "host/pad_sdl.c"
+between = ["if (hos_sdl_pad_button(gc, BTN_TOUCHPAD)) b |= 1ULL << HOS_PAD_TOUCHPAD;", "const int inv_x = HOS_SETTING(invert_camera_x, 0);"]
+replace = [["if (hos_sdl_pad_button(gc, BTN_TOUCHPAD)) b |= 1ULL << HOS_PAD_TOUCHPAD;", ""]]
+
+# (ui_keys_by_keycode: display_sdl.c's key tables)
+[ui_key_vk]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static int scancode_vk("}, {block = "static int ui_key_vk("}]
+
+# (walk_key: read_input and what it reads, from host/nn_hid.c)
+[walk_head]
+source = "host/nn_hid.c"
+parts = [{between = ["#define PADS_IN_BACKGROUND_SETTING", "\nenum { B_A"]}, {between = ["enum { B_A = 0", ";"]}]
+
+[walk_code]
+source = "host/nn_hid.c"
+parts = [{block = "static int key("},
+         {between = ["static volatile LONG toggle_reset, hud_bind_generation;", "static int sampled_pad(int i, int k) {"]},
+         {block = "static int sampled_pad(int i, int k) {"},
+         {between = ["volatile uint64_t hos_oc_note_bits;", "/* The shortcut owns its physical inputs"]},
+         {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
+         {block = "static void pads_stick_in("}, {block = "static uint64_t hud_pad_mask("},
+         {block = "static uint64_t bound_pad_buttons("}, {block = "static void hud_shortcut("}, {block = "static void oc_notes("},
+         {block = "static int pads_in_background("}]
+
+[walk_read_input]
+source = "host/nn_hid.c"
+block = "static void read_input("
+
+[[walk_read_input.mutant]]
+name = "the movement keys never walk"
+replace = [["game_walk_read(bound_down(HOS_KEY_WALK, 1), !hos_input_held())", "game_walk_read(0, !hos_input_held())"]]
+
+# (xinput_thread, xinput_xbox_mode: pads_read and the XInput code before it)
+[xinput_touchpad]
+source = "gpu/vk/vk_api.h"
+between = ["enum { HOS_PAD_TOUCHPAD", "\n"]
+
+[xinput_pads]
+source = "host/nn_hid.c"
+parts = [{block = "static uint64_t hud_pad_mask("}, {block = "static uint64_t bound_pad_buttons("},
+         {between = ["static volatile LONG pad_raw_now;", "uint32_t hos_pad_raw("]},
+         {block = "static volatile LONG pad_left_raw["}, {between = ["static volatile LONG xinput_pads_now;", "static void pads_read("]},
+         {block = "static void pads_read("}]
+
+# (batch 37: the menu's Stick range, issue 88)
+[stick_range]
+source = "host/nn_hid.c"
+block = "void hos_stick_range("
+
+# (Fast-forward toggle, #3643: the latch, its presses and the present's step; the hold modes beside it)
+[ff_latch]
+source = "host/nn_hid.c"
+between = ["static uint64_t ff_events;", "/* Fast-forward trigger/key state (#2800)."]
+
+[[ff_latch.mutant]]
+name = "the toggle works with Enable cheats off"
+replace = [["HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? mode : 0", "HOS_SETTING(fast_forward_toggle, 0) ? mode : 0"]]
+
+[[ff_latch.mutant]]
+name = "a focus lost between two presents leaves it on"
+replace = [["if (clear || lost || changed) ff_toggle_on = 0;", "if (clear || changed) ff_toggle_on = 0;"]]
+
+[[ff_latch.mutant]]
+name = "a trigger held when it is chosen is a press"
+replace = [["if (want != was_want) was = held, was_want = want;", "if (want != was_want) was_want = want;"]]
+
+[[ff_latch.mutant]]
+name = "a trigger held while coming back from another window is a press"
+replace = [["if (lost != was_lost) was = held, was_lost = lost;", ""]]
+
+[[ff_latch.mutant]]
+name = "a trigger down at the first poll after the menu closed is a press"
+replace = [["    if (menu_was) was = held;\n", ""]]
+
+[[ff_latch.mutant]]
+name = "a press for the trigger before is counted for the new one"
+replace = [["presses = clear || FF_FOR(low) != (uint32_t)trigger ? 0", "presses = clear ? 0"]]
+
+[[ff_latch.mutant]]
+name = "a press under a new trigger before its first present is dropped"
+replace = [["if (changed) ff_toggle_for = trigger;", "if (changed) ff_toggle_for = trigger, clear = 1;"]]
+
+[[ff_latch.mutant]]
+name = "a pad's press while the menu holds input counts"
+replace = [["mode <= 3 && !menu) ff_press(", "mode <= 3) ff_press("]]
+
+[[ff_latch.mutant]]
+name = "three presses within one frame leave it as it was"
+replace = [["if (presses & 1) ff_toggle_on = !ff_toggle_on;", "if (presses == 1) ff_toggle_on = !ff_toggle_on;"]]
+
+[ff_held]
+source = "host/nn_hid.c"
+parts = [{block = "int hos_fast_forward_held(void) {"}, {block = "int hos_fast_forward_percent(void) {"}]
+
+[[ff_held.mutant]]
+name = "the toggle stays on with the toggle row turned off"
+replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its presses dropped) */\n", ""]]
+
+[[ff_held.mutant]]
+name = "the hold works with Enable cheats off"
+replace = [["if (mode <= 0 || hos_input_held() || !ff_cheats_on()) return 0;", "if (mode <= 0 || hos_input_held()) return 0;"]]

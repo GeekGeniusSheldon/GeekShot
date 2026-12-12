@@ -1,0 +1,147 @@
+# The host's input wiring (tests/README.md): text a source must have (or lack).
+
+# (#2434 f, MKWVK 75: the host reads the game's settings snapshot)
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+lacks = ["t.option = "]
+why = "the renderer no longer answers settings by number; the host reads Controller in background from the snapshot"
+
+# (test_menu_left_stick: the left stick moves the Insert menu as the D-pad does, only while it is open)
+[[rule]]
+file = "host/nn_hid.c"
+has = ["raw |= pad_left_stick_way(s[0], s[1], (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_LS_MASK);"]
+why = "pads_read adds the left stick's way to pad_raw_now"
+
+[[rule]]
+file = "gpu/vk/vk_ui.cpp"
+has = ["const uint32_t way_press = menu_ways.tick(raw, modal, &ways);", "pad_repeats[i].tick(pressed, (ways >> i & 1) != 0, now)"]
+why = "the menu moves on PadWays (the D-pad, and the left stick while it is open)"
+
+[[rule]]
+file = "gpu/vk/vk_api.h"
+has = ["HOS_PAD_LPADDLE2, HOS_PAD_N"]
+why = "HOS_PAD_N follows the paddles: the binds' PAD_N (21) stops short of the stick's ways"
+
+[[rule]]
+file = "game/crates/binds/src/lib.rs"
+has = ["pub const PAD_N: i32 = 21;"]
+why = "the binds never take the stick's ways (HOS_PAD_LS_* in vk_api.h)"
+
+[[rule]]
+file = "game/crates/host-sys/src/bindings.rs"
+has = ["pub const PAD_N: i32 = 21;"]
+why = "the binds never take the stick's ways (HOS_PAD_LS_* in vk_api.h)"
+
+# ---- (batch 22) the sticks' dead zone is the player's (issue 752) ----
+[[rule]]
+file = "host/nn_hid.c"
+has = ["HOS_SETTING(stick_dead_zone_percent, 20)", "hos_filter_stick(thumb[0], thumb[1], zone, v)", "hos_filter_stick(thumb[2], thumb[3], zone, v + 2)"]
+why = "XInput filters both sticks with the menu's dead zone"
+
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["HOS_SETTING(stick_dead_zone_percent, 20)", "hos_filter_stick(hos_sdl_pad_axis(gc, AX_LX), hos_sdl_pad_axis(gc, AX_LY), z, v)",
+       "hos_filter_stick(hos_sdl_pad_axis(gc, AX_RX), hos_sdl_pad_axis(gc, AX_RY), z, v + 2)"]
+why = "SDL filters both sticks with the menu's dead zone"
+
+[[rule]]
+file = "game/mods/controls/mod.toml"
+has = ["id = \"stick_dead_zone_percent\"\ntype = \"slider\"\nmin = 0\nmax = 50\nstep = 1\ndefault = 20",
+       "legacyChoice = { id = \"stick_dead_zone\", options = [",
+       "store = \"options\"\npresetExempt = true\nabi = [\"host\"]\nplace = { tab = \"controls\", section = \"controller\", order = 20 }"]
+why = "system/controls declares the slider (0 to 50%, 20% by default) and reads the old choice once, kept in the options file, out of the quality preset, read by the host"
+
+[[rule]]
+file = "game/settings_abi.h"
+has = [" stick_dead_zone_percent;"]
+why = "the host reads stick_dead_zone_percent from the game's snapshot"
+
+[[rule]]
+file = "docs/user/graphics-and-controls.md"
+has = ["| | Stick dead zone | 0% to 50%, in steps of 1 | 20% |"]
+why = "the settings table has its row"
+
+# ---- (batch 31-32) ----
+[[rule]]
+file = "host/nn_hid.c"
+has = ["int hos_keyboard_counts(int vk) { return keyboard_counts(vk); }"]
+why = "the window's key event asks the keyboard policy keyboard_menu_option tests"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(HOS_INPUT_RECORD,", "SW(HOS_INPUT_PLAY,", "SW(HOS_INPUT_FROM,", "SW(HOS_INPUT_SYNC,", "SW(HOS_INPUT_SYNC_MAX,", "SW(HOS_INPUT_ROUTE,", "SW(HOS_INPUT_SAVE,"]
+why = "input recordings' switches have their rows (issue 1113)"
+
+[[rule]]
+file = "host/rx_backend.c"
+lacks = ["hos_input_movie_option", "int rx_option("]
+why = "a replay sets the game's settings itself; the renderer no longer answers a playback's rows by number"
+
+# (test_hid_imu: the builder's HID reader of a controller's own sensors, asked beside SDL's pads and let go)
+[[rule]]
+file = "host/pad_sdl.c"
+has = ['"hid_imu.h"',
+       "if (!game_builder_hid_imu(want ? families : 0, options, prefer, accel, gyro, &fam, &ser, &age, &dev, &pd)) return 0;",
+       '{"HOS_DECK_IMU", "HOS_STEAM_CONTROLLER_IMU", "HOS_DUALSENSE_IMU"}', 'options = env_on_or("HOS_STEAM_CONTROLLER_IMU_ON", 1) ? 1u : 0u;',
+       "*input_ns = age == UINT32_MAX ? 0 : now - (int64_t)age * 1000000LL;",
+       "hid_poll(want, prefer, now, hid_a, hid_g, &hid_family, &hid_serial, &hid_input_ns, &hid_device, &hid_pad);",
+       "const int hid_read = hid_ok && !read;", "hid_imu_over_pad(hid_ok, pick >= 0, hid_same, hid_input_ns,",
+       "const int read = pick >= 0 && !hid_newer &&",
+       "if (pads[i].gc && pads[i].motion_on && (uint32_t)pads[i].id == hid_pad) hid_sdl = 1;",
+       "const int hid_same = pick >= 0 && hid_sdl;", "if (pad) *pad = pd;",
+       "steam_pads_stand_in(pads[i].vendor, pads[i].product, pads[i].steam) &&",
+       "prefer = (uint32_t)pads[stand].vendor << 16 | pads[stand].product;",
+       "const int src = hid_read ? MOTION_SRC_HID : pick;", "const uint32_t src_serial = src >= 0 ? pads[src].serial : hid_serial;",
+       "hid_imu_family_name(hid_family);", "motion_hid_device = src == MOTION_SRC_HID ? hid_device : 0;",
+       "const int kept = motion_hid_bias_slot(motion_hid_device, 0);", "if (device) *device = dev;",
+       '"HOS_STEAM_CONTROLLER_IMU_ON"']
+lacks = ["== hid_family;", "motion_hid_family", "motion_hid_has_bias", "deck_poll", "game_builder_deck_imu", "MOTION_SRC_DECK"]
+why = "the reader is the builder's: asked for the families whose switches are on, chosen by its input, told from SDL's pads by its node, its bias kept by device"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(HOS_DECK_IMU, kill, bool,", "SW(HOS_STEAM_CONTROLLER_IMU, kill, bool,", "SW(HOS_STEAM_CONTROLLER_IMU_ON, kill, bool,",
+       "SW(HOS_DUALSENSE_IMU, kill, bool,"]
+why = "each family's reader has its kill switch"
+
+[[rule]]
+file = "host/nn_hid.c"
+has = ["HOS_SETTING(invert_mouse_vertical, 0)", "HOS_SETTING(invert_mouse_horizontal, 0)"]
+why = "the mouse as the right stick reads the menu's inversions"
+
+[[rule]]
+file = "host/mouse_native.c"
+has = ["HOS_SETTING(invert_mouse_vertical, 0)", "HOS_SETTING(invert_mouse_horizontal, 0)"]
+why = "native mouse look reads the menu's inversions"
+
+# (test_sprint: Sprint's ids agree across the bridge, the host, the game and the mod)
+[[rule]]
+file = "host/control.c"
+has = ['{"SPRINT", 48, 0, 0}']
+why = "the control bridge has SPRINT, nn_hid.c's B_SPRINT bit"
+
+[[rule]]
+file = "host/nn_hid.c"
+has = ["enum { B_SPRINT = 48 };", "sprint_toggle_frame = binds.sprint_toggle != 0;"]
+lacks = ["hos_sprint_press_mask", "sprint_step(", "sprint_toggle_step(", "SPRINT_ROLL_GAP_MS"]
+why = "the bridge's SPRINT bit is the host's; the host reads Sprint's Toggle from the game's bindings; the old A-held Sprint is gone"
+
+[[rule]]
+file = "gpu/vk/vk_api.h"
+has = ["HOS_KEY_TOGGLE_HUD, HOS_KEY_SPRINT, HOS_KEY_N };"]
+why = "Sprint is the control after the HUD shortcut"
+
+[[rule]]
+file = "game/crates/longshot-game/src/settings_now.rs"
+has = ["t.sprint_layout(on)"]
+why = "the game lays the controls out when Sprint changes"
+
+[[rule]]
+file = "game/mods/sprint-walk/src/settings.rs"
+has = ['pub const SPRINT: &str = "sprint";', "pub const SPRINT: u16 = 97;"]
+why = "the Sprint setting saves as sprint= and is HOS_OPT_SPRINT's id for input movies"
+
+[[rule]]
+file = "game/crates/host-sys/src/bindings.rs"
+has = ["|| button == SPRINT", "pub const SPRINT: i32 = 31;"]
+why = "the Controls page has a Toggle for Sprint; host-sys's Sprint is HOS_KEY_SPRINT"

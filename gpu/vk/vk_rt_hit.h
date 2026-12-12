@@ -3,7 +3,7 @@
 // the same per-micro-triangle opacity (shaders/rt_scene_cut.comp, run as it is), kept in a buffer, tested by the ray's own shader in
 // the loop over its candidate hits (shaders/rt_alpha.glsl). A bottom level's instance that has bits is FORCE_NO_OPAQUE, so a ray
 // without the Opaque flag is offered its triangles; the others stay opaque and the rays take them at once.
-// RX_VK_RT_ALPHA=0 turns it off (default on where the device has no micromaps: tests/test_rt_hit.py, docs/dev/reference/ray-tracing.md). Nothing here runs without it.
+// RX_VK_RT_ALPHA=0 turns it off (default on where the device has no micromaps: gpu/vk/tests/rt/rt_hit.cpp, docs/dev/reference/ray-tracing.md). Nothing here runs without it.
 #pragma once
 
 #include "rt_hit_math.h"

@@ -1,0 +1,363 @@
+# Pieces of the upscalers' code their checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+# (test_fsr3_drs_resize: FSR 3.1's resources sized once for the largest render size; each struct its own cut, closed by
+# the check's ";")
+[fsr3_drs_pipeline]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct Pipeline {"
+
+[fsr3_drs_image]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct Image {"
+
+[fsr3_drs_constants]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct Constants {"
+
+[fsr3_drs_spd_constants]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct SpdConstants {"
+
+[fsr3_drs_resource]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct Resource {"
+
+[fsr3_drs_state]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "struct State {"
+
+[fsr3_drs_prepare]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [{block = "std::vector<Image*> all_images()"}, {block = "bool dynamic_render_size()"}, {block = "bool reusable("},
+         {block = "bool prepare("}]
+
+[fsr3_drs_upscale]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [{block = "int prepare_sizes("}, {block = "uint32_t max_render_width()"}, {block = "uint32_t max_render_height()"},
+         {block = "void release() {"}, {block = "bool upscale("}]
+
+# (fsr3_release_frees: release retires FSR 3.1's images and the chain frees them later)
+[fsr3_release_helpers]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [{block = "void destroy_now("}, {block = "void drop_image("}, {block = "void free_dead("},
+         {block = "std::vector<Image*> all_images()"}]
+
+[fsr3_release_fn]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "void release() {"
+
+[[fsr3_release_fn.mutant]]
+name = "release leaves the still-used images to an upscale that never comes"
+replace = [["if (!g.dead.empty()) temporal_later([] { free_dead(); });", ""]]
+
+# (fsr_image_retirement: the replay's retirement value and submission, each backend's retire and free)
+[fsr_ret_replay]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "uint64_t vk_retirement_value()"}, {block = "uint64_t vk_timeline_completed()"},
+         {block = "void queue_flush_locked()"}]
+
+[fsr_ret_finish]
+source = "gpu/vk/vk_replay.cpp"
+block = "void finish_recording(uint64_t value) {"
+
+[fsr3_ret_backend]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [{block = "void destroy_now("}, {block = "void drop_image("}, {block = "void free_dead("}]
+
+[[fsr3_ret_backend.mutant]]
+name = "a retired image freed at the next sweep, the GPU done or not"
+replace = [["if (g.dead[i].first && now >= g.dead[i].first)", "if (true)"]]
+
+[fsr3fi_ret_backend]
+source = "gpu/vk/vk_fsr3fi.cpp"
+parts = [{block = "void destroy_now("}, {block = "void drop_image("}, {block = "void free_dead("}]
+
+[[fsr3fi_ret_backend.mutant]]
+name = "a retired image freed at the next sweep, the GPU done or not"
+replace = [["if (dead[i].first && now >= dead[i].first)", "if (true)"]]
+
+# (fsr_uniform_ownership: the draw stream and recording slots, and each backend's constants from its reservation to its
+# uniform descriptors)
+[fsr_uo_uniform_upload]
+source = "gpu/vk/vk_internal.h"
+block = "struct UniformUpload {"
+
+[fsr_uo_stream]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool stream_insert("}, {block = "bool stream_next("}, {block = "bool stream_reserve("},
+         {block = "uint64_t stream_alloc("}, {block = "UniformUpload uniform_upload("}]
+
+[fsr_uo_recording_wait]
+source = "gpu/vk/vk_replay.cpp"
+block = "void recording_wait("
+
+[fsr_uo_slot_begin]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct SlotBegin {"
+
+[fsr_uo_begin_recording]
+source = "gpu/vk/vk_replay.cpp"
+block = "Recording& begin_recording("
+
+[fsr3_uo_types]
+source = "gpu/vk/vk_fsr3.cpp"
+between = ["struct Constants {", "constexpr VkImageSubresourceRange ALL_LEVELS"]
+
+[fsr3_uo_layout]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "void make_uniform_layout()"
+
+[fsr3_uo_admission]
+source = "gpu/vk/vk_fsr3.cpp"
+between = ["bool upscale(", "if (!uniforms.binding) return false;"]
+replace = [["bool upscale(", "bool admitted("], ["VkCommandBuffer cmd", "[[maybe_unused]] VkCommandBuffer cmd"]]
+
+[fsr3_uo_reserve]
+source = "gpu/vk/vk_fsr3.cpp"
+between = ["    const UniformUpload uniforms = uniform_upload(g.frame_stride);", "return false;"]
+end_first = true
+
+[fsr3_uo_upload]
+source = "gpu/vk/vk_fsr3.cpp"
+between = ["    // This evaluation owns its constants", "    const uint32_t p = g.parity"]
+
+[[fsr3_uo_upload.mutant]]
+name = "the constants written after their flush"
+replace = [["flush_mapped_range(", "skip_flush("]]
+
+[fsr3_uo_cbs]
+source = "gpu/vk/vk_fsr3.cpp"
+between = ["    const Resource cb_fsr{", "    const auto groups ="]
+
+[fsr3fi_uo_types]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["struct Constants {", "struct State {"]
+
+[fsr3fi_uo_layout]
+source = "gpu/vk/vk_fsr3fi.cpp"
+block = "void make_uniform_layout()"
+
+[fsr3fi_uo_admission]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["uint32_t generate(", "if (!uniforms.binding) return 0;"]
+replace = [["uint32_t generate(", "bool admitted("], ["VkCommandBuffer cmd", "[[maybe_unused]] VkCommandBuffer cmd"],
+           ["const float* times, uint32_t count)", "const float* times = nullptr, uint32_t count = 0)"]]
+
+[fsr3fi_uo_reserve]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["    const UniformUpload uniforms = uniform_upload(g.frame_stride);", "return 0;"]
+
+[fsr3fi_uo_upload]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["    // This evaluation owns its constants", "    const Resource counters{"]
+
+[[fsr3fi_uo_upload.mutant]]
+name = "the constants written after their flush"
+replace = [["flush_mapped_range(", "skip_flush("]]
+
+# (test_movie_upscale_policy: which networks a dispatch leaves to the linear fallback)
+[movie_upscale_call]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool gameplay_network(uint64_t key)"}, {block = "static bool fixed_share_network(uint64_t key)"}]
+
+[movie_upscale_slow]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const bool slow_network =", "const uint64_t stub_key ="]
+
+# (test_movie_upscale_prewarm_lock: the start-up dispatch on the replay's queue, under its lock)
+[movie_queue_mutex]
+source = "gpu/vk/vk_internal.h"
+block = "struct QueueMutex {"
+
+[movie_prewarm_dispatch]
+source = "gpu/vk/vk_draw.cpp"
+block = "static void movie_upscale_prewarm_dispatch() {"
+
+# (test_mako: the MAKO Scaler's maths as C++, and upstream main()'s clamp, anti-ringing and sharpening beside it)
+[mako_fns]
+source = "gpu/vk/shaders/mako_scale.comp"
+parts = [{block = "float luma("}, {block = "float top_of("}, {block = "vec3 mako_resolve("}]
+strip = ["glsl_floats"]
+
+[mako_upstream]
+source = "third_party/mako/spatial_scaling.comp"
+between = ["    Color4 bilinear = mix(", "    imageStore("]
+strip = ["glsl_floats", "glsl_rgb"]
+replace = [["parameters.tuning.x", "sharpness"]]
+
+# (batch 19-20, rgba16f_scene.cpp: the RGBA16F scene's gates, FSR 3.1's HDR registration, FSR FG's camera and colour)
+[rs_gates]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [{block = "bool temporal_scene_format("}, {block = "bool temporal_colour_pair("}, {block = "bool temporal_sharpen_pair("}]
+
+[[rs_gates.mutant]]
+name = "the RGBA16F scene taken by every engine"
+replace = [["(temporal_spatial() || ur::takes_rgba16f_scene(temporal_mode()))", "true"]]
+
+[rs_fsr3_engine]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [{block = "bool chain_hdr("}, {between = ["const TemporalEngine kChainEngine{", "};"]}]
+
+[rs_camera]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+block = "struct Camera {"
+
+[rs_independent]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+parts = [{block = "bool scene_format("}, {block = "bool colour_pair("}, {block = "bool wanted()"}, {block = "void note_scene_draw("}]
+
+[[rs_independent.mutant]]
+name = "frame generation's camera taken from an RGBA16F scene with Native HDR off"
+replace = [["scene_rgba16f() && fsr3fi::frames_wanted() != 0", "fsr3fi::frames_wanted() != 0"]]
+
+[rs_fi_colour]
+source = "gpu/vk/vk_fsr3fi.cpp"
+parts = [{between = ["struct Constants {", "void colour_constants("]}, {block = "void colour_constants("}]
+
+[rs_fi_reset]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["    const float max_luminance = in.native_pq", "    const int32_t rw ="]
+
+[[rs_fi_reset.mutant]]
+name = "a HUD-less source after one with the HUD keeps the history"
+replace = [["|| g.hudless != hudless;", ";"]]
+
+[rs_fi_accepted]
+source = "gpu/vk/vk_fsr3fi.cpp"
+between = ["    if (in.native_pq &&", "    if (!prepare("]
+
+[rs_switch]
+source = "gpu/vk/vk_temporal.cpp"
+block = "    if (s.rgba_last != rgba_scene || s.history_input != in->format) {"
+
+# (rgba16f_scene_off.cpp: Off's and MAKO's stretch, the RGBA16F output pipeline)
+[rs_off]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [{block = "bool temporal_scene_format("}, {block = "bool temporal_colour_pair("}, {block = "bool make_rgba_stretch("},
+         {block = "bool stretch_record("}, {block = "bool stretch("}, {block = "bool temporal_mako_drew("}]
+
+# (batch 23-24: the gameplay TAAU stand-in: its key match, its guard, its typed dispatch)
+[taau_stand_in_fns]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool taau_key(uint64_t key) {"}, {block = "bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {"}]
+
+[[taau_stand_in_fns.mutant]]
+name = "the key looked up before the cheap guards"
+replace = [["bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {", "bool taau_stand_in(VkCommandBuffer cmd, const NvnState& s, const Program& p) {\n    (void)getenv(\"RX_VK_TAAU_KEYS\");"]]
+
+[taau_typed_upscale]
+source = "gpu/vk/vk_draw.cpp"
+block = "static bool typed_upscale(VkCommandBuffer cmd, VkImageView input_view, VkImageView output_view,\n                          Texture* out, uint32_t level, uint64_t key, const char* keys, bool temporal) {"
+
+[[taau_typed_upscale.mutant]]
+name = "the RGBA16F output takes the packed pipeline and history"
+replace = [["out->format == VK_FORMAT_R16G16B16A16_SFLOAT;", "false;"]]
+
+# (batch 23-24: the temporal upscalers' history decisions and their reset sinks)
+[th_chain_decision]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["    bool reset = !last || now - last > 2;", "    pc.jitter[0]"]
+
+[[th_chain_decision.mutant]]
+name = "the engines keep their history across a camera cut"
+replace = [["!temporal_camera_cut(pc.reproject, projection);", "true;"]]
+
+[th_fsr_decision]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+between = ["    bool reset = !s.last_frame || now - s.last_frame > 2", "    pc.jitter[0]"]
+
+[[th_fsr_decision.mutant]]
+name = "FSR 3.1 keeps its history across a camera cut"
+replace = [["!temporal_camera_cut(pc.reproject, projection);", "true;"]]
+
+[th_chain_sink]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["f.reset = reset;", "\n"]
+
+[th_fsr_sink]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+between = ["f.reset = reset;", "\n"]
+
+[th_dlss_sink]
+source = "gpu/vk/vk_dlss.cpp"
+between = ["ep.InReset = f.reset ? 1 : 0;", "\n"]
+
+[th_fsr4_sink]
+source = "gpu/vk/vk_fsr4.cpp"
+between = ["d.reset = f.reset;", "\n"]
+
+[th_xess_sink]
+source = "gpu/vk/vk_xess.cpp"
+between = ["p.resetHistory = f.reset ? 1u : 0u;", "\n"]
+
+# (batch 23-24: the temporal jitter's publishers, readers, replay callback and host transport)
+[tj_reader]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [{block = "int slot_of(int mode)"}, {block = "MkwVkJitter temporal_jitter_sample()"}, {block = "uint32_t temporal_jitter_size(int axis)"}]
+
+[[tj_reader.mutant]]
+name = "a failed engine's gate is not read"
+replace = [["int slot_of(int mode) {", "int slot_of(int mode) {\n    return 4;"]]
+
+[tj_publish]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["s.jitter.publish(", ";"]
+
+[tj_fsr]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+parts = [{block = "void upscaled(uint32_t rw, uint32_t rh, uint32_t dw, uint32_t dh)"}, {block = "MkwVkJitter jitter_sample()"},
+         {block = "uint32_t jitter_size(int axis)"}]
+
+[tj_callback]
+source = "gpu/vk/vk_replay.cpp"
+block = "void jitter_sample(MkwVkJitter* out)"
+
+[tj_host]
+source = "host/rx_backend.c"
+block = "int hos_dlss_jitter_clip("
+
+# (test_upscale_fallback: upscale_stub with the fixed shares' keys, finish_upscale_picture, and dispatch's stub branch)
+[upfb_stub]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool fixed_share_network(uint64_t key)"}, {block = "bool upscale_stub("}, {block = "static void finish_upscale_picture("}]
+
+[upfb_stub_key]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const uint64_t stub_key =", "if ((!cp || cp->failed || slow_network) && upscale_stub("]
+
+[upfb_stub_if]
+source = "gpu/vk/vk_draw.cpp"
+block = "if ((!cp || cp->failed || slow_network) && upscale_stub("
+
+[upfb_stub_finish]
+source = "gpu/vk/vk_draw.cpp"
+between = ["if (stub_picture)", "return void(st_dispatches++);"]
+end_first = true
+
+# (test_upscale_independent: the window scaler and its init)
+[upind_drop_pipe]
+source = "gpu/vk/vk_framegen.cpp"
+block = "void drop_pipe("
+
+[upind_scale_state]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct ScaleState"
+
+[upind_wide_sides]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct WideSides"
+
+[upind_scale]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [{block = "bool init_scale("}, {block = "bool framegen_wanted("}, {block = "bool framegen_on("}, {block = "VkImage framegen_scale("}]
+
+# (sharpen: the Sharpness row's RCAS and its depth share as C++, GLSL's literals left as C++'s; which pipeline a device gets)
+[sharpen_fns]
+source = "gpu/vk/shaders/sharpen.comp"
+parts = [{between = ["const float kMaxLobe", "float distance_at("]}, {block = "float top_of("}, {block = "float range_of("},
+         {block = "vec3 packed_step("}]
+
+[sharpen_make]
+source = "gpu/vk/vk_sharpen.cpp"
+parts = [{block = "bool packed_stores() {"}, {block = "bool make_format(State& s, bool rgba) {"}]

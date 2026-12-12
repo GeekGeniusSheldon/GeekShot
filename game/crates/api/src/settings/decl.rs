@@ -111,7 +111,7 @@ pub enum Reader {
 named_enum::named_enum!(Reader { Renderer => "renderer", Host => "host" });
 
 /// How a setting's value is written in `longshot_options.ini` and in the snapshot, when not as its whole number.
-/// Every form is the one the renderer's file had, so a player's file reads the same (`tests/test_menu_ini_keys.py`).
+/// Every form is the one the renderer's file had, so a player's file reads the same (`game/crates/api/tests/settings_keys.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Codec {
     /// `key=<number>` (a toggle's 0 or 1; a choice's `first` plus its index).
@@ -255,6 +255,18 @@ pub const CHOICE_LISTS: &[&str] = &[
     "nfcTags",
 ];
 
+/// A named value a slider offers beside its own scale (`"presets"`): the menu lists them in a dropdown with a Custom
+/// after them, and shows the slider's field under it while the value is none of them (Custom).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preset {
+    /// Its text (a translation key, as an option's label).
+    pub label: String,
+    /// The slider's value it stands for.
+    pub value: i64,
+    /// Its line of help, `""` for none.
+    pub hint: String,
+}
+
 /// What Longshot's own area mods (`system/graphics`, `system/audio`, ...) say of a setting beyond any mod's fields:
 /// who reads it natively, what it needs of the PC, how it is written. Empty for every other mod's setting.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -299,6 +311,13 @@ pub struct NativeUse {
     /// A choice's options in the order its list shows them (`"shownOrder"`: each option's index once); empty, as declared.
     /// Only the list's order: the values, the saved settings and what names them by index stay as they are.
     pub shown_order: Vec<i64>,
+    /// A slider's named values (`"presets"`), in the order the menu lists them; empty for none. With them the slider
+    /// is a choice of them and Custom, whose own value is the slider's number: one setting, no companion.
+    pub presets: Vec<Preset>,
+    /// A slider that was a choice (`"legacyChoice"`): its id before, and each of that choice's options as its label and
+    /// the slider's value it meant, in the choice's order. A value kept under the old id (an option's index in the
+    /// options file, its name in the settings file) and none under this one is read as that option's number.
+    pub legacy_choice: Option<(String, Vec<(String, i64)>)>,
     /// The capability whose number its values stop at (`"choiceTop"`: [`CHOICE_TOPS`], [`choice_top`]).
     pub choice_top: Option<String>,
     /// No row anywhere (`"hidden"`): a setting the game or a native side keeps for itself (Auto (this PC)'s
@@ -476,7 +495,7 @@ pub struct Section {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingDecl {
     /// Its key: the line in `longshot_options.ini` for [`Store::Options`] (never changed: players' files and
-    /// `tests/test_menu_ini_keys.py`'s FROZEN hold it), else its id in `mod.toml`.
+    /// `game/crates/api/tests/settings_keys.rs`'s FROZEN hold it), else its id in `mod.toml`.
     pub key: Cow<'static, str>,
     /// What it holds.
     pub kind: SettingKind,

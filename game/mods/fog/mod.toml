@@ -51,9 +51,12 @@ id = "fog_ground_enabled"
 type = "choice"
 label = "Layer enabled"
 help = "Game's uses the area's original state. Off removes the layer."
-options = ["Game's", "Off", "On"]
-default = 0
-first = -1
+options = [
+  { label = "Game's", value = -1 },
+  { label = "Off", value = 0 },
+  { label = "On", value = 1 },
+]
+default = -1
 store = "options"
 presetExempt = true
 abi = ["renderer"]
@@ -189,9 +192,12 @@ id = "fog_sky_enabled"
 type = "choice"
 label = "Layer enabled"
 help = "Game's uses the area's original state. Off removes the layer."
-options = ["Game's", "Off", "On"]
-default = 0
-first = -1
+options = [
+  { label = "Game's", value = -1 },
+  { label = "Off", value = 0 },
+  { label = "On", value = 1 },
+]
+default = -1
 store = "options"
 presetExempt = true
 abi = ["renderer"]

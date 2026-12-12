@@ -1,0 +1,296 @@
+# Pieces of the recompiler's (and the renderer's) sources the recompiler's checks compile (tests/README.md, "Cuts"). Each
+# is debt: a function a check needs belongs in a small header it can include.
+
+[eden_set_fixed_point_size]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_special.cpp"
+block = "void SetFixedPipelinePointSize("
+
+[vk_vertex_point_size_setup]
+source = "gpu/vk/vk_shader.cpp"
+between = ["            Shader::RuntimeInfo vrt{};", "            //"]
+unique = false
+
+[[vk_vertex_point_size_setup.mutant]]
+name = "no default point size"
+replace = [["vrt.fixed_state_point_size = 1.0f;", ";"]]
+
+[eden_draw_parameters]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp"
+block = "    if ((!profile.support_vertex_instance_id &&"
+
+[[eden_draw_parameters.mutant]]
+name = "no DrawParameters capability"
+replace = [["        ctx.AddCapability(spv::Capability::DrawParameters);", ""]]
+
+[coop_test_shader]
+source = "gpu/vk/vk_coopmat.cpp"
+between = ["struct TestShader {", "// one dispatch of a 32-lane shader"]
+
+[eden_coop_setup]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp"
+block = "if (info.uses_cooperative_matrix && !mma_software)"
+
+[[eden_coop_setup.mutant]]
+name = "the Vulkan memory model without its capability"
+replace = [["        ctx.AddCapability(spv::Capability::VulkanMemoryModel);", ""]]
+
+[cas_loop_max_tries]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["constexpr u32 CAS_LOOP_MAX_TRIES = ", "\n"]
+
+[[cas_loop_max_tries.mutant]]
+name = "no ceiling"
+build_fails = true   # (cas_loop_ceiling pins the ceiling with a static_assert: a ceiling of 0 must not compile)
+build_error = "CAS_LOOP_MAX_TRIES: too few for contention"
+replace = [["CAS_LOOP_MAX_TRIES = ", "CAS_LOOP_MAX_TRIES = 0 * "]]
+
+[fadd_cas]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["Id CasFunction(EmitContext& ctx, Operation operation, Id value_type)", "template <typename Desc>\nstd::string NameOf"]
+
+[fadd_storage]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+parts = [
+  {between = ["    native_f32_add = ", "if (info.storage_buffers_descriptors.empty())"]},
+  {between = ["    if (info.uses_atomic_f32_add && !native_f32_add) {", "    if (info.uses_atomic_f16x2_add) {"]},
+]
+
+[[fadd_storage.mutant]]
+name = "no subgroup admission"
+replace = [["            f32_add_cas = SubgroupCasLoop(*this, f32_add_cas, storage_types.U32.array);", ""]]
+
+[fadd_atomic]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_atomic.cpp"
+parts = [
+  {block = "Id StorageIndex(EmitContext& ctx"},
+  {block = "Id StoragePointer(EmitContext& ctx"},
+  {block = "std::pair<Id, Id> AtomicArgs(EmitContext& ctx"},
+  {block = "Id EmitStorageAtomicAddF32(EmitContext& ctx"},
+]
+
+[gp_constants]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["constexpr unsigned long long kGuestPagesBase = ", "void EmitContext::DefineGlobalMemoryFunctions"]
+
+[gp_psb_load]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["std::map<u32, std::pair<Id, Id>> psb_types;", "const auto psb_member"]
+
+[gp_lookups]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["const auto table_window = [&](Id addr) {", "using DefPtr = Id StorageDefinitions::*;"]
+
+[[gp_lookups.mutant]]
+name = "the address's low and high words swapped"
+replace = [["OpCompositeExtract(U32[1], words, 0U)", "@LO@"],
+           ["OpCompositeExtract(U32[1], words, 1U)", "OpCompositeExtract(U32[1], words, 0U)"],
+           ["@LO@", "OpCompositeExtract(U32[1], words, 1U)"]]
+
+[gp_page_load]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+block = "const auto page_load = [&](Id type, Id addr) {"
+
+[mesh_registers_topology]
+source = "gpu/vk/vk_shader.cpp"
+between = ["const uint32_t topology = mesh.topology", ";"]
+
+[[mesh_registers_topology.mutant]]
+name = "control topology 1 read as lines"
+replace = [["mesh.topology == 1 ? 0", "mesh.topology == 1 ? 1"]]
+
+[mesh_info_corners]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+block = "u32 Corners() const"
+
+[[mesh_info_corners.mutant]]
+name = "a point takes two index bytes"
+replace = [["topology == 0 ? 1U", "topology == 0 ? 2U"]]
+
+[shared_warp_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool shared_warp_wanted("
+
+[[shared_warp_wanted.mutant]]
+name = "the switch's value read the other way round"
+replace = [["!env_value_off(env)", "env_value_off(env)"]]
+
+[strict_fmul]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp"
+parts = [{block = "Id Decorate(EmitContext& ctx, IR::Inst* inst, Id op) {"}, {block = "Id EmitFPMul32("}]
+
+[[strict_fmul.mutant]]
+name = "the fma's addend +0 (not the multiply's own rounding)"
+replace = [["ctx.Const(-0.0f)", "ctx.Const(0.0f)"]]
+
+[mesh_first_setup]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+block = 'if (stage == Stage::Task && !runtime_info.mesh_fallback && env_on("RX_VK_MESH_FIRST")'
+
+[[mesh_first_setup.mutant]]
+name = "no Int64 type made"
+replace = [['if (!Sirit::ValidId(U64)) { AddCapability(spv::Capability::Int64); U64 = Name(TypeInt(64, false), "u64"); }', ""]]
+
+[mesh_unreachable_case]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp"
+between = ["case IR::AbstractSyntaxNode::Type::Unreachable:", "            break;"]
+end_first = true
+
+[[mesh_unreachable_case.mutant]]
+name = "OpUnreachable in a native mesh shader again"
+replace = [["if (ctx.stage == Stage::Mesh && !ctx.mesh_fallback) {", "if (false) {"]]
+
+[mesh_patch_instructions]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp"
+block = "void PatchMeshInstructions("
+
+[native_fadd_wanted]
+source = "gpu/vk/vk_main.cpp"
+block = "static bool native_fadd_wanted("
+
+[[native_fadd_wanted.mutant]]
+name = "the switch read the other way round"
+replace = [["if (env) return !env_value_off(env);", "if (env) return env_value_off(env);"]]
+
+# ---- the software matrix multiplies (mma_software.h, vk_coopmat.cpp's self-test) ----
+[mma_test_lanes]
+source = "gpu/vk/vk_coopmat.cpp"
+between = ["constexpr uint32_t kSoftwareTestLanes = ", "\n"]
+
+[mma_test_input]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "std::vector<uint32_t> software_test_input()"
+
+[mma_words_compare]
+source = "gpu/vk/vk_coopmat.cpp"
+parts = [{between = ["constexpr size_t kSoftwareFormDidNotRun", "/// The form's words for the test's fragments"]},
+         {block = "SoftwareWords software_words_compare("}]
+
+[[mma_words_compare.mutant]]
+name = "3 f16 ulps taken for a rounding"
+replace = [["return (a > b ? a - b : b - a) <= 2;", "return (a > b ? a - b : b - a) <= 3;"]]
+
+[mma_test_shaders]
+source = "gpu/vk/vk_coopmat.cpp"
+between = ["constexpr uint32_t kSoftwareTestLanes", "/// The fragments the forms are compared on"]
+
+[mma_switches]
+source = "gpu/vk/vk_coopmat.cpp"
+parts = [{block = "bool software_dot2_wanted("}, {block = "bool software_stage_b_wanted("}, {block = "bool software_unroll_wanted("}]
+
+[[mma_switches.mutant]]
+name = "RDNA 4 on AMD's driver not unrolled by default"
+replace = [["(rdna4 && driver == VK_DRIVER_ID_AMD_PROPRIETARY)", "false"]]
+
+[mma_define_function]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_warp.cpp"
+block = "void DefineSoftwareMatrixFunction("
+
+# ---- shifted_texture_handle.cpp: a shifted handle along the lookup and binding paths ----
+[sth_handle_structs]
+source = "gpu/vk/eden/shader_recompiler/environment.h"
+between = ["struct HandleKey {", "\nclass Environment {"]
+
+[sth_texture_descriptor]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+block = "struct TextureDescriptor {"
+
+[sth_texture_buffer_descriptor]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+block = "struct TextureBufferDescriptor {"
+
+[sth_get_handle_cached]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "static inline u32 GetTextureHandleCached("
+
+[sth_get_handle]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "u32 GetTextureHandle(Environment& env, const ConstBufferAddr& cbuf)"
+
+[sth_descriptor_handle]
+source = "gpu/vk/vk_shader.cpp"
+block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::TextureDescriptor&"
+
+[sth_handle_of]
+source = "gpu/vk/vk_draw.cpp"
+block = "template <class D>\nuint32_t handle_of(const NvnState&"
+
+[sth_decoder_declaration]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+between = ["std::optional<ConstBufferAddr> TryGetConstBuffer(const IR::Inst* inst,", ";"]
+unique = false
+
+[sth_decoder_shift]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "    case IR::Opcode::ShiftLeftLogical32: {\n        const IR::Value shift{inst->Arg(1)};"
+
+[sth_track]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "std::optional<ConstBufferAddr> Track(const IR::Value& value, Environment& env, const HostTranslateInfo& host_info, const IR::Block* block) {"
+
+[sth_texture_descriptor_add]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "index = descriptors.Add(TextureDescriptor{"
+replace = [["index = descriptors.Add(", ""]]
+
+[sth_buffer_descriptor_add]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+block = "index = descriptors.Add(TextureBufferDescriptor{"
+replace = [["index = descriptors.Add(", ""]]
+
+# ---- storage_buffer_track.cpp: the storage buffer pass's base search ----
+[sbt_bfs]
+source = "gpu/vk/eden/shader_recompiler/frontend/ir/breadth_first_search.h"
+between = ["template <typename Pred, typename Resolve = std::identity>", "} // namespace Shader::IR"]
+
+[sbt_storage_buffer_addr]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
+block = "struct StorageBufferAddr {"
+
+[sbt_bias]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
+block = "struct Bias {"
+
+[sbt_meets_bias]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
+block = "bool MeetsBias(const StorageBufferAddr& storage_buffer, const Bias& bias) noexcept {"
+
+[sbt_track]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
+block = "std::optional<StorageBufferAddr> Track(const IR::Value& value, const Bias* bias"
+
+# ---- vendor_translation.cpp: the translation's vendor fixes ----
+[vt_is_nan]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_floating_point.cpp"
+block = "Id IsNan(EmitContext& ctx, Id value, u32 bits)"
+
+[vt_fetch_in_bounds]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_image.cpp"
+block = "Id FetchInBounds("
+
+[vt_gather_offset]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_image.cpp"
+block = "Id ImageGatherSubpixelOffset("
+
+# ---- wmma16_spirv_val.cpp, wmma16_zero_c_kchain.cpp: the 16x16x16 cooperative matrix multiply (mma_layout.h mma_wmma16) ----
+[wmma16_functions]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_warp.cpp"
+parts = [
+  {block = "bool Wmma16Fits("},
+  {block = "bool DefineWmma16MatrixFunction(EmitContext& ctx, const IR::Program& program)"},
+  {block = "void DefineWmma16PairFunction("},
+  {block = "void EmitMatrixMulAddF16Fused("},
+]
+
+# (test_mesh_fallback_pages, test_mesh_fallback_global_attrs: the switches' rules in vk_coopmat.cpp)
+[mesh_pages_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "bool mesh_pages_wanted("
+
+[table_loads_wanted]
+source = "gpu/vk/vk_coopmat.cpp"
+block = "int table_loads_wanted("
+
+# (test_mesh_fallback_pages: which global loads define_load inlines)
+[define_load_inline]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+between = ["const bool inline_here{", ";\n"]

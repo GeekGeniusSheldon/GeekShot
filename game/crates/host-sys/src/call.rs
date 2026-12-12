@@ -11,6 +11,26 @@ pub struct CallResult {
     pub s1: f32,
 }
 
+/// Every argument register of a call made with [`game_call_regs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Registers {
+    /// x0 to x7.
+    pub x: [u64; 8],
+    /// x8, when the call gives it (else as the context has it).
+    pub x8: Option<u64>,
+    /// v0 to v7, each its low 64 bits (the upper half zeroed).
+    pub v: [u64; 8],
+}
+
+/// The result registers of a call made with [`game_call_regs`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Returned {
+    /// x0 after the call.
+    pub x0: u64,
+    /// The low 64 bits of v0 to v3 after the call.
+    pub v: [u64; 4],
+}
+
 /// Whether this build has a game function at `fn_addr`.
 #[must_use]
 pub fn has(fn_addr: u64) -> bool {
@@ -77,6 +97,9 @@ pub unsafe fn game_call_more(
             lr: lr.unwrap_or(0),
             s0: &raw mut s0,
             s1: &raw mut s1,
+            nvargs: 0,
+            vargs: core::ptr::null(),
+            vret: core::ptr::null_mut(),
         };
         // SAFETY: the caller's contract for ctx; every pointer is to a local that outlives the call.
         let ran = unsafe {
@@ -96,6 +119,48 @@ pub unsafe fn game_call_more(
     {
         let _ = (sp, x8, lr);
         crate::fake::call(ctx, fn_addr, args)
+    }
+}
+
+/// [`game_call`] with every argument register given, running on the stack at `sp` (0: the context's own): x0 and
+/// v0 to v3 back.
+///
+/// # Safety
+///
+/// As [`game_call`].
+pub unsafe fn game_call_regs(ctx: *mut Ctx, fn_addr: u64, sp: u64, regs: &Registers) -> Option<Returned> {
+    #[cfg(not(feature = "fake"))]
+    {
+        let (mut x0, mut v) = (0u64, [0u64; 4]);
+        let more = crate::ffi::GameCallMore {
+            set_x8: i32::from(regs.x8.is_some()),
+            x8: regs.x8.unwrap_or(0),
+            set_lr: 0,
+            lr: 0,
+            s0: core::ptr::null_mut(),
+            s1: core::ptr::null_mut(),
+            nvargs: regs.v.len() as i32,
+            vargs: regs.v.as_ptr(),
+            vret: v.as_mut_ptr(),
+        };
+        // SAFETY: the caller's contract for ctx; x and v args are 8 values each, vret 4, all alive for the call.
+        let ran = unsafe {
+            crate::ffi::game_call_more(
+                ctx,
+                fn_addr,
+                sp,
+                regs.x.len() as i32,
+                regs.x.as_ptr(),
+                &raw mut x0,
+                &raw const more,
+            )
+        };
+        (ran != 0).then_some(Returned { x0, v })
+    }
+    #[cfg(feature = "fake")]
+    {
+        let _ = ctx;
+        crate::fake::call_regs(fn_addr, sp, regs)
     }
 }
 

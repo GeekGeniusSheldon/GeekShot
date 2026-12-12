@@ -1,0 +1,59 @@
+# The host's threads' wiring (tests/README.md): text a source must have.
+
+# (test_reserved_core: a registered thread is reset to the process's affinity too; a thread pinned before it starts keeps its
+# pin. File-wide here: the function-scoped forms were thread_self's and SetThreadAffinityMask's)
+[[rule]]
+file = "host/posix/win32_posix.c"
+has = ["apply_process_affinity(t->th)", "t->pinned = 1"]
+why = "threads the shim registers start with the process's affinity, not a pinned replay's, and a thread pinned by its handle keeps that pin"
+
+# (test_host_cores_auto: hos_cores reads the setting)
+[[rule]]
+file = "host/hos_thread.c"
+has = ["HOS_SETTING_START(host_cores, 0)"]
+why = "the cores the game sees follow the host_cores setting"
+
+# (test_short_sleep_timer: the game's sleeps reach hos_sleep_logged, which short_sleep tests)
+[[rule]]
+file = "host/hos_thread.c"
+has = ["hos_sleep_logged((int64_t)ARG(0), c->x[30]);"]
+why = "nn::os::SleepThread sleeps through hos_sleep_logged, the game's short-sleep path"
+
+[[rule]]
+file = "host/hos_svc.c"
+has = ["hos_sleep_logged((int64_t)c->x[0]"]
+why = "the kernel's SleepThread sleeps through hos_sleep_logged"
+
+# (test_spin_by_role: the spins take their length from hos_spin_ns, not HOS_SPIN_US by themselves)
+[[rule]]
+file = "host/nn_os_sync.c"
+has = ["if (hos_spin_ns() <= 0) return 0;"]
+lacks = ["HOS_SPIN_US"]
+why = "nn_os_sync.c's spins follow hos_spin_ns's role-based length"
+
+[[rule]]
+file = "host/hos_svc.c"
+has = ["const int64_t limit = hos_spin_ns();"]
+lacks = ["HOS_SPIN_US"]
+why = "hos_svc.c's mutex spin follows hos_spin_ns"
+
+[[rule]]
+file = "host/hos_thread.c"
+has = ["const int threads = process_threads();"]
+why = "sleep_ns counts the processors with process_threads, as hos_spin_ns does"
+
+[[rule]]
+file = "host/hos_thread.c"
+has = ["HLE(_ZN2nn2os17GetThreadPriorityEPKNS0_10ThreadTypeE) { RET((uint32_t)hos_thread_priority(thread_arg(c, ARG(0))"]
+why = "GetThreadPriority finds its thread through thread_arg's fast path (test_thread_arg_self)"
+
+# (test_vcore_fs_open: the movie OpenFile tells the widescreen mod about)
+[[rule]]
+file = "game/game.h"
+has = ["void hos_movie_opened(const char *guest);"]
+why = "game.h declares the movie-opened call nn::fs OpenFile makes"
+
+[[rule]]
+file = "game/crates/longshot-game/src/sysmods.rs"
+has = ['pub unsafe extern "C" fn hos_movie_opened(', "sysmod_widescreen::movie_opened("]
+why = "longshot-game exports hos_movie_opened over the widescreen system mod's movie_opened"

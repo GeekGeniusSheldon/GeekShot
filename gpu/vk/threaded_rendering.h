@@ -2,7 +2,7 @@
 // Off, as one rule every reader shares: the menu (settings/settings.cpp threaded_choice resolves it once, at the start, and hands each
 // reader its half: render_thread_wanted, recorder_thread_wanted), the replay (vk_replay.cpp render_thread_mode), the recorder
 // (vk_recorder.h mode_from_env), the host's present poll (LsRendererStatus.render_thread, host/nvn_native.c, through async_on) and the
-// checks (tests/test_threaded_rendering.py compiles this file alone).
+// checks (gpu/vk/tests/recorder/threaded_rendering.cpp compiles this file alone).
 //
 //   Off    the replay on the game's submitting thread, the recorder as RX_VK_RECORDER chooses it: as before the row
 //   On     the render thread (what RX_VK_ASYNC=1 gives: the replay on a thread of its own, the game a frame ahead of it) and

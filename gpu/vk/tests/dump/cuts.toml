@@ -1,0 +1,92 @@
+# Pieces of the frame dumps' code their checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+[dump_source]
+source = "gpu/vk/vk_dump.cpp"
+between = ["namespace mkwvk {\nbool dump_armed", "} // namespace mkwvk"]
+
+[dump_caller]
+source = "gpu/vk/vk_replay.cpp"
+between = ["if (!burst_open && dump_pending()) wait_value(value), dump_write()", ";"]
+
+[shot_types]
+source = "gpu/vk/vk_replay.cpp"
+between = ["using ShotDone =", "std::mutex shot_ask_mu;"]
+
+[shot_finish]
+source = "gpu/vk/vk_replay.cpp"
+block = "void shot_ask_finish("
+
+[dump_ssbo_read]
+source = "gpu/vk/vk_draw.cpp"
+between = ["const bool read = b && addr && !words.empty()", ";"]
+
+[[dump_ssbo_read.mutant]]
+name = "an unbound address is read"
+replace = [
+  ["b && addr && ", "addr && "],
+]
+
+[dump_full_barrier]
+source = "gpu/vk/vk_texture.cpp"
+block = "void full_barrier(VkCommandBuffer cmd, const char* why) {"
+replace = [
+  ["const char* why)", "const char* why = \"test\")"],
+]
+
+[png_writer]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "uint32_t crc32(" },
+  { block = "static bool write_png_file(" },
+  { block = "bool write_png(" },
+]
+
+[png_announce]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::thread([px, path, at_present] {\n", "            }).detach();"]
+replace = [
+  ["std::thread([px, path, at_present] {\n", ""],
+]
+
+[[png_announce.mutant]]
+name = "a shot announced whether or not it was written"
+replace = [
+  ["if (write_png(path.c_str(), px->data(), kShotW, kShotH))\n", "write_png(path.c_str(), px->data(), kShotW, kShotH);\n"],
+]
+
+[shot_pair_writer]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "uint32_t crc32(" },
+  { block = "static bool write_png_file(" },
+  { block = "static std::string shot_utf8(" },
+  { block = "static int write_shot_pair(" },
+]
+
+[shot_admission]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { between = ["using ShotDone =", "int shot_ask_of("] },
+  { block = "static bool shot_scene_name(" },
+  { block = "void shot_ask_finish(" },
+  { block = "int shot_ask_of(" },
+  { block = "int shot_ask(const char* path" },
+  { block = "int shot_pair(const char* path" },
+  { block = "int shot_full(const char* path" },
+  { block = "void shot_ask_record(" },
+  { block = "void shot_ask_take(" },
+]
+
+[[shot_admission.mutant]]
+name = "no bound on outstanding asks"
+replace = [
+  ["if (shot_outstanding >= 16) return 0;", ""],
+]
+
+[shot_host_finished]
+source = "host/control.c"
+parts = [
+  { block = "static int shot_pair_done(void *ctx, int64_t present, int ok, const char *scene) {" },
+  { block = "static int shot_finished(" },
+]

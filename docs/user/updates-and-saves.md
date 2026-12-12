@@ -65,6 +65,9 @@ Each profile has its own saves, settings and mods. Switch profiles from the head
 duplicate, rename or delete one (deleting backs up its folder first). Coming from launcher 1.x, your saves are copied
 into your first profile ([moving from launcher 1.x](#moving-from-launcher-1x)).
 
+The screenshots show ordinary saves in an earlier launcher. For a [mod pack](mod-packs.md), choose
+**Mod packs → Installed → your pack → Saves**. Select **None** on Home to play your ordinary saves.
+
 <figure class="guide-screenshot">
 <a href="images/guide/launcher-manage-saves.png">
 

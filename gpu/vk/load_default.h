@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // (longshot) When kept programs are loaded, where RX_VK_LOAD does not say: at their create calls (create) or all before the
-// title (start), and the safety net that takes an install back to start. Nothing of Vulkan here: tests/test_load_default.py.
+// title (start), and the safety net that takes an install back to start. Nothing of Vulkan here: gpu/vk/tests/pipeline/load_default.cpp.
 #pragma once
 #include <cstdint>
 #include <cstdio>

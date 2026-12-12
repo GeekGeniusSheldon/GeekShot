@@ -1,0 +1,6 @@
+# Text rules on the upscale shaders that no compiled check proves (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = ['{ name = "fixed_share_upscale_comp", source = "fixed_share_upscale.comp", target = "vulkan1.3", ffx = true }']
+why = "gen-shaders compiles fixed_share_upscale.comp with the FidelityFX headers (ffx = true)"

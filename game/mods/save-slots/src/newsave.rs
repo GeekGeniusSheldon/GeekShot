@@ -191,7 +191,7 @@ fn x_on_tab(g: &mut GuestCtx<'_>, menu: u64) {
         return;
     }
     if !room() {
-        log::say("save as new: every slot is held: no new save (Save saves over one)".to_owned());
+        log::say("save as new: no slot with room for a new save (Save saves over one)".to_owned());
         return;
     }
     let button = save_button();

@@ -155,7 +155,8 @@ fn look(disk: &dyn Disk, root: &Path, rel: &str) -> Option<(EntryKind, u64)> {
             return None;
         }
         if last {
-            let size = if k == EntryKind::File { std::fs::symlink_metadata(&at).map_or(0, |m| m.len()) } else { 0 };
+            // (through the disk: a store mod's file is a blob of the store, at a pin's folder that is in no disk)
+            let size = if k == EntryKind::File { disk.meta(&at).map_or(0, |(size, _)| size) } else { 0 };
             return (k != EntryKind::Other).then_some((k, size));
         }
     }
@@ -330,6 +331,18 @@ mod tests {
         assert!(Waiting::take(&f.pending, &owner, 1).is_err());
         drop(held);
         assert_eq!(waiting(&f, &owner), 0);
+    }
+
+    #[test]
+    fn a_files_size_is_the_disks_not_only_a_folder_on_the_system() {
+        // (a disk whose files are nowhere on the system's, as a store mod's are: its size is still known, and charged
+        // against the reads waiting)
+        let mem = crate::disk::MemDisk::new();
+        mem.put("/m/a/data/t.bin", vec![7u8; 1234]);
+        let root = Path::new("/m/a");
+        assert_eq!(look(&mem, root, "data/t.bin"), Some((EntryKind::File, 1234)));
+        assert_eq!(look(&mem, root, "data").map(|(k, _)| k), Some(EntryKind::Dir));
+        assert_eq!(look(&mem, root, "data/none.bin"), None);
     }
 
     #[test]

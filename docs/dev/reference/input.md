@@ -400,7 +400,7 @@ the load (`HOS_INPUT_HERE`); the player teleports (Insert, Debug), sets Link whe
 presses Debug, Record input. That recording is a route (header `map` where Link is, `save` the session's; its first mark
 holds his position and `face`, its first view the camera), stopped by Record input again or by closing the game. Played
 in a running game (the bridge's `play`, the menu), Link is teleported to its map and put in that pose first (the start
-pose above). `dev.py route check` holds it to what a route may contain (as `tests/test_routes.py` does), and
+pose above). `dev.py route check` holds it to what a route may contain (as `tests/py/test_routes.py` does), and
 `dev.py ab --route <route>` measures while it plays. The rules are in [assets/routes](../../../assets/routes/README.md).
 
 ### Format
@@ -439,17 +439,17 @@ Scripted input for test runs (`HOS_INPUT_SCRIPT`, `HOS_INPUT_LIVE`) is in [devel
 
 | Check | Covers |
 |---|---|
-| `tests/test_stick_rest.py`, `tests/test_stick_inversion_rest.py`, `tests/test_stick_dead_zone.py` | Rest detection, inversion and dead zones |
-| `tests/test_trigger_rest.py` | A trigger presses only once seen let go; one held for good never does |
-| `tests/test_stick_range.py` | The Stick range row and its scaling, its option number against the enums' values |
-| `tests/test_display_pointer.py` | Pointer sampling and consumption on both hosts, DPI ratios, concurrent samples |
-| `tests/test_menu_hit.py`, `tests/test_game_menu_mouse_buttons.py` | The menu's mouse and the game-menu mailbox |
-| `tests/test_steam_pads.py` | Steam's ignore list, and which pad is Steam's stand-in |
-| `tests/test_hid_imu.py`, `cargo test -p build-core hid_imu` | The motion read from a controller's HID device: what `host/pad_sdl.c` asks and when, SDL's pad or the reader's controller; the reports, the controller in use, the settings written and put back |
-| `tests/test_plus_binding.py` | Plus's default keys and a pad's A: Enter (Steam Input's Desktop layout key for A) does not open the pause, the pad still maps by position |
-| `tests/test_input_movie.py` | Input recordings: the format, the recorder, playback, the frame alignment, loads, actions and rows, drift correction and divergence, starting and stopping at run time, routes |
-| `tests/test_routes.py` | Routes hold only what a route may (`assets/routes/`) |
-| `tests/test_mouse_stick.py` | The mouse as the right stick, and a mod's pointer capture leaving it the mouse's motion |
-| `tests/test_mouse_native.py`, `cargo test -p game-core camera::mouse` | The native mouse in every camera node, its hook sites, the aim's sensitivity, and the recordings' rule |
+| `host/tests/input/stick_rest.c`, `host/tests/input/stick_dead_zone.c` | Rest detection, inversion and dead zones |
+| `host/tests/input/trigger_rest.c` | A trigger presses only once seen let go; one held for good never does |
+| `host/tests/input/stick_range.cpp` | The Stick range row and its scaling, its option number against the enums' values |
+| `host/tests/display/pointer.cpp` | Pointer sampling and consumption on both hosts, DPI ratios, concurrent samples |
+| `host/tests/display/menu_wiring.cpp`, `host/tests/display/game_menu_mouse.c` | The menu's mouse and the game-menu mailbox |
+| `host/tests/input/steam_pads.c` | Steam's ignore list, and which pad is Steam's stand-in |
+| `host/tests/input/hid_imu.c`, `cargo test -p build-core hid_imu` | The motion read from a controller's HID device: what `host/pad_sdl.c` asks and when, SDL's pad or the reader's controller; the reports, the controller in use, the settings written and put back |
+| `cargo test -p binds plus_is_tab_alone`, `cargo test -p longshot-game migrate_controls` | Plus's default keys: Enter (Steam Input's Desktop layout key for a pad's A) is not Plus, and an older file's Tab and Enter moves to Tab alone (#1992) |
+| `host/tests/input/input_movie.cpp` | Input recordings: the format, the recorder, playback, the frame alignment, loads, actions and rows, drift correction and divergence, starting and stopping at run time, routes |
+| `tests/py/test_routes.py` | Routes hold only what a route may (`assets/routes/`) |
+| `host/tests/input/mouse_stick.c` | The mouse as the right stick, and a mod's pointer capture leaving it the mouse's motion |
+| `host/tests/input/mouse_native.c`, `cargo test -p game-core camera::mouse` | The native mouse in every camera node, its hook sites, the aim's sensitivity, and the recordings' rule |
 
 None of these needs a controller; check a physical device in the game.

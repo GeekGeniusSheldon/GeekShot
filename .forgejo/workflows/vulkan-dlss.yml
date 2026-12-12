@@ -16,8 +16,6 @@ on:
   # (off for now on pushes and pull requests: run it by hand with Run workflow when the DLSS or FSR 4 code changes)
   workflow_dispatch:
 
-permissions:
-  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

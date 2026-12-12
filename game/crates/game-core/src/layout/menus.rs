@@ -7,9 +7,10 @@ use crate::mem::Field;
 
 // ---- the screens, by vtable ----
 
-/// The screens whose update means a game menu is up, for Sprint (the pause menu's, the panel's frame, Key Items',
-/// Threads of Time's): the first is the pause menu's.
-pub const SPRINT_MENU_VTABLES: [u64; 4] = [0x84c0_baa8, PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE];
+/// The pause menu's own screen. The panel frame also runs on the Map and the other panel pages.
+pub const PAUSE_SCREEN_VTABLE: u64 = 0x84c0_baa8;
+/// The screens that stop Sprint.
+pub const SPRINT_MENU_VTABLES: [u64; 4] = [PAUSE_SCREEN_VTABLE, PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE];
 /// The R button's item choice (N_SlideList_00: a carousel of the items in a row, shown while R is held in play).
 pub const ITEM_CHOICE_VTABLE: u64 = 0x84c0_d430;
 /// The panel's frame (Key Items, Threads of Time and the Map; it runs under the pause menu too): the Map page has no
@@ -149,3 +150,25 @@ pub const FOCUS_SCREEN_REG: usize = 0;
 pub const FOCUS_PANE_REG: usize = 1;
 /// menu.update (entry): the screen.
 pub const UPDATE_SCREEN_REG: usize = 0;
+
+/// MapMenu_00 in its small form during play, shared with the full pause map.
+pub mod minimap {
+    use crate::mem::Field;
+
+    /// Screen manager index.
+    pub const INDEX: Field<u64> = Field::new(0x48);
+    /// A pending open (positive) or close (negative).
+    pub const REQUEST: Field<i8> = Field::new(0x1a5);
+    /// Closed, opening, open or closing.
+    pub const STATE: Field<u8> = Field::new(0x1a6);
+    /// Whether the screen draws.
+    pub const VISIBLE: Field<u8> = Field::new(0x1a8);
+    /// Small form when set.
+    pub const MINI: Field<u8> = Field::new(0x2350);
+    /// Direct opening flag.
+    pub const DIRECT: Field<u8> = Field::new(0x2354);
+    /// Open and close entries on the screen class.
+    pub const OPEN: Field<u64> = Field::new(0x28);
+    /// Close entry on the screen class.
+    pub const CLOSE: Field<u64> = Field::new(0x30);
+}

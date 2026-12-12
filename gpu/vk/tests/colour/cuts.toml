@@ -1,0 +1,14 @@
+# Pieces of the renderer's shaders the colour checks compile (tests/README.md, "Cuts").
+
+[hdr_grade]
+source = "gpu/vk/shaders/hdr_encode.comp"
+parts = [
+  { block = "float grade(float y)" },
+  { block = "float shoulder(float x, float m, float p)" },
+]
+
+[[hdr_grade.mutant]]
+name = "the shoulder cuts the highlights flat at the peak"
+replace = [
+  ["return k + (p - k) * t * (1.0 + b) / (t + b);", "return p;"],
+]

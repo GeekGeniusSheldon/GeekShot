@@ -1,0 +1,41 @@
+# The sandbox's wiring (tests/README.md): what each side takes from the other.
+
+[[rule]]
+file = "game/crates/api/src/loader/trust.rs"
+has = ['pub const FILE: &str = "trust.json";']
+why = "the game's trust file is the profile's trust.json, which the sandbox grants"
+
+[[rule]]
+file = "host/options_path.c"
+has = ['game_builder_said("settings"']
+why = "the settings file is the one the builder chose and said in its hello"
+
+[[rule]]
+file = "builder/crates/longshot-builder/src/play.rs"
+has = ["Start::of(cmd)"]
+why = "the builder's hello carries its choices (the settings file, the saves)"
+
+[[rule]]
+file = "host/nn_fs.c"
+has = ['game_builder_said("saves"']
+why = "the saves' folder is the one the builder chose (a profile's saves/)"
+
+[[rule]]
+file = "builder/crates/build-core/src/channel.rs"
+has = ["crate::user_folder::saves_of("]
+why = "the builder chooses the saves' folder as the game would"
+
+[[rule]]
+file = "builder/crates/build-core/src/env_own.rs"
+has = ['pub const OWN_PREFIX: &str = "LONGSHOT_SANDBOX_";']
+why = "every LONGSHOT_SANDBOX_ name is refused from longshot_env.txt"
+
+[[rule]]
+file = "builder/crates/build-core/src/game_env.rs"
+has = ["if crate::env_own::own_on(name, case_blind) {"]
+why = "the sandbox's switches come from the real environment only"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(HOS_SANDBOX, player, enum,"]
+why = "HOS_SANDBOX has its row"

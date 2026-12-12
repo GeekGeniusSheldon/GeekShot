@@ -1,0 +1,14 @@
+# builder/rt/a64_rt.c's exclusive monitor: what the lifted code's LDXR/STXR, LDXP/STXP and CLREX call.
+[rt_exclusive]
+source = "builder/rt/a64_rt.c"
+parts = [{block = "static uint64_t load_n("}, {block = "static int cas_n("}, {block = "uint64_t recomp_ldxr("},
+         {block = "uint32_t recomp_stxr("}, {block = "void recomp_ldxp("}, {block = "uint32_t recomp_stxp("},
+         {block = "void recomp_clrex("}]
+
+[[rt_exclusive.mutant]]
+name = "a successful STXR leaves its page unmarked"
+replace = [["    if (ok) A64_MARK(a, size);\n", ""]]
+
+[[rt_exclusive.mutant]]
+name = "STXR does not check the size LDXR reserved"
+replace = [["c->excl_addr == addr && c->excl_size == size && cas_n(", "c->excl_addr == addr && cas_n("]]

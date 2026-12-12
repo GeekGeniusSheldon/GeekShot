@@ -1,0 +1,8 @@
+# The control bridge's wiring (tests/README.md): text host/control.c must have.
+
+# (test_control_menu_key: the command reaches the game's menu_key hook, the renderer's bridge presses)
+[[rule]]
+file = "host/control.c"
+has = ['else if (!strcmp(cmd, "menu_key")) cmd_menu_key(ci, &d, req, id);', ".menu_key = hos_vk_note_bridge_key_press,",
+       "hos_menu_key_vk(name)"]
+why = "menu_key is dispatched, names map through control_menu_key.h, and the game table hands them to the renderer"

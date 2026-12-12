@@ -1,6 +1,6 @@
 /* (longshot) A controller's motion sensors as the Switch reports its six-axis state (host/pad_sdl.c fills it from
    SDL, host/nn_hid.c hands it to the game's GetSixAxisSensorStates). Header-only, no SDL or Windows, so
-   tests/test_motion.py runs it as it is.
+   host/tests/input/motion.c runs it as it is.
 
    This is Eden's (and yuzu's) motion, the emulators the game aims right with: SDL's readings turned into the Switch's frame
    and units, and the state built as the console builds it, so the game gets what it gets on hardware and does its own

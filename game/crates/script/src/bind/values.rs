@@ -83,6 +83,8 @@ struct JsonOut {
     buf: String,
     limit: usize,
     why: String,
+    /// `-0` written with its sign (JSON's own readers take it; `JSON.stringify` drops it).
+    signed_zero: bool,
 }
 
 impl JsonOut {
@@ -208,6 +210,9 @@ fn json_value(m: &ModState, v: &Val, j: &mut JsonOut, plain: &Val, path: &str, d
             };
             refuse!("{path} is {what}: a value's numbers are finite");
         }
+        if j.signed_zero && d == 0.0 && d.is_sign_negative() {
+            return Ok(j.put("-0.0"));
+        }
         // (JavaScript's own String(n), as JSON.stringify writes it: -0 is "0")
         let t = cx.to_string_lossy(v)?;
         return Ok(j.put(&t));
@@ -302,17 +307,30 @@ fn json_value(m: &ModState, v: &Val, j: &mut JsonOut, plain: &Val, path: &str, d
 /// model's 256 KiB) and 64 deep, refusing what JSON cannot hold as it is: `Ok(Ok(text))`; `Ok(Err(why))` refused (why
 /// names it by `what`, "the value"); `Err` the script's exception is pending (a getter threw).
 pub(crate) fn json_of(m: &ModState, v: &Val, what: &str, limit: usize) -> JsResult<Result<String, String>> {
+    json_written(m, v, what, limit, false)
+}
+
+/// [`json_of`], `-0` keeping its sign with `signed_zero`.
+fn json_written(
+    m: &ModState,
+    v: &Val,
+    what: &str,
+    limit: usize,
+    signed_zero: bool,
+) -> JsResult<Result<String, String>> {
     let cx = &m.cx;
     // (the realm's Object.prototype, which a mod cannot replace: the prelude froze it)
     let probe = cx.new_object()?;
     let plain = cx.prototype(&probe)?;
-    let mut j = JsonOut { buf: String::new(), limit: if limit == 0 { VALUE_BYTES } else { limit }, why: String::new() };
+    let limit = if limit == 0 { VALUE_BYTES } else { limit };
+    let mut j = JsonOut { buf: String::new(), limit, why: String::new(), signed_zero };
     if json_value(m, v, &mut j, &plain, what, 0)? { Ok(Ok(j.buf)) } else { Ok(Err(j.why)) }
 }
 
-/// A structured argument: its JSON, checked.
-pub(crate) fn to_json(m: &ModState, v: &Val) -> JsResult<Arg> {
-    Ok(match json_of(m, v, "the value", 0)? {
+/// A structured argument: its JSON, checked; `-0` keeping its sign with `signed_zero` (the arguments of a call into
+/// the game, whose functions tell `-0` from `0`).
+pub(crate) fn to_json(m: &ModState, v: &Val, signed_zero: bool) -> JsResult<Arg> {
+    Ok(match json_written(m, v, "the value", 0, signed_zero)? {
         Ok(text) => match Json::parse(&text) {
             Ok(j) => Arg::Ok(Value::Json(j)),
             Err(e) => Arg::Refused(e.message),

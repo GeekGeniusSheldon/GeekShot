@@ -8,7 +8,7 @@ The tiers).
   full   a pull request that is ready, or a run by hand that asks for it: the `Full` jobs too (build, rust,
          windows-compile, renderer, tests)
   main   a push to main, or a run by hand that asks for it: `Full` and what only main runs (the renderer for Windows and
-         with AMD FSR 4, the checks that declare RUN_ALL_ALONE, the builder end to end, the checks' timings)
+         with AMD FSR 4, the checks labelled `alone`, the builder end to end, the checks' timings)
 
 A pull request's `edited` event (forge.py pr ready taking WIP: off, a description edited) runs ci.yml again on the same
 commit. Forgejo's payload doesn't say what changed but the base (changes.ref), so ci.yml's plan job looks for this pull
@@ -44,9 +44,9 @@ compare that may be incomplete (fewer commits than its total_commits, a merge am
   python3 -I scripts/ci_changes.py --server URL --repo OWNER/NAME --pr N
         code=, renderer= and fsr4=, from the pull request's files
   python3 -I scripts/ci_changes.py --event pull_request|push|workflow_dispatch [--action A] [--title T]
-        [--ref REF] [--input-tier fast|full|main] [--changes JSON] [--passed-marker true|false] [--shards N]
+        [--ref REF] [--input-tier fast|full|main] [--changes JSON] [--passed-marker true|false]
         [--head-sha SHA --base-sha SHA --run-number N] [--server URL --repo OWNER/NAME [--pr N]]
-        tier=, fast=, fast_passed=, passthrough=, passed_in=, code=, renderer=, fsr4=, save=, superseded= and shards=
+        tier=, fast=, fast_passed=, passthrough=, passed_in=, code=, renderer=, fsr4=, save= and superseded=
 
 Each prints its lines and appends them to $GITHUB_OUTPUT when that is set. Standard library only, with
 check_pr_description.py beside it; it reads the pull request, its files and its head's statuses from the API
@@ -137,7 +137,6 @@ FSR4 = (
 PAGE = 50
 MAX_PAGES = 60  # (3000 files: past that, run everything)
 TIERS = ("fast", "full", "main")
-SHARDS = 3
 # (what the summaries say of a tier that passed through)
 PASSED = "an earlier run of this pull request, on this commit and this base"
 PLAN_SECONDS = 150  # (every API call of the plan, well inside the plan job's 5 minutes; past it, unsure)
@@ -349,8 +348,6 @@ def decide(args: argparse.Namespace, files: list[str] | None, still_passed=lambd
                 out["code"] = out["renderer"] = out["fsr4"] = "true"
     else:
         raise SystemExit(f"ci_changes: no tier for the event {args.event!r}")
-    shards = max(1, args.shards)
-    out["shards"] = json.dumps([f"{k}/{shards}" for k in range(1, shards + 1)])
     return out
 
 
@@ -380,7 +377,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--head-sha", default="", help="the event's head commit (github.event.pull_request.head.sha)")
     ap.add_argument("--base-sha", default="", help="the event's base commit (github.event.pull_request.base.sha)")
     ap.add_argument("--run-number", default="", help="this run's number (github.run_number): its own statuses")
-    ap.add_argument("--shards", type=int, default=SHARDS, help="the tests job's parts (default %d)" % SHARDS)
     args = ap.parse_args(argv)
     token = os.environ.get("FORGEJO_TOKEN", "")
     server = (args.server or "").rstrip("/")

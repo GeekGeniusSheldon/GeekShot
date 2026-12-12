@@ -38,6 +38,7 @@ members = [
     "game/crates/cloth",
     "game/crates/occ-raster",
     "game/crates/hos-sync",
+    "game/crates/hos-audio-dsp",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -62,15 +63,19 @@ members = [
     "game/crates/longshot-game",
     "game/crates/ui",
     "game/tools/schema-gen",
+    "tests/repo",
     "game/tools/ffi-gen",
     # (the native system mods with code: one crate each, game/mods/<name>; the TypeScript ones and the declarations alone
     # beside them are no crates)
     "game/mods/cheats",
     "game/mods/hdr",
+    "game/mods/detail",
+    "game/mods/heart-alert",
     "game/mods/grass",
     "game/mods/scene",
     "game/mods/shadows",
     "game/mods/prompts",
+    "game/mods/controls",
     "game/mods/sprint-walk",
     "game/mods/camera-centering",
     "game/mods/save-slots",
@@ -122,6 +127,8 @@ game-core = { path = "game/crates/game-core" }
 cloth = { path = "game/crates/cloth" }
 occ-raster = { path = "game/crates/occ-raster" }
 hos-sync = { path = "game/crates/hos-sync" }
+# (the audio renderer's mixing loops, which host/nn_audio.c calls: HOS_NATIVE_AUDIO_DSP)
+hos-audio-dsp = { path = "game/crates/hos-audio-dsp" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }
@@ -151,16 +158,21 @@ game-ui = { path = "game/crates/ui" }
 sysmod-camera-centering = { path = "game/mods/camera-centering" }
 sysmod-cheats = { path = "game/mods/cheats" }
 sysmod-hdr = { path = "game/mods/hdr" }
+sysmod-detail = { path = "game/mods/detail" }
+sysmod-heart-alert = { path = "game/mods/heart-alert" }
 sysmod-grass = { path = "game/mods/grass" }
 sysmod-scene = { path = "game/mods/scene" }
 sysmod-shadows = { path = "game/mods/shadows" }
 sysmod-prompts = { path = "game/mods/prompts" }
+sysmod-controls = { path = "game/mods/controls" }
 sysmod-sprint-walk = { path = "game/mods/sprint-walk" }
 sysmod-save-slots = { path = "game/mods/save-slots" }
 sysmod-voice-language = { path = "game/mods/voice-language" }
 sysmod-widescreen = { path = "game/mods/widescreen" }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+# (the rule checks' patterns: tests/repo, and a few crates' tests of their own data)
+regex = "=1.13.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 miniz_oxide = "0.8"
@@ -196,6 +208,7 @@ libc = "=0.2.191"
 jsonschema = { version = "=0.29.1", default-features = false }
 # (build-assets: the button prompts' fonts and pictures, the pipeline lists' xz, the icon's JPEG, all pure Rust)
 ab_glyph_rasterizer = "=0.1.10"
+crc = "=3.4.0"
 crc32fast = "=1.5.5"
 flate2 = "=1.1.11"
 # (modtool: a git release fetched as its host's .tar.gz of the commit, so installing it needs no git; no xattrs)
@@ -288,6 +301,112 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.serde_json]
+opt-level = 2
+
+# (the tests hash, search and unpack whole files: a test binary's own bytes, the checkout's sources. Unoptimised, the
+# hashes and the regexes were most of the slowest tests' time; these crates build once and are not edited)
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.ruzstd]
+opt-level = 3
+
+# (the mod tool's tests again: the TOML, font, text-shaping and layout crates its fake game reads mods and lays out
+# their UI with, the zip and CRC code a package is checked with, and the fake host. Optimised: modtool's tests 77 s ->
+# 29 s on a dev PC, mod-store's large-entry test 23 s -> 2.5 s. An opt-level alone keeps the dev profile's debug
+# assertions and overflow checks in our crates)
+[profile.dev.package.toml]
+opt-level = 2
+
+[profile.dev.package.toml_parser]
+opt-level = 2
+
+[profile.dev.package.toml_edit]
+opt-level = 2
+
+[profile.dev.package.toml_datetime]
+opt-level = 2
+
+[profile.dev.package.winnow]
+opt-level = 2
+
+[profile.dev.package.indexmap]
+opt-level = 2
+
+[profile.dev.package.hashbrown]
+opt-level = 2
+
+[profile.dev.package.fontique]
+opt-level = 2
+
+[profile.dev.package.read-fonts]
+opt-level = 2
+
+[profile.dev.package.skrifa]
+opt-level = 2
+
+[profile.dev.package.harfrust]
+opt-level = 2
+
+[profile.dev.package.parley]
+opt-level = 2
+
+[profile.dev.package.parley_engine]
+opt-level = 2
+
+[profile.dev.package.taffy]
+opt-level = 2
+
+[profile.dev.package.icu_segmenter]
+opt-level = 2
+
+[profile.dev.package.icu_properties]
+opt-level = 2
+
+[profile.dev.package.icu_collections]
+opt-level = 2
+
+[profile.dev.package.icu_normalizer]
+opt-level = 2
+
+[profile.dev.package.zerovec]
+opt-level = 2
+
+[profile.dev.package.zerotrie]
+opt-level = 2
+
+[profile.dev.package.smallvec]
+opt-level = 2
+
+[profile.dev.package.miniz_oxide]
+opt-level = 2
+
+[profile.dev.package.crc32fast]
+opt-level = 2
+
+[profile.dev.package.adler2]
+opt-level = 2
+
+[profile.dev.package.host-sys]
+opt-level = 2
+
+[profile.dev.package.content]
+opt-level = 2
+
+# (the zip reader and its CRC-32: mod-store's large-entry test unpacks and checks 512 MiB through them)
+[profile.dev.package.mod-archive]
 opt-level = 2
 
 [profile.release]

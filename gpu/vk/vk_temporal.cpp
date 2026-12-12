@@ -1374,7 +1374,7 @@ void temporal_prewarm(VkCommandBuffer cmd) {
     for (const Image* im : {&s.color, &s.depth, &s.motion, &s.output})
         vkCmdClearColorImage(cmd, im->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
     full_barrier(cmd);
-    // (not named f: tests/test_temporal_history.py takes the first `f.reset =` in this file as draw_engine's)
+    // (not named f: gpu/vk/tests/upscale/temporal_history.cpp takes the first `f.reset =` in this file as draw_engine's)
     TemporalFrame warm;
     warm.color = s.color.shown(), warm.depth = s.depth.shown(), warm.motion = s.motion.shown(), warm.output = s.output.shown();
     warm.render_w = rw, warm.render_h = rh;

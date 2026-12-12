@@ -35,6 +35,13 @@
 //! places that site as a callback site that is not an outcome site on a worker thread. Its list row has no slot and
 //! names the site (the engine column).
 //!
+//! A table may also name **functions of the game the mod calls** (`[[function]]`, `longshot/hooks`' `call`, the
+//! permission `hooks.call`). A function is no hook: nothing is placed in the code. It is found as a site is (its
+//! `builds` entry, else its signature exactly once; its guards), must be the entry of a lifted function, and is listed
+//! with its address for the game to call. It holds `name`, `doc`, `signature`, `signature_offset`, `guards`, `args`,
+//! `returns` and `builds`; its arguments go in `x0` to `x8` and `s0`/`d0` to `s7`/`d7`, its results come back from
+//! `x0`/`w0` and `s0`/`d0` to `s3`/`d3`.
+//!
 //! Two mods' sites (or two of one mod's) at one point (the same function, form and offset, one thread and
 //! `can_return`, neither a data rule, their registers read one way, at most 8 together) share one slot and one hook:
 //! the game calls their listeners in the list's order, one chain.
@@ -46,7 +53,7 @@ use crate::table::{self, Arg, Form, Kind, RegClass, Rule, Shape, Site, TableErro
 use cfg::plan::Plan;
 use image::Image;
 use site_table::host::{HostList, HostValue};
-use site_table::{Row, check_row, for_build, found_alone, parse_rows};
+use site_table::{LISTED_ARG_MAX, LISTED_NAME_MAX, Row, check_row, for_build, found_alone, parse_rows};
 use std::collections::{BTreeMap, BTreeSet};
 use toml::{Table, Value};
 
@@ -60,6 +67,13 @@ pub const SITES_A_MOD: usize = 32;
 pub const MOD_ARGS: usize = 8;
 /// Slots in the game side's pool (`game_sites::modsite::SLOTS`).
 pub const SLOTS: usize = 256;
+/// The most arguments a function to call takes: `x0` to `x8` and `s0` to `s7`, a register each.
+const CALL_ARGS: usize = 17;
+/// The keys of a `[[function]]` row.
+const FUNCTION_KEYS: [&str; 8] =
+    ["name", "doc", "signature", "signature_offset", "guards", "args", "returns", "builds"];
+/// The permission a mod with a function to call asks for.
+pub const HOOKS_CALL: &str = "hooks.call";
 /// The list's name, in gen/ and in the game folder.
 pub const LIST_NAME: &str = "mod_sites.txt";
 /// The list's format (2: the engine column; `api::services::hooks` reads 1 too).
@@ -68,7 +82,8 @@ pub const LIST_FORMAT: u32 = 2;
 pub const TABLE_MAX: usize = 1 << 20;
 
 const LIST_HEADER: &str = "the mods' own hook sites this game was built with (longshot-builder): mod, hash, site, slot, \
-                           thread, shape, at, can_return, rule, args, engine, note";
+                           thread, shape, at, can_return, rule, args, engine, note; a function to call: mod, hash, \
+                           name, \"call\", function, args, returns, note";
 const MOD_FORMS: [Form; 6] = [Form::Entry, Form::Return, Form::After, Form::Before, Form::Branch, Form::Allow];
 const ENGINE_KEYS: [&str; 3] = ["site", "name", "doc"];
 
@@ -95,6 +110,15 @@ pub enum ModSite {
         /// Its row as written, `builds` and all ([`ModSite::in_build`]).
         row: Table,
     },
+    /// A function of the game the mod calls: found as a site of its own is, never hooked.
+    Function {
+        /// The function as its signature finds it (or the first build it lists has it), read as an entry site's.
+        site: Box<Site>,
+        /// Its row as a site's, `builds` and all, without `returns`.
+        row: Table,
+        /// The registers its results come back in.
+        returns: Vec<Arg>,
+    },
     /// One of the game's own sites, by its name.
     Engine {
         /// Its name in the mod's calls.
@@ -109,25 +133,36 @@ impl ModSite {
     /// its entry for the build says where it is (else its function is to be found by its signature). An error when the
     /// build has no place for it, or a row that names one of the game's sites.
     pub fn in_build(&self, build_id: &str) -> Result<(Site, bool), String> {
-        let ModSite::Own { row, .. } = self else { return Err("one of the game's sites, not the mod's own".into()) };
+        let (ModSite::Own { row, .. } | ModSite::Function { row, .. }) = self else {
+            return Err("one of the game's sites, not the mod's own".into());
+        };
         let (merged, located) =
             for_build(row, build_id)?.ok_or("no builds entry for this game build, and no signature to find it by")?;
-        Ok((mod_site(merged)?, located))
+        let site = if matches!(self, ModSite::Function { .. }) {
+            let site = mod_site(merged, CALL_ARGS)?;
+            call_registers(&site.args)?;
+            site
+        } else {
+            mod_site(merged, MOD_ARGS)?
+        };
+        Ok((site, located))
     }
 
-    /// The hooks tier its row needs at the build: a site of the mod's own `hooks.unsafe`; one of the game's sites by
-    /// name `hooks.observe` (a filter's listener needs `hooks.change`, which the game checks when it listens).
+    /// The permission its row needs at the build: a site of the mod's own `hooks.unsafe`; one of the game's sites by
+    /// name `hooks.observe` (a filter's listener needs `hooks.change`, which the game checks when it listens); a
+    /// function to call `hooks.call`.
     pub fn tier(&self) -> &'static str {
         match self {
             ModSite::Own { .. } => "hooks.unsafe",
             ModSite::Engine { .. } => "hooks.observe",
+            ModSite::Function { .. } => HOOKS_CALL,
         }
     }
 
     /// Its name in the mod's calls.
     pub fn name(&self) -> &str {
         match self {
-            ModSite::Own { site, .. } => &site.name,
+            ModSite::Own { site, .. } | ModSite::Function { site, .. } => &site.name,
             ModSite::Engine { name, .. } => name,
         }
     }
@@ -177,8 +212,8 @@ fn engine_row(raw: &Table) -> Result<ModSite, String> {
 const MOD_ENTRY_KEYS: [&str; 6] = ["fn", "offset", "signature", "signature_offset", "guards", "args"];
 
 /// One site as a build has it (its row merged with its entry, [`for_build`]), checked with the format's rules and the
-/// mods'.
-fn mod_site(merged: Table) -> Result<Site, String> {
+/// mods', with at most `most` arguments.
+fn mod_site(merged: Table, most: usize) -> Result<Site, String> {
     let mut plain = merged;
     // (a rule's value is its slot's)
     if plain.contains_key("rule") {
@@ -209,8 +244,8 @@ fn mod_site(merged: Table) -> Result<Site, String> {
             if c.can_return { "can_return".to_string() } else { format!("at = \"{}\"", c.form.name()) }
         ));
     }
-    if site.args.len() > MOD_ARGS {
-        return Err(format!("at most {MOD_ARGS} arguments"));
+    if site.args.len() > most {
+        return Err(format!("at most {most} arguments"));
     }
     if site.args.iter().any(|a| a.name.is_none()) {
         return Err("each argument is named (<register>:<type>:<name>): the names are its listener's fields".into());
@@ -226,6 +261,11 @@ pub fn check_mod_site(raw: &Value) -> Result<ModSite, String> {
     if raw.contains_key("site") {
         return engine_row(raw);
     }
+    own_row(raw, MOD_ARGS)
+}
+
+/// A row of the mod's own checked, its sites with at most `most` arguments.
+fn own_row(raw: &Table, most: usize) -> Result<ModSite, String> {
     check_row(raw)?;
     let not_mods = [
         ("value", "a mod's data rule reads its own slot's value (hooks.setValue), never a host value"),
@@ -255,10 +295,10 @@ pub fn check_mod_site(raw: &Value) -> Result<ModSite, String> {
     let mut first: Option<Site> = None;
     for (k, _) in &builds {
         let (merged, _) = for_build(raw, k)?.ok_or_else(|| format!("builds.{k}: not read"))?;
-        let s = mod_site(merged).map_err(|e| format!("in build {k}: {e}"))?;
+        let s = mod_site(merged, most).map_err(|e| format!("in build {k}: {e}"))?;
         first.get_or_insert(s);
     }
-    let alone = found_alone(raw).map(mod_site).transpose()?;
+    let alone = found_alone(raw).map(|m| mod_site(m, most)).transpose()?;
     let site = alone.or(first).ok_or(
         "a mod's site is found by its signature (with its offset when its form is at one), or where its entry for a \
          build says (builds.<build> = { fn = \"f_...\" })",
@@ -266,7 +306,121 @@ pub fn check_mod_site(raw: &Value) -> Result<ModSite, String> {
     Ok(ModSite::Own { site: Box::new(site), row: raw.clone() })
 }
 
-/// A mod's table checked whole: its rows in order, or the first fault naming `place` and the site.
+/// Whether `args` are registers a call can set: `x0` to `x8` (or `w`), `s0` to `s7` (or `d`), each once.
+fn call_registers(args: &[Arg]) -> Result<(), String> {
+    let mut seen = BTreeSet::new();
+    for a in args {
+        let (integer, n) = bank(a);
+        if n > if integer { 8 } else { 7 } {
+            return Err(format!(
+                "{a}: a call's arguments go in x0 to x8 (or w0 to w8) and s0 to s7 (or d0 to d7), never on the stack"
+            ));
+        }
+        if !seen.insert((integer, n)) {
+            return Err(format!("{a}: two arguments in one register"));
+        }
+    }
+    Ok(())
+}
+
+/// A function's `returns`: named registers a call reads back, `x0`/`w0` and `s0`/`d0` to `s3`/`d3`, each once, no name
+/// an argument has (a call's answer holds both).
+fn call_returns(raw: Option<&Value>, args: &[Arg]) -> Result<Vec<Arg>, String> {
+    let list = match raw {
+        None => return Ok(Vec::new()),
+        Some(Value::Array(list)) => list,
+        Some(_) => return Err("returns: a list of <register>:<type>:<name>, as [\"w0:i32:count\"]".into()),
+    };
+    let mut names: BTreeSet<String> = args.iter().filter_map(|a| a.name.clone()).collect();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for v in list {
+        let a = Arg::parse(v.as_str().ok_or("returns: each is a string, as \"w0:i32:count\"")?)?;
+        let (integer, n) = bank(&a);
+        if n > if integer { 0 } else { 3 } {
+            return Err(format!("returns: {a}: a result is in x0 (or w0) or s0 to s3 (or d0 to d3)"));
+        }
+        if !seen.insert((integer, n)) {
+            return Err(format!("returns: {a}: two results in one register"));
+        }
+        let Some(name) = a.name.clone() else { return Err(format!("returns: {a}: each result is named")) };
+        if !names.insert(name.clone()) {
+            return Err(format!("returns: {name}: an argument or another result has that name"));
+        }
+        out.push(a);
+    }
+    Ok(out)
+}
+
+/// Whether the names of a function's arguments and results are ones the game reads from the list.
+fn call_names(args: &[Arg], returns: &[Arg]) -> Result<(), String> {
+    match args.iter().chain(returns).filter_map(|a| a.name.as_deref()).find(|n| n.len() > LISTED_ARG_MAX) {
+        Some(n) => Err(format!("{n}: an argument's or a result's name is at most {LISTED_ARG_MAX} characters")),
+        None => Ok(()),
+    }
+}
+
+/// One `[[function]]` of a mod's table checked: found as an entry site of the mod's own is, with the same rules.
+pub fn check_mod_function(raw: &Value) -> Result<ModSite, String> {
+    let raw = raw.as_table().ok_or("a function is a table")?;
+    if let Some(k) = raw.keys().find(|k| !FUNCTION_KEYS.contains(&k.as_str())) {
+        return Err(format!("{k}: a function holds {}", FUNCTION_KEYS.join(", ")));
+    }
+    let mut row = raw.clone();
+    row.remove("returns");
+    for (k, v) in [("at", "entry"), ("shape", "event"), ("thread", "serial")] {
+        row.insert(k.into(), Value::String(v.into()));
+    }
+    let ModSite::Own { site, row } = own_row(&row, CALL_ARGS)? else {
+        return Err("a function is the mod's own".into());
+    };
+    if site.name.len() > LISTED_NAME_MAX {
+        return Err(format!("name: at most {LISTED_NAME_MAX} characters"));
+    }
+    call_registers(&site.args)?;
+    let returns = call_returns(raw.get("returns"), &site.args)?;
+    call_names(&site.args, &returns)?;
+    // (each build's too: an entry may move the registers, or name the arguments anew)
+    for (k, _) in row.get("builds").and_then(Value::as_table).into_iter().flatten() {
+        let (merged, _) = for_build(&row, k)?.ok_or_else(|| format!("builds.{k}: not read"))?;
+        let args = mod_site(merged, CALL_ARGS)?.args;
+        call_registers(&args)
+            .and_then(|()| call_returns(raw.get("returns"), &args))
+            .and_then(|returns| call_names(&args, &returns))
+            .map_err(|e| format!("in build {k}: {e}"))?;
+    }
+    Ok(ModSite::Function { site, row, returns })
+}
+
+/// A table's `[[function]]`s as written, none when it has none (or is no TOML, which [`parse_rows`] says).
+fn written_functions(text: &str, place: &str) -> Result<Vec<Value>, TableError> {
+    match text.parse::<Table>().ok().and_then(|mut doc| doc.remove("function")) {
+        None => Ok(Vec::new()),
+        Some(Value::Array(list)) => Ok(list),
+        Some(_) => Err(TableError {
+            place: place.into(),
+            site: None,
+            what: "function is an array of tables ([[function]])".into(),
+        }),
+    }
+}
+
+/// A table's `[[function]]`s, each checked, as the site row it is found by (what `mod sites port` looks for).
+pub fn function_rows(text: &str, place: &str) -> Result<Vec<Table>, TableError> {
+    written_functions(text, place)?
+        .iter()
+        .map(|f| match check_mod_function(f) {
+            Ok(ModSite::Function { row, .. }) => Ok(row),
+            other => Err(TableError {
+                place: place.into(),
+                site: f.get("name").and_then(Value::as_str).map(String::from),
+                what: other.err().unwrap_or_else(|| "not a function".into()),
+            }),
+        })
+        .collect()
+}
+
+/// A mod's table checked whole: its sites in order, then its functions, or the first fault naming `place` and the row.
 pub fn parse_mod_table(text: &str, place: &str) -> Result<Vec<ModSite>, TableError> {
     let fault = |site: Option<String>, what: String| TableError { place: place.into(), site, what };
     let rows = parse_rows(text, place, true)?;
@@ -276,11 +430,13 @@ pub fn parse_mod_table(text: &str, place: &str) -> Result<Vec<ModSite>, TableErr
     {
         return Err(fault(None, format!("[[{k}]]: the core's (game/sites/sites.toml), never a mod's")));
     }
-    if rows.is_empty() {
-        return Err(fault(None, "no [[site]] rows".into()));
+    let functions = written_functions(text, place)?;
+    let n = rows.len() + functions.len();
+    if n == 0 {
+        return Err(fault(None, "no [[site]] or [[function]] rows".into()));
     }
-    if rows.len() > SITES_A_MOD {
-        return Err(fault(None, format!("{} sites, at most {SITES_A_MOD} a mod", rows.len())));
+    if n > SITES_A_MOD {
+        return Err(fault(None, format!("{n} sites and functions, at most {SITES_A_MOD} a mod")));
     }
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
@@ -299,12 +455,30 @@ pub fn parse_mod_table(text: &str, place: &str) -> Result<Vec<ModSite>, TableErr
         }
         out.push(s);
     }
+    for (i, f) in functions.into_iter().enumerate() {
+        let label = f.get("name").and_then(Value::as_str).map_or_else(|| format!("function #{}", i + 1), String::from);
+        let s = check_mod_function(&f).map_err(|e| fault(Some(label.clone()), e))?;
+        if !seen.insert(s.name().to_string()) {
+            return Err(fault(Some(label), "its name is taken".into()));
+        }
+        out.push(s);
+    }
     Ok(out)
 }
 
-/// The hooks tier a mod's whole table needs at the build: the highest of its rows' ([`ModSite::tier`]).
-pub fn table_tier(rows: &[ModSite]) -> &'static str {
-    if rows.iter().any(|r| matches!(r, ModSite::Own { .. })) { "hooks.unsafe" } else { "hooks.observe" }
+/// The permissions a mod's whole table needs at the build: for its sites the highest of their tiers
+/// ([`ModSite::tier`]), and `hooks.call` for a function.
+pub fn table_permissions(rows: &[ModSite]) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if rows.iter().any(|r| matches!(r, ModSite::Own { .. })) {
+        out.push("hooks.unsafe");
+    } else if rows.iter().any(|r| matches!(r, ModSite::Engine { .. })) {
+        out.push("hooks.observe");
+    }
+    if rows.iter().any(|r| matches!(r, ModSite::Function { .. })) {
+        out.push(HOOKS_CALL);
+    }
+    out
 }
 
 /// One line of the list: a site's row, or a whole mod's (`site` `None`: `*`, its note why it was left out).
@@ -341,6 +515,18 @@ pub struct SiteRow {
     pub args: Vec<Arg>,
     /// The game's site a built row hooks by name.
     pub engine: Option<String>,
+    /// A function to call, not a site: its line says where it is and what it gives back, and the site's keys above
+    /// are not written.
+    pub function: Option<FunctionRow>,
+}
+
+/// What the list says of one function to call, beside its name and arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunctionRow {
+    /// Its address in this build, when found.
+    pub address: Option<u64>,
+    /// The registers its results come back in.
+    pub returns: Vec<Arg>,
 }
 
 fn clean(s: &str) -> String {
@@ -348,9 +534,20 @@ fn clean(s: &str) -> String {
 }
 
 impl ListRow {
-    /// Its line (tab-separated, 12 fields).
+    /// Its line (tab-separated: 12 fields for a site, 8 for a function).
     pub fn line(&self) -> String {
         let mut f: Vec<String> = vec![self.id.clone(), self.hash.clone()];
+        let list = |a: &[Arg]| {
+            let a: Vec<String> = a.iter().map(ToString::to_string).collect();
+            if a.is_empty() { "-".to_string() } else { a.join(",") }
+        };
+        if let Some(s) = &self.site
+            && let Some(c) = &s.function
+        {
+            let at = c.address.filter(|_| self.note.is_empty()).map_or_else(|| "-".into(), |a| format!("f_{a:08x}"));
+            f.extend([s.name.clone(), "call".into(), at, list(&s.args), list(&c.returns), clean(&self.note)]);
+            return f.join("\t");
+        }
         match &self.site {
             None => {
                 f.push("*".into());
@@ -371,8 +568,7 @@ impl ListRow {
                 f.push(s.at.name().into());
                 f.push(if s.can_return { "1" } else { "0" }.into());
                 f.push(s.rule.map_or("-", Rule::name).into());
-                let args: Vec<String> = s.args.iter().map(ToString::to_string).collect();
-                f.push(if args.is_empty() { "-".into() } else { args.join(",") });
+                f.push(list(&s.args));
                 f.push(s.engine.clone().filter(|_| self.note.is_empty()).unwrap_or_else(|| "-".into()));
             }
         }
@@ -617,7 +813,7 @@ fn place_one(
     let mut host = HostList::default();
     let mut taken_here = Taken::default();
     for s in sites {
-        if !matches!(s, ModSite::Own { .. }) {
+        if matches!(s, ModSite::Engine { .. }) {
             mine.slots.push(None);
             mine.built.push(None);
             continue;
@@ -625,6 +821,19 @@ fn place_one(
         let (site, located) = s.in_build(build_id).map_err(|e| format!("{}: {e}", s.name()))?;
         let site = &site;
         let (at, entry) = find_one(site, located, space).map_err(|e| format!("{}: {e}", site.name))?;
+        if matches!(s, ModSite::Function { .. }) {
+            // (a call goes to a function's entry: one the lift made a function of, and not an import's stub)
+            if !plan.functions.contains_key(&entry) || plan.plt.contains_key(&entry) {
+                return Err(format!("{}: {entry:#x} is not the entry of a function of the game's", site.name));
+            }
+            let mut found = site.clone();
+            if let Kind::Code(c) = &mut found.kind {
+                c.function = entry;
+            }
+            mine.slots.push(None);
+            mine.built.push(Some(found));
+            continue;
+        }
         mine.built.push(Some(site.clone()));
         // (placed as the site of the next slot; one at a point it may share keeps that point's slot instead)
         let k = mine.next;
@@ -732,7 +941,7 @@ pub fn place_mods(mods: &[ModTable], image: &Image, plan: &Plan, around: &Around
                 ModSite::Engine { name, target } => {
                     engine_target(target, around.sites, around.placed).map(Some).map_err(|e| format!("{name}: {e}"))
                 }
-                ModSite::Own { .. } => Ok(None),
+                ModSite::Own { .. } | ModSite::Function { .. } => Ok(None),
             })
             .collect();
         let before = Before { taken: &taken, points: &points, next };
@@ -745,7 +954,17 @@ pub fn place_mods(mods: &[ModTable], image: &Image, plan: &Plan, around: &Around
         };
         out.log.push(match &mine {
             Some(mine) => {
-                format!("mod sites: {}: {} site(s) placed, {} new hook(s)", m.id, sites.len(), mine.new.len())
+                let calls = sites.iter().filter(|s| matches!(s, ModSite::Function { .. })).count();
+                let mut line = format!(
+                    "mod sites: {}: {} site(s) placed, {} new hook(s)",
+                    m.id,
+                    sites.len() - calls,
+                    mine.new.len()
+                );
+                if calls > 0 {
+                    line.push_str(&format!(", {calls} function(s) to call found"));
+                }
+                line
             }
             None => format!("mod sites: {}: not available for this game version: {why}", m.id),
         });
@@ -791,6 +1010,23 @@ fn site_row(s: &ModSite, slot: Option<usize>, built: Option<&Site>, engine: Opti
                 rule: c.and_then(|c| c.rule.as_ref().map(|r| r.rule)),
                 args: site.args.clone(),
                 engine: None,
+                function: None,
+            }
+        }
+        ModSite::Function { site, returns, .. } => {
+            let address = built.and_then(Site::code).map(|c| c.function);
+            let site = built.unwrap_or(site);
+            SiteRow {
+                name: site.name.clone(),
+                slot: None,
+                thread: Thread::Serial,
+                shape: Shape::Event,
+                at: Form::Entry,
+                can_return: false,
+                rule: None,
+                args: site.args.clone(),
+                engine: None,
+                function: Some(FunctionRow { address, returns: returns.clone() }),
             }
         }
         ModSite::Engine { name, target } => {
@@ -806,6 +1042,7 @@ fn site_row(s: &ModSite, slot: Option<usize>, built: Option<&Site>, engine: Opti
                 rule: None,
                 args,
                 engine: Some(target.clone()),
+                function: None,
             }
         }
     }
@@ -865,6 +1102,78 @@ mod tests {
             Ok(ModSite::Engine { name, target }) if name == "pouch" && target == "items.pouchAdd"
         ));
         assert!(row("site = \"items.pouchAdd\"\nat = \"entry\"\n").unwrap_err().contains("holds only"));
+    }
+
+    #[test]
+    fn a_function_to_call_is_read_and_listed() {
+        const F: &str = "format = 1\n[[function]]\nname = \"count\"\ndoc = \"d\"\nsignature = \"d503201f\"\n\
+                         args = [\"x0:ptr:it\", \"s0:f32:scale\"]\nreturns = [\"w0:i32:n\", \"s0:f32:x\"]\n";
+        let rows = parse_mod_table(F, "t").unwrap();
+        assert!(matches!(&rows[..], [ModSite::Function { returns, .. }] if returns.len() == 2), "{rows:?}");
+        assert_eq!(table_permissions(&rows), ["hooks.call"], "a function alone asks for no hooks tier");
+        let with_site = format!("{F}[[site]]\n{OWN}");
+        assert_eq!(table_permissions(&parse_mod_table(&with_site, "t").unwrap()), ["hooks.unsafe", "hooks.call"]);
+        let bad = |from: &str, to: &str| parse_mod_table(&F.replace(from, to), "t").unwrap_err().to_string();
+        assert!(bad("x0:ptr:it", "x9:ptr:it").contains("never on the stack"));
+        assert!(bad("s0:f32:scale", "s8:f32:scale").contains("never on the stack"));
+        assert!(bad("\"s0:f32:scale\"", "\"w0:u32:other\"").contains("two arguments in one register"));
+        assert!(bad("w0:i32:n", "w1:i32:n").contains("a result is in x0"));
+        assert!(bad("w0:i32:n", "w0:i32:it").contains("has that name"));
+        assert!(bad("doc = \"d\"", "doc = \"d\"\nat = \"entry\"").contains("a function holds"));
+        assert!(bad("signature = \"d503201f\"\n", "").contains("found by its signature"));
+        let moved =
+            format!("{F}builds.aaaaaaaa = {{ fn = \"f_80001000\", args = [\"x9:ptr:it\", \"s0:f32:scale\"] }}\n");
+        assert!(parse_mod_table(&moved, "t").unwrap_err().to_string().contains("in build aaaaaaaa"));
+        assert!(crate::parse_definitions(F, "t").unwrap_err().to_string().contains("[[function]]"), "a player's only");
+        let line = |address, note: &str| {
+            let mut s = site_row(&rows[0], None, None, None);
+            s.function.as_mut().unwrap().address = address;
+            ListRow { id: "a/b".into(), hash: "h".into(), site: Some(s), note: note.into() }.line()
+        };
+        assert_eq!(
+            line(Some(0x8001_2340), ""),
+            "a/b\th\tcount\tcall\tf_80012340\tx0:ptr:it,s0:f32:scale\tw0:i32:n,s0:f32:x\t"
+        );
+        assert!(line(Some(0x8001_2340), "left out").contains("\tcall\t-\t"), "no address for a mod left out");
+    }
+
+    #[test]
+    fn a_function_takes_a_register_each_and_names_the_game_reads() {
+        let function = |name: &str, args: &[String], more: &str| {
+            let args: Vec<String> = args.iter().map(|a| format!("\"{a}\"")).collect();
+            parse_mod_table(
+                &format!(
+                    "format = 1\n[[function]]\nname = \"{name}\"\ndoc = \"d\"\nsignature = \"d503201f\"\n\
+                     args = [{}]\n{more}",
+                    args.join(", ")
+                ),
+                "t",
+            )
+            .map_err(|e| e.to_string())
+        };
+        // (every register a call sets: more than a hook reads)
+        let mut all: Vec<String> = (0..9).map(|n| format!("x{n}:ptr:i{n}")).collect();
+        all.extend((0..8).map(|n| format!("s{n}:f32:f{n}")));
+        let rows = function("all", &all, "").unwrap();
+        assert_eq!(rows[0].in_build(&"a".repeat(40)).unwrap().0.args.len(), 17);
+        let nine: Vec<String> = (0..9).map(|n| format!("x{n}:ptr:i{n}")).collect();
+        let hook =
+            OWN.replace("\"x0:ptr:anim\"", &nine.iter().map(|a| format!("\"{a}\"")).collect::<Vec<_>>().join(", "));
+        assert!(row(&hook).unwrap_err().contains("at most 8 arguments"), "a hook's cap stays");
+        // (a result's name against every build's arguments, whichever is read first: with no args of the row's, each
+        // build names its own)
+        let clash = "format = 1\n[[function]]\nname = \"f\"\ndoc = \"d\"\nreturns = [\"w0:i32:out\"]\n\
+                     builds.aaaaaaaa = { fn = \"f_80001000\", signature = \"d503201f\", args = [\"x0:ptr:it\"] }\n\
+                     builds.bbbbbbbb = { fn = \"f_80002000\", signature = \"d503201f\", args = [\"x0:ptr:out\"] }\n";
+        let e = parse_mod_table(clash, "t").unwrap_err().to_string();
+        assert!(e.contains("in build bbbbbbbb") && e.contains("has that name"), "{e}");
+        // (as long as the game reads, and no longer)
+        let long = |n: usize| "a".repeat(n);
+        assert!(function(&long(63), &[format!("x0:ptr:{}", long(31))], "").is_ok());
+        assert!(function(&long(64), &[], "").unwrap_err().contains("at most 63"));
+        assert!(function("f", &[format!("x0:ptr:{}", long(32))], "").unwrap_err().contains("at most 31"));
+        let returns = format!("returns = [\"w0:i32:{}\"]\n", long(32));
+        assert!(function("f", &[], &returns).unwrap_err().contains("at most 31"));
     }
 
     #[test]

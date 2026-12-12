@@ -1,0 +1,64 @@
+# The game's wiring (tests/README.md): text a source must have (or lack).
+
+# (test_hold_toggle: clear_toggles is game-core's one call, in menus.rs focus's !MOUSE_MENUS branch)
+[[rule]]
+file = "game/crates/game-core/src/menus.rs"
+has = ["pub fn focus(screen: u64, pane: u64, lr: u64) {", "if !MOUSE_MENUS {", "host_sys::input::clear_toggles();"]
+why = "the pause menu's focus drops Hold/Toggle's latch where the menus have no mouse (Linux)"
+
+# (test_menu_locked_button, #1633: press's first branch refuses a locked row, before any press runs)
+[[rule]]
+file = "game/crates/api/src/services/settings_host.rs"
+has = ["""fn press(&self, _cx: &mut CallCx<'_>, key: &str, promise: Promise) -> ApiResult<()> {
+        let lock = self.service_row(key).filter(|r| !r.locked.is_empty());
+        if let Some(row) = lock {
+            promise.reject(locked(&row));
+        } else if """]
+why = "a locked button runs nothing: not the recordings', the renderer's or a mod's press"
+
+# (test_upscale_label, #2434 f: the upscale row's three names)
+[[rule]]
+file = "game/mods/graphics/mod.toml"
+has = ['id = "upscaling"', '''{ label = "Off", hint = "The plain copy." },
+  { label = "Catmull-Rom", hint = "Sharper." },
+  { label = "Lanczos", hint = "Sharper still; can ring on edges." },''']
+why = "the renderer's display module holds the row to 0..2: Off, Catmull-Rom, Lanczos"
+
+# (test_menu_size: Small, Medium or Large, Medium by default whatever the input; an old Auto loads as Medium)
+[[rule]]
+file = "game/mods/interface/mod.toml"
+has = ["""id = "menu_size"
+type = "choice"
+options = [
+  { label = "Small", value = 1,""", """default = 2
+label = "Menu size\""""]
+why = "the Menu size row: 1 to 3 saved, Medium by default"
+
+[[rule]]
+file = "game/crates/longshot-game/src/menu_input.rs"
+has = ["menu::unit(h, menu_size)", "s.menu_size"]
+why = "the menu is laid out at the game's Menu size"
+
+[[rule]]
+file = "game/crates/longshot-game/src/options_store.rs"
+has = ["""if doc.value_text("menu_size").is_some_and(|t| atoi(t) == 0) {
+        set(values, "menu_size", 2);"""]
+why = "an options file's menu_size=0 (Auto) loads as Medium"
+
+# (test_game_fov: the core's lens on camera.lens; the Field of view mod is TypeScript over longshot/camera)
+[[rule]]
+file = "game/crates/game-core/src/engine.rs"
+has = ['rust("camera.lens", on_camera_lens)', "crate::camera::lens::lens(cx.guest())"]
+why = "the core installs the mods' field-of-view factors on camera.lens"
+
+[[rule]]
+file = "game/mods/fov/mod.toml"
+has = ["runtime = \"js\"\nentry = \"src/main.ts\"\npermissions = [\"camera.write\"]", """id = "field_of_view"
+type = "slider\"""", "min = 50\nmax = 150\nstep = 5\ndefault = 100", "store = \"options\"\nlegacyId = 51", 'defaultText = "100% (original)"']
+lacks = ["[[sites]]", "sites ="]
+why = "the mod sets the core's factor (no site of its own); the row keeps its range and option id 51 for old files and input movies"
+
+[[rule]]
+file = "game/mods/fov/src/main.ts"
+has = ["camera.setFovScale("]
+why = "the Field of view mod sets the camera's factor"

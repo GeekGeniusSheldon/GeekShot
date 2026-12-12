@@ -26,6 +26,8 @@ game-core.workspace = true
 hos-sync.workspace = true
 # (RenHDrum's C ABI, which host/rumble_renhdrum.c calls; it needs the game's libopus at the game's link)
 renhdrum.workspace = true
+# (the audio renderer's mixing loops, which host/nn_audio.c calls: host/audio_dsp.h)
+hos-audio-dsp.workspace = true
 
 [lints]
 workspace = true

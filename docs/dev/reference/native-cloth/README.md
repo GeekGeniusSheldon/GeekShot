@@ -128,8 +128,8 @@ fixes above.
 
 1. The suites: `cargo test -p cloth` (the hooks on the stand-in host: what each hands back and writes against the kernel
    on the same bytes, the declines, check mode's compare, which callbacks the switch installs, the kernels' struct
-   layouts) and `python tests/run_all.py cloth test_switch_table test_game_boundary` (the kernels against their specs,
-   built four or five ways to one digest). Where a site is placed is checked by `cargo test -p sites` and
+   layouts) and the game-free checks of `game/tests/cloth/` (the kernels against their specs, built four or five ways to one
+   digest), with `tests/repo`'s switch table and game boundary checks (how to run them: `tests/README.md`). Where a site is placed is checked by `cargo test -p sites` and
    `longshot-builder dev sites`.
 2. A build, then the game with `HOS_NATIVE_CLOTH=check` in a place with cloth: every `MISMATCHES` count in the
    `cloth` log lines must be 0, and "not compared" says how many calls were done in part.

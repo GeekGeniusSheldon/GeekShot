@@ -1,0 +1,112 @@
+# Text the device's checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/vk_coopmat.cpp"
+has = [
+  "Shader::Backend::SPIRV::mesh_fallback_shared_warp = shared_warp_wanted(dev.policy.mesh_shared_warp, std::getenv(\"RX_VK_MESH_SHARED_WARP\"));",
+]
+why = "the mesh fallback's warp follows the policy default with RX_VK_MESH_SHARED_WARP over it"
+
+[[rule]]
+file = "gpu/vk/device_policy.h"
+has = ["(arch %s)"]
+why = "a report's log says which architecture the PC was taken for"
+
+[[rule]]
+file = "gpu/vk/settings/settings.cpp"
+has = ["gpu_saved_card.assign(card, strcspn(card,", "settings_start().gpu_device_id"]
+why = "the start's gpu_device_id is the card looked for"
+
+[[rule]]
+file = "gpu/vk/settings/caps.cpp"
+has = ["gpu_choice::card_id(gpu_device_cards, (int)i)"]
+why = "the capabilities carry each GPU's id beside its name"
+
+[[rule]]
+file = "game/crates/api/src/settings/service.rs"
+has = ["out.push((\"gpu_device_id\".to_owned(), card.unwrap_or_default()));"]
+why = "the game keeps the chosen card's id from the capabilities"
+
+[[rule]]
+file = "game/crates/longshot-game/src/options_store.rs"
+has = ["Codec::Gpu => Some((\"gpu_device_id\", None)),"]
+why = "the GPU row's card is saved as gpu_device_id="
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = [
+  "gpu_clock_device_created(has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME));",
+  "gpu_clock::deck_variant(deck_identity(), p.deviceName)",
+  "static const DeckIdentity id = deck_identity_read();",
+]
+why = "the clock's rule starts once the device is made, and the Deck is told by its DMI identity, read once"
+
+[[rule]]
+file = "gpu/vk/gpu_clock.h"
+has = [
+  "if (name_says(p, \"custom gpu 0405\")) return kDeckLcd;",
+  "if (name_says(p, \"custom gpu 0932\")) return kDeckOled;",
+  "if (p != device_name && name_word(p[-1])) continue;",
+  "#include \"../../host/deck_identity.h\"",
+  "if (identity == DECK_ID_LCD) return kDeckLcd;",
+  "if (identity == DECK_ID_OLED) return kDeckOled;",
+  "if (counted) total.fetch_add(counted, std::memory_order_relaxed);",
+]
+why = "the Deck's names matched as whole words, its DMI identity first; a wait span adds its time once"
+
+[[rule]]
+file = "host/deck_identity.h"
+has = [
+  "deck_word_is(product, \"Jupiter\")",
+  "deck_word_is(product, \"Galileo\")",
+  "deck_word_is(vendor, \"Valve\")",
+  "if (!deck_vendor_is_valve()) return DECK_ID_UNKNOWN;",
+  "\"/sys/devices/virtual/dmi/id/product_name\"",
+  "\"/sys/devices/virtual/dmi/id/sys_vendor\"",
+  "\"/sys/devices/virtual/dmi/id/board_vendor\"",
+]
+lacks = ["strstr(product, \"Jupiter\")", "strstr(product, \"Galileo\")"]
+why = "a Deck is Valve's board named Jupiter or Galileo as a word, not a substring"
+
+[[rule]]
+file = "gpu/vk/vk_gpu_clock.h"
+has = [
+  "if (!timeout_ns || !gpu_clock_adapting.load(std::memory_order_relaxed)) return wait();",
+  "if (gpu_clock_waits.begin(gpu_clock_now()) < 0) return wait();",
+  "gpu_clock_waits.end(gpu_clock_now());",
+]
+why = "gpu_clock_timed times a wait only while the clock follows them"
+
+[[rule]]
+file = "gpu/vk/vk_gpu_clock.cpp"
+has = ["std::atomic<bool> gpu_clock_adapting{false};", "void gpu_clock_device_created(bool drm) {"]
+why = "the flag the renderer reads, and the start vk_main.cpp calls (its system calls: gpu_clock_device.cpp)"
+
+[[rule]]
+file = "game/mods/renderer-settings/mod.toml"
+has = [
+  "switch = \"RX_VK_GPU_CLOCK\"",
+  "options = [\"Auto\", \"Off\", \"Peak\", \"Standard\", \"Adaptive\"]",
+  "switchValues = [\"\", \"0\", \"peak\", \"standard\", \"adaptive\"]",
+]
+why = "the gpu_clock setting's choices map to the switch's values"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SETTING(RX_VK_GPU_CLOCK, \"system/renderer-settings:gpu_clock\")"]
+why = "the switch is the setting's"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = [
+  "t.nvn_wait = game_wait;",
+  "t.nvn_skip_tail_wait = game_skip_tail_wait;",
+  "return gpu_clock_timed(timeout_ns, [&] { return wait(f, timeout_ns); });",
+  "return gpu_clock_timed(timeout_ns, [&] { return skip_tail_wait(f, timeout_ns); });",
+]
+why = "the game's waits are timed at the renderer's entries"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_PCIE_PROBE, kill, bool,"]
+why = "RX_VK_PCIE_PROBE=0 leaves the PCIe link probe out"

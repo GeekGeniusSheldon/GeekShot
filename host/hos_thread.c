@@ -699,8 +699,8 @@ void a64_on_trap(Ctx *c, uint64_t pc, uint32_t insn, const char *why) {
 }
 
 static void setup_guest(HosThread *t) {
-    t->tls_block = hos_sys_alloc(0x1000, 0x1000);
-    t->tlr = hos_sys_alloc(0x200, 0x200);
+    t->tls_block = hos_sys_xalloc(0x1000, 0x1000);
+    t->tlr = hos_sys_xalloc(0x200, 0x200);
     G64(t->tlr + 0x1F8) = t->guest_tt;
     t->kernel_handle = (uint32_t)InterlockedIncrement(&next_handle);
     G32(t->guest_tt + TT_HANDLE) = t->kernel_handle;
@@ -829,9 +829,9 @@ HosThread *hos_thread_of(uint64_t guest_tt) {
 
 Ctx *hos_boot_main_thread(uint64_t stack_size) {
     HosThread *t = (HosThread *)calloc(1, sizeof *t);
-    t->guest_tt = hos_sys_alloc(0x400, 0x10);      /* a ThreadType for the main thread; the SDK never made one */
+    t->guest_tt = hos_sys_xalloc(0x400, 0x10);      /* a ThreadType for the main thread; the SDK never made one */
     t->stack_size = stack_size;
-    t->stack = hos_sys_alloc(stack_size, 0x1000);
+    t->stack = hos_sys_xalloc(stack_size, 0x1000);
     t->id = InterlockedIncrement64(&next_id);
     t->priority = 44;                              /* main thread priority in TOTK's NPDM range */
     t->ideal_core = 0;
@@ -1118,7 +1118,7 @@ static const NameSpec *match_name_spec(const NameSpec *s, int n, const char *nam
    HOS_CACHE_CORES=0: none. Windows only, as the reserved core's choice above: Linux keeps the last core, which on these CPUs is
    on the CCD without the cache.
    (the choice: each L3's logical processor mask and size, n of them, and each core's mask, ncores of them.
-   tests/test_reserved_core.py) */
+   host/tests/threads/reserved_core.cpp) */
 static uint64_t pick_cache_cores(const uint64_t *masks, const uint64_t *sizes, int n, const uint64_t *cores, int ncores) {
     uint64_t best = 0, most = 0, least = ~0ull;
     int width = 0, alike = 1;   /* (how many logical processors an L3 is shared by, and whether all are shared by as many) */
@@ -1149,7 +1149,7 @@ static uint64_t process_cpus(void) {
    replay thread cannot be pinned there (Windows refuses the mask; Linux lets the thread leave the set it was given), and
    the game's threads would lose a core of the mask's for nothing. As #522's fallback below, which the enhanced choice
    skipped: under 0x0FFF of 16 the last core of all, 0xC000, was kept, the replay's pin was refused and the log said it held.
-   tests/test_reserved_core.py, tests/test_reserved_core_mask.py) */
+   host/tests/threads/reserved_core.cpp) */
 static uint64_t pick_reserved_core(const uint64_t *masks, const unsigned char *classes, int n, uint64_t allowed) {
     uint64_t last = 0;
     int best = -1, fast = 0, logical = 0;
@@ -1339,7 +1339,7 @@ static uint64_t last_fastest_core(int *cores) {
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 /* (longshot) A Linux cpulist ("0-7", "0-11,16-19") as a mask of logical processors 0-63; 0 when it does not parse.
-   (tests/test_reserved_core.py) */
+   (host/tests/threads/reserved_core.cpp) */
 static uint64_t parse_cpu_list(const char *s) {
     uint64_t mask = 0;
     while (*s && *s != '\n') {

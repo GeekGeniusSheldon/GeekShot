@@ -141,6 +141,13 @@ fn confirm_setup(g: &mut GuestCtx<'_>, s: u64) -> bool {
 
 // ---- the change
 
+/// The confirm's mode word made now (`false` when the system region is full), before the list takes the confirm's
+/// place: without it the confirm could not be set up for a save, so the Save keeps the game's own confirm.
+#[must_use]
+pub fn reserve() -> bool {
+    mode_word() != 0
+}
+
 /// A change asked for, to start at the wait's next update.
 pub fn begin(to_confirm: bool) {
     *CHANGE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Change { to_confirm, step: Step::Close, frames: 0 });
@@ -208,4 +215,25 @@ pub fn step(g: &mut GuestCtx<'_>, on_list_open: impl FnOnce()) -> Progress {
     }
     *CHANGE.lock().unwrap_or_else(PoisonError::into_inner) = if done.is_some() { None } else { Some(c) };
     done.unwrap_or(Progress::Going)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn a_full_system_region_makes_no_mode_word_and_a_later_one_is_made_once() {
+        host_sys::fake::reset();
+        MODE.store(0, Ordering::Release);
+        host_sys::fake::set_sys_fail(true);
+        assert!(!reserve(), "no memory: the Save keeps the game's confirm");
+        assert_eq!(MODE.load(Ordering::Acquire), 0);
+        host_sys::fake::set_sys_fail(false);
+        assert!(reserve());
+        let made = MODE.load(Ordering::Acquire);
+        assert!(made != 0 && mem::read::<u32>(made, 0) == Some(0), "Mode Save, a 0 word");
+        assert!(reserve());
+        assert_eq!(MODE.load(Ordering::Acquire), made, "made once");
+    }
 }

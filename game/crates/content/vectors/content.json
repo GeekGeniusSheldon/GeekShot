@@ -3394,6 +3394,16 @@
       },
       {
        "op": "set",
+       "label": "Item_M7c7bc364_Lamp_Caption",
+       "text": "A lamp"
+      },
+      {
+       "op": "set",
+       "label": "Item_M7c7bc364_Lamp_GetCaption",
+       "text": "A lamp"
+      },
+      {
+       "op": "set",
        "label": "Item_M7c7bc364_Lamp_GetMessage",
        "text": "A lamp"
       }

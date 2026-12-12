@@ -1,0 +1,565 @@
+# Pieces of the host's NVN layer (and the replay's side of it) its checks compile (tests/README.md, "Cuts"). Each is debt:
+# a function a check needs belongs in a small header it can include.
+
+# (test_nvn_submit_own: a submission replays what was bound at its own submit)
+[nvn_own_types]
+source = "host/nvn_native.c"
+parts = [{between = ["#define OP_RESERVE", "\n"]}, {between = ["typedef struct { uint64_t owner;", "\n#define CMD_CHUNK_BITS"]}]
+
+[nvn_own_host]
+source = "host/nvn_native.c"
+parts = [
+  {between = ["#define NV(name)", "\n"]},
+  {between = ["#define NVN_OBJ_MIN", "\n"]},
+  {block = "static void *gw(uint64_t a, uint64_t n) {"},
+  {between = ["#define P(i) ", "#define BOOL(i)"]},
+  {between = ["#define CB(p) ", "\n"]},
+  {between = ["typedef struct rec_node", "/* Copies whose control memory the game reused"]},
+  {block = "static void put_hdr("},
+  {block = "static void cmd_reserve_rec("},
+  {block = "static uint8_t *cmd_alloc("},
+  {block = "static void hw_fix("},
+  {block = "static uint8_t *flatten("},
+  {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
+  {block = "NV(nvnCommandBufferBeginRecording) {"},
+  {block = "static void inline_recording(nvn_cmd *o, uint64_t h) {"},
+  {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"},
+  {between = ["#define REC(o, OP, T)", "\n"]},
+  {between = ["#define RECN(o, OP, T, ARR, N)", "\n"]},
+  {block = "NV(nvnCommandBufferBindProgram) {"},
+  {block = "static const void *bind_span(Ctx *c, int i, int n, size_t elem) {"},
+  {block = "static void bind_bufs_deferred(Ctx *c, int ssbo) {"},
+  {between = ["NV(nvnCommandBufferBindUniformBuffersDeferred)", "\n"]},
+  {block = "static void bind_handles("},
+  {block = "static const uint64_t *bind_array(Ctx *c) {"},
+  {between = ["NV(nvnCommandBufferBindSeparateTexturesDeferred)", "\n"]},
+  {between = ["/* ---- submit ---- */", "/* ---- window ---- */"]},
+]
+
+[[nvn_own_host.mutant]]
+name = "breaks concurrent-same: if (o & SUBMIT_MARK) break;"
+replace = [["if (o & SUBMIT_MARK) break;", "if (0) break;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks concurrent-write: AcquireSRWLockExclusive(&resolve_lock);"
+replace = [["        AcquireSRWLockExclusive(&resolve_lock);\n        r = submit_resolve(h, tok, made, done, why, sizeof why);\n        ReleaseSRWLockExclusive(&resolve_lock);\n", "        r = submit_resolve(h, tok, made, done, why, sizeof why);\n"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks resubmit: if (done == ~0ull) return 0;"
+replace = [["if (done == ~0ull) return 0;", "if (done == ~0ull) done = rx_nvn_replayed();"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-held, release-submitting, release-pushed: const uint64_t at = mark > dead[i].after ? mark : dead[i].af"
+replace = [["const uint64_t at = mark > dead[i].after ? mark : dead[i].after;", "const uint64_t at = dead[i].after;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-pushed: const uint64_t again = at == ~0ull ? done : at;"
+replace = [["const uint64_t again = at == ~0ull ? done : at;", "const uint64_t again = at == ~0ull ? done + 1 : at;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks twice: if (!first) continue;"
+replace = [["if (!first) continue;", "(void)first;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks unheld-twice: first &= made[j] || own[j] != own[i];"
+replace = [["first &= made[j] || own[j] != own[i];", "first &= made[j] == 1 || own[j] != own[i];"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks unheld: *made = 2;"
+replace = [["        *made = 2;\n", ""]]
+
+[[nvn_own_host.mutant]]
+name = "breaks unheld: any |= made[i] == 1;"
+replace = [["any |= made[i] == 1;\n    if (!any) return;\n    AcquireSRWLockExclusive(&copy_lock);\n    free_dead_copies(1);\n    for (int i = 0; i < n; i++)\n        if (made[i] == 1) dead_copy_add", "any |= made[i];\n    if (!any) return;\n    AcquireSRWLockExclusive(&copy_lock);\n    free_dead_copies(1);\n    for (int i = 0; i < n; i++)\n        if (made[i]) dead_copy_add"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks copied, unheld: if (made[i] == 1) continue;   /* (a copy's: its recording is"
+replace = [["        if (made[i] == 1) continue;   /* (a copy's: its recording is not read again after the push) */\n        volatile uint64_t *q = &((copy_prefix *)(uintptr_t)own[i] - 1)->queued;\n        if (made[i]) {", "        volatile uint64_t *q = &((copy_prefix *)(uintptr_t)own[i] - 1)->queued;\n        if (0) {"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-inplace: for (uint64_t o = __atomic_load_n(q, __ATOMIC_ACQUIRE); !(o "
+replace = [["            for (uint64_t o = __atomic_load_n(q, __ATOMIC_ACQUIRE); !(o & SUBMIT_MARK) && o != to;)\n                if (__atomic_compare_exchange_n(q, &o, to, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) break;\n", ""]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-inplace-token: !(o & SUBMIT_MARK) && o != to;)"
+replace = [["!(o & SUBMIT_MARK) && o != to;)", "o != to;)"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks concurrent: free_dead_copies(1);"
+replace = [["    free_dead_copies(1);\n", ""]]
+
+[[nvn_own_host.mutant]]
+name = "breaks inline: if (hd.op == NOP_BIND_PROGRAM) hw -="
+replace = [["if (hd.op == NOP_BIND_PROGRAM) hw -=", "if (0) hw -="]]
+
+[[nvn_own_host.mutant]]
+name = "breaks first: const int same = queued && !resolve_deferred(p, 0);"
+replace = [["const int same = queued && !resolve_deferred(p, 0);", "const int same = !queued || !resolve_deferred(p, 0);"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks settle: if (made[i] == 1) continue;   /* (a copy's: its recording is"
+replace = [["        if (made[i] == 1) continue;   /* (a copy's: its recording is not read again after the push) */\n", "        __atomic_store_n(&((copy_prefix *)(uintptr_t)own[i] - 1)->queued, to, __ATOMIC_RELEASE);\n        continue;\n"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-settle: return g < done ?"
+replace = [["return g < done ?", "return 0 ?"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks held-behind: const uint64_t at = done - g > HELD_RING ? done - HELD_RING "
+replace = [["const uint64_t at = done - g > HELD_RING ? done - HELD_RING : g;", "const uint64_t at = done - 1;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks program: nvn_cmd *o = CB(P(0));"
+replace = [["    nvn_cmd *o = CB(P(0));\n    if (copy_on && c->x[1]) {", "    nvn_cmd *o = CB(P(0));\n    if (!c->x[1]) return;\n    if (copy_on && c->x[1]) {"]]
+
+[nvn_own_replay_head]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["[[gnu::noinline, gnu::cold]] void payload_short(", "int64_t st_barriers"]},
+         {between = ["/// (longshot) A released program", "/// The state ops"]}, {block = "void do_program_released(const nvn_prog* p) {"},
+         {block = "bool handles_unchanged("}]
+
+[[nvn_own_replay_head.mutant]]
+name = "breaks program-released: if (bound_now(it->first)) ++it;"
+replace = [["if (bound_now(it->first)) ++it;", "if (0) ++it;"]]
+
+[[nvn_own_replay_head.mutant]]
+name = "breaks program-released: return s.has_prog && s.prog.serial == serial;"
+replace = [["return s.has_prog && s.prog.serial == serial;", "return s.prog.serial == serial;"]]
+
+[[nvn_own_replay_head.mutant]]
+name = "breaks program: if (bound_now(p.serial)) rebound.emplace(p.serial, p);"
+replace = [["if (bound_now(p.serial)) rebound.emplace(p.serial, p);", "(void)0;"]]
+
+[[nvn_own_replay_head.mutant]]
+name = "breaks program-queue: for (const auto& kv : qstates)"
+replace = [["    for (const auto& kv : qstates)\n        if (names(kv.second)) return true;\n", ""]]
+
+[nvn_own_replay_cases]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "case NOP_BIND_PROGRAM: {"}, {block = "case NOP_BIND_TEX: case NOP_BIND_SAMP: case NOP_BIND_IMG: {"}]
+
+[[nvn_own_replay_cases.mutant]]
+name = "breaks program-released: note_rebound(at);"
+replace = [["note_rebound(at);", "(void)at;"]]
+
+# (test_nvn_program_keep: a released program keeps its code for the recordings that bind it, HOS_NVN_PROG_KEEP)
+[nvn_keep_types]
+source = "host/nvn_native.c"
+parts = [
+  {between = ["#define OP_RESERVE", "\n"]},
+  {between = ["typedef struct { uint64_t owner;", "\n#define CMD_CHUNK_BITS"]},
+]
+
+[[nvn_keep_types.mutant]]
+name = "filter_off fails on its own memory: uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;"
+replace = [["uint32_t nprogs, cap_progs; SRWLOCK plock; } cmd_rec;", "uint32_t nprogs, cap_progs; uint64_t in_slot[64]; SRWLOCK plock; } cmd_rec;"]]
+
+[nvn_keep_host]
+source = "host/nvn_native.c"
+parts = [
+  {between = ["#define NV(name)", "\n"]},
+  {between = ["#define NVN_OBJ_MIN", "\n"]},
+  {block = "static void *gw(uint64_t a, uint64_t n) {"},
+  {between = ["#define P(i) ", "#define BOOL(i)"]},
+  {between = ["#define CB(p) ", "\n"]},
+  {block = "NV(nvnProgramFinalize) {"},
+  {block = "static int set_shaders(nvn_prog *o, int n, const uint8_t *sd, int stride) {"},
+  {between = ["NV(nvnProgramSetShaders)", "\n"]},
+  {between = ["typedef struct rec_node", "static SRWLOCK copy_lock"]},
+  {between = ["static SRWLOCK copy_lock", "/* (longshot) The live handles"]},
+  {between = ["static uint64_t dead_first", "/* Copies whose control memory"]},
+  {between = ["#define COPY_MARK", "static size_t sweep_overwritten_copies(void) {"]},
+  {block = "static size_t sweep_overwritten_copies(void) {"},
+  {block = "static void put_hdr("},
+  {block = "static void cmd_reserve_rec("},
+  {block = "static uint8_t *cmd_alloc("},
+  {block = "static void hw_fix("},
+  {block = "static uint8_t *flatten("},
+  {block = "static uint8_t *recording_copy("},
+  {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
+  {block = "NV(nvnCommandBufferBeginRecording) {"},
+  {block = "static void inline_recording(nvn_cmd *o, uint64_t h) {"},
+  {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"},
+  {between = ["#define REC(o, OP, T)", "\n"]},
+  {between = ["#define RECN(o, OP, T, ARR, N)", "\n"]},
+  {block = "NV(nvnCommandBufferBindProgram) {"},
+  {block = "static const void *bind_span(Ctx *c, int i, int n, size_t elem) {"},
+  {block = "static void bind_handles("},
+  {block = "static const uint64_t *bind_array(Ctx *c) {"},
+  {between = ["NV(nvnCommandBufferBindSeparateTexturesDeferred)", "\n"]},
+  {between = ["/* ---- submit ---- */", "/* ---- window ---- */"]},
+  {between = ["#define VPAGE", "static uint64_t next_vbase"]},
+  {block = "int nvn_gpu_snapshot("},
+]
+replace = [
+  ["    if (n) progs_count(s, n, -1);", "    if (fx_settle) { void (*f)(void) = fx_settle; fx_settle = NULL; f(); }\n    if (n) progs_count(s, n, -1);"],
+  ["static void progs_count(const uint64_t *s, size_t n, int32_t d) {", "static void progs_count(const uint64_t *s, size_t n, int32_t d) {\n    if (d < 0 && !fx_copy_lock_free()) fx_down_locked();"],
+  ["static void free_dead_copies(int own_only) {", "static void free_dead_copies(int own_only) {\n    if (nlet_go) fx_left_behind();"],
+  ["        AcquireSRWLockShared(&prog_lock);\n        const prog_ref *e = prog_at(serial);", "        if (fx_between) { void (*f)(void) = fx_between; fx_between = NULL; f(); }\n        AcquireSRWLockShared(&prog_lock);\n        const prog_ref *e = prog_at(serial);"],
+]
+
+[[nvn_keep_host.mutant]]
+name = "rebound fails on its own code: if (r->nprogs) memset(r->progs - PSEEN, 0, PSEEN * sizeo"
+replace = [["    if (r->nprogs) memset(r->progs - PSEEN, 0, PSEEN * sizeof *r->progs);   /* (rec_prog's: the next recording counts its own) */\n", ""]]
+
+[[nvn_keep_host.mutant]]
+name = "rebegun fails on its own code: memset(r->progs - PSEEN, 0, PSEEN * sizeof *r->progs);  "
+replace = [["    memset(r->progs - PSEEN, 0, PSEEN * sizeof *r->progs);   /* (rec_prog's: begun again, its binds are listed anew) */\n", ""]]
+
+[[nvn_keep_host.mutant]]
+name = "filter_off fails on its own memory: if (keep_on && r->prog.serial) rec_prog(cmd_host(o), r->"
+replace = [["if (keep_on && r->prog.serial) rec_prog(cmd_host(o), r->prog.serial);", "if (r->prog.serial) rec_prog(cmd_host(o), r->prog.serial);"]]
+
+[[nvn_keep_host.mutant]]
+name = "filter fails on its own count: if (r->progs && (r->progs - PSEEN)[h] == serial) return;"
+replace = [["    if (r->progs && (r->progs - PSEEN)[h] == serial) return;\n", ""]]
+
+[[nvn_keep_host.mutant]]
+name = "rebound fails on its own code: progs_count(r->progs, r->nprogs, 1);   /* (before the li"
+replace = [["    progs_count(r->progs, r->nprogs, 1);   /* (before the list empties", "    (void)0;   /* (before the list empties"]]
+
+[[nvn_keep_host.mutant]]
+name = "midrec fails on its own code: if (recording_lists(serial)) return 2;"
+replace = [["        if (recording_lists(serial)) return 2;", "        (void)recording_lists;"]]
+
+[[nvn_keep_host.mutant]]
+name = "moved fails on its own count: if (pre->nprogs) __atomic_fetch_add(&prog_moved, 1, __AT"
+replace = [["    if (pre->nprogs) __atomic_fetch_add(&prog_moved, 1, __ATOMIC_SEQ_CST);", "    (void)0;"]]
+
+[[nvn_keep_host.mutant]]
+name = "reuse fails on its own code: if (keep_on && r->prog.serial) rec_prog(cmd_host(o), r->"
+replace = [["if (keep_on && r->prog.serial) rec_prog(cmd_host(o), r->prog.serial);", "(void)keep_on;"]]
+
+[[nvn_keep_host.mutant]]
+name = "reuse fails on its own memory: flatten(r->seg, (size_t)(r->cur - r->seg), r->progs, r->"
+replace = [["flatten(r->seg, (size_t)(r->cur - r->seg), r->progs, r->nprogs);", "flatten(r->seg, (size_t)(r->cur - r->seg), NULL, 0);"]]
+
+[[nvn_keep_host.mutant]]
+name = "abandoned fails on its own memory: rec_progs_let_go(r);   /* (a recording begun again"
+replace = [["    rec_progs_let_go(r);   /* (a recording begun again", "    (void)r;   /* (a recording begun again"]]
+
+[[nvn_keep_host.mutant]]
+name = "inline fails on its own code: for (uint32_t i = 0; i < pre->nprogs; i++) rec_prog(r, c"
+replace = [["for (uint32_t i = 0; i < pre->nprogs; i++) rec_prog(r, copy_progs(pre)[i]);", "(void)0;"]]
+
+[[nvn_keep_host.mutant]]
+name = "reuse fails on its own memory: if (n) progs_count(s, n, -1);"
+replace = [["    if (n) progs_count(s, n, -1);", "    (void)s;"]]
+
+[[nvn_keep_host.mutant]]
+name = "deferred fails on its own count: free_dead_copies(0);"
+replace = [["    free_dead_copies(0);\n    const uint64_t after = rx_nvn_pushed() + held_count();\n    size_t swept = 0;\n", "    free_dead_copies(0);\n    progs_count(let_go, nlet_go, -1), nlet_go = 0;\n    const uint64_t after = rx_nvn_pushed() + held_count();\n    size_t swept = 0;\n"]]
+
+[[nvn_keep_host.mutant]]
+name = "own fails on its own count: copy_unlock_let_go();"
+replace = [["    copy_unlock_let_go();\n}\n/* The mark of each recording", "    ReleaseSRWLockExclusive(&copy_lock);\n}\n/* The mark of each recording"]]
+
+[[nvn_keep_host.mutant]]
+name = "deferred fails on its own count: ncopies--;"
+replace = [["            ncopies--;\n        }\n    }\n    copy_unlock_let_go();\n", "            ncopies--;\n        }\n    }\n    progs_count(let_go, nlet_go, -1), nlet_go = 0;\n    copy_unlock_let_go();\n"]]
+
+[[nvn_keep_host.mutant]]
+name = "deferred fails on its own count: ReleaseSRWLockExclusive(&copy_lock);"
+replace = [["    ReleaseSRWLockExclusive(&copy_lock);\n    if (fx_settle) { void (*f)(void) = fx_settle; fx_settle = NULL; f(); }\n    if (n) progs_count(s, n, -1);\n", "    if (fx_settle) { void (*f)(void) = fx_settle; fx_settle = NULL; f(); }\n    if (n) progs_count(s, n, -1);\n    ReleaseSRWLockExclusive(&copy_lock);\n"]]
+
+[[nvn_keep_host.mutant]]
+name = "deferred fails on its own count: memcpy(let_go + nlet_go, copy_progs(dead[i].p), k * size"
+replace = [["                memcpy(let_go + nlet_go, copy_progs(dead[i].p), k * sizeof *let_go);\n                nlet_go += k;\n", "                progs_count(copy_progs(dead[i].p), k, -1);\n"]]
+
+[[nvn_keep_host.mutant]]
+name = "copy fails on its own code: progs_count(copy_progs(pre), pre->nprogs, 1);"
+replace = [["    progs_count(copy_progs(pre), pre->nprogs, 1);", "    (void)0;"]]
+
+[[nvn_keep_host.mutant]]
+name = "queue fails on its own code: while (had < serial && !__atomic_compare_exchange_n(seen"
+replace = [["    while (had < serial && !__atomic_compare_exchange_n(seen, &had, serial, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}", "    (void)had;"]]
+
+[[nvn_keep_host.mutant]]
+name = "copy fails on its own count: progs_count(copy_progs(pre), pre->nprogs, 1);"
+replace = [["    progs_count(copy_progs(pre), pre->nprogs, 1);\n    uint8_t *copy = flatten(p, (size_t)pre->bytes - sizeof *pre, copy_progs(pre), pre->nprogs);\n", "    uint8_t *copy = flatten(p, (size_t)pre->bytes - sizeof *pre, copy_progs(pre), pre->nprogs);\n    progs_count(copy_progs(pre), pre->nprogs, 1);\n"]]
+
+[[nvn_keep_host.mutant]]
+name = "collide fails on its own code: __ATOMIC_ACQUIRE) >= serial;"
+replace = [["__ATOMIC_ACQUIRE) >= serial;", "__ATOMIC_ACQUIRE) == serial;"]]
+
+[[nvn_keep_host.mutant]]
+name = "collide fails on its own code: while (had < serial && !__atomic_compare_exchange_n(seen"
+replace = [["    while (had < serial && !__atomic_compare_exchange_n(seen, &had, serial, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}", "    __atomic_store_n(seen, serial, __ATOMIC_RELEASE);"]]
+
+[[nvn_keep_host.mutant]]
+name = "vmap fails on its own code: AcquireSRWLockShared(&vmap_lock);"
+replace = [["    AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {", "    SRWLOCK fx_own = SRWLOCK_INIT;\n#define vmap_lock fx_own\n    AcquireSRWLockShared(&vmap_lock);\n    while (ok && n) {"]]
+
+[[nvn_keep_host.mutant]]
+name = "vmap fails on its own code: d += k, gpu += k, n -= k;"
+replace = [["        d += k, gpu += k, n -= k;\n    }\n    ReleaseSRWLockShared(&vmap_lock);", "        d += k, gpu += k, n -= k;\n        ReleaseSRWLockShared(&vmap_lock);\n        if (n) AcquireSRWLockShared(&vmap_lock);\n    }"]]
+
+[[nvn_keep_host.mutant]]
+name = "vmap fails on its own code: k = (uint64_t)m->run[i] * VPAGE - in;"
+replace = [["k = (uint64_t)m->run[i] * VPAGE - in;", "k = n;"]]
+
+[[nvn_keep_host.mutant]]
+name = "shared fails on its own memory: (size_t)((s * 0x9E3779B97F4A7C15ull) >> 32) & (prog_cap "
+replace = [["(size_t)((s * 0x9E3779B97F4A7C15ull) >> 32) & (prog_cap - 1); }\nstatic prog_ref *prog_at(uint64_t s) {   /* (prog_lock held) */\n    if (prog_cap)\n        for (size_t i = prog_home(s);; i = (i + 1) & (prog_cap - 1)) {\n            if (prog_tab[i].serial == s) return", "(size_t)((s % PROG_SLOTS * 0x9E3779B97F4A7C15ull) >> 32) & (prog_cap - 1); }\nstatic prog_ref *prog_at(uint64_t s) {   /* (prog_lock held) */\n    if (prog_cap)\n        for (size_t i = prog_home(s);; i = (i + 1) & (prog_cap - 1)) {\n            if (prog_tab[i].serial % PROG_SLOTS == s % PROG_SLOTS) return"]]
+
+[[nvn_keep_host.mutant]]
+name = "gone_zero fails on its own code: ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_ou"
+replace = [["ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_out(g, d, k) && !hos_pages_given_back(g, k);", "ok = g && hos_mem_copy_out(g, d, k);"]]
+
+[[nvn_keep_host.mutant]]
+name = "gone_during fails on its own code: ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_ou"
+replace = [["ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_out(g, d, k) && !hos_pages_given_back(g, k);", "ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_out(g, d, k);"]]
+
+[[nvn_keep_host.mutant]]
+name = "gone_remap fails on its own code: ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_ou"
+replace = [["ok = g && !hos_pages_given_back(g, k) && hos_mem_copy_out(g, d, k) && !hos_pages_given_back(g, k);", "ok = g && hos_mem_copy_out(g, d, k) && !hos_pages_given_back(g, k);"]]
+
+[nvn_keep_posix]
+source = "host/posix/win32_posix.c"
+block = "void InitializeCriticalSection(CRITICAL_SECTION *cs) {"
+
+[nvn_keep_head]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  {between = ["constexpr uint32_t kControlMagic", "/// A stage's package"]},
+  {block = "bool control_end("},
+  {block = "uint64_t code_key("},
+  {block = "struct StageBytes {"},
+  {block = "bool read_stage_bytes("},
+  {block = "void dump_stage_bytes("},
+  {between = ["using SharedCode =", "\n"]},
+]
+replace = [["bool read_stage_bytes(", ";   // (StageBytes' end)\nbool read_stage_bytes("]]
+
+[[nvn_keep_head.mutant]]
+name = "dump fails on its own files: bytes.key = code_key(bytes.control.data(), bytes.area.da"
+replace = [["    bytes.key = code_key(bytes.control.data(), bytes.area.data(), end);\n    return true;", "    bytes.key = code_key(bytes.control.data(), bytes.area.data(), end);\n    void dump_stage_bytes(const StageBytes&);\n    dump_stage_bytes(bytes);\n    return true;"]]
+
+[nvn_keep_kept]
+source = "gpu/vk/vk_shader.h"
+parts = [
+  {between = ["struct ProgramKept {", "/// a kept program's control section"]},
+]
+
+[nvn_keep_lower]
+source = "gpu/vk/vk_shader.cpp"
+block = "SharedCode lower_stage("
+
+[[nvn_keep_lower.mutant]]
+name = "cs_rewritten fails on its own code: code.control = bytes.control;"
+replace = [["    code.control = bytes.control;\n", ""]]
+
+[nvn_keep_codes]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  {between = ["std::unordered_map<uint64_t, std::vector<SharedCode>> codes;", "const Shader::Profile& profile()"]},
+  {block = "const std::vector<SharedCode>& codes_of("},
+]
+
+[[nvn_keep_codes.mutant]]
+name = "cs_order fails on its own code: if (!it->second.lowered.empty()) return v = it->second.l"
+replace = [["        if (!it->second.lowered.empty()) return v = it->second.lowered, true;\n", "        if (false) return v = it->second.lowered, true;\n"]]
+
+[[nvn_keep_codes.mutant]]
+name = "reuse fails on its own code: bool kept_codes(uint64_t serial, std::vector<SharedCode>"
+replace = [["bool kept_codes(uint64_t serial, std::vector<SharedCode>& v) {   // (shader_mu held)", "bool kept_codes(uint64_t serial, std::vector<SharedCode>& v) { return false;   // (shader_mu held)"]]
+
+[[nvn_keep_codes.mutant]]
+name = "race fails on its own code: if (!kept_codes(s.prog.serial, v))"
+replace = [["        if (!kept_codes(s.prog.serial, v))\n", "        if (true)\n"]]
+
+[[nvn_keep_codes.mutant]]
+name = "race fails on its own code: read.push_back(std::move(b));"
+replace = [["read.push_back(std::move(b));", "lower_stage(b), read.push_back(std::move(b));"]]
+
+[[nvn_keep_codes.mutant]]
+name = "race fails on its own files: read.push_back(std::move(b));"
+replace = [["read.push_back(std::move(b));", "dump_stage_bytes(b), read.push_back(std::move(b));"]]
+
+[nvn_keep_released]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  {block = "void program_released(const nvn_prog* p) {"},
+  {block = "ProgramKept program_keep("},
+  {block = "int kept_control("},
+  {block = "KeptDropped program_kept_drop("},
+]
+
+[[nvn_keep_released.mutant]]
+name = "unbound fails on its own memory: if (!p || !host->nvn_program_bound(p->serial)) return r;"
+replace = [["if (!p || !host->nvn_program_bound(p->serial)) return r;", "if (!p) return r;"]]
+
+[[nvn_keep_released.mutant]]
+name = "drawn fails on its own code: k != kept.end() && k->second.lowered.empty()) k->second."
+replace = [["k != kept.end() && k->second.lowered.empty()) k->second.lowered = it->second;", "false) (void)0;"]]
+
+[[nvn_keep_released.mutant]]
+name = "cs_torn fails on its own code: if (c && c->stage == stage) return std::memcpy(ctl, c->c"
+replace = [["        if (c && c->stage == stage) return std::memcpy(ctl, c->control.data(), kControlSize), 1;\n", "        (void)c;\n"]]
+
+[[nvn_keep_released.mutant]]
+name = "cs_rewritten fails on its own code: for (const SharedCode& c : it->second.lowered)   //"
+replace = [["    for (const SharedCode& c : it->second.lowered)   //", "    for (const StageBytes& b : it->second.bytes) {\n        uint16_t st = 0;\n        std::memcpy(&st, b.control.data() + 0x56, 2);\n        if (st == stage) return std::memcpy(ctl, b.control.data(), kControlSize), 1;\n    }\n    for (const SharedCode& c : it->second.lowered)   //"]]
+
+[[nvn_keep_released.mutant]]
+name = "cs_order fails on its own code: if (held) cs_layout_forget(p->serial);"
+replace = [["    if (held) cs_layout_forget(p->serial);", "    (void)held;"]]
+
+[[nvn_keep_released.mutant]]
+name = "cs_order_live fails on its own code: if (held) cs_layout_forget(p->serial);"
+replace = [["    if (held) cs_layout_forget(p->serial);", "    (void)held;"]]
+
+[[nvn_keep_released.mutant]]
+name = "reuse fails on its own memory: return host->nvn_program_bound(s) == 2 || bound(s); };"
+replace = [["return host->nvn_program_bound(s) == 2 || bound(s); };", "return true; };"]]
+
+[[nvn_keep_released.mutant]]
+name = "queue fails on its own code: return host->nvn_program_bound(s) == 2 || bound(s); };"
+replace = [["return host->nvn_program_bound(s) == 2 || bound(s); };", "return host->nvn_program_bound(s) == 2; };"]]
+
+[[nvn_keep_released.mutant]]
+name = "queue fails on its own memory: return host->nvn_program_bound(s) == 2 || bound(s); };"
+replace = [["return host->nvn_program_bound(s) == 2 || bound(s); };", "return host->nvn_program_bound(s) || bound(s); };"]]
+
+[[nvn_keep_released.mutant]]
+name = "partial fails on its own code: r.unread++;"
+replace = [["            r.unread++;\n            continue;", "            return r;"]]
+
+[[nvn_keep_released.mutant]]
+name = "compute fails on its own code: int kept_control(uint64_t serial, uint16_t stage, uint8_"
+replace = [["int kept_control(uint64_t serial, uint16_t stage, uint8_t* ctl) {\n    std::lock_guard lk(kept_mu);", "int kept_control(uint64_t serial, uint16_t stage, uint8_t* ctl) {\n    return -1;\n    std::lock_guard lk(kept_mu);"]]
+
+[[nvn_keep_released.mutant]]
+name = "gone fails on its own code: read_stage_bytes(p->sd[i], b, host->nvn_gpu_snapshot)"
+replace = [["read_stage_bytes(p->sd[i], b, host->nvn_gpu_snapshot)", "read_stage_bytes(p->sd[i], b, host->gpu_read)"]]
+
+[[nvn_keep_released.mutant]]
+name = "compute fails on its own code: for (const StageBytes& b : it->second.bytes) {"
+replace = [["    for (const StageBytes& b : it->second.bytes) {\n        uint16_t st = 0;", "    for (const StageBytes& b : std::vector<StageBytes>{}) {\n        uint16_t st = 0;"]]
+
+[[nvn_keep_released.mutant]]
+name = "evicted fails on its own memory: codes.erase(it->first);"
+replace = [["        codes.erase(it->first);\n", ""]]
+
+[nvn_keep_bank]
+source = "gpu/vk/vk_bank.cpp"
+between = ["struct CsLayout {", "/// (EvilOOT) where the bound compute program's storage"]
+
+[nvn_keep_payload]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  {between = ["[[gnu::noinline, gnu::cold]] void payload_short(", "int64_t st_barriers"]},
+  {between = ["/// (longshot) A released program", "/// The state ops"]},
+]
+
+[[nvn_keep_payload.mutant]]
+name = "reuse fails on its own memory: const KeptDropped d = program_kept_drop(bound_now);"
+replace = [["const KeptDropped d = program_kept_drop(bound_now);", "const KeptDropped d{};"]]
+
+[nvn_keep_do_released]
+source = "gpu/vk/vk_replay.cpp"
+block = "void do_program_released(const nvn_prog* p) {"
+
+[nvn_keep_locked]
+source = "gpu/vk/vk_replay.cpp"
+block = "void program_released_locked(const nvn_prog* p) {"
+
+[[nvn_keep_locked.mutant]]
+name = "reuse fails on its own code: const ProgramKept k = program_keep(p);"
+replace = [["const ProgramKept k = program_keep(p);", "const ProgramKept k{};"]]
+
+[nvn_keep_program]
+source = "gpu/vk/vk_replay.cpp"
+block = "case NOP_BIND_PROGRAM: {"
+
+
+# (batch 22) the scene's targets in RGBX16F: the builder's answer kept from the size asked to the texture made
+[scene_made_desc]
+source = "host/nvn_native.c"
+parts = [{block = "static uint32_t desc_key(const nvn_texdesc *d)"}, {block = "static nvn_texdesc made_desc(nvn_tex_builder *b)"}]
+
+[[scene_made_desc.mutant]]
+name = "the texture made as the tone mapper says now, not as its size was answered"
+replace = [["hos_scene_format(b->scene_on,", "hos_scene_format(on && hos_scene_rgba16f,"]]
+
+# (batch 31-32: the array binds check their count and span before a read)
+[bs_range]
+source = "host/hos.h"
+block = "static inline void *hos_guest_range(uint64_t a, uint64_t n) {"
+
+[bs_types]
+source = "host/nvn_native.c"
+parts = [{between = ["#define OP_RESERVE", "\n"]}, {between = ["typedef struct { uint64_t owner;", "\n"]}]
+
+[bs_nvn]
+source = "host/nvn_native.c"
+parts = [{between = ["#define NV(name)", "\n"]}, {between = ["#define NVN_OBJ_MIN", "\n"]}, {block = "static void *gw(uint64_t a, uint64_t n) {"},
+         {between = ["#define P(i) ", "#define BOOL(i)"]}, {between = ["#define CB(p) ", "\n"]}, {block = "static void put_hdr("},
+         {block = "static void cmd_reserve_rec("}, {block = "static uint8_t *cmd_alloc("}, {block = "static void hw_fix("},
+         {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"}, {between = ["#define REC(o, OP, T)", "\n"]},
+         {between = ["#define RECN(", "\n"]}, {between = ["NV(nvnCommandBufferBindVertexStreamState)", "static void bind_buf("]},
+         {between = ["static void bind_handles(", "static void stencil("]}]
+
+[[bs_nvn.mutant]]
+name = "a handle bind's count not checked"
+replace = [["const int n = I(3);\n    if (n < 0 || n > 32) die(\"bind of %d handles\", n);\n", "const int n = I(3);\n"]]
+
+# (batch 31-32: nvnBufferMap's pool-less scratch and its 0 answers)
+[nvn_buffer_map]
+source = "host/nvn_native.c"
+parts = [{block = "static uint64_t scratch_map("}, {block = "static void map_null("}, {block = "NV(nvnBufferMap)"}]
+
+# (batch 31-32: the memory-pool accessors given no pool)
+[nvn_null_pool]
+source = "host/nvn_native.c"
+parts = [{block = "static int no_pool(Ctx *c, const char *what)"}, {block = "NV(nvnMemoryPoolGetFlags)"}, {block = "NV(nvnMemoryPoolGetSize)"},
+         {block = "NV(nvnMemoryPoolMap)"}, {block = "NV(nvnMemoryPoolGetBufferAddress)"}, {block = "NV(nvnMemoryPoolInvalidateMappedRange)"}]
+
+[[nvn_null_pool.mutant]]
+name = "flags read through no pool"
+replace = [["    if (no_pool(c, \"flags\")) { RET(0); return; }\n", ""]]
+
+# (batch 31-32: the device's modes, a null texture builder, texture handles)
+[nvn_device_modes]
+source = "host/nvn_native.c"
+parts = [{block = "NV(nvnDeviceInitialize)"}, {block = "NV(nvnDeviceSetWindowOriginMode)"}, {block = "NV(nvnDeviceGetWindowOriginMode)"},
+         {block = "NV(nvnDeviceGetDepthMode)"}, {block = "NV(nvnDeviceSetDepthMode)"}]
+
+[nvn_tex_builder]
+source = "host/nvn_native.c"
+parts = [{block = "static nvn_tex_builder *tb_or_scratch(void *p, uint64_t lr)"}, {block = "NV(nvnTextureBuilderSetSwizzle)"}]
+
+[nvn_texture_handle]
+source = "host/nvn_native.c"
+block = "NV(nvnDeviceGetTextureHandle)"
+
+# (batch 31-32: the NVN layer's host tables)
+[nvn_host_tables]
+source = "host/nvn_native.c"
+parts = [{block = "static void *gw("}, {block = "static const void *in_window("},
+         {between = ["typedef struct { uint64_t owner; uint8_t *seg, *cur, *end;", "static cmd_rec *cmd_slot("]},
+         {block = "static cmd_rec *cmd_slot("}, {block = "static cmd_rec *cmd_adopt("}, {block = "static cmd_rec *cmd_host("},
+         {between = ["#define PROG_SLOTS ", "int nvn_program_bound("]}, {block = "static void progs_count("},
+         {block = "static void rec_progs_let_go(cmd_rec *r) {"}, {block = "static void cmd_release("},
+         {between = ["static uint64_t *live_handles;", "static void live_handle_add("]}, {block = "static void live_handle_add("},
+         {block = "static int live_handle_has("}, {block = "static int live_handle_seen("}, {block = "static void live_handle_remove("},
+         {block = "static uint64_t texels_extent("}]
+
+# (batch 31-32: HOS_NVN_WATCH_TEX)
+[wt_watch]
+source = "host/nvn_native.c"
+between = ["/* HOS_NVN_WATCH_TEX=<handle hex>", "/* (longshot) a Bind*s call's handle array"]
+
+[wt_fibers]
+source = "host/hos_thread.c"
+parts = [{between = ["typedef struct HosFiber {", "static HosFiber *fiber_of_ft("]}, {block = "static HosFiber *fiber_of_ctx(Ctx *c) {"},
+         {block = "void hos_ctx_stack(Ctx *c, uint64_t *addr, uint64_t *size) {"}]
+
+# (batch 33-34: EndRecording's publication, its log line written with neither the copy lock nor a borrowed core held)
+[nvn_rec_publish]
+source = "host/nvn_native.c"
+between = ["    AcquireSRWLockExclusive(&copy_lock);\n    if (!rec_buckets) {", "    if (watch_draw_cmd && watch_draw_cmd == (void *)o"]
+
+[[nvn_rec_publish.mutant]]
+name = "the log line is written with the core still held"
+replace = [["const int away = hos_vcore_away();", "const int away = 0;"]]

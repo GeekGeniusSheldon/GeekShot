@@ -12,7 +12,7 @@
    move V-Sync Auto off mailbox onto a surface without one, and that cost has not been measured elsewhere. Under
    gamescope (Game Mode) SDL keeps its own order.
 
-   Pure apart from hos_sdl_is_deck's one file read (host/deck_identity.h): tests/test_video_order.py compiles them. */
+   Pure apart from hos_sdl_is_deck's one file read (host/deck_identity.h): host/tests/display/video_order.c compiles them. */
 #pragma once
 #include <stdio.h>
 #include <string.h>

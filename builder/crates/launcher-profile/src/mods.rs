@@ -10,7 +10,7 @@ use crate::file::{json_string, members};
 use serde_json::value::RawValue;
 
 /// The permissions whose grant is the trust file's alone (api::loader::trust::UNSAFE): never set through `set_mods`.
-pub const UNSAFE_TIER: [&str; 5] = ["memory.read", "memory.write", "hooks.unsafe", "native", "exefs"];
+pub const UNSAFE_TIER: [&str; 6] = ["memory.read", "memory.write", "hooks.unsafe", "hooks.call", "native", "exefs"];
 
 /// Why a change was refused: a stable `code` (`bad_args`, `not_found`) and the sentence.
 #[derive(Clone, Debug, PartialEq, Eq)]

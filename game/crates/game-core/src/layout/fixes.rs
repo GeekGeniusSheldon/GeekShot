@@ -1,6 +1,6 @@
 //! The layout the core fixes read: the heaps of the OptimizeChangeBank thread, the job barriers' mask words, the
-//! high-fps fixes' time object, bodies and registers, the texture heap's ask, the preload manager, and the damaged
-//! textures' stand-ins.
+//! high-fps fixes' time object, bodies and registers, the texture heap's ask, the preload manager, the owned horse
+//! manager, and the damaged textures' stand-ins.
 //!
 //! Everything here is of the supported build (e0f3ccfa). A hook site's register is named here too (a `usize`, the X or
 //! vector register's number), as the site's table entry gives it.
@@ -350,12 +350,46 @@ pub mod ocb {
     pub const CHOSEN_REG: usize = 21;
 }
 
+/// The owned horse manager, OwnedHorseMgr ([`crate::fixes::owned_horse`]), as its register (f_832bd500), its
+/// unregister (f_832bd820), its reset (f_832bbee0) and the scene load's wait for its horses (f_8102dd80) read it.
+pub mod owned_horse {
+    use crate::mem::Field;
+
+    /// The manager's vtable: its first word, OwnedHorseMgr's (the location `actors.ownedHorseVtable`).
+    pub const VTABLE_FIELD: Field<u64> = Field::new(0);
+    /// The slot of the registered copy's actor handle (0: none); the wait polls it.
+    pub const HANDLE_FIRST: u64 = 208;
+    /// The second handle's slot, which the wait polls too.
+    pub const HANDLE_SECOND: u64 = 216;
+    /// The copy held (i32): -1 free, 0 and up held. The register sets it to 0, the unregister and the reset to -1.
+    pub const HELD: Field<i32> = Field::new(368);
+    /// [`HELD`]'s value for a free copy.
+    pub const HELD_FREE: i32 = -1;
+
+    /// An actor handle's first word: its state in the low 16 bits.
+    pub const HANDLE_STATE: Field<u32> = Field::new(0);
+    /// The state's bits of [`HANDLE_STATE`].
+    pub const STATE_MASK: u32 = 0xffff;
+    /// The states of a handle whose actor is gone, which the slot's release only lets go of (3 made, 4 in the map, 5
+    /// and 6 running: layout::spawn). The release (f_80b4fa30, then f_80b4e2e0 under the handles' lock +968 and the
+    /// handle's own +16) answers 8 with 1 and writes nothing to the handle: its actor was already cut off (the 7 to 8
+    /// step clears the handle's +8), and f_80b4fa30 then clears the slot. It returns a handle in 9 to the handles' free
+    /// list (state 0, +8 cleared). Left out: 7, where the release still drives the actor's teardown (f_806bf7d0,
+    /// f_800c6490 on the actor), and 10 and 11, which it declines.
+    pub const STATES_GONE: [u32; 2] = [8, 9];
+    /// The release's second argument, as the reset and the unregister pass it.
+    pub const RELEASE_ARG: u64 = 1;
+
+    /// owned.horseWait (the wait's entry): the manager (x0).
+    pub const MANAGER_REG: usize = 0;
+}
+
 /// The textures an incomplete dump damages ([`crate::fixes::damaged_files`]).
 pub mod damaged {
     /// Each damaged texture (its path in the RomFS) and its stand-in in the game's Tex folder: the same kind of
     /// texture by the end of its name, then the longest common start. The builder's choice
     /// (builder/crates/game-files, romfs.rs stand_ins), so a game folder looks the same whichever fixed it;
-    /// tests/test_damaged_rom_files.py holds the two to each other.
+    /// host/tests/fs/wiring.toml holds the two to each other.
     pub const STAND_INS: [(&str, &str); 3] = [
         (
             "Tex/CmnTex_Map_Soil_FairyFountain_Floor_D_Nrm.bntx.zs",

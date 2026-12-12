@@ -1,5 +1,5 @@
 //! The builder's file service (build_core::files_linux) serving one confined process, for
-//! tests/test_builder_files_linux.py: `files_serve_linux <root> <child> [args...]`. It adds the roots (`<root>/game`
+//! tests/py/test_builder_integration.py: `files_serve_linux <root> <child> [args...]`. It adds the roots (`<root>/game`
 //! read, `<root>/game/cache` written, `<root>/game/language.txt` written in place), makes the files' socket pair as the
 //! builder does, and starts the child under Landlock (this kernel's ABI, at most the builder's) with the system's
 //! folders read and nothing of `<root>`, its end in `LONGSHOT_FILES_FD`; then serves it until it ends. It prints

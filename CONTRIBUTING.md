@@ -13,7 +13,7 @@ This page has the rules that keep the project out of trouble and where to go nex
 **No game files, keys, or anything made from them leave your PC.** The repository does not contain the game and never
 will. That includes:
 
-- the `.nup`, `romfs`, `exefs`, `.nso`, `.nca`, `.nsp`, `.xci` or `.nsz`/`.xcz` files, and any title keys;
+- the `.nup`, `.nx`, `romfs`, `exefs`, `.nso`, `.nca`, `.nsp`, `.xci` or `.nsz`/`.xcz` files, and any title keys;
 - the builder's work folders and stores (`~/.cache/longshot-builder`, `%LOCALAPPDATA%\Longshot\Builder`, or the
   folder `--cache` names: the game's code modules, `image.bin`, the lifted IR in `gen/`, the objects), `longshot_romfs.idx`,
   `work/` and everything in it, and the development folder (`python -I scripts/dev.py paths`: bases, stores, runs and

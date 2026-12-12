@@ -50,11 +50,10 @@ place = { tab = "display", section = "screen" }
 [[settings]]
 id = "fullscreen_mode"
 type = "choice"
-options = ["Auto", "Borderless", "Exclusive"]
-hints = [
-  "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front.",
-  "Always through the desktop: streaming and screen capture stay smooth.",
-  "The game takes the screen for itself while fullscreen and in front.",
+options = [
+  { label = "Auto", hint = "The graphics driver chooses, as before. AMD's can take the screen for itself while the game is in front." },
+  { label = "Borderless", hint = "Always through the desktop: streaming and screen capture stay smooth." },
+  { label = "Exclusive", hint = "The game takes the screen for itself while fullscreen and in front." },
 ]
 label = "Fullscreen mode"
 help = "How Fullscreen takes the screen on Windows. Borderless keeps the desktop drawing the game, so streaming and capture (Sunshine, OBS) see every frame. Changes at once."
@@ -66,11 +65,10 @@ place = { tab = "display", after = "fullscreen_monitor", order = 20 }
 [[settings]]
 id = "vsync"
 type = "choice"
-options = ["Auto", "On", "Off"]
-hints = [
-  "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On.",
-  "Each frame waits for the display's refresh: no tearing, at most the display's rate.",
-  "Each frame is shown at once: the least delay, and it can tear. Where the driver cannot, as Auto.",
+options = [
+  { label = "Auto", hint = "No tearing and no wait where the driver allows it (mailbox); otherwise as On, or on Windows as Off. On Linux with NVIDIA's driver, as On." },
+  { label = "On", hint = "Each frame waits for the display's refresh: no tearing, at most the display's rate." },
+  { label = "Off", hint = "Each frame is shown at once: the least delay, and it can tear. Where the driver cannot, as Auto." },
 ]
 label = "V-Sync"
 help = "Whether a frame waits for the display's refresh before it is shown. Changes at once."
@@ -85,8 +83,11 @@ textWhen = [
   { when = "bit(status.rowBits, 16)", text = "Not needed (window = output)" },
 ]
 type = "choice"
-options = ["Off", "Catmull-Rom", "Lanczos"]
-hints = ["The plain copy.", "Sharper.", "Sharper still; can ring on edges."]
+options = [
+  { label = "Off", hint = "The plain copy." },
+  { label = "Catmull-Rom", hint = "Sharper." },
+  { label = "Lanczos", hint = "Sharper still; can ring on edges." },
+]
 label = "Window scaling filter"
 help = "How the finished picture is scaled to the window, when its size differs from the Output resolution."
 store = "options"
@@ -106,19 +107,22 @@ textWhen = [
 ]
 restartWhen = "bit(status.fgBits, 8)"
 type = "choice"
-options = ["Off", "Auto", "Fixed"]
-hints = [
-  "Only the game's own frames: no added delay.",
-  "A frame for each of the display's refreshes: none made when the game keeps up. Frame pacing does not apply.",
-  "A fixed multiplier of made frames between each two of the game's: choose 2x to 8x below.",
+options = [
+  { label = "Off", hint = "Only the game's own frames: no added delay." },
+  { label = "Auto", hint = "A frame for each of the display's refreshes: none made when the game keeps up. Frame pacing does not apply." },
+  { label = "Fixed", hint = "A fixed multiplier of made frames between each two of the game's: choose 2x to 8x below." },
 ]
 label = "Frame generation"
-help = "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+help = "Makes frames between the game's own, for smoother motion, at a little input delay. Fast motion or camera cuts can show artifacts. With NVIDIA DLSS Frame Generation it goes up to what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods."
 store = "options"
 presetExempt = true
 abi = ["renderer"]
 place = { tab = "display", section = "framegen" }
 
+# (framegen.multiplierHint: while MFG Unlocker, a community mod (NVIDIA GPU only), is loaded beside the game, DLSS FG can
+# run and makes the frames, its first line, at the top of the help box, names the multipliers only the mod makes, up to
+# the slider's top: "2x-6x EXPERIMENTAL" on an RTX 20 or 30 (LS_ROW_MFG_UNLOCKER_FROM_2X), "3x-6x" on an RTX 40
+# (_FROM_3X); facts.rs mfg_unlocker_line)
 [[settings]]
 id = "frame_generation_multiplier"
 hintWhen = [
@@ -131,7 +135,7 @@ step = 1
 default = 2
 unit = "x"
 label = "Frame gen. multiplier"
-help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40."
+help = "How many total frames are shown for each of the game's when Frame generation is Fixed. With NVIDIA DLSS Frame Generation it stops at what NVIDIA's runtime makes on this GPU: 6x on an RTX 50, 2x on an RTX 40 without mods."
 store = "options"
 presetExempt = true
 choiceTop = "dlssFgMost"
@@ -150,13 +154,12 @@ hintWhen = [
   { from = "framegen.uxHint" },
 ]
 type = "choice"
-options = ["Display Hz", "60", "72", "90", "120"]
-hints = [
-  "Targets the display's refresh rate, stepping down automatically if the GPU is overloaded.",
-  "Caps Auto frame generation to this rate (never above the display's refresh).",
-  "Caps Auto frame generation to this rate (never above the display's refresh).",
-  "Caps Auto frame generation to this rate (never above the display's refresh).",
-  "Caps Auto frame generation to this rate (never above the display's refresh).",
+options = [
+  { label = "Display Hz", hint = "Targets the display's refresh rate, stepping down automatically if the GPU is overloaded." },
+  { label = "60", hint = "Caps Auto frame generation to this rate (never above the display's refresh)." },
+  { label = "72", hint = "Caps Auto frame generation to this rate (never above the display's refresh)." },
+  { label = "90", hint = "Caps Auto frame generation to this rate (never above the display's refresh)." },
+  { label = "120", hint = "Caps Auto frame generation to this rate (never above the display's refresh)." },
 ]
 default = 0
 label = "Visual FPS target"
@@ -212,13 +215,11 @@ hintWhen = [
 restartWhen = "bit(status.fgBits, 2)"
 restartLabel = "Frame generation (Streamline)"
 type = "choice"
-options = ["DLSS FG", "Built-in FG", "FSR 3.1 FG"]
-hints = [
-  "NVIDIA DLSS Frame Generation (RTX 40 and newer), made from the Upscaler's depth and motion.",
-  "The renderer's own: made from the finished picture alone.",
-  "AMD FSR 3.1 frame interpolation, made from the scene's depth and motion: any GPU.",
+options = [
+  { label = "DLSS FG", hint = "NVIDIA DLSS Frame Generation (RTX 40 and newer), made from the Upscaler's depth and motion.", needs = "dlssFg" },
+  { label = "Built-in FG", hint = "The renderer's own: made from the finished picture alone.", needs = "builtinFg" },
+  { label = "FSR 3.1 FG", hint = "AMD FSR 3.1 frame interpolation, made from the scene's depth and motion: any GPU.", needs = "fsr3Fg" },
 ]
-choiceNeeds = ["dlssFg", "builtinFg", "fsr3Fg"]
 shownIf = "frame_generation"
 label = "Frame generation by"
 help = "Who makes the frames at 2x and up. NVIDIA DLSS Frame Generation needs a temporal Upscaler (DLSS, DLAA or FSR) for the scene's depth and motion. Changes at once, or after a restart where NVIDIA Streamline makes the frames. Where Streamline could make them, a restart brings it in."
@@ -254,10 +255,9 @@ lockedWhen = [
 ]
 restartWhen = "bit(status.fgBits, 16)"
 type = "choice"
-options = ["Streamline", "NGX"]
-hints = [
-  "NVIDIA DLSS Frame Generation through NVIDIA Streamline: made from the Upscaler's depth and motion, and shown at even times.",
-  "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline.",
+options = [
+  { label = "Streamline", hint = "NVIDIA DLSS Frame Generation through NVIDIA Streamline: made from the Upscaler's depth and motion, and shown at even times." },
+  { label = "NGX", hint = "NVIDIA's NGX makes DLSS FG's frames, as in a game without NVIDIA Streamline." },
 ]
 default = 0
 label = "DLSS FG through"
@@ -273,11 +273,27 @@ hintWhen = [
   { from = "framegen.capHint" },
 ]
 type = "choice"
-options = ["45", "30", "60 (the console's)", "90", "120", "144", "165", "240", "Uncapped", "Custom", "40", "48", "50", "72", "80", "100", "180"]
+options = [
+  { label = "Uncapped", value = 6 },
+  { label = "30", value = -1 },
+  { label = "40", value = 8 },
+  { label = "45", value = -2 },
+  { label = "48", value = 9 },
+  { label = "50", value = 10 },
+  { label = "60 (the console's)", value = 0 },
+  { label = "72", value = 11 },
+  { label = "80", value = 12 },
+  { label = "90", value = 1 },
+  { label = "100", value = 13 },
+  { label = "120", value = 2 },
+  { label = "144", value = 3 },
+  { label = "165", value = 4 },
+  { label = "180", value = 14 },
+  { label = "240", value = 5 },
+  { label = "Custom", value = 7 },
+]
 # (the list: Uncapped, then strict ascending FPS, then Custom; the values keep their INI numbers -2..14)
-shownOrder = [8, 1, 10, 0, 11, 12, 2, 13, 14, 3, 15, 4, 5, 6, 16, 7, 9]
-default = 2
-first = -2
+default = 0
 label = "Game frame rate cap"
 help = "Limits frames rendered by the game. Generated frames are additional. Changes at once. Past 60 is experimental: the game keeps real time, but some cutscenes and bosses can misbehave (Gohma, the intro's narration). 60 is the safe choice. Uncapped: as fast as the PC can, still at real time; with V-Sync on, the display's refresh rate is the limit. Sub-60 caps (30-59 FPS) use real-time game speed, even when Game speed is Per frame."
 store = "options"
@@ -318,11 +334,10 @@ hintWhen = [
   { when = "bit(status.rowBits, 128) && max(min(value, 2), 0) == 0", text = "Frame generation keeps Reflex on: Off is On here." },
 ]
 type = "choice"
-options = ["Off", "On", "On + Boost"]
-hints = [
-  "The game as without it.",
-  "The driver paces the frames for less latency.",
-  "As On, and the GPU's clocks are kept up as well.",
+options = [
+  { label = "Off", hint = "The game as without it." },
+  { label = "On", hint = "The driver paces the frames for less latency." },
+  { label = "On + Boost", hint = "As On, and the GPU's clocks are kept up as well." },
 ]
 needs = "reflex"
 label = "NVIDIA Reflex"
@@ -335,8 +350,10 @@ place = { tab = "display", section = "output", order = 40 }
 [[settings]]
 id = "amd_anti-lag_2"
 type = "choice"
-options = ["Off", "On"]
-hints = ["The game as without it.", "The driver delays each frame's start for less latency."]
+options = [
+  { label = "Off", hint = "The game as without it." },
+  { label = "On", hint = "The driver delays each frame's start for less latency." },
+]
 needs = "antiLag"
 label = "AMD Anti-Lag 2"
 help = "AMD GPUs: each frame starts as late as it can, for less input delay. With frame generation too: it paces the game's frames."
@@ -348,8 +365,9 @@ place = { tab = "display", section = "output", order = 50 }
 [[settings]]
 id = "gpu_device"
 type = "choice"
-options = ["Auto"]
-hints = ["The best dedicated GPU."]
+options = [
+  { label = "Auto", hint = "The best dedicated GPU." },
+]
 choicesFrom = "gpus"
 codec = "gpu"
 label = "GPU device"
@@ -380,10 +398,9 @@ hintWhen = [
   { when = "value >= 2 && aspect.compare == 4", text = "The game's own shape." },
 ]
 type = "choice"
-options = ["Game's 16:9", "Monitor's shape"]
-hints = [
-  "The game's own shape.",
-  "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle.",
+options = [
+  { label = "Game's 16:9", hint = "The game's own shape." },
+  { label = "Monitor's shape", hint = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
 ]
 default = 1
 choicesFrom = "aspects"
@@ -407,8 +424,9 @@ hintWhen = [
   { when = "value >= 1 && output.compare == 5", text = "Smaller than your screen: faster, and scaled up to the window." },
 ]
 type = "choice"
-options = ["2048x1152 (Original)"]
-hints = ["The game's own reduced size, 80% of its 2560x1440: lighter on the GPU."]
+options = [
+  { label = "2048x1152 (Original)", hint = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
+]
 choicesFrom = "outputSizes"
 codec = "size"
 label = "Output resolution"
@@ -423,10 +441,9 @@ place = { tab = "display", section = "output", order = 20 }
 id = "handheld_profile"
 switch = "HOS_HANDHELD"
 type = "choice"
-options = ["Docked", "Handheld"]
-hints = [
-  "As on a TV: the game at the Output resolution's size.",
-  "As in the hands: the game at the console's handheld size (1536x864), lighter on the GPU.",
+options = [
+  { label = "Docked", hint = "As on a TV: the game at the Output resolution's size." },
+  { label = "Handheld", hint = "As in the hands: the game at the console's handheld size (1536x864), lighter on the GPU." },
 ]
 label = "Profile"
 help = "Runs the game as the console docked or handheld. Applies after a restart."
@@ -438,15 +455,14 @@ place = { tab = "graphics", after = "quality_preset" }
 [[settings]]
 id = "quality_preset"
 type = "choice"
-options = ["Custom", "Minimum (4GB)", "Low (6GB)", "Balanced (8GB)", "High (12GB)", "Ultra (16GB+)", "Auto (this PC)"]
-hints = [
-  "Each row as you set it. Changing most rows yourself comes back to Custom.",
-  "Resolution 50%, Lanczos, Sharpness 30%, the Handheld Profile.",
-  "Resolution 75%, Lanczos, Sharpness 30%.",
-  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Catmull-Rom, Sharpness 30%.",
-  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 40%.",
-  "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 50%.",
-  "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's \"Auto (this PC)\" line says why.",
+options = [
+  { label = "Custom", hint = "Each row as you set it. Changing most rows yourself comes back to Custom." },
+  { label = "Minimum (4GB)", hint = "Resolution 50%, Lanczos, Sharpness 30%, the Handheld Profile." },
+  { label = "Low (6GB)", hint = "Resolution 75%, Lanczos, Sharpness 30%." },
+  { label = "Balanced (8GB)", hint = "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Catmull-Rom, Sharpness 30%." },
+  { label = "High (12GB)", hint = "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 40%." },
+  { label = "Ultra (16GB+)", hint = "Resolution 100% (92% with DLSS, FSR 4 or XeSS), Lanczos, Sharpness 50%." },
+  { label = "Auto (this PC)", hint = "Chosen for this PC from its graphics card, video memory and screen, and chosen again when they change. The log's \"Auto (this PC)\" line says why." },
 ]
 label = "Quality preset"
 help = "Sets the scaling rows and Shadow resolution for a GPU with that much memory. Frame generation stays yours, and so does the Upscaler, except that Auto (this PC) picks one. The other presets keep a chosen DLAA or native AA, at full size."
@@ -508,7 +524,7 @@ help = "Native HDR supports built-in and LinearHDR presets. Use Expanded HDR for
 store = "options"
 presetExempt = true
 abi = ["renderer"]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 40 }
 
 [[settings]]
 id = "reshade_user_pick"
@@ -522,7 +538,7 @@ presetExempt = true
 shownIf = "reshade_preset"
 shownIn = [1]
 abi = ["renderer"]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 50 }
 
 [[settings]]
 id = "reshade_rescan"
@@ -531,7 +547,7 @@ label = "Rescan ReShade presets"
 help = "Refreshes the user preset list and reloads the selected file."
 shownIf = "reshade_preset"
 shownIn = [1]
-place = { tab = "graphics", section = "post_processing" }
+place = { tab = "display", section = "picture", order = 60 }
 
 [[settings]]
 id = "dlss"
@@ -540,32 +556,18 @@ hintWhen = [
 ]
 type = "choice"
 options = [
-  "Game's own",
-  "NVIDIA DLSS",
-  "NVIDIA DLAA",
-  "AMD FSR 3.1",
-  "AMD FSR 4",
-  "AMD FSR 4 Native AA",
-  "Off (no upscaling)",
-  "Intel XeSS",
-  "Intel XeSS Native AA",
-  "Snapdragon GSR 2",
-  "MAKO Scaler",
+  { label = "Game's own", hint = "The game's own network." },
+  { label = "NVIDIA DLSS", hint = "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.", needs = "dlss" },
+  { label = "NVIDIA DLAA", hint = "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.", needs = "dlaa" },
+  { label = "AMD FSR 3.1", hint = "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.", needs = "fsr3" },
+  { label = "AMD FSR 4", hint = "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.", needs = "fsr4" },
+  { label = "AMD FSR 4 Native AA", hint = "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.", needs = "fsr4Aa" },
+  { label = "Off (no upscaling)", hint = "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says." },
+  { label = "Intel XeSS", hint = "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.", needs = "xess" },
+  { label = "Intel XeSS Native AA", hint = "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.", needs = "xessAa" },
+  { label = "Snapdragon GSR 2", hint = "Qualcomm's lightweight upscaler, from a smaller 3D, on any GPU. Things that move by themselves can trail for now.", needs = "sgsr2" },
+  { label = "MAKO Scaler", hint = "MAKO's lightweight spatial upscaler, from a smaller 3D, on any GPU. Each frame on its own: edges are smoothed only as the Anti-aliasing row says. Sharpness sets how crisp it is." },
 ]
-hints = [
-  "The game's own network.",
-  "NVIDIA's, from a smaller 3D. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.",
-  "NVIDIA's, the 3D at full size with its edges smoothed; the slowest. Softer than the game's own: set Sharpness to around 50–80%. Things that move by themselves can trail for now.",
-  "AMD's, from a smaller 3D, on any GPU: built from AMD's own shaders. Things that move by themselves can trail for now.",
-  "AMD's machine-learned upscaler, from a smaller 3D, with AMD's files beside the game. Things that move by themselves can trail for now.",
-  "AMD's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
-  "No upscaler, not even the game's network: the 3D is stretched to the output with a plain linear filter. The fastest choice and the roughest picture, softer below 100%: edges are smoothed only as the Anti-aliasing row says.",
-  "Intel's machine-learned upscaler, from a smaller 3D, with Intel's libxess.dll beside the game. Things that move by themselves can trail for now.",
-  "Intel's machine-learned upscaler, the 3D at full size with its edges smoothed; the slowest.",
-  "Qualcomm's lightweight upscaler, from a smaller 3D, on any GPU. Things that move by themselves can trail for now.",
-  "MAKO's lightweight spatial upscaler, from a smaller 3D, on any GPU. Each frame on its own: edges are smoothed only as the Anti-aliasing row says. Sharpness sets how crisp it is.",
-]
-choiceNeeds = ["", "dlss", "dlaa", "fsr3", "fsr4", "fsr4Aa", "", "xess", "xessAa", "sgsr2", ""]
 label = "Upscaler"
 help = "What scales the 3D up to the Output resolution. DLSS, FSR, XeSS and GSR 2 also do anti-aliasing: for it at full size (DLAA, native AA), turn Dynamic resolution off and set Render resolution to 100%."
 store = "options"
@@ -583,14 +585,13 @@ hintWhen = [
   { when = "status.dlssEnvPreset == 0 && bit(status.rowBits, 32) && value == 0", text = "NVIDIA's CNN model, chosen for graphics cards with less than 9 GB of memory: less video memory and GPU time than the transformer." },
 ]
 type = "choice"
-options = ["Transformer (K)", "Transformer 2 (M)", "Transformer 2 (L)", "NVIDIA default", "CNN (E)", "CNN (F)"]
-hints = [
-  "NVIDIA's transformer model: the one tested most here.",
-  "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time.",
-  "The second-generation transformer as NVIDIA tuned it for Ultra Performance, the smallest Render resolutions.",
-  "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update.",
-  "NVIDIA's lightweight CNN model: uses ~59 MB VRAM and runs faster on constrained RTX GPUs.",
-  "NVIDIA's lightweight CNN model tuned for DLAA and Ultra Performance (~59 MB VRAM).",
+options = [
+  { label = "Transformer (K)", hint = "NVIDIA's transformer model: the one tested most here." },
+  { label = "Transformer 2 (M)", hint = "NVIDIA's second-generation transformer, its pick for Performance: sharper, at a little more GPU time." },
+  { label = "Transformer 2 (L)", hint = "The second-generation transformer as NVIDIA tuned it for Ultra Performance, the smallest Render resolutions." },
+  { label = "NVIDIA default", hint = "Lets DLSS's runtime pick for each mode: what it picks can change with a runtime update." },
+  { label = "CNN (E)", hint = "NVIDIA's lightweight CNN model: uses ~59 MB VRAM and runs faster on constrained RTX GPUs." },
+  { label = "CNN (F)", hint = "NVIDIA's lightweight CNN model tuned for DLAA and Ultra Performance (~59 MB VRAM)." },
 ]
 needs = "dlss"
 shownIf = "dlss"
@@ -605,10 +606,9 @@ place = { tab = "graphics", section = "resolution", order = 20 }
 [[settings]]
 id = "fsr4_model"
 type = "choice"
-options = ["Auto (AMD's)", "Lite (INT8)"]
-hints = [
-  "AMD's own choice for this GPU: FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the Navi 2 INT8 model on RX 6000, Lite on Strix Point and Van Gogh.",
-  "AMD's smaller FSR 4 network. On a GPU AMD already runs Lite on, this setting does nothing.",
+options = [
+  { label = "Auto (AMD's)", hint = "AMD's own choice for this GPU: FP8 on RDNA 4, full INT8 on RDNA 3 and Strix Halo, the Navi 2 INT8 model on RX 6000, Lite on Strix Point and Van Gogh." },
+  { label = "Lite (INT8)", hint = "AMD's smaller FSR 4 network. On a GPU AMD already runs Lite on, this setting does nothing." },
 ]
 needs = "fsr4Lite"
 label = "FSR 4 model"
@@ -638,10 +638,9 @@ place = { tab = "graphics", section = "resolution", order = 30 }
 [[settings]]
 id = "game_aa"
 type = "choice"
-options = ["Game's own", "Off"]
-hints = [
-  "The game smooths jagged edges after its tone map, as on the console.",
-  "The game's smoothing pass is left out: crisper detail, harder edges. The Upscaler's own anti-aliasing stays.",
+options = [
+  { label = "Game's own", hint = "The game smooths jagged edges after its tone map, as on the console." },
+  { label = "Off", hint = "The game's smoothing pass is left out: crisper detail, harder edges. The Upscaler's own anti-aliasing stays." },
 ]
 hintWhen = [
   { when = "status.dlssWhy == 0 && value == 0 && (dlss == 1 || (dlss == 2 && dlss_pre_bloom == 0))", text = "NVIDIA's anti-aliasing smooths the picture itself, so the game's is left out while it draws: both choices look the same." },
@@ -697,18 +696,17 @@ hintWhen = [
   { when = "dlss == 0 && value <= 1", text = "Game's own goes no lower than 50%, so Dynamic resolution stops at 50% here. 33% works with the other upscalers, 42% with all but NVIDIA DLSS." },
 ]
 type = "choice"
-options = ["33%", "42%", "50% (default)", "58%", "67%", "75%"]
+options = [
+  { label = "33%", hint = "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS." },
+  { label = "42%", hint = "Can look noticeably softer in heavy scenes. Best for low-power GPUs when 50% drops below your target FPS." },
+  { label = "50% (default)", hint = "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes." },
+  { label = "58%", hint = "Sharper: a good floor at 1440p and above." },
+  { label = "67%", hint = "Sharper: a good floor at 1440p and above." },
+  { label = "75%", hint = "Sharper: a good floor at 1440p and above." },
+]
 # (each share's 3D size at the Output resolution now, as Render resolution shows it)
 noteWhen = [
   { when = "drsMin.w > 0", text = "%dx%d", vars = ["drsMin.w", "drsMin.h"] },
-]
-hints = [
-  "Looks blurry in heavy scenes. Use only when 42% still cannot hold your target FPS.",
-  "Can look noticeably softer in heavy scenes. Best for low-power GPUs when 50% drops below your target FPS.",
-  "Recommended floor: keeps the picture sharp while giving the GPU room in heavy scenes.",
-  "Sharper: a good floor at 1440p and above.",
-  "Sharper: a good floor at 1440p and above.",
-  "Sharper: a good floor at 1440p and above.",
 ]
 default = 2
 label = "Dynamic res. min."
@@ -721,10 +719,49 @@ abi = ["renderer"]
 place = { tab = "graphics", section = "resolution", order = 37 }
 
 [[settings]]
-id = "drs_target"
-type = "choice"
-options = ["Auto", "30", "40", "45", "48", "50", "60", "72", "80", "90", "100", "120", "144", "165", "180", "240"]
+id = "drs_target_fps"
+type = "slider"
+min = 20
+max = 240
+step = 1
 default = 0
+unit = " FPS"
+presets = [
+  { label = "Auto", value = 0 },
+  { label = "30", value = 30 },
+  { label = "40", value = 40 },
+  { label = "45", value = 45 },
+  { label = "48", value = 48 },
+  { label = "50", value = 50 },
+  { label = "60", value = 60 },
+  { label = "72", value = 72 },
+  { label = "80", value = 80 },
+  { label = "90", value = 90 },
+  { label = "100", value = 100 },
+  { label = "120", value = 120 },
+  { label = "144", value = 144 },
+  { label = "165", value = 165 },
+  { label = "180", value = 180 },
+  { label = "240", value = 240 },
+]
+legacyChoice = { id = "drs_target", options = [
+  { label = "Auto", value = 0 },
+  { label = "30", value = 30 },
+  { label = "40", value = 40 },
+  { label = "45", value = 45 },
+  { label = "48", value = 48 },
+  { label = "50", value = 50 },
+  { label = "60", value = 60 },
+  { label = "72", value = 72 },
+  { label = "80", value = 80 },
+  { label = "90", value = 90 },
+  { label = "100", value = 100 },
+  { label = "120", value = 120 },
+  { label = "144", value = 144 },
+  { label = "165", value = 165 },
+  { label = "180", value = 180 },
+  { label = "240", value = 240 },
+] }
 label = "Dynamic res. target"
 help = "The frame rate Dynamic resolution holds, frame generation's frames not counted, never above the Game frame rate cap. Auto: the cap (with V-Sync, no higher than the display's refresh), or the display's refresh when Uncapped."
 store = "options"
@@ -783,10 +820,20 @@ hintWhen = [
   { when = "value == 2 || value == 3 || value == 4 || value == 5 || value == 6 || value == 7 || value == 8 || value == 9", text = "A steady size: lower is faster, and softer." },
 ]
 type = "choice"
-options = ["Auto (dynamic)", "100%", "75%", "67%", "50%", "58%", "33%", "42%", "83%", "92%"]
+options = [
+  { label = "Auto (dynamic)", value = 0 },
+  { label = "33%", value = 6 },
+  { label = "42%", value = 7 },
+  { label = "50%", value = 4 },
+  { label = "58%", value = 5 },
+  { label = "67%", value = 3 },
+  { label = "75%", value = 2 },
+  { label = "83%", value = 8 },
+  { label = "92%", value = 9 },
+  { label = "100%", value = 1 },
+]
 # (the list: Auto, then lowest to highest; the values keep their numbers, which the options file, the hints and the
 # renderer's steps name)
-shownOrder = [0, 6, 7, 4, 5, 3, 2, 8, 9, 1]
 # (each share's 3D size as the renderer draws it at the Output resolution now: 50% at 3840x2160 is 1920x1080; Auto's
 # size moves as it runs, so it has none)
 noteWhen = [
@@ -1123,15 +1170,21 @@ place = { tab = "dlss5_settings", order = 120 }
 [[settings]]
 id = "sim_turf_actor_renderer"
 type = "choice"
-options = ["Game's", "Longshot"]
-default = 0
-label = "Turf renderer"
-help = "Game's uses the original simulated turf. Longshot adds adjustable density, reach and fade. Changes apply live. The first switch may need to prepare shaders."
+options = ["Original", "Longshot", "Off", "Auto"]
+shownOrder = [3, 0, 1, 2]
+default = 3
+lockedWhen = [{ when = "caps && !caps.simTurf", text = "Longshot and Off are unavailable on this setup. Original grass is shown. Your saved choice is kept." }]
+textWhen = [
+  { when = "caps && !caps.simTurf", text = "Original" },
+  { when = "value == 0", text = "Original" },
+  { when = "value == 3", text = "Auto (Original)" },
+]
+label = "Grass renderer"
+help = "Original uses the game's simulated grass. Longshot adds adjustable density, reach and fade. Changes apply live. The first switch may need to prepare shaders."
 store = "options"
 presetExempt = true
-needs = "simTurf"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 0 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 10 }
 
 [[settings]]
 id = "sim_turf_actor_preset"
@@ -1139,25 +1192,32 @@ valueFrom = "simTurf.preset"
 textWhen = [
   { when = "value == 0", text = "Off" },
   { when = "value == 1", text = "Low" },
-  { when = "value == 2", text = "Default" },
+  { when = "value == 2", text = "Balanced" },
   { when = "value == 3", text = "High" },
-  { when = "value == 4", text = "Max" },
+  { when = "value == 4", text = "Extreme" },
+  { when = "value == 6", text = "Very High" },
+  { when = "value == 7", text = "Ultra" },
+  { when = "value == 8 && view.tier == 0", text = "Auto (Low)" },
+  { when = "value == 8 && view.tier >= 4", text = "Auto (High)" },
+  { when = "value == 8", text = "Auto (Balanced)" },
   { text = "Custom" },
 ]
 type = "choice"
-options = ["Off", "Low", "Default", "High", "Max", "Custom"]
-default = 2
-notPickable = [5]
-label = "Turf preset"
-help = "Sets Density, Reach and Fade start. Off only sets Density to zero."
+options = ["Off", "Low", "Balanced", "High", "Extreme", "Custom", "Very High", "Ultra", "Auto"]
+notPickable = [0, 5]
+shownOrder = [8, 1, 2, 3, 6, 7, 4, 0, 5]
+default = 8
+label = "Grass quality"
+help = "Sets density, distance and fade together."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
-place = { tab = "sim_turf_settings", order = 1 }
+hideWhen = "sim_turf_actor_renderer != 1"
+place = { tab = "sim_turf_settings", section = "simulated", order = 11 }
 
 [[settings]]
 id = "sim_turf_actor_blades"
+valueFrom = "turf.density"
 type = "slider"
 min = 0
 max = 150
@@ -1167,40 +1227,42 @@ help = "Maximum blades for a full-size patch. Set to 0 to disable simulated turf
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 2 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 12 }
 
 [[settings]]
 id = "sim_turf_actor_reach"
+valueFrom = "turf.distance"
 type = "slider"
 min = 1
 max = 100
 default = 41
-label = "Reach"
-help = "Maximum distance from Link for simulated turf."
+label = "Distance"
+help = "How far simulated grass extends around your character."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 3 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 13 }
 
 [[settings]]
 id = "sim_turf_actor_fade_start"
+valueFrom = "turf.fade"
 type = "slider"
 min = 0
 max = 43
 default = 0
 unit = "%"
 label = "Fade start"
-help = "Percentage of Reach where grass starts thinning. It fades out completely at Reach."
+help = "Where simulated grass starts thinning, as a percentage of its distance."
 store = "options"
 presetExempt = true
 needs = "simTurf"
-shownIf = "sim_turf_actor_renderer"
+hideWhen = "sim_turf_actor_renderer != 1"
 abi = ["renderer"]
-place = { tab = "sim_turf_settings", order = 4 }
+place = { tab = "sim_turf_settings", section = "simulated", order = 14 }
 
 # (the renderer's texture and memory rules over this PC's defaults, each a switch before: hidden, set for a run with LONGSHOT_SET)
 [[settings]]
@@ -1310,9 +1372,14 @@ textWhen = [
   { text = "Custom" },
 ]
 type = "choice"
-options = ["Off", "Low", "Medium", "High", "Custom"]
+options = [
+  { label = "Off" },
+  { label = "Low" },
+  { label = "Medium" },
+  { label = "High" },
+  { label = "Custom", hidden = true },
+]
 default = 0
-notPickable = [4]
 label = "Ray tracing"
 help = "[EXPERIMENTAL] Sets the rows of the Ray tracing settings page: Low traces ambient occlusion and the sun's shadows, Medium adds bounced light and reflections, High every part, each for more GPU time. Custom: the rows were set by hand. Applies at once."
 store = "options"

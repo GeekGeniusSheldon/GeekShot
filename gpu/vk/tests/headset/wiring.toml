@@ -1,0 +1,11 @@
+# Text the headset's checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "docs/dev/reference/sandbox.md"
+has = ["SteamVR"]
+why = "a runtime that starts its own service does not start in the confined game"
+
+[[rule]]
+file = "docs/user/advanced.md"
+has = ["SteamVR"]
+why = "the player is told so too"

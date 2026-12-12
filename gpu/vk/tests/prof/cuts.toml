@@ -1,0 +1,26 @@
+# Pieces of the replay's phase timers (vk_internal.h) its checks compile (tests/README.md).
+
+[prof_clock]
+source = "gpu/vk/vk_internal.h"
+parts = [{block = "inline int64_t perf_ticks_to_ns("}, {block = "inline int64_t prof_now()"}]
+
+[[prof_clock.mutant]]
+name = "prof_now reads the performance counter every time"
+replace = [["if (scale.ok) return", "if (false) return"]]
+
+[prof_scopes]
+source = "gpu/vk/vk_internal.h"
+between = ["// (longshot) The per-draw phases (PROF_HOT)", "#define PROF_EXACT()"]
+
+# (batch 23-24: the profiler's scopes and the recorder's core across translation units, natively and with ThinLTO)
+[tls_rec_includes]
+source = "gpu/vk/vk_recorder.h"
+between = ["#include <algorithm>", "#include \"vk_loader.h\""]
+
+[tls_rec_core]
+source = "gpu/vk/vk_recorder.h"
+between = ["#define RX_REC_CALLS", "// ---- The wrapper each vk_work.h macro calls:"]
+
+[tls_prof_scopes]
+source = "gpu/vk/vk_internal.h"
+between = ["// (longshot) The per-draw phases (PROF_HOT)", "} // namespace mkwvk"]

@@ -8,7 +8,7 @@
    builder's replies and of this process's requests).
    bc_claim, at the game's start (hos_main.c, right after the hand-over has read the variable), makes the ends
    close-on-exec (non-inheritable on Windows) and takes the variable out of the environment, so nothing this process
-   starts has them; bc_take later hands them to the client. The pure parts below are plain C: tests/test_builder_channel.py
+   starts has them; bc_take later hands them to the client. The pure parts below are plain C: host/tests/channel/builder_channel.c
    builds them with builder_channel.c on Linux. */
 #pragma once
 

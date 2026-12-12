@@ -1,0 +1,546 @@
+# Pieces of the replay code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[replay_flush_upload]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void ensure_upload_begun(Recording& r) {"}, {block = "bool replay_flush_upload("}]
+
+[[replay_flush_upload.mutant]]
+name = "every chunk waits on the fence (no async slots)"
+replace = [["constexpr size_t kMaxAsyncUploadChunks = 64;", "constexpr size_t kMaxAsyncUploadChunks = 1;"]]
+
+# (test_early_split_before_draw: the replay loop's part ends around a readback's writer)
+[replay_split_counters]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::atomic<int64_t> st_early_splits{0};", "/// The recording's part ends here"]
+
+[replay_split_parts]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool part_ends_before_draw() {"}, {between = ["struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {"]},
+         {block = "void maybe_split(VkCommandBuffer& cmd) {"}, {block = "void split_part(VkCommandBuffer& cmd) {"},
+         {block = "void early_split(VkCommandBuffer& cmd) {"}]
+strip = ["tracy"]
+
+[[replay_split_parts.mutant]]
+name = "the writer's part ends at once where parts end only before a plain draw"
+replace = [["if (part_ends_before_draw()) {   // (at the next plain draw: replay())", "if (false) {"]]
+
+[replay_split_loop_before]
+source = "gpu/vk/vk_replay.cpp"
+between = ["// (the part's end maybe_split asked for", "switch (h.op) {"]
+end_first = true
+
+[replay_split_loop_after]
+source = "gpu/vk/vk_replay.cpp"
+block = "if (early) {"
+
+# (test_flash_sampling: RX_VK_FLASH's 64x36 sampling of a shot, its detector and its decision)
+[flash_sampling]
+source = "gpu/vk/vk_replay.cpp"
+between = ["                constexpr uint32_t W = 64, H = 36;", "                static std::shared_ptr<std::vector<uint8_t>> sa, sb, pa, pb;"]
+
+[flash_detector]
+source = "gpu/vk/vk_replay.cpp"
+between = ["                    static const int fl_diff =", "                    if (region_hits && flashes_left > 0)"]
+
+# (the condition of `if (...) {`, with the if's closing paren)
+[flash_decision]
+source = "gpu/vk/vk_replay.cpp"
+between = ["((hits >= fl_cells", " {"]
+
+# (test_flat_map: texture_view_of and its handle_hits cache, built over FlatMap and over std::unordered_map)
+[flat_texture_view_of]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["struct HandleHit {", "\n// (longshot) RX_VK_TRACE_TEX"]},
+         {between = ["VkImageView texture_view_of(", "/// A uniform buffer's descriptor range"]}]
+replace = [["TLS_OBJECT(handle_hits, FlatMap<uint64_t, HandleHit>)",
+            "inline FlatMap<uint64_t, HandleHit>& handle_hits() { static FlatMap<uint64_t, HandleHit> m; return m; }"]]
+
+# (test_frame_wait_bounds: RX_VK_WAIT_GPU's parse and ring, with an observer of the parsed count before any index)
+[replay_frame_wait]
+source = "gpu/vk/vk_replay.cpp"
+block = "{   // (RX_VK_WAIT_GPU=<frames>:"
+replace = [["if (ahead > 0)", "check_ahead(ahead, sizeof(values) / sizeof(values[0]));\nif (ahead > 0)"]]
+
+# (batch 11: inline GPU writes in stream order)
+[inline_work_note]
+source = "gpu/vk/vk_work.h"
+between = ["extern thread_local uint64_t work_epoch;", "} // namespace mkwvk\n#define MKWVK_CMD0_"]
+
+[inline_work_wrappers]
+source = "gpu/vk/vk_work.h"
+parts = [{between = ["#define MKWVK_CMD0_(", "\n\n#define vkCmdPipelineBarrier2"]}, {between = ["#define vkCmdPipelineBarrier2(", "\n"]},
+         {between = ["#define vkCmdCopyBuffer(", "\n"]}, {between = ["#define vkCmdUpdateBuffer(", "\n"]}]
+
+[[inline_work_wrappers.mutant]]
+name = "an inline update is not counted as other work"
+replace = [['(::mkwvk::note_other_work(), MKWVK_GLUE("vkCmdUpdateBuffer"', '(MKWVK_GLUE("vkCmdUpdateBuffer"']]
+
+[inline_full_barrier]
+source = "gpu/vk/vk_texture.cpp"
+block = "void full_barrier(VkCommandBuffer cmd, const char* why)"
+
+[inline_write]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "BufferRef gpu_piece_bind("}, {block = "bool gpu_put("}, {block = "void gpu_write("}]
+
+[[inline_write.mutant]]
+name = "the write's barrier left out"
+replace = [["full_barrier(cmd);", ""]]
+
+# (batch 11: invalidate_quick and the marks it reads)
+[quick_wb]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::mutex wb_pages_mu;", "uint64_t memory_writeback_value("]}, {block = "uint64_t memory_writeback_value("}]
+
+[[quick_wb.mutant]]
+name = "a write-back's pages are not marked"
+replace = [["wb_ever.mark(", "if (0) wb_ever.mark("]]
+
+[quick_vw]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["constexpr uint64_t kFlushMax", "bool flushable("]}, {block = "void vw_note("}, {block = "void vw_forget(const Texture& t) {"},
+         {block = "bool texture_gpu_written_in("}, {block = "bool texture_gpu_written_ever("}]
+
+[quick_decide]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["std::atomic<int64_t> inv_kept{0}", "void invalidate(uint64_t gpu, uint64_t size) {"]}, {block = "int invalidate_quick("}]
+
+[[quick_decide.mutant]]
+name = "the core kept though write-backs may be in the range"
+replace = [["memory_writeback_ever(host->gpu_guest(gpu), size)", "false"]]
+
+# (gpu_hang_watch: the watch that ends a game whose GPU stopped finishing work)
+[gpu_hang_watch]
+source = "gpu/vk/vk_replay.cpp"
+block = "void gpu_hang_watch_start() {"
+replace = [["std::chrono::seconds(1)", "std::chrono::milliseconds(100)"]]
+[gpu_wait_macros]
+source = "gpu/vk/vk_work.h"
+parts = [{between = ["#define vkWaitForFences(...) ", "\n"]}, {between = ["#define vkWaitSemaphores(...) ", "\n"]},
+         {between = ["#define vkQueueWaitIdle(...) ", "\n"]}, {between = ["#define vkDeviceWaitIdle(...) ", "\n"]},
+         {between = ["#define vkGetQueryPoolResults(...) ", "\n"]}]
+
+[[gpu_wait_macros.mutant]]
+name = "fence waits counted as timeline waits"
+replace = [["gpu_wait_stats::fences(::vkx::vkWaitForFences, __VA_ARGS__)",
+            "gpu_wait_stats::timed(::mkwvk::gpu_wait_stats::kTimeline, true, ::vkx::vkWaitForFences, __VA_ARGS__)"]]
+
+# (test_occ_report_list: RX_VK_OCC_LIST, a stopped queue's samples-passed reports from a list made at the submit)
+[occ_payload]
+source = "gpu/vk/vk_replay.cpp"
+between = ["[[gnu::noinline, gnu::cold]] void payload_short(", "\nint64_t st_barriers,"]
+
+[occ_event]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool event_wait_met(uint32_t have, uint32_t mode, uint32_t want) {"
+
+[occ_ahead]
+source = "gpu/vk/vk_replay.cpp"
+between = ["const uint8_t* op_next(const uint8_t* p) {", "nvn_p_wait_event wait_at(const uint8_t* p) {"]
+
+[[occ_ahead.mutant]]
+name = "the report at the stop op dropped"
+replace = [["list[3 * mid + 1] < off)) lo = mid + 1;", "list[3 * mid + 1] <= off)) lo = mid + 1;"]]
+
+[[occ_ahead.mutant]]
+name = "the list started one past the stop point"
+replace = [["return 3 * lo;", "return 3 * lo + 3;"]]
+
+[[occ_ahead.mutant]]
+name = "the listed slot read in 32 bits"
+replace = [["f(list[i + 2]);", "f((uint32_t)list[i + 2]);"]]
+
+[[occ_ahead.mutant]]
+name = "the command buffer and the offset in one word"
+replace = [["if (list[3 * mid] < at || (list[3 * mid] == at && list[3 * mid + 1] < off)) lo = mid + 1;", "if ((list[3 * mid] << 32 | list[3 * mid + 1]) < (at << 32 | off)) lo = mid + 1;"]]
+
+[[occ_ahead.mutant]]
+name = "check comparing only report counts"
+replace = [["if ((first != walked || first != listed) && !told) {", "if (walked != listed && !told) {"]]
+
+[[occ_ahead.mutant]]
+name = "check logging its first difference at report 0"
+replace = [["walked, listed, first);", "walked, listed, (size_t)0);"]]
+
+[[occ_ahead.mutant]]
+name = "the storage allocated afresh at each take, its capacity reserved"
+replace = [["v.swap(occ_lists[--occ_lists_n]);", "v.reserve(occ_lists[--occ_lists_n].capacity());"]]
+
+[[occ_ahead.mutant]]
+name = "occ_list_mode read at every call, logged once"
+replace = [["    static const int v = [] {\n        const char* e = getenv(\"RX_VK_OCC_LIST\");", "    const int v = [] {\n        static bool logged_once = false;\n        const char* e = getenv(\"RX_VK_OCC_LIST\");"], ["        logf(\"vk: a stopped queue's occlusion reports made visible", "        if (!logged_once && (logged_once = true)) logf(\"vk: a stopped queue's occlusion reports made visible"]]
+
+# (the same, its lists' growth refused: the walk takes over)
+[occ_ahead_refused]
+source = "gpu/vk/vk_replay.cpp"
+between = ["const uint8_t* op_next(const uint8_t* p) {", "nvn_p_wait_event wait_at(const uint8_t* p) {"]
+replace = [["v.reserve(std::max(v.size() + 3,", "if (v.size() && mkwvk::t_new_nothrow) throw std::bad_alloc();\n            v.reserve(std::max(v.size() + 3,"]]
+
+[occ_bh]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct BhWait {", "bool bh_signal_meets("]
+
+[[occ_bh.mutant]]
+name = "the list built with the wrong command buffer"
+replace = [["occ_list->push_back((uint64_t)cb),", "occ_list->push_back((uint64_t)cb + 1),"]]
+
+[[occ_bh.mutant]]
+name = "the slot listed in 32 bits"
+replace = [["occ_list->push_back(addr);", "occ_list->push_back((uint32_t)addr);"]]
+
+# (the submit's handoff to the replay, the first stop and the resume, as the queue's jobs carry them)
+[occ_queues]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["struct CapturedSubmit {", "uint64_t frame_first_value"]}, {between = ["struct QueueRun {", "std::atomic<int> blocked_n"]},
+         {between = ["enum JobKind {", "std::mutex q_mu;"]}, {between = ["std::atomic<bool> occ_pool_ready", "bool occ_queries_on() {"]},
+         {block = "nvn_p_wait_event wait_at("}]
+
+[occ_run_head]
+source = "gpu/vk/vk_replay.cpp"
+between = ["bool run_submit(", ") {\n    std::lock_guard lk(replay_mu);"]
+end_first = true
+
+[occ_run_stop]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const uint8_t* stop = nullptr;\n", "void do_submit("]
+
+[[occ_run_stop.mutant]]
+name = "a burst's waiting clears sent out after the stop's return"
+replace = [["else if (rec_cur) flush_pending_clears(rec_cur->cmd);", "else {}"],
+           ["    if (stop) return false;\n", "    if (stop) return false;\n    if (burst_open && rec_cur) flush_pending_clears(rec_cur->cmd);\n"]]
+
+[[occ_run_stop.mutant]]
+name = "the recording finished at each burst piece"
+replace = [["else if (rec_cur) flush_pending_clears(rec_cur->cmd);", "else if (rec_cur) flush_pending_clears(rec_cur->cmd), finish_recording(value);"]]
+
+[occ_submit]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void submit_job("}, {block = "void resume_queue("}]
+
+[occ_submit_async]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    std::lock_guard lk(submit_order_mu);", "void submit(const uint64_t* handles, int n) {"]
+unique = false
+
+[occ_job_submit]
+source = "gpu/vk/vk_replay.cpp"
+between = ["case JOB_SUBMIT:", "case JOB_PRESENT:"]
+
+# (the same, without their mutants: the refused build runs only the failed growth)
+[occ_run_stop_plain]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const uint8_t* stop = nullptr;\n", "void do_submit("]
+
+[occ_bh_plain]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct BhWait {", "bool bh_signal_meets("]
+
+# (batch 19-20, replay_write_order.cpp: the replay's own writes of guest memory, with inline_write, dw_buffer_ref,
+# memory_guest_pool and occ_payload)
+[wo_pool_piece]
+source = "gpu/vk/vk_memory.cpp"
+block = "uint64_t gpu_pool_piece("
+
+[[wo_pool_piece.mutant]]
+name = "a piece runs past its pool's end"
+replace = [["return std::min(n, guest_pools[at].hi - guest);", "return n;"]]
+
+[wo_fill]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool gpu_fill("
+
+[wo_clear]
+source = "gpu/vk/vk_replay.cpp"
+block = "case NOP_CLEAR_BUF: {"
+
+# (batch 17-18, readback_late: which readbacks are read without their write-back's wait)
+[readback_late_wanted]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool readback_late_wanted(uint64_t size, bool newest) {"
+
+[[readback_late_wanted.mutant]]
+name = "the handheld's newest rule not taken unset"
+replace = [["r.newest = dev.policy.readback_late_newest;", ""]]
+
+# (part_plan: RX_VK_PART_PLAN's walk, the state ops it shares with the replay, the occlusion functions)
+[part_max_parts]
+source = "gpu/vk/vk_replay.cpp"
+between = ["constexpr int kMaxParts = ", ";"]
+
+[part_occ_run]
+source = "gpu/vk/vk_replay.cpp"
+between = ["constexpr uint64_t kOccRun = ", ";"]
+
+[part_occ_report]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct OccReport {"
+
+[part_payload]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["[[gnu::noinline, gnu::cold]] void payload_short(", "template <class T>\nT payload("]},
+         {block = "template <class T>\nT payload(const uint8_t* a, uint32_t bytes) {"}, {block = "bool handles_unchanged(const uint64_t* have"},
+         {block = "bool buf_unchanged(int32_t stage"}, {block = "void occ_counter_reset(NvnState& s, uint64_t value"}]
+
+[part_occ_struct]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct OccRun {"
+
+[part_walk]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "OccRun occ_close(NvnState& s, bool samples_passed) {"}, {block = "bool occ_all() {"}, {block = "void occ_take(NvnState& s, DrawArgs& da"},
+         {between = ["template <bool kReal, class Gens, class Cond>", "\n// ---- the part plan (RX_VK_PART_PLAN): a walk"]},
+         {between = ["struct PlanCut {", "\nvoid replay(VkCommandBuffer& cmd"]},
+         {between = ["struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {"]},
+         {between = ["void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, const uint8_t* p, const uint8_t* end, bool fault) {", "struct {\n    int64_t walks"]},
+         {between = ["struct {\n    int64_t walks", "\nstd::atomic<int64_t> st_early_splits"]}]
+
+[[part_walk.mutant]]
+name = "late"
+replace = [["        c.at = at, c.exact = exact,", "        c.at = at + ((const nvn_op_hdr*)at)->size, c.exact = exact,"]]
+
+[[part_walk.mutant]]
+name = "no-wait-stop"
+replace = [["        case NOP_WAIT_EVENT: plan.stop = p; return;", "        case NOP_WAIT_EVENT: break;"]]
+
+[[part_walk.mutant]]
+name = "ub-any"
+replace = [["            if (u.size && u.size <= avail - sizeof u) ub_n++;", "            (void)u;\n            ub_n++;"]]
+
+[[part_walk.mutant]]
+name = "live-exact"
+replace = [["        host->gpu_read(at, &v, 8);\n        exact = false;", "        host->gpu_read(at, &v, 8);"]]
+
+[[part_walk.mutant]]
+name = "cond-not-read"
+replace = [["        host->gpu_read(at, &v, 8);\n        exact = false;", "        v = 0;\n        exact = false;"]]
+
+[[part_walk.mutant]]
+name = "second-word-not-read"
+replace = [["            cond(r.addr + 16, y);", "            (void)0;"]]
+
+[[part_walk.mutant]]
+name = "snapped-words-dropped"
+replace = [["        uint64_t x = r.x, y = r.y;", "        uint64_t x = 0, y = 0;"]]
+
+[[part_walk.mutant]]
+name = "never-exact"
+replace = [["    bool exact = true;\n    int64_t ub_n = 0;", "    bool exact = false;\n    int64_t ub_n = 0;"]]
+
+[[part_walk.mutant]]
+name = "draw-guard-dropped"
+replace = [["(h.op == NOP_DRAW || h.op == NOP_DRAW_IDX || h.op == NOP_DRAW_INDIRECT) && drawn) cut(p);", "(h.op == NOP_DRAW || h.op == NOP_DRAW_IDX || h.op == NOP_DRAW_INDIRECT)) cut(p);"]]
+
+[[part_walk.mutant]]
+name = "work-from-zero"
+replace = [["    int64_t work = part_work;", "    int64_t work = 0;"]]
+
+[[part_walk.mutant]]
+name = "occ-side-effects"
+replace = [["            occ_take(s, da, true);", "            occ_take(s, da);"]]
+
+[[part_walk.mutant]]
+name = "check-after-the-walk"
+replace = [["    if (plan.next < plan.n && p == plan.cuts[plan.next].at) plan_check(plan, s);\n    if (plan.stop && p == plan.stop) plan_start(plan, s, p + ((const nvn_op_hdr*)p)->size, end);", "    if (plan.stop && p == plan.stop) plan_start(plan, s, p + ((const nvn_op_hdr*)p)->size, end);\n    if (plan.next < plan.n && p == plan.cuts[plan.next].at) plan_check(plan, s);"]]
+
+[[part_walk.mutant]]
+name = "walk-after-the-wait"
+replace = [["    if (plan.stop && p == plan.stop) plan_start(plan, s, p + ((const nvn_op_hdr*)p)->size, end);", "    if (plan.stop && p == plan.stop + ((const nvn_op_hdr*)plan.stop)->size) plan_start(plan, s, p, end);"]]
+
+[[part_walk.mutant]]
+name = "tail-at-the-next-op"
+replace = [["plan_real_cut(plan, i < tail ? plan.op : p);", "plan_real_cut(plan, p);"]]
+
+[[part_walk.mutant]]
+name = "clear-mask-ignored"
+replace = [["(payload<nvn_p_clear_color>(a, avail).mask & 0xF)", "true"]]
+
+[[part_walk.mutant]]
+name = "draw-no-pass"
+replace = [["            else if (drawn) pass = true;", "            else (void)drawn;"]]
+
+[[part_walk.mutant]]
+name = "queued-draw-opens-pass"
+replace = [["            if (queue) deferred++;", "            if (queue) deferred++, pass = true;"]]
+
+[[part_walk.mutant]]
+name = "batch-room-ignored"
+replace = [["[&] { return deferred < plan.fallback_capacity; }", "[&] { return true; }"]]
+
+[[part_walk.mutant]]
+name = "batch-drawn-no-pass"
+replace = [["            deferred = 0;\n            pass = true;", "            deferred = 0;"]]
+
+[[part_walk.mutant]]
+name = "no-ceiling"
+replace = [["(work >= lim.max || !pass)", "(!pass)"]]
+
+[[part_walk.mutant]]
+name = "legacy-thresholds"
+replace = [["part_threshold(parts, lim.first, lim.min, lim.max, part_ramps(mode))", "part_threshold(parts, lim.first, lim.min, lim.max, false)"]]
+
+[[part_walk.mutant]]
+name = "check-compares-nothing"
+replace = [["    if (const char* what = plan_differs(c, s, ubo_gen_for(s), ub_gen - plan.ub0)) {", "    if (const char* what = nullptr) {"]]
+
+[[part_walk.mutant]]
+name = "before-draw-ignored"
+replace = [["            if (part_ends_before_draw()) want = true;\n            else cut(p + h.size);", "            cut(p + h.size);"]]
+
+[[part_walk.mutant]]
+name = "bind-copy-ignored"
+replace = [["        if (prog && avail >= sizeof(nvn_p_bind_program_at)) {", "        if (false) {"]]
+
+[[part_walk.mutant]]
+name = "bind-copy-unguarded"
+replace = [["prog && avail >= sizeof(nvn_p_bind_program_at)", "prog"]]
+
+[[part_walk.mutant]]
+name = "grid-compared"
+replace = [["    PLAN_FIELD(occ_overflow), PLAN_FIELD(occ_color),", "    PLAN_FIELD(occ_overflow), PLAN_FIELD(occ_color), PLAN_FIELD(grid),"]]
+
+# (batch 21-22) the same binding; split_part's uniform updates decision; Skip Upscaler Wait; the slow frames' log
+[same_bind]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool handles_unchanged("}, {block = "bool buf_unchanged("}]
+
+[[same_bind.mutant]]
+name = "another buffer address taken for the same binding"
+replace = [[" && addr == naddr", ""]]
+
+[split_ub_decision]
+source = "gpu/vk/vk_replay.cpp"
+between = ["const bool part_flush = dev.policy.split_ub_flush;", "\n"]
+
+[skip_tail_before_draw]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool part_ends_before_draw() {"
+
+[skip_tail_note]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::mutex skip_tail_mu;", "void split_part(VkCommandBuffer& cmd) {"]
+
+[skip_tail_on]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool skip_tail_on() {"}, {block = "void skip_tail_note_upscale(uint64_t serial, uint64_t code) {"}]
+
+[[skip_tail_on.mutant]]
+name = "the part ended where a part may end only before a plain draw"
+replace = [["&& !draws_only;", ";"]]
+
+[skip_tail_wait]
+source = "gpu/vk/vk_replay.cpp"
+block = "int skip_tail_wait(uint64_t f, uint64_t timeout_ns) {"
+
+[slow_frame_log]
+source = "gpu/vk/vk_replay.cpp"
+block = "void log_slow_frame() {"
+
+# (test_value_rec_last_part: submit_recording's value -> recording map, #997)
+[value_rec_map]
+source = "gpu/vk/vk_replay.cpp"
+block = "const auto map_recording = [&] {"
+
+[[value_rec_map.mutant]]
+name = "the first part's recording kept (emplace)"
+replace = [["else if (it->second < seq) it->second = seq;", ""]]
+
+# (test_vk_occlusion_queries: the ring without its switch, OccGuard, the mesh fallback's task batches; the switch alone)
+[occ_ring]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["constexpr uint64_t kOccPool", "bool occ_can_list() {"]},
+         {between = ["void occ_reset(uint64_t first, uint64_t n) {", "/// The next recording slot, begun"]}]
+
+[occ_guard]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{between = ["enum OccNotBegun", "void StatsQuery::copy_args(VkCommandBuffer cmd"]}, {block = "void occ_draw_counts(uint64_t out[3]) {"}]
+
+[occ_batch]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (p.fallback_task && !d.indirect) {"
+
+[occ_gate]
+source = "gpu/vk/vk_replay.cpp"
+between = ["std::atomic<bool> occ_pool_ready", "bool occ_queries_on()"]
+
+[occ_switch]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool occ_queries_on()"
+
+
+# (submit_retry: a submit refused for want of memory made again, -3 after a reset a lost device, #1879)
+[submit_or_retry]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["bool submit_retry_on() {", "// (longshot) The present gate ("]}, {block = "VkResult submit_or_retry(const VkSubmitInfo2& "}]
+
+# (batch 23-24: the timeline values the submit and present paths take, ordered, direct and queued)
+[tm_do_submit]
+source = "gpu/vk/vk_replay.cpp"
+block = "void do_submit("
+
+[tm_direct_present]
+source = "gpu/vk/vk_replay.cpp"
+between = ["        const uint64_t value = present_value ? present_value : ++q_values;\n        present_value = 0;", "\n"]
+
+[[tm_direct_present.mutant]]
+name = "a present takes a second value after its reserved one"
+replace = [["present_value ? present_value : ++q_values", "++q_values"]]
+
+[tm_ordered_submit]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["const uint64_t value = ++q_values;", "\n"]}, {between = ["submit_job(h, value, queue, turf_actor);", "\n"]}]
+
+[tm_ordered_present]
+source = "gpu/vk/vk_replay.cpp"
+between = ["present_value = ++q_values;", "\n"]
+
+[tm_enqueue]
+source = "gpu/vk/vk_replay.cpp"
+between = ["if (j.kind == JOB_SUBMIT || j.kind == JOB_PRESENT) j.value = ++q_values;", "\n"]
+
+# (replay_bench: the bench tool whole, for its self-test's mutants; vk_loader.h's device function lists it loads)
+[replay_bench_tool]
+source = "gpu/vk/tests/replay/replay_bench.cpp"
+whole = true
+
+[[replay_bench_tool.mutant]]
+name = "streams without their NOP_END"
+replace = [["    s.bare(NOP_END);\n    return sc;", "    return sc;"]]
+
+[[replay_bench_tool.mutant]]
+name = "indexed draws without their index buffer"
+replace = [["w.ibufs[static_cast<size_t>(i) % w.ibufs.size()]});", "0});"]]
+
+[[replay_bench_tool.mutant]]
+name = "every draw from the first geometry place"
+replace = [["w.ibufs[static_cast<size_t>(i) % w.ibufs.size()]});", "w.ibufs[0]});"]]
+
+[[replay_bench_tool.mutant]]
+name = "the geometry's pages unmarked"
+replace = [["for (uint64_t page : geom_pages) g_written.push_back(static_cast<uint32_t>(page));", ""]]
+
+[vkx_lists]
+source = "gpu/vk/vk_loader.h"
+between = ["#define VKX_DEVICE(X)", "\nnamespace vkx {"]
+
+# (batch 23-24: RX_VK_SYNC_WATCH_EVENT: the watch of queues stopped at an event wait sleeps until there is something for it)
+[swe_kick]
+source = "gpu/vk/vk_replay.cpp"
+between = ["bool sync_watch_event_on() {", "\nuint64_t done_max = 0"]
+
+[swe_switch]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool sync_watch_event_on() {"
+
+[swe_fns]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void update_blocked() {"}, {between = ["std::atomic<int> gpu_waiters{0};", "void sync_watch() {"]}, {block = "void sync_watch() {"},
+         {block = "struct GpuWaiter {"}]
+
+[swe_signal]
+source = "gpu/vk/vk_replay.cpp"
+block = "void event_signal_queued(uint64_t gpu, uint32_t value) {"
+
+[[wo_fill.mutant]]
+name = "small clear missing from timeline"
+replace = [["if (in_stream) u8_writes_note_gpu(at, k);", "if (in_stream) {}"]]

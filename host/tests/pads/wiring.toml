@@ -1,0 +1,29 @@
+# The pads' wiring (tests/README.md): text a source must have, or lack.
+
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["hos_pad_speaker_pad(dualsense,"]
+lacks = ["hos_switch2", "switch2_start"]
+why = "the speaker follows the open DualSense; the Switch 2 Pro over USB is the builder's (build_core::switch2), not a driver here"
+
+[[rule]]
+file = "host/pad_speaker.c"
+has = ["sync = sync < -100 ? -100 : sync > 150 ? 150 : sync;", "game_pad_route_mode(i)"]
+lacks = ["Navi", "ocarina_seen"]
+why = "the sync held to its row's range; the kinds of sound are the controller-speaker mod's routes, the host knows none"
+
+[[rule]]
+file = "game/mods/menu/src/layout.ts"
+has = ['{ link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker",',
+       '{ key: "controller_speaker", label: "Controller speaker", entries: [']
+why = "the Controller speaker page and the Audio tab's link to it"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+lacks = ["opts.pad_speaker["]
+why = "the host reads the speaker's rows from the game's snapshot (#2434 f)"
+
+[[rule]]
+file = "host/hos_sdl.c"
+has = ["pad_headphones_forget(pad);"]
+why = "closing a pad forgets its jack reader (host/tests/pads/headphones)"

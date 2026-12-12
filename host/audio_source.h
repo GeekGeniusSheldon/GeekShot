@@ -11,7 +11,7 @@
    own archives at the start (audio_source_add_bars), and each asset's route is asked of the routes the mods made, by
    the archive's and the asset's names (game.h game_pad_route_of: a route is 1 to AUDIO_SOURCE_ROUTES, 0 none).
 
-   Everything here is plain C over bytes it is handed, so the checks compile it without a game (tests/test_audio_source.py). */
+   Everything here is plain C over bytes it is handed, so the checks compile it without a game (host/tests/audio/audio_source.c). */
 #ifndef LONGSHOT_AUDIO_SOURCE_H
 #define LONGSHOT_AUDIO_SOURCE_H
 #include <stddef.h>

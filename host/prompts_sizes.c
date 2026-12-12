@@ -1,5 +1,5 @@
 /* (longshot) The button prompts' resource size tables (host/prompts.c own_sizes and sizes): a mod's table with ours merged in,
-   and the entry the prompts' font needs in the game's. tests/test_mods_size_table.py compiles this file. */
+   and the entry the prompts' font needs in the game's. host/tests/prompts/size_table.cpp compiles this file. */
 #include "prompts_parts.h"
 #include <stdio.h>
 #include <stdlib.h>

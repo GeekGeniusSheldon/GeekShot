@@ -2,7 +2,7 @@
 
 /// The files, under the crate's `src/`, that decide what an index holds: its entries (romfs.rs, the .nup's records and
 /// how each is stored: nup.rs, zstd.rs, le.rs) and the damaged files' stand-ins (romfs.rs).
-pub const FILES: &[&str] = &["romfs.rs", "nup.rs", "zstd.rs", "le.rs"];
+pub const FILES: &[&str] = &["romfs.rs", "nup.rs", "nx.rs", "zstd.rs", "le.rs"];
 
 /// FNV-1a, 64 bits, from `seed`.
 fn fnv(seed: u64, bytes: &[u8]) -> u64 {

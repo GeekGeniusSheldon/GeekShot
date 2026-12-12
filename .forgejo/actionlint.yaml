@@ -9,3 +9,5 @@ paths:
       - 'specifying action ".+" in invalid format because owner and repo and ref should not be empty'
       # (Forgejo's own context, as github)
       - 'undefined variable "forgejo"'
+      # (Forgejo's job-level switch for the job's OIDC token, which GitHub spells as permissions: id-token: write)
+      - 'unexpected key "enable-openid-connect" for "job" section'

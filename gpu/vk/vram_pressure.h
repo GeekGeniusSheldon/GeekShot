@@ -1,5 +1,5 @@
 /* How full VRAM really is, for the rules that give memory back near the driver's limit (vk_memory.cpp's write-back shadows).
-   No Vulkan here. tests/test_vram_pressure.py */
+   No Vulkan here. gpu/vk/tests/writeback/vram_pressure.cpp */
 #pragma once
 
 #include <algorithm>

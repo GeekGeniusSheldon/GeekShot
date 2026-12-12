@@ -1,5 +1,5 @@
 /* (longshot) How much VRAM the texture cache may hold (vk_texture.cpp texture_frame), by the card: the one rule for every card,
-   with no menu row and no preset over it. No Vulkan here. tests/test_texture_budget.py */
+   with no menu row and no preset over it. No Vulkan here. gpu/vk/tests/texture/texture_budget.cpp */
 #pragma once
 
 #include <algorithm>

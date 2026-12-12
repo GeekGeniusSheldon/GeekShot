@@ -63,7 +63,21 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
     // (why DLSS 5's preset waits: no Custom set kept; "" not)
     ("dlss5.noCustom", &["dlss5_*", "dlss5_custom"]),
     // (the turf's preset by its rows, sim_turf::CUSTOM for none)
-    ("simTurf.preset", &["sim_turf_*"]),
+    ("view.tier", &["quality_preset", "memory_budget", "view_distance_preset"]),
+    (
+        "view.custom",
+        &["lod_distance", "foliage_distance", "ground_detail_distance", "grass_distance", "shadow_distance"],
+    ),
+    ("simTurf.preset", &["sim_turf_*", "sim_turf_actor_preset"]),
+    (
+        "turf.density",
+        &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"],
+    ),
+    (
+        "turf.distance",
+        &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"],
+    ),
+    ("turf.fade", &["sim_turf_*", "sim_turf_actor_preset", "quality_preset", "memory_budget", "view_distance_preset"]),
     // (the Ray tracing preset by its rows, ray_tracing::CUSTOM for none)
     ("rayTracing.preset", &["rt_*"]),
     // (the 3D's width and height at Render resolution value `value` under the Upscaler now, at the picture shown:
@@ -101,13 +115,16 @@ pub const COMPUTED: &[(&str, &[&str])] = &[
             "status.rowBits",
         ],
     ),
-    // (two-line cadence bar + live framegen UX hint for Frame generation multiplier)
+    // (two-line cadence bar + live framegen UX hint for Frame generation multiplier, after MFG Unlocker's line)
     (
         "framegen.multiplierHint",
         &[
             "value",
             "status.fgMaker",
+            "status.rowBits",
+            "status.fgUnavailable",
             "frame_generation",
+            "frame_generation_by",
             "frame_generation_multiplier",
             "frame_generation_target",
             "frame_rate_cap",
@@ -265,7 +282,29 @@ impl Ctx<'_> {
                 let custom = (self.setting_text)(dlss5::CUSTOM).unwrap_or_default();
                 Val::Str(dlss5::no_custom(&dlss5::values(get), &custom).unwrap_or("").to_owned())
             }
-            "simTurf.preset" => Val::Int(sim_turf::preset_of(&sim_turf::values(get))),
+            "view.tier" => Val::Int(i64::try_from(super::view_distance::tier(get)).unwrap_or(1)),
+            "view.custom" => {
+                Val::Int(i64::from(super::view_distance::ROWS.iter().any(|&(k, a)| get(k).is_some_and(|v| v != a))))
+            }
+            "simTurf.preset" => Val::Int(if get(sim_turf::PRESET) == Some(sim_turf::AUTO) {
+                sim_turf::AUTO
+            } else {
+                sim_turf::preset_of(&sim_turf::values(get))
+            }),
+            "turf.density" | "turf.distance" | "turf.fade" => {
+                let v = if get(sim_turf::PRESET) == Some(sim_turf::AUTO) {
+                    sim_turf::recommended(super::view_distance::tier(get))
+                } else {
+                    sim_turf::values(get)
+                };
+                Val::Int(
+                    v[match name {
+                        "turf.density" => 0,
+                        "turf.distance" => 1,
+                        _ => 2,
+                    }],
+                )
+            }
             "rayTracing.preset" => Val::Int(ray_tracing::preset_of(&ray_tracing::values(get))),
             "render.w" | "render.h" => {
                 let axis = usize::from(name == "render.h");
@@ -351,9 +390,25 @@ impl Names for Ctx<'_> {
             "framegen.capHint" => self.framegen_hint(true, None),
             "framegen.multiplierHint" => {
                 let mult = multiplier_hint(self.value, self.status.is_some_and(|s| s.fg_maker == 3));
-                Some(match self.framegen_hint(false, Some(self.value)) {
+                let hint = match self.framegen_hint(false, Some(self.value)) {
                     Some(h) => join_hints(mult, h),
                     None => mult,
+                };
+                let bits = self.status.map_or(0, |s| s.row_bits);
+                // (DLSS FG as the run makes it: the row's choice, or RX_VK_DLSS_FG=1 choosing it for the run, the high
+                // bit of status.fgUnavailable)
+                let dlss = (self.setting)("frame_generation_by").unwrap_or(0) == 0
+                    || self.status.is_some_and(|s| s.fg_unavailable & 0x80 != 0);
+                // (the slider's top: its choiceTop, the most frames DLSS FG makes here, as settings_host.rs top_in; no
+                // line while DLSS FG reports none, with no capabilities yet or dlss_fg_most 0 (a non-temporal
+                // upscaler): the slider's own 8x then is not the mod's)
+                let top = self
+                    .caps
+                    .and_then(|c| super::decl::choice_top("dlssFgMost", i64::from(c.dlss_fg_most), c.refresh_mhz))
+                    .map(|t| t.min(8));
+                Some(match top.and_then(|top| mfg_unlocker_line(bits, dlss, top)) {
+                    Some(line) => join_hints(line, hint),
+                    None => hint,
                 })
             }
             _ => None,
@@ -433,6 +488,31 @@ fn clean_target_divisors(target: i64) -> Option<String> {
         .map(|k| (target / k).to_string())
         .collect();
     (!divs.is_empty()).then(|| divs.join(", "))
+}
+
+/// MFG Unlocker's line on the Frame gen. multiplier (a community mod, NVIDIA GPU only), while the renderer says it is
+/// loaded and makes this GPU's DLSS FG multipliers past NVIDIA's own (`row_bits`' `LS_ROW_MFG_UNLOCKER_FROM_*`: from 2x
+/// on an RTX 20 or 30, from 3x on an RTX 40) and DLSS FG makes the frames (`dlss`): those multipliers up to the slider's
+/// `top` (the most DLSS FG reports; the caller gives no line without one), none when it stops below them. A warning
+/// (`"! "`) the menu shows first, under the row's name (`"^"`: menu view.ts helpOf, for this row alone), not after its
+/// help.
+fn mfg_unlocker_line(row_bits: u32, dlss: bool, top: i64) -> Option<J> {
+    use host_sys::settings_link::{ROW_MFG_UNLOCKER_FROM_2X, ROW_MFG_UNLOCKER_FROM_3X};
+    let from = if row_bits & ROW_MFG_UNLOCKER_FROM_2X != 0 {
+        2
+    } else if row_bits & ROW_MFG_UNLOCKER_FROM_3X != 0 {
+        3
+    } else {
+        return None;
+    };
+    if !dlss || top < from {
+        return None;
+    }
+    Some(if top == from {
+        with("^! %dx EXPERIMENTAL - Enabled by MFG Unlocker", vec![json!(from)])
+    } else {
+        with("^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker", vec![json!(from), json!(top)])
+    })
 }
 
 /// Join two hint text values on separate paragraphs (`"%s\n\n%s"`).

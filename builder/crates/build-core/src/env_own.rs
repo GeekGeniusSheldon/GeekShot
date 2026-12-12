@@ -11,9 +11,10 @@
 //! ([`own`]): the game reads no file of switches, so it has no copy.
 
 /// The names, each whole.
-pub const OWN: [&str; 7] = [
+pub const OWN: [&str; 8] = [
     "HOS_SANDBOX",
     "LONGSHOT_BUILDER_PIPES",
+    "LONGSHOT_MODPACK",
     "LONGSHOT_PADS_FD",
     "LONGSHOT_FILES_FD",
     "LONGSHOT_CRASH_BLOCK",
@@ -29,7 +30,7 @@ pub const PATH_TAILS: [&str; 7] = ["_FILE", "_DIR", "_DIRS", "_PATH", "_STORE", 
 
 /// The switches whose value is a file or a folder under a name that does not say so, or that press buttons and
 /// menu keys on a timer (a shared file erased a save from the file select).
-pub const PATH_BY_NAME: [&str; 33] = [
+pub const PATH_BY_NAME: [&str; 34] = [
     "HOS_AUDIO_DUMP",
     "HOS_AUDIO_WB_DUMP",
     "HOS_SHADER_DUMP",
@@ -47,6 +48,7 @@ pub const PATH_BY_NAME: [&str; 33] = [
     "LONGSHOT_BUILDER_HOME",
     "LONGSHOT_BUILDER_CHANNEL",
     "LONGSHOT_DEV_MODS",
+    "LONGSHOT_MODPACK",
     "LONGSHOT_PROFILE",
     "LONGSHOT_SHADER_CACHE",
     "LONGSHOT_SHADER_STORE",

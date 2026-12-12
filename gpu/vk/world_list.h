@@ -4,7 +4,7 @@
 // Everything is copied: the game side's list is valid only until its generation has changed twice, and the renderer draws
 // what it took a frame or more later. A billboard's image is copied once, by its id, and kept in the Store while a list
 // names it. No Vulkan: gpu/vk/vk_world_layer.cpp makes a list once a present when the generation moved, and
-// tests/world_list_test.cpp (tests/test_gfx_world.py) runs it.
+// tests/world_list_test.cpp (gpu/vk/tests/world/) runs it.
 #pragma once
 
 #include <cmath>

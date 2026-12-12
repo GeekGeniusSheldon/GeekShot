@@ -123,6 +123,8 @@ fn installed_versions_reuse_their_own_builds_with_one_profile() {
                     cmd.arg(command);
                 }
                 cmd.args(["--output", "json"])
+                    // The stand-in games must not inhibit the developer's screen saver or register with GameMode.
+                    .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/dev/null")
                     .env("LONGSHOT_LAUNCHER_HOME", &home)
                     .env("LONGSHOT_CACHE", home.join("cache"))
                     .env("HOS_HEADLESS", "1");

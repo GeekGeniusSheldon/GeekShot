@@ -2,7 +2,7 @@
    ffi.rs is made from it (game/tools/ffi-gen: cargo run -p ffi-gen; docs/dev/reference/ffi.md), so every function and
    global the game's Rust calls is declared here, below the "ffi-gen" line, once, with its doc comment; the host's C
    that defines one includes this header, so the compiler holds the definition to it. The other side of the line is
-   game/game.h, what the game gives the host (generated from the Rust). tests/test_game_boundary.py checks the includes:
+   game/game.h, what the game gives the host (generated from the Rust). tests/repo/tests/game_boundary.rs checks the includes:
    game/ reaches nothing else of host/ or gpu/, and host/ and gpu/ reach the game only through game/game.h.
    game/README.md says what belongs on which side.  The headers it re-exports, each the host's own: -
    the game folder's paths (hos_paths.h: first, as it brings windows.h on Windows and host/posix's on Linux); - guest
@@ -269,8 +269,9 @@ int hos_fs_save_root(char *out, size_t cap);
 /* host/nn_fs.c: lets go of what `hos_fs_save_root` held. */
 void hos_fs_save_end(void);
 /* host/nn_fs.c: the game's saves by number, one for each progress.sav opened for writing: the latest opened, the latest
-   committed with its caption (0 none), and when that was (hos_now_ns). */
-void hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns);
+   committed with its caption (0 none), and when that was (hos_now_ns). Returns 1 while a progress.sav writer is open
+   or the host is processing its close, else 0. */
+int hos_fs_save_progress(uint32_t *begun, uint32_t *done, int64_t *done_ns);
 /* host/hos_mem.c: the class of guest memory `[addr, addr + size)` is wholly in (1 the image, 2 the system region,
    3 the heap, 4 an address region), 0 when it is not wholly mapped. */
 int hos_mem_region(uint64_t addr, uint64_t size);

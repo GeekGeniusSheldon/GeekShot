@@ -4,9 +4,9 @@
 # row (game-sites' build.rs). A build with no place for one of these sites leaves the whole mod out, and the game holds
 # it back with why.
 #
-# Twelve are outcome sites (a replace, or an entry that can return, on a worker thread: HOS_SITE_OUTCOME in
-# game/sites.def): save.captionMgrSize, save.captionMgrMade, save.chooseAuto, save.chooseManual, save.captionRefresh,
-# save.listRecord, save.listBack, save.listAnimSkip, save.listWaitUpdate and the three save.fileSlot*. No handler may be set there at run time: their engine callbacks are this mod's
+# Fourteen are outcome sites (a replace, or an entry that can return, on a worker thread: HOS_SITE_OUTCOME in
+# game/sites.def): save.captionMgrSize, save.captionMgrMade, save.captionHeap, save.captionHeapLoad, save.chooseAuto,
+# save.chooseManual, save.captionRefresh, save.listRecord, save.listBack, save.listAnimSkip, save.listWaitUpdate and the three save.fileSlot*. No handler may be set there at run time: their engine callbacks are this mod's
 # (src/hooks.rs, ENGINE_CALLBACKS), installed by longshot-game at start, and each reads what the mod sets while it runs.
 # The others take the mod's handlers at its start (its mod.toml's sites, hooks.unsafe).
 #
@@ -44,6 +44,41 @@ guards = [
     { offset = 0x60, signature = "f9071915 94000000/fc000000 aa1403e0 f9071ed4" },   # (str x21, [x8, #0xe30]; bl *; mov x0, x20; str x20, [x22, #0xe38])
 ]
 builds.e0f3ccfa = { fn = "f_80ee9370", within = "save.captionMgrSize", offset = 0x68 }
+
+[[site]]
+name = "save.captionHeap"
+engine = "hos_site_save_captionheap"
+doc = "A caption record is about to get its \"CaptionData\" heap (x19 the record, x0 its size, x1 a pointer to the name's pointer — one word, as the game's `str x10, [sp, #0x20]` builds it and f_809df710 reads `[x1]` — x2 the parent heap): the game's create runs as the call did, and when it has no room the heap is made in the parent's parent while it keeps the reserve (#3509)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:record", "x0:u64:size", "x1:ptr:name", "x2:ptr:parent"]
+# e0f3ccfa: the record's create (f_80bd1590), the call that makes its "CaptionData" heap out of the heap it was made
+# with (x20, GameUI's), sized for its picture plus 0x4100. A replace (an engine callback: the game makes the records
+# as it boots): the callback makes the call and, when GameUI has no room, makes the heap in its parent. The guard is
+# the record's heap test and the size's load before the call.
+# x1 is sp+0x20 (add x1, sp, #0x20), one word: the "CaptionData" string's pointer, which `str x10, [sp, #0x20]` sets
+# and f_809df710 reads as `[x1]`; nothing else of the struct is written or read there.
+signature_offset = 0x190
+signature = "aa1403e2 2a1f03e5 f90013ea 52800103 52800024 8b090100 94000000/fc000000 f9001260"   # (mov x2, x20; mov w5, wzr; str x10, [sp, #0x20]; mov w3, #8; mov w4, #1; add x0, x8, x9; bl f_809df710; str x0, [x19, #0x20])
+guards = [
+    { offset = 0x174, signature = "f9401260 b5000460 f9403e68 52882009" },   # (ldr x0, [x19, #0x20]; cbnz x0, *; ldr x8, [x19, #0x78]; mov w9, #0x4100)
+]
+builds.e0f3ccfa = { fn = "f_80bd1590", offset = 0x1a8 }
+
+[[site]]
+name = "save.captionHeapLoad"
+engine = "hos_site_save_captionheapload"
+doc = "A saved slot's caption record is about to be read for its picture (x0 the record): a record that holds a save but has no \"CaptionData\" heap gets one first, so Master Quest's saves (and any the reserve stopped) load (#3509)"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:record"]
+# e0f3ccfa: the picture step (f_80bce850), its entry: a record with a save (its +0x280 bit 0) but no heap had its
+# "loadable" bit cleared here as it booted. An entry that can return, so an engine callback (the boot load runs before
+# any mod starts): the callback makes the heap in the record's parent, then the game's step runs as it had.
+signature = "394a0008 36000008/ff00001f d503237f d10243ff"   # (ldrb w8, [x0, #0x280]; tbz w8, #0, *; pacibsp; sub sp, sp, #0x90)
+builds.e0f3ccfa = { fn = "f_80bce850" }
 
 [[site]]
 name = "save.chooseAuto"

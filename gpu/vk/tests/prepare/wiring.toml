@@ -1,0 +1,12 @@
+# The shader preparation's wiring (tests/README.md): text a source must have (or lack).
+
+# (prepare_workers: the segment heap and the policy's workers in play)
+[[rule]]
+file = "builder/crates/build-compile/src/generated/res.rs"
+has = [">SegmentHeap</heapType>"]
+why = "the game's manifest asks for the segment heap, under which every usable CPU gets a worker"
+
+[[rule]]
+file = "gpu/vk/device_policy.h"
+has = ["p.program_workers_in_play = program_workers_in_play(f.cpus_all, f.cpus_usable);"]
+why = "the policy's workers in play are its rule's, of the PC's CPUs"

@@ -1,0 +1,17 @@
+# Pieces of the host's NFC code (host/nn_nfp.c) its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[nfc_model_info]
+source = "host/nn_nfp.c"
+block = "HLE(_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE)"
+
+[nfc_add_file]
+source = "host/nn_nfp.c"
+between = ["static int tag_ending(const char *name) {", "/* The folder listed again, at most once a second (nfc_lk held) */"]
+
+[[nfc_model_info.mutant]]
+name = "the figure's type read as the series (#2489)"
+replace = [["m[3] = tag[0x5a];", "m[3] = tag[0x57];"]]
+
+[[nfc_add_file.mutant]]
+name = "the list stops at 256 in the folder's order"
+replace = [["static void add_file(const char *dir, const char *name) {", "static void add_file(const char *dir, const char *name) {\n    if (nfc_n >= NFC_MAX) return;"]]

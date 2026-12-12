@@ -246,6 +246,17 @@ impl Services {
             .map(|e| e.name.to_owned())
     }
 
+    /// Whether a mod's content declared an item or actor of this game name (`Obj_M37444242_Rupee7`): its content is in
+    /// the game this session.
+    #[must_use]
+    pub(crate) fn content_declares(&self, name: &str) -> bool {
+        let s = self.content.borrow();
+        s.added.values().any(|c| {
+            c.entries()
+                .any(|e| matches!(e.kind, content::plan::Kind::Item | content::plan::Kind::Actor) && e.name == name)
+        })
+    }
+
     fn declare(&self, kind: &str, def: &str) -> ApiResult<String> {
         let mut s = self.content.borrow_mut();
         let Some((_, c)) = s.running.as_mut() else {

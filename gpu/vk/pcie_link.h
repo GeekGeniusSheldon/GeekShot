@@ -7,7 +7,7 @@
 // laptop's x8, a x4 slot, an eGPU) that traffic costs a lot more than on a x16 one. Nothing changes with the link: the
 // line only says what it is. RX_VK_PCIE_PROBE=0 leaves the probe out (a driver that mishandles it). The idea of a measured
 // probe is HeyListen's (Sacrappy, GPL-3) and ProjectReLink's; no code was taken, it is Longshot's own. Plain code with no
-// Vulkan calls: tests/test_pcie_link.py runs it.
+// Vulkan calls: gpu/vk/tests/device/pcie_link.cpp runs it.
 #pragma once
 
 #include <cstdint>

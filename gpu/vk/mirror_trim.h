@@ -11,7 +11,7 @@
 //
 // So an import whose mirror is mostly outside every game pool, and has stayed so for a while, is retired and its live parts
 // imported again on their own, their mirrors taking the GPU's contents from the old one as a pool made again larger does.
-// Rules only, no Vulkan: vk_memory.cpp does it (mirrors_trim). tests/test_mirror_trim.cpp runs them.
+// Rules only, no Vulkan: vk_memory.cpp does it (mirrors_trim). gpu/vk/tests/memory/mirror_rules.cpp runs them.
 #pragma once
 #include <cstddef>
 #include <cstdint>

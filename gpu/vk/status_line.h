@@ -1,6 +1,6 @@
 /* The renderer's status line (vk_replay.cpp status_tick): every 600 of the game's frames one line of what the video memory
    holds, with DLSS's details when it draws, and the warning when the use passes what the driver allows. Plain functions:
-   tests/test_status_line.cpp checks them. */
+   gpu/vk/tests/replay/status_line.cpp checks them. */
 #pragma once
 
 #include <cstdint>

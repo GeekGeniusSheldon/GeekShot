@@ -936,6 +936,8 @@ pub struct Computed {
     pub direction_set: bool,
     /// The style gives `flexDirection` (else a Window's and a Scroll's children run down, a Box's across).
     pub flex_direction_set: bool,
+    /// The style gives `padding`, 0 included (else a Window has its own, `WINDOW_PAD` each side).
+    pub padding_set: bool,
     /// Its `transition`s, property by property.
     pub transition: Option<Transitions>,
     /// Its `enter`: played as it first shows.
@@ -954,6 +956,7 @@ impl Default for Computed {
             visual: Visual { opacity: 1.0, scale: 1.0, ..Visual::default() },
             direction_set: false,
             flex_direction_set: false,
+            padding_set: false,
             transition: None,
             enter: None,
             exit: None,
@@ -1032,7 +1035,10 @@ impl Computed {
             }
             Prop::Inset(v) => side(&mut s.inset, v),
             Prop::Margin(v) => side(&mut s.margin, v),
-            Prop::Padding(v) => side_lp(&mut s.padding, v),
+            Prop::Padding(v) => {
+                side_lp(&mut s.padding, v);
+                self.padding_set = true;
+            }
             Prop::Border(v) => side_lp(&mut s.border, v),
             Prop::Size(w, h) => {
                 if let Some(w) = w {

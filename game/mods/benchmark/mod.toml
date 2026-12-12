@@ -23,13 +23,12 @@ builds = ["*"]
 [[settings]]
 id = "benchmark_preset"
 type = "choice"
-options = ["Your settings", "720p", "1080p", "1440p", "4K"]
-hints = [
-  "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark).",
-  "1280x720, with no upscaler and no frame generation. Your own settings are not changed.",
-  "1920x1080, with no upscaler and no frame generation. Your own settings are not changed.",
-  "2560x1440, with no upscaler and no frame generation. Your own settings are not changed.",
-  "3840x2160, with no upscaler and no frame generation. Your own settings are not changed.",
+options = [
+  { label = "Your settings", hint = "Your own graphics settings, as they are now (V-Sync off and no frame rate cap, as for every benchmark)." },
+  { label = "720p", hint = "1280x720, with no upscaler and no frame generation. Your own settings are not changed." },
+  { label = "1080p", hint = "1920x1080, with no upscaler and no frame generation. Your own settings are not changed." },
+  { label = "1440p", hint = "2560x1440, with no upscaler and no frame generation. Your own settings are not changed." },
+  { label = "4K", hint = "3840x2160, with no upscaler and no frame generation. Your own settings are not changed." },
 ]
 default = 2
 label = "Benchmark settings"

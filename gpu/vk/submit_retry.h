@@ -4,7 +4,7 @@
 // this, the replay logged it and went on without it: the frame's work never ran, its timeline value came with the next
 // submit's, and on a Legion Go (Radeon 780M, 8 GB UMA) every submit after a save load or the Deku Tree's entrance was refused
 // that way, a black screen with the sound going on. RX_VK_SUBMIT_RETRY=0: dropped, as before.
-// Standard library only: tests/test_submit_oom.py
+// Standard library only: gpu/vk/tests/replay/submit_retry.cpp
 #pragma once
 
 namespace submit_retry {

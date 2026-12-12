@@ -1,0 +1,518 @@
+# Pieces of host/nn_os_sync.c its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+# (cv_handoff, bury: the object, its graves, the condition variable, mutex and semaphore helpers, the HLE entries)
+[cvh_struct]
+source = "host/nn_os_sync.c"
+between = ["typedef struct Obj {", "static int wake_lat_on(void);"]
+
+[cvh_graves]
+source = "host/nn_os_sync.c"
+between = ["static Obj **graves;", "/* Objects are not given back"]
+
+[cvh_bury]
+source = "host/nn_os_sync.c"
+block = "static void bury_locked(Obj *o) {"
+
+[[cvh_bury.mutant]]
+name = "an object with a condition variable waiter still in made a spare"
+replace = [["        if (__atomic_load_n(&d->cv_waiting, __ATOMIC_SEQ_CST) > 0) {", "        if (0) {"]]
+
+[cvh_tomb]
+source = "host/nn_os_sync.c"
+between = ["if (!o && (o = find_dead_locked(key))) {", "    if (!o) {"]
+replace = [["if (!o && (o = find_dead_locked(key))) {", "static void remake_tomb(Obj *o, int kind) {"]]
+
+[[cvh_tomb.mutant]]
+name = "a life not counted when the object is made again"
+replace = [["__atomic_store_n(&o->life, o->life + 1, __ATOMIC_SEQ_CST);", ""]]
+
+[cvh_funcs]
+source = "host/nn_os_sync.c"
+parts = [{block = "static int handoff_on(void) {"}, {block = "static int cv_signal_always(void) {"}, {block = "static void cv_count_in(Obj *cv) {"}, {block = "static void cv_enter(Obj *cv, Obj *m) {"}, {block = "static int cv_same_life(Obj *cv, unsigned life) {"}, {block = "static int cv_leave(Obj *cv, Obj *m, uint64_t gen, unsigned life) {"}, {block = "static void cv_reserve(Obj *cv) {"}, {block = "static int wait_until(Obj *o, int64_t deadline) {"}, {block = "static int mutex_take(Obj *m, HosThread *self) {"}, {block = "static int mutex_take_owed(Obj *m, HosThread *self) {"}, {block = "static void mutex_give(Obj *m) {"}, {block = "static void mutex_lock(Obj *m, uint64_t guest, uint64_t lr) {"}, {block = "static void mutex_lock_owed(Obj *m, uint64_t guest, int owed) {"}, {block = "static int mutex_unlock(Obj *m) {"}, {block = "static int mutex_release_all(Obj *m) {"}, {block = "static void sema_release(Obj *s, int n) {"}, {block = "static int sema_acquire_for(Obj *s, int64_t ns) {"}]
+
+[[cvh_funcs.mutant]]
+name = "anonymous reservations: any waiter takes one"
+replace = [["if (cv->cv_owed_gen[i] >= gen && (k < 0 || cv->cv_owed_gen[i] < cv->cv_owed_gen[k]))", "if ((void)gen, k < 0)"]]
+
+[[cvh_funcs.mutant]]
+name = "an earlier life's waiter takes a hand-off on its own mutex"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n        return 0;\n    }", "        for (int i = 0; i < cv->cv_owed; i++)\n            if (cv->cv_owed_mutex[i] == m) {\n                cv->cv_owed--;\n                cv->cv_owed_mutex[i] = cv->cv_owed_mutex[cv->cv_owed];\n                cv->cv_owed_gen[i] = cv->cv_owed_gen[cv->cv_owed];\n                if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n                return 1;\n            }\n        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n        return 0;\n    }"]]
+
+[[cvh_funcs.mutant]]
+name = "an earlier life's waiter does not pass its wake on"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n", ""]]
+
+[[cvh_funcs.mutant]]
+name = "an earlier life's waiter passes on one wake"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n", "        if (cv->cv_owed) WakeConditionVariable(&cv->cv);\n"]]
+
+[[cvh_funcs.mutant]]
+name = "an earlier life's waiter moves the generation as it passes the wake on"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n", "        if (cv->cv_owed) cv->gen++, WakeAllConditionVariable(&cv->cv);\n"]]
+
+[[cvh_funcs.mutant]]
+name = "an earlier life's waiter counted out of the new counts"
+replace = [["    if (!cv_same_life(cv, life)) {", "    if (0 && !cv_same_life(cv, life)) {"]]
+
+[[cvh_funcs.mutant]]
+name = "a semaphore release that does not wake a timed acquire"
+replace = [["    WakeAllConditionVariable(&s->cv);\n    poke_multiwait(s);", "    poke_multiwait(s);"]]
+
+[cvh_hle]
+source = "host/nn_os_sync.c"
+parts = [{block = "HLE(_ZN2nn2os9LockMutexEPNS0_9MutexTypeE) {"}, {block = "HLE(_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE) {"}, {block = "HLE(_ZN2nn2os26BroadcastConditionVariableEPNS0_21ConditionVariableTypeE) {"}, {block = "HLE(_ZN2nn2os16ReleaseSemaphoreEPNS0_13SemaphoreTypeEi) {"}, {block = "HLE(_ZN2nn2os21TimedAcquireSemaphoreEPNS0_13SemaphoreTypeENS_8TimeSpanE) {"}, {block = "HLE(_ZN2nn2os26TimedAcquireLightSemaphoreEPNS0_18LightSemaphoreTypeENS_8TimeSpanE) {"}, {block = "HLE(_ZN2nn2os24TryAcquireLightSemaphoreEPNS0_18LightSemaphoreTypeE) {"}]
+
+[cvh_signal]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os23SignalConditionVariableEPNS0_21ConditionVariableTypeE) {"
+
+[[cvh_signal.mutant]]
+name = "a Signal moves the generation before it reserves"
+replace = [["    cv_reserve(cv);\n    cv->gen++;\n", "    cv->gen++;\n    cv_reserve(cv);\n"]]
+
+[[cvh_signal.mutant]]
+name = "a Signal wakes after letting cv->lk go"
+replace = [["    WakeConditionVariable(&cv->cv);\n    ReleaseSRWLockExclusive(&cv->lk);\n", "    ReleaseSRWLockExclusive(&cv->lk);\n    WakeConditionVariable(&cv->cv);\n"]]
+
+[cvh_wait]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os21WaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeE) {"
+
+[[cvh_wait.mutant]]
+name = "a Wait passes generation 0"
+replace = [["cv_leave(cv, m, gen, life)", "cv_leave(cv, m, 0, life)"]]
+
+[[cvh_wait.mutant]]
+name = "a Wait from an earlier life sleeps on at a wake"
+replace = [["while (cv->gen == gen && cv_same_life(cv, life))", "while (cv->gen == gen)"]]
+
+[cvh_timed]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os26TimedWaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeENS_8TimeSpanE) {"
+
+[[cvh_timed.mutant]]
+name = "a TimedWait from an earlier life sleeps on at a wake"
+replace = [["while (cv->gen == gen && cv_same_life(cv, life))", "while (cv->gen == gen)"]]
+
+[[cvh_timed.mutant]]
+name = "a TimedWait does not pass its life"
+replace = [["cv_leave(cv, m, gen, life)", "cv_leave(cv, m, gen, __atomic_load_n(&cv->life, __ATOMIC_RELAXED))"]]
+
+[cvh_hostlock]
+source = "host/nn_os_sync.c"
+parts = [{block = "static void host_watch(const char *what, uint64_t guest, uint64_t lr, Obj *m) {"}, {block = "int hos_guest_mutex_lock(uint64_t guest, uint64_t lr) {"}, {block = "void hos_guest_mutex_unlock(uint64_t guest, uint64_t lr) {"}]
+
+[[cvh_hostlock.mutant]]
+name = "a host lock that does not wait for the owner"
+replace = [["        else mutex_lock(m, guest, lr);", "        else m->count = 1;"]]
+
+[[cvh_hostlock.mutant]]
+name = "a host lock that waited and says it did not"
+replace = [["            if (!took) seen = none;", ""]]
+
+# (cv_signal_early: the helpers and the Signal, over its own Obj)
+[cve_funcs]
+source = "host/nn_os_sync.c"
+parts = [{block = "static int handoff_on(void) {"}, {block = "static void cv_count_in(Obj *cv) {"},
+         {block = "static void cv_enter(Obj *cv, Obj *m) {"}, {block = "static int cv_same_life(Obj *cv, unsigned life) {"},
+         {block = "static int cv_leave(Obj *cv, Obj *m, uint64_t gen, unsigned life) {"},
+         {block = "static void cv_reserve(Obj *cv) {"}, {block = "static int cv_signal_always(void) {"}]
+
+[[cve_funcs.mutant]]
+name = "a waiter never counted in"
+replace = [["__atomic_add_fetch(&cv->cv_waiting, 1, __ATOMIC_SEQ_CST);", "(void)cv;"]]
+
+[cve_signal]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os23SignalConditionVariableEPNS0_21ConditionVariableTypeE) {"
+
+[[cve_signal.mutant]]
+name = "a signal returns with a waiter in"
+replace = [["if (!__atomic_load_n(&cv->cv_waiting, __ATOMIC_SEQ_CST) && !cv_signal_always()) return;", "if (!cv_signal_always()) return;"]]
+
+[[cve_signal.mutant]]
+name = "a signal looks at the owed count, not the waiters"
+replace = [["if (!__atomic_load_n(&cv->cv_waiting, __ATOMIC_SEQ_CST) && !cv_signal_always()) return;", "if (!__atomic_load_n(&cv->cv_owed, __ATOMIC_SEQ_CST) && !cv_signal_always()) return;"]]
+
+# (cv_signal_race: the helpers, the Signal, and the waits with a hook after their generation read)
+[cvr_funcs]
+source = "host/nn_os_sync.c"
+parts = [{block = "static int handoff_on(void) {"}, {block = "static int cv_signal_always(void) {"},
+         {block = "static void cv_count_in(Obj *cv) {"}, {block = "static void cv_enter(Obj *cv, Obj *m) {"},
+         {block = "static int cv_same_life(Obj *cv, unsigned life) {"},
+         {block = "static int cv_leave(Obj *cv, Obj *m, uint64_t gen, unsigned life) {"},
+         {block = "static void cv_reserve(Obj *cv) {"}, {block = "static int wait_until(Obj *o, int64_t deadline) {"}]
+
+[cvr_signal]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os23SignalConditionVariableEPNS0_21ConditionVariableTypeE) {"
+
+[cvr_wait]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os21WaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeE) {"
+replace = [["uint64_t gen = cv->gen;\n", "uint64_t gen = cv->gen;\n    window_hook();\n"]]
+
+[[cvr_wait.mutant]]
+name = "a Wait counts its waiter in under cv->lk"
+replace = [["    cv_count_in(cv);\n    AcquireSRWLockExclusive(&cv->lk);\n", "    AcquireSRWLockExclusive(&cv->lk);\n"],
+           ["    cv_enter(cv, m);\n", "    cv_count_in(cv);\n    cv_enter(cv, m);\n"]]
+
+[cvr_timed]
+source = "host/nn_os_sync.c"
+block = "HLE(_ZN2nn2os26TimedWaitConditionVariableEPNS0_21ConditionVariableTypeEPNS0_9MutexTypeENS_8TimeSpanE) {"
+replace = [["uint64_t gen = cv->gen;\n", "uint64_t gen = cv->gen;\n    window_hook();\n"]]
+
+[[cvr_timed.mutant]]
+name = "a TimedWait counts its waiter in under cv->lk"
+replace = [["    cv_count_in(cv);\n    AcquireSRWLockExclusive(&cv->lk);\n", "    AcquireSRWLockExclusive(&cv->lk);\n"],
+           ["    cv_enter(cv, m);\n", "    cv_count_in(cv);\n    cv_enter(cv, m);\n"]]
+
+# (event_handoff: the events' peek, clear, signal and wait)
+[event_handoff]
+source = "host/nn_os_sync.c"
+parts = [{block = "static int event_peek("}, {block = "static void event_clear("}, {block = "static void event_signal("},
+         {block = "static int event_wait("}]
+
+# (batch 31-32: a WaitAny woken only for watched addresses)
+[mw_holder_enum]
+source = "host/nn_os_sync.c"
+between = ["enum { H_EVENT", "\n"]
+
+[mw_functions]
+source = "host/nn_os_sync.c"
+parts = [{between = ["typedef struct { uint64_t key; int n; } MwWatched;", "/* o: the object that changed"]},
+         {block = "static void poke_multiwait("}, {block = "static uint64_t holder_watch("},
+         {block = "HLE(_ZN2nn2os19LinkMultiWaitHolderEPNS0_13MultiWaitTypeEPNS0_19MultiWaitHolderTypeE)"},
+         {block = "HLE(_ZN2nn2os21UnlinkMultiWaitHolderEPNS0_19MultiWaitHolderTypeE)"},
+         {block = "HLE(_ZN2nn2os24UnlinkAllMultiWaitHolderEPNS0_13MultiWaitTypeE)"},
+         {block = "HLE(_ZN2nn2os22MoveAllMultiWaitHolderEPNS0_13MultiWaitTypeES2_)"},
+         {block = "static int event_peek(Obj *e) {"}, {block = "static int event_wait(Obj *e, int64_t timeout_ns, int try_only) {"},
+         {block = "static int queue_ready_obj("}, {block = "static int holder_ready("},
+         {block = "static uint64_t wait_any("}]
+
+[[mw_functions.mutant]]
+name = "every change wakes every WaitAny"
+replace = [["    if (!all && o && !__atomic_load_n(&mw_watch_incomplete", "    if (0 && o && !__atomic_load_n(&mw_watch_incomplete"],
+           ["const int wake = all ||", "const int wake = 1 ||"]]
+
+# (batch 31-32: the sync objects' lookup cache, HOS_OBJ_CACHE)
+[oc_table]
+source = "host/nn_os_sync.c"
+parts = [{between = ["typedef struct Obj {", "static int wake_lat_on(void);"]},
+         {between = ["/* ---- the object table: open addressing on the guest address", "static Obj *obj_lookup(uint64_t key, int kind);"]}]
+
+[oc_cache]
+source = "host/nn_os_sync.c"
+between = ["#define OBJ_CACHE_SETS 1", "static Obj *obj_lookup(uint64_t key, int kind) {"]
+
+[oc_real]
+source = "host/nn_os_sync.c"
+parts = [{block = "static Obj *obj_lookup(uint64_t key, int kind) {"}, {block = "static void drop(uint64_t key) {"}]
+replace = [["static Obj *obj_lookup(uint64_t key, int kind) {", "static Obj *obj_lookup_real(uint64_t key, int kind) {"]]
+
+# (batch 31-32: obj_mutex with HOS_MUTEX_GUEST_ID; its own copies of the table's cuts, for its mutants)
+[gi_table]
+source = "host/nn_os_sync.c"
+parts = [{between = ["typedef struct Obj {", "static int wake_lat_on(void);"]},
+         {between = ["/* ---- the object table: open addressing on the guest address", "static Obj *obj_lookup(uint64_t key, int kind);"]}]
+
+[gi_cache]
+source = "host/nn_os_sync.c"
+between = ["#define OBJ_CACHE_SETS 1", "static Obj *obj_lookup(uint64_t key, int kind) {"]
+replace = [["static Obj *obj_new_locked(void) {", "static Obj *obj_new_locked(void) {\n    if (!numbered) return (Obj *)calloc(1, sizeof(Obj));"]]
+
+[[gi_cache.mutant]]
+name = "the word's object taken without obj_is"
+replace = [["return o && obj_is(o, key, kind) ? o : NULL;", "return o;"]]
+
+[[gi_cache.mutant]]
+name = "unset read as off"
+replace = [["m = !v ? 2 : ", "m = !v ? 0 : "]]
+
+[gi_real]
+source = "host/nn_os_sync.c"
+parts = [{block = "static Obj *obj_lookup(uint64_t key, int kind) {"}, {block = "static void drop(uint64_t key) {"}]
+replace = [["static Obj *obj_lookup(uint64_t key, int kind) {", "static Obj *obj_lookup_real(uint64_t key, int kind) {"]]
+
+[[gi_real.mutant]]
+name = "the sets cache's mode read before the switch at the first object"
+replace = [["const int numbered = mutex_guest_id() || obj_cache_mode_read() == OBJ_CACHE_SETS;",
+            "const int numbered = obj_cache_mode_read() == OBJ_CACHE_SETS || mutex_guest_id();"]]
+
+[gi_word]
+source = "host/nn_os_sync.c"
+parts = [{block = "static Obj *obj_mutex(uint64_t key, int kind) {"},
+         {block = "static __attribute__((noinline)) Obj *obj_by_word(uint64_t key, int kind, int mode) {"}]
+
+[[gi_word.mutant]]
+name = "obj_mutex ignoring HOS_MUTEX_GUEST_ID"
+replace = [["Obj *o = g ? obj_by_word(key, kind, g) : obj_nockpt(key, kind);", "Obj *o = obj_nockpt(key, kind);"]]
+
+[[gi_word.mutant]]
+name = "obj_mutex without its core checkpoint"
+replace = [["    hos_vcore_checkpoint();   /* (as obj: before the lookup) */\n", ""]]
+
+[[gi_word.mutant]]
+name = "the checkpoint after the lookup"
+replace = [["    hos_vcore_checkpoint();   /* (as obj: before the lookup) */\n    const int g = mutex_guest_id();\n    Obj *o = g ? obj_by_word(key, kind, g) : obj_nockpt(key, kind);\n",
+            "    const int g = mutex_guest_id();\n    Obj *o = g ? obj_by_word(key, kind, g) : obj_nockpt(key, kind);\n    hos_vcore_checkpoint();\n"]]
+
+[[gi_word.mutant]]
+name = "the mark before the store"
+replace = [["        __atomic_store_n(w, o->id, __ATOMIC_RELAXED);\n        HOS_WRITTEN(w, 4);", "        HOS_WRITTEN(w, 4);\n        __atomic_store_n(w, o->id, __ATOMIC_RELAXED);"]]
+
+[[gi_word.mutant]]
+name = "no guard for the first MiB"
+replace = [["key < MUTEX_GUEST_LOW || ", ""]]
+
+[gi_hle]
+source = "host/nn_os_sync.c"
+parts = [{block = "HLE(_ZN2nn2os9LockMutexEPNS0_9MutexTypeE) {"}, {block = "HLE(_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE) {"}]
+replace = [["HLE(_ZN2nn2os9LockMutexEPNS0_9MutexTypeE) {", "static void hle_lock_mutex(Ctx *c) {"],
+           ["HLE(_ZN2nn2os11UnlockMutexEPNS0_9MutexTypeE) {", "static void hle_unlock_mutex(Ctx *c) {"]]
+
+[[gi_hle.mutant]]
+name = "LockMutex through obj()"
+replace = [["Obj *m = obj_mutex(ARG(0), K_MUTEX);\n    if (watched(ARG(0))) watch_log(\"lock\", ", "Obj *m = obj(ARG(0), K_MUTEX);\n    if (watched(ARG(0))) watch_log(\"lock\", "]]
+
+[[gi_hle.mutant]]
+name = "UnlockMutex through obj()"
+replace = [["Obj *m = obj_mutex(ARG(0), K_MUTEX);\n    if (watched(ARG(0))) watch_log(\"unlock\", ", "Obj *m = obj(ARG(0), K_MUTEX);\n    if (watched(ARG(0))) watch_log(\"unlock\", "]]
+
+# (batch 33-34: Broadcast and the timed semaphore acquires on the HLE's objects; wait_until's steps)
+[siblings_funcs]
+source = "host/nn_os_sync.c"
+parts = [{block = "static int handoff_on(void) {"}, {block = "static void cv_count_in(Obj *cv) {"},
+         {block = "static void cv_enter(Obj *cv, Obj *m) {"}, {block = "static int cv_same_life(Obj *cv, unsigned life) {"},
+         {block = "static int cv_leave(Obj *cv, Obj *m, uint64_t gen, unsigned life) {"}, {block = "static void cv_reserve(Obj *cv) {"},
+         {block = "HLE(_ZN2nn2os26BroadcastConditionVariableEPNS0_21ConditionVariableTypeE) {"},
+         {block = "static int sema_acquire_for(Obj *s, int64_t ns) {"}]
+replace = [["static int v = -1;", "static int v = -1;\n    if (ls_handoff_force >= 0) return ls_handoff_force;"]]
+
+[[siblings_funcs.mutant]]
+name = "a broadcast wakes one"
+replace = [["    ReleaseSRWLockExclusive(&cv->lk);\n    WakeAllConditionVariable(&cv->cv);\n}", "    ReleaseSRWLockExclusive(&cv->lk);\n    WakeConditionVariable(&cv->cv);\n}"]]
+
+[[siblings_funcs.mutant]]
+name = "a broadcast does not move the generation"
+replace = [["cv_reserve(cv);\n    cv->gen++;", "cv_reserve(cv);"]]
+
+[[siblings_funcs.mutant]]
+name = "a broadcast owes one waiter"
+replace = [["for (int n = cv->cv_in - cv->cv_owed; n > 0; n--) cv_reserve(cv);", "cv_reserve(cv);"]]
+
+[[siblings_funcs.mutant]]
+name = "anonymous reservations"
+replace = [["if (cv->cv_owed_gen[i] >= gen && (k < 0 || cv->cv_owed_gen[i] < cv->cv_owed_gen[k]))", "if ((void)gen, k < 0)"]]
+
+[[siblings_funcs.mutant]]
+name = "the newest reservation first"
+replace = [["cv->cv_owed_gen[i] < cv->cv_owed_gen[k]))", "cv->cv_owed_gen[i] > cv->cv_owed_gen[k]))"]]
+
+[[siblings_funcs.mutant]]
+name = "an old-life waiter takes a hand-off on its mutex"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n        return 0;\n    }", "        if (cv->cv_owed && cv->cv_owed_mutex[0] == m) return cv->cv_owed--, 1;\n        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n        return 0;\n    }"]]
+
+[[siblings_funcs.mutant]]
+name = "an old-life waiter does not pass its wake on"
+replace = [["        if (cv->cv_owed) WakeAllConditionVariable(&cv->cv);\n        return 0;\n    }", "        return 0;\n    }"]]
+
+[[siblings_funcs.mutant]]
+name = "a reservation not stamped with its generation"
+replace = [["cv->cv_owed_gen[cv->cv_owed] = cv->gen;", "cv->cv_owed_gen[cv->cv_owed] = 0;"]]
+
+[[siblings_funcs.mutant]]
+name = "a timed acquire waits once"
+replace = [["while (s->sem <= 0 && wait_until(s, deadline) && hos_now_ns() < deadline) {}", "if (s->sem <= 0) wait_until(s, deadline);"]]
+
+[[siblings_funcs.mutant]]
+name = "a timed acquire takes a count of 0"
+replace = [["const int ok = s->sem > 0;", "const int ok = s->sem >= 0;"]]
+
+[[siblings_funcs.mutant]]
+name = "a timed acquire takes no count"
+replace = [["if (ok) __atomic_store_n(&s->sem, s->sem - 1, __ATOMIC_RELEASE);", ""]]
+
+[siblings_wait]
+source = "host/nn_os_sync.c"
+block = "static int wait_until(Obj *o, int64_t deadline) {"
+
+[[siblings_wait.mutant]]
+name = "a long finite wait passed as a bare DWORD"
+replace = [["ms >= INFINITE ? INFINITE - 1 : (DWORD)ms", "(DWORD)ms"]]
+
+[[siblings_wait.mutant]]
+name = "the ms rounded in int64_t"
+replace = [["const uint64_t ms = ((uint64_t)left + 999999) / 1000000;", "const int64_t ms = (left + 999999) / 1000000;"]]
+
+# (wake_lat_name: HOS_WAKE_LAT's rows and report)
+[wake_lat_note]
+source = "host/nn_os_sync.c"
+block = "static void wake_lat_note("
+
+# (HOS_NATIVE_SYNC_FAST's bridge, native_sync_bridge: nn_os_sync.c and its two headers whole, the headers' includes
+# pointed at their cuts. The _none cuts are a build with no native objects in it (Tracy's, the browser's): the header's
+# condition turned off. Each mutant must make the bridge fail: the checks have teeth)
+
+[nsb_sync]
+source = "host/nn_os_sync.c"
+whole = true
+replace = [["#include \"nn_os_sync_native.h\"", "#include \"cut/nsb_native.inc\""], ["#include \"nn_os_sync_native_hle.h\"", "#include \"cut/nsb_native_hle.inc\""]]
+
+[[nsb_sync.mutant]]
+name = "WaitAny polls nn_os_sync.c's own event while the events are native"
+replace = [["return native ? hos_sync_event_peek(h->event) : event_peek(obj_nockpt(h->event, K_EVENT));", "return event_peek(obj_nockpt(h->event, K_EVENT));"]]
+
+[[nsb_sync.mutant]]
+name = "WaitAny polls nn_os_sync.c's own semaphore while the semaphores are native"
+replace = [["        if (native) return hos_sync_sema_ready(h->event);\n", ""]]
+
+[[nsb_sync.mutant]]
+name = "a timed WaitAny's end is its time added to the clock, whatever the sum"
+replace = [["timeout_ns > INT64_MAX - start ? INT64_MAX : start + timeout_ns;", "(int64_t)((uint64_t)start + (uint64_t)timeout_ns);"]]
+
+[[nsb_sync.mutant]]
+name = "a queue made at an address leaves the native event there as it was"
+replace = [["    if (made && (kind == K_QUEUE || kind >= K_MULTIWAIT) && __atomic_load_n(&native_sync_mode, __ATOMIC_ACQUIRE) == 1)\n        hos_sync_drop(key);\n", "    (void)made;\n"]]
+
+[[nsb_sync.mutant]]
+name = "a queue finalized at an address leaves the native event used there"
+replace = [["    if (nat) hos_sync_drop(key);\n", ""]]
+
+[[nsb_sync.mutant]]
+name = "only a queue made at an address ends the native object there, not a multi-wait"
+replace = [["if (made && (kind == K_QUEUE || kind >= K_MULTIWAIT) &&", "if (made && kind == K_QUEUE &&"]]
+
+[[nsb_sync.mutant]]
+name = "a queue's Finalize leaves its buffer on its tombstone, which a native object made at the address does not look for"
+replace = [["    if (o && nat) {\n        retry_kind = obj_storage_free_locked(o, old_kind);\n        if (retry_kind) retry_obj = o;\n    }\n", ""]]
+
+[[nsb_sync.mutant]]
+name = "drop skips deferred storage cleanup after lock contention"
+replace = [["    if (retry_obj) obj_storage_free_deferred(retry_obj, retry_kind);\n", "    (void)retry_obj; (void)retry_kind;\n"]]
+
+[[nsb_sync.mutant]]
+name = "obj_storage_free_locked skips deferred queue cleanup when o->lk is busy"
+replace = [["        return 1;\n    }\n    if (old_kind != K_MULTIWAIT) return 0;\n", "        return 0;\n    }\n    if (old_kind != K_MULTIWAIT) return 0;\n"]]
+
+[[nsb_sync.mutant]]
+name = "UnlinkMultiWaitHolder leaves a finalized multi-wait's links allocated after its last unlink"
+replace = [["        mw_free_dead_links_locked(mw);\n", ""]]
+
+[[nsb_sync.mutant]]
+name = "UnlinkAllMultiWaitHolder leaves a finalized multi-wait's links allocated"
+replace = [["    mw->nlinks = 0;\n#if NATIVE_SYNC_BUILT\n    mw_free_dead_links_locked(mw);\n#endif\n", "    mw->nlinks = 0;\n"]]
+
+[[nsb_sync.mutant]]
+name = "MoveAllMultiWaitHolder leaves a finalized source multi-wait's links allocated"
+replace = [["    from->nlinks = 0;\n#if NATIVE_SYNC_BUILT\n    mw_free_dead_links_locked(from);\n#endif\n", "    from->nlinks = 0;\n"]]
+
+[[nsb_sync.mutant]]
+name = "holder_ready reports a torn-down queue ready (missing q->kind == K_QUEUE check)"
+replace = [["    const int live = __atomic_load_n(&q->kind, __ATOMIC_ACQUIRE) == K_QUEUE;\n", "    const int live = 1;\n"]]
+
+[[nsb_sync.mutant]]
+name = "queue_ready_obj skips shared table_lock, racing with table writers and slot-reuse memset"
+replace = [["    AcquireSRWLockShared(&table_lock);\n    const int live = __atomic_load_n(&q->kind, __ATOMIC_ACQUIRE) == K_QUEUE;\n    const int cap = live ? __atomic_load_n(&q->qcap, __ATOMIC_ACQUIRE) : 0;\n    const int len = live ? __atomic_load_n(&q->qlen, __ATOMIC_ACQUIRE) : 0;\n    ReleaseSRWLockShared(&table_lock);\n", "    const int live = __atomic_load_n(&q->kind, __ATOMIC_ACQUIRE) == K_QUEUE;\n    const int cap = live ? __atomic_load_n(&q->qcap, __ATOMIC_ACQUIRE) : 0;\n    const int len = live ? __atomic_load_n(&q->qlen, __ATOMIC_ACQUIRE) : 0;\n"]]
+
+[[nsb_sync.mutant]]
+name = "obj_storage_free_locked tries mw_lock even for K_QUEUE finalizers"
+replace = [["            return 0;\n        }\n        return 1;\n    }\n    if (old_kind != K_MULTIWAIT) return 0;\n", "        }\n    }\n"]]
+
+[[nsb_sync.mutant]]
+name = "drop reads native_sync_mode without resolving it first, missing startup FinalizeMessageQueue before any native call"
+replace = [["    const int nat = native_sync();\n", "    const int nat = __atomic_load_n(&native_sync_mode, __ATOMIC_ACQUIRE) == 1;\n"]]
+
+[[nsb_sync.mutant]]
+name = "obj_storage_free_locked leaves an empty multi-wait's links array allocated on native reuse"
+replace = [["    if (TryAcquireSRWLockExclusive(&mw_lock)) {\n        if (o->links && !o->nlinks) {\n            free(o->links);\n            o->links = NULL;\n            o->caplinks = 0;\n        }\n        ReleaseSRWLockExclusive(&mw_lock);\n        return 0;\n    }\n", "    return 0;\n"]]
+
+[[nsb_sync.mutant]]
+name = "nn_os_sync.c's live objects are not counted: a native object made never looks for one of them"
+replace = [["    if (!o->kind != !kind) __atomic_store_n(&c_live_entries, c_live_entries + (kind ? 1u : -1u), __ATOMIC_RELEASE);\n", ""]]
+
+[nsb_native]
+source = "host/nn_os_sync_native.h"
+whole = true
+
+[[nsb_native.mutant]]
+name = "a diagnostic that is set and off takes the switch away"
+replace = [["        if (env_on(flags[i])) return flags[i];", "        if (getenv(flags[i]) && *getenv(flags[i])) return flags[i];"]]
+
+[[nsb_native.mutant]]
+name = "HOS_MUTEX_WATCH=0 takes the switch away"
+replace = [["    if (watch_mutex()) return \"HOS_MUTEX_WATCH\";", "    if (getenv(\"HOS_MUTEX_WATCH\")) return \"HOS_MUTEX_WATCH\";"]]
+
+[[nsb_native.mutant]]
+name = "HOS_WAKE_LAT=1 no longer keeps nn_os_sync.c's objects"
+replace = [["\"HOS_WAIT_LOG\", \"HOS_LONG_WAITS\", \"HOS_WAKE_LAT\"};", "\"HOS_WAIT_LOG\", \"HOS_LONG_WAITS\"};"]]
+
+[[nsb_native.mutant]]
+name = "the run's log line says the native objects are on whichever way it went"
+replace = [["on ? \"on\" : \"off\", on, kept_for ? \", kept off by \" : \"\",", "\"on\", on, kept_for ? \", kept off by \" : \"\","]]
+
+[nsb_native_hle]
+source = "host/nn_os_sync_native_hle.h"
+whole = true
+
+[[nsb_native_hle.mutant]]
+name = "the native SignalEvent does not notify WaitAny"
+replace = [["    if (hos_sync_event_signal(key)) nat_poke(key);", "    hos_sync_event_signal(key);"]]
+
+[[nsb_native_hle.mutant]]
+name = "the native ReleaseSemaphore does not notify WaitAny"
+replace = [["    hos_sync_sema_release(key, n);\n    nat_poke(key);", "    hos_sync_sema_release(key, n);"]]
+
+[[nsb_native_hle.mutant]]
+name = "the guest word's page not marked when the mutex's number was stored in it"
+replace = [["    __atomic_store_n(word, id, __ATOMIC_RELAXED);\n    HOS_WRITTEN(word, 4);\n", "    __atomic_store_n(word, id, __ATOMIC_RELAXED);\n"]]
+
+[[nsb_native_hle.mutant]]
+name = "the mutex's number is not stored in its guest word"
+replace = [["    __atomic_store_n(word, id, __ATOMIC_RELAXED);\n    HOS_WRITTEN(word, 4);\n", "    (void)id;\n    HOS_WRITTEN(word, 4);\n"]]
+
+[[nsb_native_hle.mutant]]
+name = "LockMutex gives the Rust no number read in the guest word: every lock stores it again"
+replace = [["word ? __atomic_load_n(word, __ATOMIC_RELAXED) : 0, mode, nat_self(), lr);", "0, mode, nat_self(), lr);"]]
+
+[[nsb_native_hle.mutant]]
+name = "HOS_MUTEX_GUEST_ID=0 still gives the Rust the guest word"
+replace = [["    if (!mode || key < MUTEX_GUEST_LOW", "    if (key < MUTEX_GUEST_LOW"]]
+
+[[nsb_native_hle.mutant]]
+name = "a native mutex's owner is read as a thread, live or not"
+replace = [["    if (owner && !hos_thread_name_live((const HosThread *)(uintptr_t)owner, holder, sizeof holder))\n        snprintf(holder, sizeof holder, \"a thread that has ended (%#llx)\", (unsigned long long)owner);\n", "    if (owner) hos_thread_name_copy((HosThread *)(uintptr_t)owner, holder, sizeof holder);\n"]]
+
+[[nsb_native_hle.mutant]]
+name = "a native event made at a live queue's address leaves the queue alive in nn_os_sync.c's table"
+replace = [["        obj_kind_set(o, 0);\n", ""]]
+
+[[nsb_native_hle.mutant]]
+name = "a native event made at a live queue's address leaves the queue's buffer allocated"
+replace = [["        retry_kind = obj_storage_free_locked(o, old_kind);\n        if (retry_kind) retry_obj = o;\n", ""]]
+
+[[nsb_native_hle.mutant]]
+name = "a native Finalize leaves alive the queue made at its address since"
+replace = [["    hos_sync_drop(key);\n    hos_sync_native_drop_c(key);\n", "    hos_sync_drop(key);\n"]]
+
+[nsb_sync_none]
+source = "host/nn_os_sync.c"
+whole = true
+replace = [["#include \"nn_os_sync_native.h\"", "#include \"cut/nsb_native_none.inc\""], ["#include \"nn_os_sync_native_hle.h\"", "#include \"cut/nsb_native_hle_none.inc\""]]
+
+[nsb_native_none]
+source = "host/nn_os_sync_native.h"
+whole = true
+replace = [["#if !defined(__EMSCRIPTEN__) && !defined(TRACY_ENABLE)\n#define NATIVE_SYNC_BUILT 1\n", "#if 0\n#define NATIVE_SYNC_BUILT 1\n"]]
+
+[nsb_native_hle_none]
+source = "host/nn_os_sync_native_hle.h"
+whole = true
+
+[[nsb_sync_none.mutant]]
+name = "a build with no native objects does not say which side's objects it runs on"
+replace = [["    native_sync_not_built_said();   /* (longshot: a build with no native objects says so in the log, once) */\n", ""]]
+
+[[nsb_native_none.mutant]]
+name = "a build with no native objects says which side's objects it runs on at every Initialize"
+replace = [["    if (__atomic_load_n(&said, __ATOMIC_RELAXED) || __atomic_exchange_n(&said, 1, __ATOMIC_RELAXED)) return;\n", "    (void)said;\n"]]

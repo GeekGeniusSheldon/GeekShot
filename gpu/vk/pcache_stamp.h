@@ -1,5 +1,5 @@
 // (longshot) What the pipeline cache's files were made for (vk_draw.cpp's pcache_init), apart from Vulkan so that
-// tests/test_pcache_stamp.py can run it.
+// gpu/vk/tests/pipeline/pcache_stamp.cpp can run it.
 //
 // longshot_vk_pipelines.bin is checked against the GPU, the driver and the cache UUID only. A new translator (or a switch that changes
 // what it makes) gives every program new SPIR-V: the program cache and the prepare record start over (program_cache_stamp), but

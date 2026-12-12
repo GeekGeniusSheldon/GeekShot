@@ -318,6 +318,7 @@ pub struct Core {
     hover: Option<Key>,
     /// The tab title under the pointer, when `hover` is a Tabs.
     hover_tab: Option<usize>,
+    hover_part: Option<paint::FieldPart>,
     /// Where the pointer is this tick (target px).
     pointer_at: [f32; 2],
     /// This present's seconds (a touchpad's speed is its delta over them).
@@ -571,6 +572,7 @@ impl Core {
             ring: true,
             hover: None,
             hover_tab: None,
+            hover_part: None,
             pointer_at: [0.0; 2],
             last_dt: 0.0,
             tab_focus: None,
@@ -1376,7 +1378,7 @@ impl Core {
         (y > r[1] && y < r[3]).then_some([(r[0] + r[2]) * 0.5, y])
     }
 
-    /// The last input was the pointer's (a Choice a dropdown, no focus ring), not the keys' or the controller's.
+    /// Whether the pointer was the last input (no focus ring).
     #[must_use]
     pub fn pointer_mode(&self) -> bool {
         !self.ring
@@ -2765,6 +2767,23 @@ impl Core {
         self.relayout_avail(k, surface, cascade, [None, None]);
     }
 
+    // Suppress the automatic pointer ring in a field. Its controls can still use their own hover styles.
+    fn visual_hover(doc: &ModDoc, hover: Option<Key>) -> Option<Key> {
+        let key = hover.filter(|k| k.0 == doc.serial)?;
+        let mut id = key.1;
+        for _ in 0..crate::caps::DEPTH {
+            let n = doc.nodes.get(&id)?;
+            if n.props.focus_row {
+                return None;
+            }
+            if n.parent == 0 {
+                break;
+            }
+            id = n.parent;
+        }
+        Some(key)
+    }
+
     fn relayout_avail(&mut self, k: Key, surface: Option<Surface>, cascade: &mut u32, avail: [Option<f32>; 2]) {
         let bar_tabs = self.bar_of(k).map(|b| b.0);
         let density = self.roots.get(&k).map_or(1.0, |r| r.density);
@@ -2927,7 +2946,7 @@ impl Core {
         if focus.is_some() {
             self.lit_row = focus_row.map(|r| (k.0, r));
         }
-        // (a row of more than one control (a binding's two keys): the row lit faintly, the focused control's ring too)
+        // (a row of more than one control (a binding's two keys): the row lit, the focused control's ring too)
         let row_multi = focus_row.is_some_and(|row| {
             let mut n = 0;
             let mut at = vec![row];
@@ -2980,8 +2999,9 @@ impl Core {
             popout,
             bar,
             looks: &self.anims,
-            hover: self.hover.filter(|h| h.0 == k.0).map(|h| (h.1, self.hover_tab)),
+            hover: Self::visual_hover(doc, self.hover).map(|h| (h.1, self.hover_tab)),
             pointer: !self.ring,
+            field_hover: self.hover.filter(|h| h.0 == k.0).map(|h| (h.1, self.hover_part)),
             popup: self.widgets.popup.filter(|pp| pp.key.0 == k.0).map(|pp| paint::PopupPaint {
                 id: pp.key.1,
                 scroll: pp.scroll,
@@ -3658,8 +3678,7 @@ impl Core {
     /// for the window with the focus.
     fn input(&mut self, inp: &Input) {
         let p = inp.pointer;
-        // (the last input the player used: the pointer (its look: a Choice a dropdown, no focus ring), or the keys and
-        //  the controller (a Choice's arrows, the ring))
+        // (the pointer hides the focus ring, the keys and controller show it)
         //  A key in the same tick wins; a pointer moved less than a few px (a mouse on the desk jittering) is no switch.
         let back = self.theme_way_back(inp);
         let inp = back.as_ref().unwrap_or(inp);
@@ -3667,7 +3686,10 @@ impl Core {
         let compact = if self.reorder_takes_compact(inp) { None } else { self.toggle_compact(inp) };
         let inp = compact.as_ref().unwrap_or(inp);
         //  The tick a page is hosted, the pointer's place is no move (the host may move or show it as the menu opens).
+        // A controller can open the page before the host reports the cursor's initial position.
+        let first_cursor = inp.has(flag::PAD) && self.hosted.is_some() && !self.last.has(flag::POINTER_IN);
         let moved = !std::mem::take(&mut self.hosted_now)
+            && !first_cursor
             && (inp.pointer[0] - self.last.pointer[0]).abs() + (inp.pointer[1] - self.last.pointer[1]).abs() > 3.0;
         let ring = if inp.nav != 0 || !inp.keys.is_empty() {
             true
@@ -3699,6 +3721,25 @@ impl Core {
             .and_then(|w| self.top_hit(w, p, &|h| h.kind.focusable() && !h.props.disabled));
         let hover = top.as_ref().map(|h| (h.serial, h.id));
         let hover_tab = top.as_ref().filter(|h| h.kind == Kind::Tabs).and_then(|h| self.tab_at(h, p));
+        let part = top.as_ref().and_then(|h| {
+            if h.kind != Kind::Slider {
+                return h.choice_part(p[0]);
+            }
+            if h.thumb.is_some_and(|r| inside(r, p)) {
+                return Some(paint::FieldPart::Thumb);
+            }
+            h.span.filter(|[l, r]| (*l..=*r).contains(&p[0])).map(|_| paint::FieldPart::Track)
+        });
+        if part != self.hover_part {
+            self.hover_part = part;
+            // Crossing between parts of one control changes paint alone.
+            if let Some((serial, id)) = hover
+                && let Some(doc) = self.mods.get(&serial)
+                && let Some(root) = self.roots.get_mut(&(serial, doc.root_of(id)))
+            {
+                root.repaint = true;
+            }
+        }
         if hover_tab != self.hover_tab {
             self.hover_tab = hover_tab;
             if let Some(k) = hover {
@@ -4119,7 +4160,7 @@ impl Core {
                     //  as the paint's, the value's text and the thumb's room left out; held while the pointer is off it)
                     let value = self.widgets.pending.get(&k).copied().unwrap_or(n.value);
                     let t = h
-                        .track
+                        .span
                         .unwrap_or_else(|| paint::slider_track(h.rect, paint::slider_text(&n, value).is_some(), false));
                     let share = paint::slider_share(t, p[0] - self.slider_grab, false);
                     let v = slider_value(&n, n.value, 0, Some(share));
@@ -4245,7 +4286,7 @@ impl Core {
         match h.kind {
             Kind::Slider => {
                 // (a press on the thumb keeps where on it it was grabbed; elsewhere the thumb jumps under the pointer)
-                let t = h.track.unwrap_or_else(|| {
+                let t = h.span.unwrap_or_else(|| {
                     paint::slider_track(h.rect, paint::slider_text(&h.props, h.props.value).is_some(), false)
                 });
                 let span = if h.props.max > h.props.min { h.props.max - h.props.min } else { 1.0 };
@@ -4283,8 +4324,17 @@ impl Core {
             }
             Kind::Keybind => self.set_listening(Some(k)),
             Kind::Choice => {
-                // (the pointer's Choice is a dropdown: its options listed under it, the one it has in view)
-                self.open_popup(k, h);
+                let step = match h.choice_part(p[0]) {
+                    Some(paint::FieldPart::Left) => -1,
+                    Some(paint::FieldPart::Right) => 1,
+                    _ => return self.open_popup(k, h),
+                };
+                self.post_if(
+                    k,
+                    want::CHANGE,
+                    Ev::Change,
+                    Payload::Number(choice_value(&h.props, if h.rtl { -step } else { step })),
+                );
             }
             Kind::Tabs => {
                 if let Some(t) = self.tab_at(h, p).and_then(|t| u32::try_from(t).ok()) {
@@ -4458,14 +4508,8 @@ impl Core {
         if self.page_keys(&hits, cur.as_ref(), inp) {
             return;
         }
-        let rtl = cur.as_ref().and_then(|h| {
-            self.roots
-                .get(&w)
-                .and_then(|r| r.layout.index.get(&h.id).and_then(|i| r.layout.nodes.get(*i)))
-                .map(|l| l.inh.direction == Direction::Rtl)
-        }) == Some(true);
         if let Some(h) = &cur
-            && self.nav_control(w, inp, h, rtl)
+            && self.nav_control(w, inp, h, h.rtl)
         {
             return;
         }

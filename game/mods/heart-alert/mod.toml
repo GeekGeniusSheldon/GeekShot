@@ -1,0 +1,21 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/heart-alert"
+name = "Low health warning"
+version = "1.0.0"
+description = "Controls the beep and red flash at low health."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = []
+system = { enabled = "always" }
+
+[[settings]]
+id = "disable_low_health_warning"
+renamedFrom = "disable_low_health_audio"
+type = "toggle"
+label = "Disable low health warning"
+help = "Stops the beep and Link's red flash at low health. The hearts still glow."
+default = false
+store = "options"
+presetExempt = true
+place = { tab = "gameplay", before = "bug_report", order = 500 }

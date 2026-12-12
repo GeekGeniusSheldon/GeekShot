@@ -1,5 +1,5 @@
 //! The VMA the build takes is new enough for the renderer: what gpu/vk/vk_vma.cpp calls of VMA 3.1 is what
-//! [`VK_HEADERS`]' VMA needs (tests/test_target_reuse_memory.py checks the renderer's side).
+//! [`VK_HEADERS`]' VMA needs (gpu/vk/tests/target/target_pool_rules.cpp checks the renderer's side).
 
 use super::*;
 

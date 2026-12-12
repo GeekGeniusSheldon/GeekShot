@@ -1,4 +1,4 @@
-// The lane count a mesh fallback compute stage runs at (vk_draw.cpp fallback_compute_pipelines). tests/test_fallback_lanes.py
+// The lane count a mesh fallback compute stage runs at (vk_draw.cpp fallback_compute_pipelines). gpu/vk/tests/fallback/fallback_lanes.cpp
 //
 // (longshot) NVN's programs are written for warps of 32 lanes, so a stage with a subgroup instruction is held to 32 lanes. On
 // Intel's GPUs that is the widest a thread runs, with the fewest registers a lane: Hyrule Castle's colour mesh stages have about

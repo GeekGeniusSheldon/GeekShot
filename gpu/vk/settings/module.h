@@ -19,7 +19,7 @@
 
 namespace mkwvk {
 
-// ---- what the files here ask the renderer; tests/menu_model_fixture.py stands in for them ----
+// ---- what the files here ask the renderer; tests/support/menu_sources.h reads them as text ----
 int upscaler();   // (the upscaler that runs now, upscaler_rows.h's: what the Upscaler row shows)
 unsigned upscalers_available();   // (one bit per upscaler that runs here: upscaler_rows.h bit)
 bool dlss5_offered();   // (DLSS 5 can run here: NVIDIA's nvngx_dlssnr.dll found, an NVIDIA GPU, a build with DLSS)

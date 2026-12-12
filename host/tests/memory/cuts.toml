@@ -1,0 +1,137 @@
+# Pieces of the host's memory code its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+# (guest_copies: nn_libc.c whole, so its "hos.h" is stub/'s)
+[guest_copies_libc]
+source = "host/nn_libc.c"
+parts = [{whole = true}]
+
+# (batch 31-32: free_marks over free_marks_stub/hos.h; the helpers it includes)
+[memory_guest_writes]
+source = "host/hos.h"
+parts = [{block = "static inline void hos_guest_fill("}, {block = "static inline void hos_guest_copy("}]
+
+[memory_hos_mem]
+source = "host/hos_mem.c"
+whole = true
+replace = [["static void given_back_locked(uint64_t a, uint64_t n, int back) {\n", "static void given_back_locked(uint64_t a, uint64_t n, int back) {\n    test_given(a, n, back);\n"]]
+
+[[memory_hos_mem.mutant]]
+name = "a freed region's imported pages zeroed with no mark"
+replace = [["        hos_guest_fill(lo, 0, hi - lo);", "        memset(GP(lo), 0, (size_t)(hi - lo));"]]
+
+[[memory_hos_mem.mutant]]
+name = "a full system region ends the run (sys_alloc_full)"
+replace = [["        return 0;\n    }\n    sys_next = a + size;", "        hos_fatal(NULL, \"system region exhausted\");\n    }\n    sys_next = a + size;"]]
+
+[[memory_hos_mem.mutant]]
+name = "a size that wraps the address fits (sys_alloc_full)"
+replace = [["if (a < sys_next || a > HOS_SYSTEM_END || size > HOS_SYSTEM_END - a) {", "if (a + size > HOS_SYSTEM_END) {"]]
+
+[[memory_hos_mem.mutant]]
+name = "every refusal logged (sys_alloc_full)"
+replace = [["        if (first)\n", "        if (1)\n"]]
+
+[[memory_hos_mem.mutant]]
+name = "the host's own allocation answers 0 on a full region (sys_alloc_full)"
+replace = [["    if (!a) hos_fatal(", "    if (0) hos_fatal("]]
+
+[memory_svc_cases]
+source = "host/hos_svc.c"
+parts = [{between = ["case 0x01:", "case 0x02:"]}, {between = ["case 0x2C:", "case 0x1F:"]}]
+
+# (batch 31-32: the low-memory notice at boot)
+[low_memory_notice]
+source = "host/hos_main.c"
+parts = [{between = ["#define HOS_MEMORY_NEEDED_MB", "static int memory_notice_text("]}, {block = "static int memory_notice_text("},
+         {block = "static void memory_notice(void) {"}]
+
+[[low_memory_notice.mutant]]
+name = "no RAM floor"
+replace = [["#define HOS_MEMORY_NEEDED_MB 10240ull", "#define HOS_MEMORY_NEEDED_MB 0ull"]]
+
+# (hle_guest_ranges: the wave buffer's and the NVN proc name's checks)
+[hle_wb_in_guest]
+source = "host/nn_audio.c"
+block = "static int wb_in_guest(const WB *w) {"
+
+[hle_guest_name]
+source = "host/nvn_native.c"
+block = "static const char *guest_name("
+
+# (alloc_wait: the host's allocations at the commit limit, issue 333; thread_oom: Linux's CreateThread refused memory)
+[alloc_wait]
+source = "host/mkw_glue.c"
+parts = [{block = "static DWORD WINAPI oom_box(LPVOID unused)"}, {block = "void hos_out_of_memory(int wait)"},
+         {block = "static int alloc_refused(const char *what)"}, {block = "static void *alloc_try("},
+         {block = "void hos_alloc_gave_up(size_t n, const char *what)"}, {block = "void *hos_alloc_failed(int kind,"},
+         {block = "void *hos_xmalloc(size_t size, const char *what)"}, {block = "void *hos_xcalloc(size_t count, size_t size, const char *what)"},
+         {block = "void *hos_xrealloc(void *old, size_t size, const char *what)"}]
+
+[alloc_thread_oom]
+source = "host/posix/win32_posix.c"
+between = ["typedef struct {\n    HObj h;\n    pthread_t th;", "} HThread;"]
+
+[alloc_thread_new]
+source = "host/posix/win32_posix.c"
+parts = [{block = "static HThread *thread_new(void)"}, {block = "HANDLE CreateThread(void *attr, SIZE_T stack,"}]
+
+# (stack_commit, Windows: mkw_glue.c from commit_wait to the crash report, and hos_commit_init's handlers for it)
+[stack_commit]
+source = "host/mkw_glue.c"
+between = ["static int commit_wait(void *p, SIZE_T size)", "/* A crash nothing handles"]
+
+[stack_commit_handlers]
+source = "host/mkw_glue.c"
+between = ["    AddVectoredExceptionHandler(1, commit_on_touch);", "    AddVectoredExceptionHandler(0, report_fatal);"]
+
+# (batch 33-34: the render-target pool's size)
+[memory_rt_pool]
+source = "host/nn_applet.c"
+block = "uint64_t hos_rt_pool_size(uint64_t game)"
+
+# (udmabuf: hos_main.c's /dev/udmabuf start-up check, issue 1135)
+[udmabuf_check]
+source = "host/hos_main.c"
+between = ['const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);', "            if (!usable && !asked)"]
+replace = [['open("/dev/udmabuf", O_RDWR | O_CLOEXEC)', "fake_open()"]]
+
+[[udmabuf_check.mutant]]
+name = "the limit file must be read for a memfd window"
+replace = [["                usable = 1;\n", "                usable = f != NULL;\n"]]
+
+[[udmabuf_check.mutant]]
+name = "the permission warning every time"
+replace = [["if (!warned) {", "if (1) {"]]
+
+# (batch 33-34: svcQueryMemory, host/hos_svc.c)
+[memory_query]
+source = "host/hos_svc.c"
+block = "static void query_memory(uint64_t out, uint64_t addr) {"
+
+[[memory_query.mutant]]
+name = "one region for the whole image"
+replace = [["whole || !image_region(addr, &base, &size, &state, &perm)", "1"]]
+
+[memory_image_region]
+source = "host/hos_svc.c"
+block = "static int image_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state, uint32_t *perm) {"
+
+[[memory_image_region.mutant]]
+name = ".data reported as code"
+replace = [["hos_region_perm[i] == 3 ? 0x04 : 0x03", "0x03"]]
+
+[[memory_image_region.mutant]]
+name = "a region one byte short"
+replace = [["addr - hos_region_addr[i] >= hos_region_size[i]", "addr - hos_region_addr[i] >= hos_region_size[i] - 1"]]
+
+[[memory_image_region.mutant]]
+name = "only the first region looked at"
+replace = [["for (int i = 0; i < hos_region_count; i++) {", "for (int i = 0; i < hos_region_count && i < 1; i++) {"]]
+
+[memory_query_plain]
+source = "host/hos_svc.c"
+block = "static void query_memory(uint64_t out, uint64_t addr) {"
+
+[memory_image_region_plain]
+source = "host/hos_svc.c"
+block = "static int image_region(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *state, uint32_t *perm) {"

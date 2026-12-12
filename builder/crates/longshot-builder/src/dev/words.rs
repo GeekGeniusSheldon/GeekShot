@@ -1,7 +1,7 @@
 //! `longshot-builder dev words --in <file> --pc <hex> --out <file.ll> --list <file> [--seq <file>] [--count-checks]`:
 //! each instruction word of `--in` (hex, one a line) that falls through and has semantics, as a function of its own
 //! (`f_<pc + 4 i>` for the i-th word: the instruction at that address, then a return), for
-//! tests/test_lifter_semantics.py to run beside an emulator. `--seq`: a line per sequence, `<pc> <word> <word> ...`
+//! tests/py/test_lifter_semantics.py to run beside an emulator. `--seq`: a line per sequence, `<pc> <word> <word> ...`
 //! (hex), each as one function more (`f_<pc>`: the words at `pc`, `pc + 4`, ..., then a return), so that the check also
 //! runs them one after another, each the next one's input; every word of a sequence must lift (the check takes them
 //! from the listing). `--count-checks`: the fast paths count their runs and their slow ones
@@ -13,7 +13,7 @@
 //! unless `LONGSHOT_FP_NATIVE` is an off word ([`lift::native`], before the passes, as the lift runs it; the count is
 //! printed); without it, the exact model the check holds the lifter to. `--hot-split`: the module made as the build makes a
 //! hot unit (`LONGSHOT_HOT_SPLIT` on, the default; [`llvm::Module::split_cold`]), for a compile with LLVM's hot-cold
-//! splitting (tests/test_lifter_semantics.py `--hot-split`).
+//! splitting (tests/py/test_lifter_semantics.py `--hot-split`).
 //!
 //! `--list` gets a line per word written: `<index> <word> <kind> <base> <index register> <bytes> <text>`, where kind is
 //! `alu`, `mem` (it reads or writes memory: the check points its base register at a page of its own, and its index

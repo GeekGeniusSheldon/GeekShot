@@ -1,0 +1,58 @@
+# Text rules on the colour vision correction that no compiled check proves (tests/README.md).
+
+[[rule]]
+file = "game/mods/colour-vision/effects/correct.glsl"
+has = ["0.847714", "0.204868", "0.632678", "0.227968", "-0.004733", "0.696100"]
+why = "the mod's effect has the CPU copy's error rows (the rule below holds them in gpu/vk/colour_vision.h)"
+
+[[rule]]
+file = "gpu/vk/colour_vision.h"
+has = ["0.847714", "0.204868", "0.632678", "0.227968", "-0.004733", "0.696100"]
+why = "the CPU copy has the mod's error rows"
+
+[[rule]]
+file = "game/mods/colour-vision/effects/correct.glsl"
+has = [
+  "const float error = dot(c - c.g, error_row);",
+  "const vec3 corrected = rgb + 0.75 * error * (shift - dot(shift, luma));",
+  "const float scale = min(1.0, min(y / max(-low, 1e-9), (limit - y) / max(high, 1e-9)));",
+  "colour = vec4(cv_correct(max(nits, vec3(0.0)), mode, true, 10000.0), 1.0);",
+  "const vec3 corrected = cv_correct(cv_decode_srgb(encoded), mode, false, 1.0);",
+  "colour = vec4(cv_encode_srgb(corrected), pixel.a);",
+]
+why = "the same axis and strength as the CPU copy; the SDR branch decodes, corrects in Rec. 709 and encodes; nits up to 10,000"
+
+[[rule]]
+file = "gpu/vk/shaders/hdr_encode.comp"
+lacks = ["colour_vision"]
+why = "the HDR pass does not correct again (the mod's output effect does)"
+
+[[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = ["std::clamp(s.hdr_contrast, 50, 200) / 100.0f"]
+why = "the HDR contrast row is read as 50 to 200%"
+
+[[rule]]
+file = "gpu/vk/shaders/dlss_prep.comp"
+has = [
+  "layout(constant_id = 0) const float kColorMax = 1.0;",
+  "layout(constant_id = 1) const bool kSquare = false;",
+  "const vec3 c = kSquare ? e * e : e;",
+  "imageStore(color, g, vec4(min(c, vec3(kColorMax)), 1.0));",
+]
+why = "DLSS's prep squares its colour into linear light under a ceiling only for HDR colour"
+
+[[rule]]
+file = "gpu/vk/shaders/dlss_out.comp"
+has = ["layout(constant_id = 0) const bool kSquare = true;", "if (kSquare) c *= c;"]
+why = "DLSS's picture taken back linear for HDR colour"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["start, prepare, evaluate, release, memory, hdr"]
+why = "FSR 4's engine tells the chain it takes HDR colour"
+
+[[rule]]
+file = "gpu/vk/vk_dlss.cpp"
+has = ["start, prepare, evaluate, release, memory, hdr"]
+why = "DLSS's engine tells the chain it takes HDR colour"

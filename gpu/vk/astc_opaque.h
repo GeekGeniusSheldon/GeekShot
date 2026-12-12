@@ -2,7 +2,7 @@
 // (texdecode::astc_block_kind): a big ASTC texture kept as BC whose blocks are all opaque can be BC1 (4 bits a texel) rather than
 // BC3 (8), half the VRAM, its alpha being 255 everywhere (vk_texture.cpp, RX_VK_ASTC_BC1); one whose blocks are all gray, its
 // red, green and blue one value, can be BC5 (two channels: the gray and the alpha), a quarter of RGBA8 (RX_VK_ASTC_BC5).
-// tests/test_astc_opaque.py
+// gpu/vk/tests/texture/astc_opaque.cpp
 //
 // A block counts as opaque only when every texel's alpha decodes to 255 whatever its weights: an LDR void extent of alpha 255,
 // or every partition's two endpoint alphas at 255; as gray when every texel's red, green and blue are one, whatever its weights.

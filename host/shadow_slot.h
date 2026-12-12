@@ -1,5 +1,5 @@
 /* The storage reserved for a character's shadow map (nvn_native.c nvnTextureBuilderGetStorageSize and ...Alignment).
-   tests/test_shadow_slot.py
+   host/tests/nvn/shadow_slot.c
 
    the game gives each shadow-casting character near the camera a square depth map (NVN format 0x34, one level) whose side it
    computes anew every frame from the camera's distance: 384 from far, more from near, a few pixels different each frame while

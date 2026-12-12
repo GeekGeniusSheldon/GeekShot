@@ -1,7 +1,7 @@
 // (longshot) Where the render thread (vk_replay.cpp replay_thread_main, through rt_place) may run on Windows, RX_VK_RT_HOME:
 // kept to its core with a guard (unset or 1, the default on Windows since 11-27), free to move (0, the kill switch: as since
 // #838), or kept there with none (strict). Kept apart so the choice and the guard's rule are checked without the renderer
-// (tests/test_rt_pin.py).
+// (gpu/vk/tests/rt/rt_pin.cpp).
 //
 // The host keeps one core free of the game's threads for the render thread (hos_reserved_cpus). Since #838 the thread on
 // Windows only prefers it: its ideal processor is there, and it may run on every core of the fastest kind, because kept to

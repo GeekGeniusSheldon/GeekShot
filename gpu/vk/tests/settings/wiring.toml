@@ -1,0 +1,15 @@
+# The settings code's wiring (tests/README.md): text a source must have (or lack). Orders and the rules inside one
+# function are the checks' own.
+
+[[rule]]
+file = "gpu/vk/settings/options.h"
+has = ["constexpr int kAutoPreset = 6;"]
+why = "Auto (this PC) is the Quality preset row's seventh choice"
+[[rule]]
+file = "host/posix/display_sdl.c"
+has = ["refresh_mhz, desktop_size};"]
+why = "the SDL host fills the window's desktop_size"
+[[rule]]
+file = "host/rx_backend.c"
+has = [".game_settings = game_settings,", ".game_settings_at_start = game_settings_at_start,"]
+why = "vk_host gives the renderer the game's settings (version 89): without them load_global and create_device read every setting as 0"

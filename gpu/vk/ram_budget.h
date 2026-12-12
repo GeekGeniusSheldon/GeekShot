@@ -9,7 +9,7 @@
 // A 16 GB PC (15.8 GB as Linux counts it) has room for none of them, as the 20 GB lines gave; 24 GB has room for the modules
 // and the file, where those lines gave neither, and for start where this PC's own start fits; 32 GB and more, all three, as
 // before. RAM not known: all three, as before. Nothing of Vulkan
-// or of the OS here, so that tests/test_ram_budget.cpp can build and run it without the game.
+// or of the OS here, so that gpu/vk/tests/memory/ram_budget.cpp can build and run it without the game.
 #pragma once
 
 #include <cstdint>

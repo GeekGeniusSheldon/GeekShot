@@ -17,5 +17,9 @@ ruzstd.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
+[dev-dependencies]
+# (the builder's and the game's sources read for a release lookup: tests/no_release_lookup.rs)
+regex.workspace = true
+
 [lints]
 workspace = true

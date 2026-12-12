@@ -12,13 +12,17 @@ The engine does it (`game/crates/api/src/title_skip.rs`), armed at the game's st
 by the mod's `system = { titleSkip = "skip_title_screen" }` in `mod.toml` while the row is on. The mod's script only
 reads the result (`saves.titleSkip()`) and turns the row off when there was no save to start in:
 
-1. **The save**: the launcher's slot (`HOS_START_SLOT`) when it set one, else the newest save the file list can load:
-   a `slot_00` to `slot_05` folder with its `progress.sav` and `caption.sav`, the newest by `progress.sav`'s time.
-2. **The title graph**: when the game opens `Sequence/NormalTitle.module.ainb`, it is served a copy whose save branch
-   goes from the title's setup straight to the saved-game load (two links changed, found by the graph's shape:
-   `content::ainb::title`). The title's setup still runs. A graph of another shape is left alone, and the title shows.
-3. **The pick**: once the title's graph has started, the save is picked as a card of the file list picks it
-   (`game_core::title`), and the game loads it its own way.
+1. **Candidates** need nonempty `progress.sav` and `caption.sav` files. The game checks its six Normal records.
+   With Save slots it checks all 50 Normal records (folders 00–05 and even numbers 12–98).
+   Title skip excludes Master Quest. A Normal candidate can still be unavailable if its record lacks a usable
+   caption when the live list is ready.
+2. **An explicit launcher slot** (`HOS_START_SLOT`) keeps the original title graph. At the title's button wait
+   the game selects that card before redirecting Continue to load. If the card cannot be selected the title
+   stays interactive (`refused`). The skip never substitutes another save.
+3. **Automatic start** takes the newest candidate by progress file time. It changes the title graph to bypass
+   the button wait. If the live list disagrees, it can fall back to the newest usable card. The skip reports
+   the selected slot and file. A failed automatic pick leaves the game to load its previous selection.
+   The pick expires after 10 seconds with an incomplete list or 90 seconds overall.
 
 `storage.saves.titleSkip()` says where it is: `none`, `waiting`, `changed`, `picked`, `refused` or `failed`, with the
 slot and why. The engine's log lines all begin `skip title:`.
@@ -55,9 +59,9 @@ The engine's parts have their own tests: `cargo test -p content ainb::title`, `c
 
 ## Known gaps
 
-- **A failed pick has no way back to the title.** Once the graph is changed the title screen is gone, so a pick that
-  cannot be made (`failed`) lets the game load the save its list last held. The row is turned off, so the next start
-  shows the title.
+- **A failed automatic pick has no way back to the title.** If the list has no usable card or never becomes
+  ready, the game can load its previous selection. The row turns off so the next start shows the title.
+  An explicit launcher slot keeps the title interactive if the requested card cannot be selected.
 - **Back to title loads the save again while the row is on.** The game keeps the changed title graph it loaded at the
   start and does not read the file again, so its save branch goes straight to the load once more (as in #2464;
   putting the links back while the title's selector runs takes the picture and the input in play). Turn the row off

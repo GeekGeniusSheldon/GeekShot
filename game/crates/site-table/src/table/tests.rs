@@ -392,6 +392,7 @@ fn the_rules_over_a_table_read_with_their_arguments() {
         ("query_answer", "actors.answers.isDead", r#"["x0:ptr:node", "w21:u32:answer"]"#),
         ("actor_lights", "actors.lights", r#"["x0:ptr:slot", "w19:u32:state"]"#),
         ("reward_rules_drop", "rewards.drop", r#"["x24:ptr:drop", "x22:ptr:info"]"#),
+        ("reward_rules_content", "rewards.drop", r#"["x19:ptr:node", "x29:ptr:frame"]"#),
         ("reward_rules_gift", "rewards.gift", r#"["x29:ptr:frame", "x19:ptr:node"]"#),
         ("reward_rules_count", "rewards.gift", r#"["x29:ptr:frame", "w3:u32:count"]"#),
         ("price_rules", "rules.prices", r#"["x21:ptr:node", "x22:ptr:shop", "x25:u64:at", "w0:u32:price"]"#),

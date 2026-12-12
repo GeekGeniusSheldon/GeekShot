@@ -4,7 +4,7 @@
 // range, whatever the list says), and kept in the Store while a list names it; each model an Instance naming its mesh.
 // The game side's list is valid only until its generation has changed twice and the renderer draws what it took a frame
 // or more later, so everything is copied. No Vulkan: gpu/vk/vk_world_layer.cpp makes a list once a present when the
-// generation moved (its meshes' copies let go once uploaded), and tests/world_models_test.cpp (tests/test_gfx_world.py)
+// generation moved (its meshes' copies let go once uploaded), and tests/world_models_test.cpp (gpu/vk/tests/world/)
 // runs it.
 #pragma once
 

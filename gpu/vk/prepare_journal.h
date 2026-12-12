@@ -28,7 +28,7 @@
 // dies, and would cost a disk write per shader. A .pending marker surrounds each write, so a crash during a write or a write
 // failure leaves the supervisor an indication that it cannot attribute the run. A partial last line is also incomplete.
 //
-// Plain code with no Vulkan calls: tests/test_prepare_journal.py compiles it alone.
+// Plain code with no Vulkan calls: gpu/vk/tests/prepare/prepare_journal.cpp compiles it alone.
 #pragma once
 
 #include <cstdint>

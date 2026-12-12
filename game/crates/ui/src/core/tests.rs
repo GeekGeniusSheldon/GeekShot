@@ -148,6 +148,25 @@ fn a_click_presses_and_a_click_outside_gives_the_input_back() {
     assert_eq!(u.core.focused().0, None);
 }
 
+/// A window's own padding (WINDOW_PAD) when its style gives none; a style's padding, 0 included, instead (a page
+/// against its title bar and its edges: the Progress window's header).
+#[test]
+fn a_windows_padding_is_its_styles_zero_included() {
+    for (style, pad) in [
+        (json!({"size": {"height": 200}}), crate::layout::WINDOW_PAD),
+        (json!({"size": {"height": 200}, "padding": 0}), 0.0),
+    ] {
+        let mut u = Ui::new();
+        u.commit(json!([["style", 1, style], ["create", 1, "Window", {"style": 1}],
+            ["style", 2, {"size": {"height": 50}}], ["create", 2, "Box", {"style": 2}],
+            ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+        u.tick(&Input::default());
+        let w = u.core.window_frame((1, 1)).unwrap();
+        let b = u.core.layout_of(1, 2).unwrap();
+        assert!((b[0] - w[0] - pad).abs() < 0.5 && (b[1] - w[1] - TITLE_BAR - pad).abs() < 0.5, "{pad}: {w:?} {b:?}");
+    }
+}
+
 #[test]
 fn a_lists_row_clicked_is_selected_and_pressed() {
     let mut u = Ui::new();
@@ -1020,9 +1039,9 @@ fn wasd_are_the_arrows_on_a_hosted_page_but_not_in_a_text_field() {
 }
 
 /// One highlight, by the input's mode: with the keys and the pad the focus lights its whole row (a focusRow Box);
-/// with the pointer only the control under it shows, never the row.
+/// with the pointer neither the row nor its control is lit.
 #[test]
-fn the_keys_light_the_focused_controls_row_and_the_pointer_its_control() {
+fn the_keys_light_the_whole_row_and_the_pointer_lights_neither_box() {
     let mut u = Ui::new();
     u.commit(json!([["create", 1, "Window", {"title": "W"}],
         ["style", 1, {"flexDirection": "row", "size": {"width": 600, "height": 60}}],
@@ -1048,7 +1067,7 @@ fn the_keys_light_the_focused_controls_row_and_the_pointer_its_control() {
     let at = [(ctl[0] + ctl[2]) * 0.5, (ctl[1] + ctl[3]) * 0.5];
     let f = u.tick(&Input { pointer: at, flags: flag::POINTER_IN, ..Input::default() }).unwrap();
     assert!(u.core.pointer_mode());
-    assert!(edged(&f, ctl) && !edged(&f, row), "pointer: the control under it, not its row");
+    assert!(!edged(&f, ctl) && !edged(&f, row), "pointer: no highlight");
 }
 
 #[test]
@@ -1695,6 +1714,101 @@ fn a_tap_whose_press_and_release_come_in_one_tick_presses_a_button_once() {
     });
     let presses = u.core.take_events().iter().filter(|e| e.node == 2 && e.kind == Ev::Press).count();
     assert_eq!(presses, 1);
+}
+
+#[test]
+fn a_controller_open_keeps_the_row_lit_when_the_cursor_first_appears() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", {"focusRow": true}],
+        ["create", 2, "Pressable", {"onPress": true}], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    u.tick(&Input { pointer: [30.0, 20.0], flags: flag::POINTER_IN, ..Input::default() });
+    let mut menu = menu_input(false, 0);
+    menu.flags |= flag::PAD;
+    u.tick(&menu);
+    menu.flags |= flag::POINTER_IN;
+    menu.pointer = [600.0, 300.0];
+    u.tick(&menu);
+    assert_eq!(u.core.lit_row(), Some((1, 1)));
+    menu.pointer[0] += 20.0;
+    u.tick(&menu);
+    assert!(u.core.pointer_mode());
+}
+
+#[test]
+fn choice_arrows_step_and_only_the_value_opens_the_list() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"flexDirection": "row", "size": {"width": 360, "height": 60}}],
+        ["style", 2, {"size": {"width": 50}}], ["style", 3, {"flexGrow": 1}],
+        ["create", 2, "Choice", {"style": 1, "options": ["Low", "Medium", "High"], "value": 0, "onChange": true}],
+        ["create", 3, "Box", {"style": 2}], ["create", 4, "Text", {"part": "value", "style": 3}],
+        ["text", 4, "Low"], ["create", 5, "Box", {"style": 2}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 2, 5, 0],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let [l, t, r, b] = u.core.hit((1, 2)).unwrap().rect;
+    let [left, right] = u.core.hit((1, 2)).unwrap().span.unwrap();
+    let fill = u.core.color("$hover").unwrap();
+    for (start, end) in [(l, left), (left, right), (right, r)] {
+        let frame = u.tick(&Core::pointer_input([(start + end) * 0.5, (t + b) * 0.5])).expect("hover repaints");
+        let fills: Vec<_> = frame.list.quads.iter().filter(|q| q.color == fill).map(|q| q.rect).collect();
+        assert_eq!(fills, [[start, t, end, b]], "only the active part is filled");
+        assert!(!frame.list.quads.iter().any(|q| q.rect == [l, t, r, b] && q.border_color[3] > 0.0));
+    }
+    for (x, expected) in [(l + 10.0, Some(2.0)), (r - 10.0, Some(1.0)), ((l + r) * 0.5, None)] {
+        let at = Input { pointer: [x, (t + b) * 0.5], flags: flag::POINTER_IN, ..Input::default() };
+        u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..at.clone() });
+        u.tick(&Input { released: button::LEFT, ..at });
+        let events = u.core.take_events();
+        let mut changes = events.iter().filter(|e| e.node == 2 && e.kind == Ev::Change);
+        assert_eq!(changes.next().map(|e| &e.payload), expected.map(Payload::Number).as_ref());
+        assert!(changes.next().is_none());
+        assert_eq!(u.core.dropdown().is_some(), expected.is_none());
+    }
+}
+
+#[test]
+fn rtl_choice_tracks_the_transformed_value_and_reverses_mouse_steps() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"direction":"rtl","flexDirection":"row", "size":{"width":300,"height":60}}],
+        ["style", 2, {"size":{"width":100}}], ["style", 3, {"size":{"width":100},"translate":{"x":55},"scale":0.8}],
+        ["create", 2, "Choice", {"style":1,"options":["One","Two","Three"],"value":0,"onChange":true}],
+        ["create", 3, "Box", {"style":2}], ["create", 4, "Text", {"part":"value","style":3}],
+        ["text",4,"One"],["create",5,"Box",{"style":2}],
+        ["insert",2,3,0],["insert",2,4,0],["insert",2,5,0],["insert",1,2,0],
+        ["mount",1,"window",{"focus":true}]]));
+    u.tick(&Input::default());
+    let h = u.core.hit((1, 2)).unwrap();
+    let [l, t, r, b] = h.rect;
+    let x = |at: f32| l + (r - l) * at / 300.0;
+    let [start, end] = h.span.unwrap();
+    assert!((start - x(165.0)).abs() < 1.0 && (end - x(245.0)).abs() < 1.0);
+    for (at, expected) in [(15.0, Some(1.0)), (280.0, Some(2.0)), (225.0, None)] {
+        let input = Core::pointer_input([x(at), (t + b) * 0.5]);
+        u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..input.clone() });
+        u.tick(&Input { released: button::LEFT, ..input });
+        let events = u.core.take_events();
+        let change = events.iter().find(|e| e.node == 2 && e.kind == Ev::Change);
+        assert_eq!(change.map(|e| &e.payload), expected.map(Payload::Number).as_ref());
+        assert_eq!(u.core.dropdown().is_some(), expected.is_none());
+    }
+}
+
+#[test]
+fn a_button_inside_a_field_keeps_its_hover_style_without_an_outline() {
+    let mut u = Ui::new();
+    u.commit(json!([["create",1,"Window",{"title":"W"}],["create",2,"Box",{"focusRow":true}],
+        ["style",1,{"size":{"width":240,"height":50},"hover":{"background":"$hover"}}],
+        ["create",3,"Pressable",{"style":1,"onPress":true}],["insert",2,3,0],["insert",1,2,0],
+        ["mount",1,"window",{"focus":true}]]));
+    u.tick(&Input::default());
+    let mid = u.core.middle_of((1, 3)).unwrap();
+    let r = u.core.hit((1, 3)).unwrap().rect;
+    let fill = u.core.color("$hover").unwrap();
+    let frame = u.tick(&Core::pointer_input(mid)).unwrap();
+    assert!(frame.list.quads.iter().any(|q| q.rect == r && q.color == fill));
+    assert!(!frame.list.quads.iter().any(|q| q.rect == r && q.border[0] > 0.0 && q.border_color[3] > 0.0));
 }
 
 #[test]
@@ -2368,6 +2482,54 @@ fn compact_is_not_toggled_while_the_pointer_holds_a_slider() {
     u.tick(&held(0, button::LEFT));
     u.tick(&held(navb::COMPACT, 0));
     assert!(!is_compact(&mut u), "the thumb held: not now");
+}
+
+#[test]
+fn slider_checkbox_and_search_hover_have_a_fill_and_no_outline() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["style", 2, {"size": {"width": 300, "height": 60}, "hover": {"background": "$hover"}}],
+        ["create", 2, "Slider", {"style": 1, "min": 0, "max": 100, "value": 25, "onChange": true}],
+        ["style", 3, {"size": {"width": 180, "height": 12}, "margin": {"left": 24, "top": 24}}],
+        ["create", 5, "Box", {"style": 3, "part": "track"}], ["insert", 2, 5, 0],
+        ["style", 4, {"size": {"width": 26, "height": 26}, "margin": {"left": 32}}],
+        ["create", 6, "Box", {"style": 4, "part": "thumb"}], ["insert", 5, 6, 0],
+        ["create", 3, "Pressable", {"style": 1, "focusRow": true, "onPress": true}],
+        ["create", 4, "TextInput", {"style": 2, "focusKey": "@search", "onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 4, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let fill = u.core.color("$hover").unwrap();
+    for id in 2..=4 {
+        let r = u.core.hit((1, id)).unwrap().rect;
+        let mid = u.core.middle_of((1, id)).unwrap();
+        let frame = u.tick(&Core::pointer_input(mid)).unwrap();
+        let mut fills = frame.list.quads.iter().filter(|q| q.color == fill);
+        if id == 2 {
+            let track = fills.next().expect("slider track hover").rect;
+            assert!(track[0] > r[0] && track[2] < r[0] + (r[2] - r[0]) * 0.8, "keep the value clear");
+            assert!(track[1] > r[1] && track[3] < r[3], "hug the track");
+            assert!(fills.next().is_none());
+        } else {
+            assert!(fills.any(|q| q.rect == r), "fill on {id}");
+        }
+        assert!(
+            !frame.list.quads.iter().any(|q| q.rect == r && q.border_color[3] > 0.0 && q.border[0] > 0.0),
+            "edge on {id}"
+        );
+    }
+    let slider = u.core.hit((1, 2)).unwrap();
+    let [l, t, r, b] = slider.thumb.unwrap();
+    let value = [slider.rect[2] - 5.0, (t + b) * 0.5];
+    let mid = u.core.middle_of((1, 2)).unwrap();
+    u.tick(&Core::pointer_input(mid));
+    let frame = u.tick(&Core::pointer_input([(l + r) * 0.5, (t + b) * 0.5])).unwrap();
+    let mut fills = frame.list.quads.iter().filter(|q| q.color == fill);
+    let halo = fills.next().expect("thumb hover").rect;
+    assert!(halo[0] < l && halo[2] > r && halo[2] < mid[0]);
+    assert!(fills.next().is_none(), "only the thumb");
+    let frame = u.tick(&Core::pointer_input(value)).unwrap();
+    assert!(!frame.list.quads.iter().any(|q| q.color == fill), "the value stays clear");
 }
 
 #[test]
@@ -4884,4 +5046,72 @@ fn a_retry_queued_in_the_cooldown_is_dropped_once_no_list_lacks_room() {
         assert!(atlas_tick(&mut u, 0.0).is_none(), "no repack, no frame");
     }
     assert_eq!(u.core.atlas.stats().repacks, 1);
+}
+
+#[test]
+fn a_slider_thumb_inside_a_moved_wrapper_is_hovered_where_painted() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"size": {"width": 320, "height": 60}}],
+        ["style", 2, {"size": {"width": 240, "height": 40}, "translate": {"x": 20}}],
+        ["style", 3, {"size": {"width": 40, "height": 40}, "translate": {"x": 60}}],
+        ["style", 4, {"size": {"width": 26, "height": 26}, "translate": {"x": 24}, "scale": 1.25, "background": "$accent"}],
+        ["create", 2, "Slider", {"style": 1, "min": 0, "max": 100, "value": 25, "onChange": true}],
+        ["create", 3, "Box", {"style": 2, "part": "track"}],
+        ["create", 4, "Box", {"style": 3}], ["create", 5, "Box", {"style": 4, "part": "thumb"}],
+        ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["insert", 3, 4, 0], ["insert", 4, 5, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    let frame = u.tick(&Input::default()).unwrap();
+    let accent = u.core.color("$accent").unwrap();
+    let thumb = frame.list.quads.iter().find(|q| q.color == accent).unwrap().rect;
+    let [l, t, r, b] = thumb;
+    let mid = [(l + r) * 0.5, (t + b) * 0.5];
+    u.tick(&Core::pointer_input(mid));
+    assert_eq!(u.core.hover_part, Some(paint::FieldPart::Thumb));
+    assert_eq!(u.core.hit((1, 2)).unwrap().thumb, Some(thumb));
+}
+
+#[test]
+fn a_custom_choice_retains_its_authored_chevron_in_rtl() {
+    let icon = |direction: &str, name: &str, part: Option<&str>| {
+        let mut u = Ui::new();
+        u.commit(json!([["create", 1, "Window", {"title": "W"}],
+            ["style", 1, {"direction": direction, "size": {"width": 60, "height": 60}}],
+            ["create", 2, "Choice", {"style": 1, "options": ["A","B"], "onChange": true}],
+            ["create", 3, "Box", {"style": 1, "part": part}], ["create", 4, "Icon", {"style": 1, "name": name}],
+            ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["insert", 3, 4, 0],
+            ["mount", 1, "window", {"focus": true}]]));
+        let frame = u.tick(&Input::default()).unwrap();
+        frame.list.vertices.iter().map(|v| v.pos).collect::<Vec<_>>()
+    };
+    let left = icon("ltr", "chevron-left", None);
+    assert_ne!(left, icon("ltr", "chevron-right", None));
+    assert_eq!(left, icon("rtl", "chevron-left", None));
+    assert_eq!(left, icon("rtl", "chevron-right", Some("step")));
+}
+
+#[test]
+fn a_scrolled_thumb_uses_the_scaled_parents_unscrolled_centre() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}],
+        ["style", 1, {"size": {"width": 240, "height": 80}}],
+        ["style", 2, {"size": {"width": 160, "height": 80}, "scale": 0.5}],
+        ["style", 3, {"size": {"width": 160, "height": 80}}],
+        ["style", 4, {"size": {"width": 20, "height": 20}, "flexShrink": 0, "background": "$accent"}],
+        ["style", 5, {"size": {"width": 20, "height": 64}, "flexShrink": 0}],
+        ["create", 2, "Slider", {"style": 1, "min": 0, "max": 100, "value": 25, "onChange": true}],
+        ["create", 3, "Box", {"style": 2}], ["create", 4, "Scroll", {"style": 3}],
+        ["create", 5, "Box", {"style": 5}], ["create", 6, "Box", {"style": 4, "part": "thumb"}],
+        ["create", 7, "Box", {"style": 5}],
+        ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["insert", 3, 4, 0],
+        ["insert", 4, 5, 0], ["insert", 4, 6, 0], ["insert", 4, 7, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    u.core.widgets.scroll.insert((1, 4), [0.0, 40.0]);
+    let frame = u.tick(&Input::default()).unwrap();
+    let accent = u.core.color("$accent").unwrap();
+    let thumb = frame.list.quads.iter().find(|q| q.color == accent).unwrap().rect;
+    assert_eq!(u.core.hit((1, 2)).unwrap().thumb, Some(thumb));
+    let [l, t, r, b] = thumb;
+    u.tick(&Core::pointer_input([(l + r) * 0.5, (t + b) * 0.5]));
+    assert_eq!(u.core.hover_part, Some(paint::FieldPart::Thumb));
 }

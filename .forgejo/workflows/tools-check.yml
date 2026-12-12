@@ -16,8 +16,6 @@ on:
         type: string
         required: true
 
-permissions:
-  contents: read
 
 concurrency:
   group: tools-check-${{ github.ref }}

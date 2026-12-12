@@ -15,6 +15,7 @@ romfs/
 *.xci
 gamefile/
 *.nup
+*.[nN][xX]
 *.nsz
 *.xcz
 # (saves: only the scrubbed ones in assets/saves, CONTRIBUTING.md)
@@ -77,3 +78,5 @@ CppProperties.json
 game/mods/**/*.glsl.spv
 gpu/vk/shaders/*_spv.h
 gpu/vk/host_shaders/*_spv.h
+# (LLVM coverage output from a test run outside its build folder)
+*.profraw

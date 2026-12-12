@@ -7,7 +7,7 @@
 // destructor runs, no thread is joined), so the step's file was left as if the start had crashed there, and two quits in the
 // precompile dropped its notes. Nor does a process ended while it closes, after the quit (the close takes up to 10 s and more,
 // with the window not answering: a player who quits again then ends it). The close (mkwvk_close_asked, which each of them
-// calls first) puts every step still open back as its start found it, before anything else. tests/test_quit_not_crash.py.
+// calls first) puts every step still open back as its start found it, before anything else. gpu/vk/tests/prepare/quit_not_crash.cpp.
 #pragma once
 
 #include <cstddef>

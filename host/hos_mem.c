@@ -145,17 +145,32 @@ int hos_mem_region(uint64_t addr, uint64_t size) {
     return cls;
 }
 
+/* 0 when it does not fit (the game side's sys_alloc answers None: game_host.h), the region left as it was, said once.
+   The host's own callers that cannot go on without it take hos_sys_xalloc. */
 uint64_t hos_sys_alloc(uint64_t size, uint64_t align) {
+    static int told;
     LOCK();
-    uint64_t a = (sys_next + align - 1) & ~(align - 1);
-    if (a + size > HOS_SYSTEM_END) {
+    const uint64_t a = (sys_next + align - 1) & ~(align - 1);
+    if (a < sys_next || a > HOS_SYSTEM_END || size > HOS_SYSTEM_END - a) {
+        const int first = !told;
+        const uint64_t left = HOS_SYSTEM_END - sys_next;
+        told = 1;
         UNLOCK();
-        hos_fatal(NULL, "system region exhausted (%#llx bytes asked)", (unsigned long long)size);
+        if (first)
+            hos_log("memory: system allocation refused: %#llx bytes requested (%#llx left); "
+                    "later refusals are not logged", (unsigned long long)size, (unsigned long long)left);
+        return 0;
     }
     sys_next = a + size;
     UNLOCK();
     memset(GP(a), 0, size);
     HOS_WRITTEN(GP(a), size);
+    return a;
+}
+
+uint64_t hos_sys_xalloc(uint64_t size, uint64_t align) {
+    const uint64_t a = hos_sys_alloc(size, align);
+    if (!a) hos_fatal(NULL, "system region exhausted (%#llx bytes asked)", (unsigned long long)size);
     return a;
 }
 

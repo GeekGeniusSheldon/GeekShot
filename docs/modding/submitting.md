@@ -50,9 +50,15 @@ release too.
   ([how TypeScript runs](scripting.md#how-typescript-runs)). A player gets what [`mod pack`](tools.md#pack) would ship:
   `mod.toml`, `src/`, `vendor/`, the mod's assets, data, README and licences. Tests, `types/`, `node_modules/`, the
   npm and TypeScript project files and dot files stay in your repository and are not shipped.
-- **Never in it**: game files, keys, or anything made from the game (dumps, extracted assets, a generated
-  `*.skeleton.gltf`), not even in the repository's history. No compiled programs or bytecode either. At most 2 MiB of
-  script.
+- **Changed game files: as asset patches.** A mod may change the game's files. Ship each change as an
+  [asset patch](files.md#asset-patches) (`romfs/<path>.lspatch`, made with [`mod asset`](tools.md#asset)): it copies the
+  spans the diff finds from each player's own game and stores every other byte literally: your changes, and possibly
+  unchanged bytes beside them, up to the whole file ([what a patch stores](lspatch.md); `mod asset diff` says each
+  patch's size). A whole modified game file in `romfs/` is allowed too, and the index shows a warning beside a
+  release that ships one.
+- **Never in it**: an unmodified game file, keys, the game's code, dumps, or anything else made from the game (your
+  `extracted-assets/`, a generated `*.skeleton.gltf`), not even in the repository's history. No compiled programs or
+  bytecode either. At most 2 MiB of script.
 - **No `.gitattributes` that changes the files git checks out.** A line with `text` (`* text=auto`), `eol`, `ident`,
   a `filter` (Git LFS's too) or `working-tree-encoding`, in the mod's folder or any folder above it, is refused: the
   content hash is over the bytes as committed, and a player's builder must check out those same bytes. Remove such
@@ -102,7 +108,9 @@ Longshot.exe mod pack
 GitHub or GitLab release's file is a good place ([the CI below](#example-ci-a-release-from-a-tag) does it). The content
 hash is the same for the folder, the package and the commit ([the content hash](publishing.md#the-content-hash)).
 **Never change a file once it is submitted**: the index and every player's builder refuse one whose files differ
-from the hash. A package is at most 512 MiB.
+from the hash. A player's builder downloads a package of at most 8 GiB, and the mod's files unpacked from it are at most
+8 GiB too (each file at most 4 GiB). `mod pack` itself writes no Zip64, so the packages it makes are under 4 GiB: a mod
+larger than that is released as a git commit (its host's archive), or packed by another zip tool that writes Zip64.
 
 Every mod your mod requires (a dependency with no prefix, or `~`) must already be in the index: publish a library
 first, then the mod that needs it.
@@ -129,9 +137,11 @@ write it yourself, or let the website write it.
 3. Find its tags and pick the release's tag. For a package release, give its URL instead (one per line for mirrors).
 4. Check the release. The preview is the index's own check: the id, version, permissions, licence, content hash, any
    problem that would refuse it, and whether a Big Bean must look at it first.
-5. For a mod new to the index, give its one-line summary and its tags (up to 8: `a-z`, `0-9` and `-`). Optionally
-   give an icon and up to 8 screenshots, at `https://` addresses you host (a file in your repository works): given
-   for a mod already in the index, they replace its pictures.
+5. Check the listing. The website reads the [files named in your manifest](manifest.md#the-mods-listing).
+   The name and icon apply to every release. The description, Markdown and up to eight images describe
+   just the version you are publishing. Edit these fields in the preview. Use **Changelog** to explain
+   what changed in this version and any steps players should take before upgrading. It accepts up to
+   64 KiB of Markdown. For a new listing, give a one-line summary and up to eight tags using lower-case letters, numbers and hyphens.
 6. Open the pull request. The site opens it from your account, so the check judges it like any other.
 
 **Your mods**, on the site, lists your mods and your pull requests to the index.
@@ -147,8 +157,16 @@ Fork [MagicBeanDev/LongshotMods](https://git.magicbean.dev/MagicBeanDev/Longshot
 owner_id = 1234          # <owner>'s numeric id on git.magicbean.dev (below)
 summary  = "Your hearts on the HUD."
 tags     = ["hud"]
-icon     = "https://raw.githubusercontent.com/mooki/heart-tracker/main/icon.png"        # optional
-screenshots = ["https://raw.githubusercontent.com/mooki/heart-tracker/main/shot1.png"] # optional, up to 8
+# Optional shared overrides
+name = "Heart Tracker"
+icon = "https://example.org/heart-tracker/icon.png"
+
+# Optional overrides for this release only
+[listing."1.2.0"]
+description = "Shows a heart counter and a low-health warning."
+long_description = "## Getting started\n\nChoose a corner for the counter."
+changelog = "Added a low-health warning. Turn it on in the mod settings."
+images = ["https://example.org/heart-tracker/1.2.0/counter.png"]
 
 [[release]]
 version = "1.2.0"
@@ -166,8 +184,12 @@ git     = { url = "https://github.com/mooki/heart-tracker.git", commit = "<the f
 - `owner_id` is the numeric id of `<owner>`, the account or organisation the mod's id begins with (for a mod of an
   organisation, the organisation's id, not yours): `id` at `https://git.magicbean.dev/api/v1/users/<owner>`. The
   check says so when it is wrong.
-- Everything else a player sees about the mod (its name, description, source link, permissions, licence and
-  dependencies) is read from the release's own `mod.toml`. An unknown key in the file is refused.
+- Omit overrides to use the release's own listing. Each version can have a different gallery.
+  Put `images` under `[listing."1.2.0"]`, using the version being submitted. A name or icon at the
+  top of the file changes the shared listing. The release's source link, permissions, licence and
+  dependencies come from its `mod.toml`. An unknown key in the submission is refused.
+- For a pack, follow the [pack author guide](mod-packs.md) and use `packs/<owner>/<name>.toml`.
+  Its Markdown comes from the pack's `README.md`.
 - To run the same check on your PC before you open the pull request, from a clone of LongshotMods (Python 3.11 or
   newer, and `git`): `python3 -I tools/check_entry.py mods/<owner>/<name>.toml`.
 
@@ -188,12 +210,14 @@ Some releases also need a Big Bean's approving review
 ([the table](https://git.magicbean.dev/MagicBeanDev/LongshotMods/src/branch/main/README.md#what-a-big-bean-approves)):
 
 - **A mod new to the index**: once, for its first release.
-- **Every release** that replaces game files (`romfs/`, files in the game's formats), or is built into the game (hook
-  sites, ExeFS patches, cheats) or asks for an unsafe permission.
+- **Every release** that is built into the game (hook sites, ExeFS patches, cheats) or asks for an unsafe permission.
+  A release that ships modified game files needs no approval for that: the index shows a warning beside one that ships
+  whole files (`replaces_game_files`), and none for asset patches alone.
 - **A release that adds a permission of medium risk or more** (`state.write`, `net:...`, `items.grant`, `gfx.shader`,
   ...) that the previous published version did not have.
 
-Any other release (scripts, typed patches, texts, your own textures, sounds, models and shaders) merges once the check
+Any other release (scripts, typed patches, asset patches, modified game files, texts, your own textures, sounds, models
+and shaders) merges once the check
 passes. A merged release is signed and published **within about 10 minutes**, and players get it when their sources
 are next refreshed, on a builder that reads the index from the release mirror
 ([above](#submitting-a-mod-to-the-longshot-mods-index)).

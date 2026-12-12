@@ -1,0 +1,6 @@
+# The replay's wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_PART_PLAN,"]
+why = "RX_VK_PART_PLAN has its row"

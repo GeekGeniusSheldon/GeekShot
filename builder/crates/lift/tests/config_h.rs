@@ -1,5 +1,5 @@
 //! The runtime's a64_config.h (builder/rt, written into gen/rt/ by every lift): stores always mark their pages (the
-//! switch that built the game with Windows' write watch instead is gone: tests/test_switches_removed.py), and the
+//! switch that built the game with Windows' write watch instead is gone: tests/repo/tests/switch_table.rs), and the
 //! lift ABI's choices are fixed in it (llvm's `abi` checks the values).
 
 use lift::whole::files::RUNTIME;

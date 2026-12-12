@@ -181,6 +181,14 @@ const CASES: &[Case] = &[
         answers: None,
     },
     Case {
+        rule: Rule::RewardRulesContent,
+        value: "rewards.drop",
+        args: &["x19:ptr:node", "x29:ptr:frame"],
+        function: "hos_rewards_content",
+        passes: &["x19", "x29"],
+        answers: None,
+    },
+    Case {
         rule: Rule::RewardRulesGift,
         value: "rewards.gift",
         args: &["x29:ptr:frame", "x19:ptr:node"],

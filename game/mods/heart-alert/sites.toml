@@ -1,0 +1,14 @@
+format = 1
+
+# The pulse starts the red flash and plays HeartAlert. Skip to the same join as
+# the branch after the sound call, leaving the heart meter's animation alone.
+[[site]]
+name = "player.heartAlert"
+engine = "hos_site_player_heart_alert"
+doc = "A nonzero answer skips the low-health beep and flash in Link's update"
+at = "jump"
+shape = "data"
+thread = "worker"
+signature_offset = 0x7a38
+signature = "52b7f008 bd186668 bd186a68 90000001/9f00001f"
+builds.e0f3ccfa = { fn = "f_804caa80", offset = 0x7a38, to = 0x26a0 }

@@ -1,5 +1,5 @@
 /* (longshot) What plays each controller's vibration, and what the Controls page says about it. Pure: no SDL, no state;
-   host/pad_sdl.c decides with it and tests/test_vibration_pick.py compiles it.
+   host/pad_sdl.c decides with it and host/tests/rumble/vibration_pick.c compiles it.
 
    The game sends a value per side: a low and a high band, an amplitude and a frequency each. Each pad plays it one way:
      VIB_MOTORS     SDL's rumble, the bands mapped onto two motors (host/nn_hid.c's rumble_map): every pad SDL opens

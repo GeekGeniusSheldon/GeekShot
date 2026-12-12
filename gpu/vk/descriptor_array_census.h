@@ -9,7 +9,7 @@
 // per-stage limit.
 // Each stage of a program is counted once, whatever its variants, where the program cache sees it: translated (saved) or read.
 // Rules only, no Vulkan: vk_programs.cpp keeps the census (descriptor_arrays_note, descriptor_arrays_log).
-// tests/test_descriptor_array_census.py runs them.
+// gpu/vk/tests/descriptors/descriptor_array_census.cpp runs them.
 #pragma once
 #include <algorithm>
 #include <cstdint>

@@ -1,0 +1,18 @@
+# The code warmer's wiring (tests/README.md).
+
+# (test_code_warm)
+[[rule]]
+file = "host/code_warm.c"
+has = ['#include "code_warm.h"', "hos_maps_exec_line(line,", 'env_on_or("HOS_CODE_WARM", 1)', "mincore(", "PRIO_PROCESS",
+       'env_on_or("HOS_CODE_WARM_COPY", 0)', "populate_chosen(arg != NULL)"]
+why = "the thread uses the rule choose.c checks, reads its switches by the one rule, and runs at a low priority"
+
+[[rule]]
+file = "host/hos_main.c"
+has = ["hos_code_warm_start();"]
+why = "the warmer starts with the game"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(HOS_CODE_WARM,"]
+why = "the switch's row"

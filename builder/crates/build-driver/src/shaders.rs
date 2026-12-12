@@ -306,7 +306,7 @@ fn run_once(
     cmd.args(["--prepare-shaders", "--compile-shaders", level.name()]).args(extra).current_dir(folder);
     game_env(&mut cmd);
     if let Some(profile) = profile {
-        cmd.env(crate::play::PROFILE_VAR, profile);
+        crate::play::game_profile(&mut cmd, profile);
     }
     cmd.env("LONGSHOT_JOBS", jobs.to_string());
     if let Some(dir) = shared {

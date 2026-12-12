@@ -81,6 +81,17 @@ export function askSave(): number {
   return before.run + 1;
 }
 
+function failure(why: SettingsHostStatus["save"]["why"]): string {
+  switch (why) {
+    case "cutscene": return t("You can't save during a conversation or cutscene.");
+    case "loading": return t("You can't save while the game is loading.");
+    case "title": return t("You can't save on the title screen.");
+    case "paused": return t("Close the game's pause menu and try again.");
+    case "busy": return t("Saving is delayed. The game may save once Link reaches a safe position.");
+    default: return t("The game couldn't be saved now.");
+  }
+}
+
 /** The power menu's dialog. Restart and Quit ask first: Cancel, save then act, or act without a save. Then, and for
  *  Save alone, how the save goes: what follows it is pressed only once the game's save is written. */
 export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostStatus["save"]; go: Go }) {
@@ -111,7 +122,7 @@ export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostSta
     );
   }
   const text = state === "saved" ? t("Game saved.")
-    : state === "failed" ? t("The game couldn't be saved now.") : t("Saving…");
+    : state === "failed" ? failure(save.why) : t("Saving…");
   return (
     <Question title={title} text={text}>
       <Button focusKey="@no" autoFocus onPress={done}>{t(state === "saving" && p.then ? "Cancel" : "OK")}</Button>

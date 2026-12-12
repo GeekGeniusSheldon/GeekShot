@@ -53,11 +53,12 @@ export const TABS: readonly Panel[] = [
     { heading: "output", label: "Output" },
     { heading: "framegen", label: "Frame generation" },
     { heading: "crt", label: "CRT filter" },
+    // (brightness, contrast, saturation, gamma and ReShade presets)
+    { heading: "picture", label: "Picture" },
     { heading: "accessibility", label: "Accessibility" },
   ] },
   // (how the 3D is drawn: Global's rows for the whole game (the preset, the profile, the frame rate cap, the FPS
-  //  counter), then the upscaler, DLSS 5 (shown only where it runs), the detail, the graphics card and the headset;
-  //  post-processing on a page of its own, a section of this tab's rows (PAGES' `from`))
+  //  counter), then the upscaler, DLSS 5 (shown only where it runs), the detail, the graphics card and the headset)
   { key: "graphics", label: "Graphics", entries: [
     { heading: "global", label: "Global" },
     // (the FPS counter's place and size and its Dev level's lines on a page, its link shown while the counter is on)
@@ -75,15 +76,13 @@ export const TABS: readonly Panel[] = [
     { link: "ray_tracing_settings", opens: "ray_tracing_settings", label: "Ray tracing settings", after: "ray_tracing_preset",
       shownWith: "ray_tracing_preset", whateverValue: true,
       help: "[EXPERIMENTAL] Opens the Ray tracing settings page: ambient occlusion, sun and lamp shadows, global illumination, lantern lights and reflections, each set on its own." },
-    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "Simulated turf", after: "grass_distance",
-      value: "sim_turf_actor_preset",
-      help: "Opens the Simulated turf page: the grass drawn around Link, its renderer, preset, density, reach and where it fades." },
+    { link: "sim_turf_settings", opens: "sim_turf_settings", label: "View Distance & Vegetation", after: "sun_shadow_bias",
+      value: "view_distance_preset",
+      help: "Adjust scenery, vegetation, grass and sun shadow distances." },
     { link: "fog_settings", opens: "fog_settings", label: "Volumetric Fog", after: "sim_turf_settings",
       help: "Opens the Volumetric Fog settings." },
-    // (the Post-processing page's link first, then the graphics card and the headset)
+    // (the graphics card and the headset)
     { heading: "more", label: "More graphics settings" },
-    { link: "graphics_post", opens: "graphics_post", label: "Post-processing", value: "reshade_preset",
-      help: "Post-processing: the ReShade presets." },
     // (the Benchmark mod's rows: its settings, Run benchmark, Last results)
     { heading: "benchmark", label: "Benchmark" },
   ] },
@@ -98,6 +97,8 @@ export const TABS: readonly Panel[] = [
     { heading: "general", label: "General" },
     { link: "discord_settings", opens: "discord_settings", label: "Discord status", before: "bug_report", order: 650,
       help: "Opens the Discord status page: the status's text, its picture and the picture's text, the Discord application it shows as, and whether other mods may set it. The Discord status mod's switch is its line on the Mods tab." },
+    // (the Progress window's settings, under their own heading at the tab's end, as Controls groups its own)
+    { heading: "progress", label: "Progress" },
   ] },
   { key: "audio", label: "Audio", entries: [
     { link: "controller_speaker", opens: "controller_speaker", label: "Controller speaker", after: "audio_output",
@@ -137,10 +138,14 @@ export const PAGES: readonly Panel[] = [
   { key: "recordings", label: "Play recording", entries: [
     { own: "no_recordings", after: "last_recording" },
   ] },
-  { key: "sim_turf_settings", label: "Simulated turf", entries: [] },
+  { key: "sim_turf_settings", label: "View Distance & Vegetation", entries: [
+    { heading: "world", label: "World" },
+    { heading: "vegetation", label: "Vegetation" },
+    { heading: "simulated", label: "Simulated grass" },
+    { heading: "sun", label: "Shadows" },
+  ] },
   { key: "hdr_custom", label: "Customize HDR", entries: [] },
   { key: "hud_custom", label: "Customize HUD Placement", entries: [] },
-  { key: "graphics_post", label: "Post-processing", from: { tab: "graphics", section: "post_processing" }, entries: [] },
   { key: "developer", label: "Developer", from: { tab: "debug", section: "developer" }, entries: [] },
   { key: "fog_settings", label: "Volumetric Fog", entries: [
     { heading: "fog_ground", label: "Ground fog" },

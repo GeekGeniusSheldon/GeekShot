@@ -1,0 +1,100 @@
+# Pieces of the render targets' code (vk_texture.cpp) the checks compile (tests/README.md, "Cuts").
+
+# (batch 23-24: texture_frame's dead transient targets, drawn over from another start)
+[tex_drawn_over_shifted]
+source = "gpu/vk/vk_texture.cpp"
+block = "    const auto drawn_over_shifted = [&](const Texture* tex) {"
+
+[[tex_drawn_over_shifted.mutant]]
+name = "the newer targets' parts are not added up: the first alone decides"
+replace = [["if (over.gone(tex->layers > 1)) return true;", "if (over.gone(tex->layers > 1)) return true;\n            break;"]]
+
+# (batch 23-24: the eviction pass's choice, from `order` to the end of its loop; finalized_obsolete, issue 1443)
+[tex_evict_choice]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    std::vector<std::pair<uint64_t, Texture*>> order;\n    order.reserve(textures.size());", "    {   // (longshot) nor one whose storage another image was drawn into after its own last drawing"]
+
+[[tex_evict_choice.mutant]]
+name = "a finalized texture the game wrote over is kept"
+replace = [["const bool obsolete = !overwritten && finalized_obsolete(*tex);", "const bool obsolete = false;"]]
+
+[tex_finalized_obsolete]
+source = "gpu/vk/vk_texture.cpp"
+block = "bool finalized_obsolete(const Texture& t)"
+
+# (batch 23-24: the render target pool, its take by size and its dynamic hold)
+[target_pooled_struct]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct Pooled {"
+
+[target_dead_struct]
+source = "gpu/vk/vk_texture.cpp"
+block = "struct Dead {"
+
+[target_image_need]
+source = "gpu/vk/vk_internal.h"
+block = "struct ImageNeed {"
+
+[target_pool_fns]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void pool_unindex(std::list<Pooled>::iterator it) {"}, {block = "uint64_t pool_wait(const Pooled& p) {"},
+         {block = "void pool_live_add(uint64_t key, int d) {"}, {block = "bool pool_held(const Pooled& p) {"},
+         {block = "bool pool_take(uint64_t key, VkImage& image"}, {block = "void pool_destroy(Pooled& p) {"},
+         {block = "void pool_put(Dead& d) {"}, {block = "bool pool_take_memory(ImageNeed& need"}, {block = "size_t pool_trim() {"}]
+
+[[target_pool_fns.mutant]]
+name = "the largest fit taken, not the smallest"
+replace = [["it->alloc_bytes < best->alloc_bytes", "it->alloc_bytes > best->alloc_bytes"]]
+
+[[target_pool_fns.mutant]]
+name = "an image taken by size before it waited a present"
+replace = [["const bool takeable = target_pool::takeable_by_size(frame_no, it->since, target_pool::kSizeTakeIdle);", "const bool takeable = true;"]]
+
+[[target_pool_fns.mutant]]
+name = "no image held for its own shape"
+replace = [["    if (!pool_dynamic_hold()) return false;\n    const uint64_t wait", "    return false;\n    const uint64_t wait"]]
+
+[target_destroy_later]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{between = ["constexpr uint32_t kGoneLog", "void gone_note(uint32_t id) {"]}, {block = "void gone_note(uint32_t id) {"},
+         {block = "void destroy_later(Texture& tex, uint64_t completed) {"}]
+
+[[target_destroy_later.mutant]]
+name = "a render target's image the GPU is done with waits for the next present"
+replace = [["if (d.pool_key && d.value <= completed) pool_put(d);", "if ((void)completed, false) pool_put(d);"]]
+
+[target_dead_loop]
+source = "gpu/vk/vk_texture.cpp"
+between = ["    for (auto it = dead.begin(); it != dead.end();) {\n        // Nothing is freed", "    pool_trim();\n    {   // (TEST, local, RX_VK_LOG_POOL"]
+
+# (batch 23-24: depth/stencil optimal layouts and the fast Z-clear)
+[depth_create_init]
+source = "gpu/vk/vk_texture.cpp"
+between = ["total_bytes += x.bytes + x.pad;", "    Texture* p = tex.get();"]
+replace = [["total_bytes += x.bytes + x.pad;", ""]]
+
+[[depth_create_init.mutant]]
+name = "a depth image cleared in GENERAL"
+replace = [["b.newLayout = depth ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL", "b.newLayout = depth ? VK_IMAGE_LAYOUT_GENERAL"]]
+
+[depth_transition]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "void emit_layout_barrier("}, {block = "struct UploadLayoutGuard {"}, {block = "void texture_transition_layout("}]
+replace = [["void texture_transition_layout(", ";\nvoid texture_transition_layout("]]
+
+[depth_pending_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct PendingClears {"
+
+[depth_pass]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "VkImageLayout depth_attachment_layout("}, {block = "bool pending_targets_match("}, {block = "void begin_pass("},
+         {block = "PendingClears& pending_clears("}, {block = "void clear_depth_stencil("}]
+
+[depth_xfer]
+source = "gpu/vk/vk_xfer.cpp"
+parts = [{block = "void copy_b2t("}, {block = "void copy_t2t("}, {block = "void clear_tex("}]
+
+[[depth_create_init.mutant]]
+name = "no dependency between the clear and what follows (#228)"
+replace = [["    if (!is_bc(x.format) && !is_astc(x.format)) {\n        // (the clear finished", "    if (false) {\n        // (the clear finished"]]

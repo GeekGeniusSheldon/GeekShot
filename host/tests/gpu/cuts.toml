@@ -1,0 +1,15 @@
+# Pieces of the host's sources its GPU checks compile (tests/README.md, "Cuts").
+
+# (gpu_pools: the GPU address space's mappings and pool list, the pool object, and nvnMemoryPoolFinalize)
+[nvdrv_gpu_space]
+source = "host/nvdrv.c"
+between = ["/* ---- the GPU address space", "/* The guest memory the GPU can reach"]
+
+[nvdrv_nvn_pool]
+source = "gpu/render/rx_nvn.h"
+between = ["typedef struct {\n    uint32_t magic, flags;\n    uint64_t mem;", "typedef struct { const nvn_pool *pool;"]
+end_first = true
+
+[nvdrv_pool_finalize]
+source = "host/nvn_native.c"
+parts = [{block = "static int no_pool("}, {block = "NV(nvnMemoryPoolFinalize) {"}]

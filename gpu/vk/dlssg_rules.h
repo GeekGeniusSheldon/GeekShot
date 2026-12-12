@@ -1,7 +1,7 @@
 // (longshot) NVIDIA DLSS Frame Generation through NVIDIA Streamline (vk_dlssg.cpp): what is decided from the player's rows
 // and the run's switches alone. Streamline's loader takes vulkan-1.dll's place before Vulkan is loaded, so whether it runs
 // is settled at the start, from the rows as saved: a change of them that needs it, or no longer does, applies at the next
-// start. Nothing of Vulkan or of Streamline here: tests/dlssg_rules_test.cpp checks it.
+// start. Nothing of Vulkan or of Streamline here: gpu/vk/tests/dlssg/dlssg_rules.cpp checks it.
 #pragma once
 
 #include <string>

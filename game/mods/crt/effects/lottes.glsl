@@ -16,7 +16,7 @@
 // docs/modding/gfx.md#output-effects); see third_party/crt_shaders/PROVENANCE.md. Ported from the renderer's compute
 // adapter (gpu/vk/shaders/crt_*.comp until the mod's): SourceSize and OutputSize are the renderer's own params, the
 // pixel centre is gl_FragCoord, and style is a float param of the mod's.
-// Source is the SDR virtual raster, sampled nearest with an opaque-black border.
+// Source is the linear-light virtual raster from lottes_linear.glsl, sampled nearest with an opaque-black border.
 // style 1: flat aperture grille (not a calibrated Sony model); style 2: curved TV shadow mask.
 layout(set = 0, binding = 0) uniform sampler2D Source;
 layout(location = 0) out vec4 FragColor;
@@ -30,50 +30,12 @@ const float maskDark = 0.5;
 const float maskLight = 1.5;
 const float scaleInLinearGamma = 1.0;
 #define shadowMask (pc.style == 1.0 ? 2.0 : 1.0)
-const float brightBoost = 1.0;
 const float hardBloomPix = -1.5;
 const float hardBloomScan = -2.0;
 const float bloomAmount = 0.15;
 const float shape = 2.0;
 
-//Uncomment to reduce instructions with simpler linearization
-//(fixes HD3000 Sandy Bridge IGP)
-//#define SIMPLE_LINEAR_GAMMA
 #define DO_BLOOM 1
-
-// ------------- //
-
-// sRGB to Linear.
-// Assuming using sRGB typed textures this should not be needed.
-#ifdef SIMPLE_LINEAR_GAMMA
-float ToLinear1(float c)
-{
-    return c;
-}
-vec3 ToLinear(vec3 c)
-{
-    return c;
-}
-vec3 ToSrgb(vec3 c)
-{
-    return pow(c, vec3(1.0 / 2.2));
-}
-#else
-float ToLinear1(float c)
-{
-    if (scaleInLinearGamma == 0) 
-        return c;
-    
-    return(c<=0.04045) ? c/12.92 : pow((c + 0.055)/1.055, 2.4);
-}
-
-vec3 ToLinear(vec3 c)
-{
-    if (scaleInLinearGamma==0) 
-        return c;
-    
-    return vec3(ToLinear1(c.r), ToLinear1(c.g), ToLinear1(c.b));
-}
 
 // Linear to sRGB.
 // Assuming using sRGB typed textures this should not be needed.
@@ -92,19 +54,12 @@ vec3 ToSrgb(vec3 c)
     
     return vec3(ToSrgb1(c.r), ToSrgb1(c.g), ToSrgb1(c.b));
 }
-#endif
-
-
 
 // Nearest emulated sample given floating point position and texel offset.
 // Also zero's off screen.
 vec3 Fetch(vec2 pos,vec2 off){
   pos=(floor(pos*pc.SourceSize.xy+off)+vec2(0.5,0.5))/pc.SourceSize.xy;
-#ifdef SIMPLE_LINEAR_GAMMA
-  return ToLinear(brightBoost * pow(textureLod(Source,pos.xy,0.0).rgb, vec3(2.2)));
-#else
-  return ToLinear(brightBoost * textureLod(Source,pos.xy,0.0).rgb);
-#endif
+  return textureLod(Source,pos.xy,0.0).rgb;
 }
   
 // Distance in emulated pixels to nearest texel.

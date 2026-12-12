@@ -1,0 +1,71 @@
+# Pieces of the renderer's sources the screen effects' checks compile (tests/README.md, "Cuts").
+
+[fx_e5_effects]
+source = "gpu/vk/vk_effects.cpp"
+parts = [
+  { block = "bool packed_e5(" },
+  { block = "const char* not_drawable(" },
+]
+
+[fx_e5_texture]
+source = "gpu/vk/vk_texture.cpp"
+parts = [
+  { block = "void sampled_swizzle(" },
+  { block = "bool texture_sampled_moves_rgb(" },
+]
+
+[fx_e5_load]
+source = "gpu/vk/shaders/fx_load.comp"
+block = "vec3 to_linear(vec3 c) {"
+strip = ["glsl_floats"]
+
+[rh_game_structs]
+source = "game/game.h"
+between = ["typedef struct GameReshadeFile {", "} GameReshadeList;"]
+
+[rh_request]
+source = "gpu/vk/reshade/fx_runtime.cpp"
+block = "struct Request {"
+
+[rh_prepared]
+source = "gpu/vk/reshade/fx_runtime.cpp"
+block = "struct Prepared {"
+
+[rh_state]
+source = "gpu/vk/reshade/fx_runtime.cpp"
+block = "struct State {"
+
+[rh_select]
+source = "gpu/vk/reshade/fx_runtime.cpp"
+block = "void select(int preset)"
+
+[fx_e5_store]
+source = "gpu/vk/shaders/fx_store.comp"
+strip = ["glsl_floats"]
+parts = [
+  { block = "vec3 from_linear(vec3 c) {" },
+  { block = "uint round_half_up(float x) {" },
+  { block = "uint pack_rgb9e5(vec3 c) {" },
+]
+
+[[fx_e5_store.mutant]]
+name = "rounding down, not half up"
+replace = [
+  ["uint round_half_up(float x) {", "uint round_half_up(float x) { return uint(floor(x));"],
+]
+
+[rh_runtime_fns]
+source = "gpu/vk/reshade/fx_runtime.cpp"
+parts = [
+  { block = "void retire(State& s)" },
+  { block = "static void adopt(" },
+  { block = "static void request_preset(" },
+  { block = "static void follow_list(State& s)" },
+]
+
+[rh_settings]
+source = "gpu/vk/settings/reshade.cpp"
+block = "ON_SETTINGS(reshade,"
+replace = [
+  ["ON_SETTINGS(reshade, \"reshade_preset\", \"reshade_user_pick\")", "void settings(const Now& now)"],
+]

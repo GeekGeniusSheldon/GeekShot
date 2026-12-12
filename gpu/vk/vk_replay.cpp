@@ -1725,12 +1725,26 @@ bool gpu_put(VkCommandBuffer cmd, const BufferRef& b, const uint8_t* d, uint64_t
 /// import holds goes on the GPU, an unaligned one too, one import at a time; only bytes no import holds are written on the CPU,
 /// at record time, which is exact outside every pool: no import there, so the GPU neither reads nor writes them. An unaligned
 /// write, or one across two game pools, went on the CPU whole: out of command order, ahead of the draws recorded before it
+/// (longshot) k bytes from gpu the GPU writes on its timeline, noted for the widening of 8-bit indices on a card without
+/// 8-bit index buffers (memory_u8_writes_note): guest memory has them once that work is done (BeanBot's L4 on #3614). The
+/// GPU's own addresses a page at a time, as the guest pages they map to, pages apart
+void u8_writes_note_gpu(uint64_t gpu, uint64_t k, const uint8_t* data = nullptr) {
+    if (dev.index_uint8) return;
+    for (uint64_t at = 0; at < k;) {
+        const uint64_t a = gpu + at;
+        const uint64_t bytes = a < (1ull << 40) ? k - at : std::min<uint64_t>(k - at, 4096 - (a & 4095));
+        memory_u8_writes_note(a < (1ull << 40) ? a : host->gpu_guest(a), bytes);
+        at += bytes;
+    }
+    if (data) memory_u8_patch(gpu, data, k);
+}
 void gpu_write(VkCommandBuffer cmd, uint64_t gpu, const void* data, uint64_t n) {
     const uint8_t* d = (const uint8_t*)data;
     while (n) {
         uint64_t k = std::min<uint64_t>(n, 65536);
         const BufferRef b = gpu_piece_bind(gpu, k);
         if (!b || !gpu_put(cmd, b, d, k)) guest_cpu_write(gpu, d, k);   // (no import, a failed one, or a full stream: on the CPU)
+        else u8_writes_note_gpu(gpu, k, d);
         gpu += k, d += k, n -= k;
     }
 }
@@ -1764,7 +1778,8 @@ bool gpu_fill(VkCommandBuffer cmd, uint64_t gpu, uint64_t n, uint32_t value, boo
             if (tail) r[nr++] = {s.offset + head, b.offset + head + mid, tail};
             if (nr) vkCmdCopyBuffer(cmd, s.buffer, b.buffer, nr, r);
             const uint64_t guest = host->gpu_guest(at);
-            if (guest && !in_stream) memory_stamp_gpu(guest, k);
+            if (in_stream) u8_writes_note_gpu(at, k);
+            else if (guest) memory_stamp_gpu(guest, k);
         } else if (!in_stream) {   // (no import, a failed one, or a full stream: on the CPU)
             uint32_t buf[1025];
             for (auto& x : buf) x = value;
@@ -2087,9 +2102,11 @@ void flush_ub_updates(VkCommandBuffer cmd) {
                     ub_batch_emit(cmd, batch);
                     ub_batch_add(batch, s.buffer, b.buffer, s.offset, b.offset, k);
                 }
+                u8_writes_note_gpu(gpu, k, d);   // (on the GPU's timeline, as gpu_write's)
             } else if (b) {   // (a full stream: after what the batch holds, as an update where it can be one)
                 ub_batch_emit(cmd, batch);
                 if (!gpu_put(cmd, b, d, k)) guest_cpu_write(gpu, d, k);
+                else u8_writes_note_gpu(gpu, k, d);
             } else {
                 guest_cpu_write(gpu, d, k);   // (no import, or a failed one: on the CPU, as gpu_write)
             }
@@ -3102,7 +3119,7 @@ void plan_start(PartPlan& plan, const NvnState& s, const uint8_t* p, const uint8
     plan_st.walks++, plan_st.planned += (int64_t)plan.n;
 }
 /// The members of NvnState the check compares: every one but grid (dispatch() writes it before each dispatch reads it).
-/// tests/test_part_plan.py checks that the list has every member vk_state.h declares
+/// gpu/vk/tests/replay/part_plan.cpp checks that the list has every member vk_state.h declares
 #define PLAN_FIELD(f) {#f, offsetof(NvnState, f), sizeof(NvnState::f)}
 const struct {
     const char* name;
@@ -3944,6 +3961,8 @@ bool run_submit(const uint64_t* handles, int n, uint64_t value, uint64_t queue, 
         rec_open_values.push_back(value);
     }
     if (!burst_open) rb_span_close(), finish_recording(value);   // (a burst's: at its end)
+    else if (rec_cur) flush_pending_clears(rec_cur->cmd);   // (a burst's waiting clears out before replay_mu is let go, so a
+                                                            // texture's finalizer cannot race them; an open pass ends as on main)
     if (stop) return false;
     if (pushed.load() < value) pushed = value;
     st_submits++;
@@ -5921,8 +5940,8 @@ void log_frame_stats() {
         const auto now = std::chrono::steady_clock::now();
         const double secs = std::chrono::duration<double>(now - fps_t).count();
         int64_t d = 0, sk = 0, di = 0, pl = 0, tr = 0, fl = 0, passes = 0, mesh = 0, up = 0, astc = 0, upb = 0;
-        int64_t st_clears = 0, masked = 0;
-        clear_stats(&st_clears, &masked);
+        int64_t st_clears = 0, masked = 0, load_op_clears = 0;
+        clear_stats(&st_clears, &masked, &load_op_clears);
         double pms = 0;
         draw_stats(&d, &sk, &di, &pl);
         draw_stats2(&passes, &mesh, &pms);
@@ -5993,6 +6012,10 @@ void log_frame_stats() {
                  waits[gpu_wait_stats::kFence] * scale, waits[gpu_wait_stats::kTimeline] * scale,
                  waits[gpu_wait_stats::kIdle] * scale, waits[gpu_wait_stats::kQuery] * scale);
         }
+        static int64_t l_clears, l_masked, l_load_op;
+        logf("vk: a frame: %.1f clears (%.1f logical clears folded into LOAD_OP_CLEAR, %.1f masked)",
+             (st_clears - l_clears) / 120.0, (load_op_clears - l_load_op) / 120.0, (masked - l_masked) / 120.0);
+        l_clears = st_clears, l_masked = masked, l_load_op = load_op_clears;
         draw_skip_report(120.0);
         {   // (longshot: the full barriers recorded and the ones left out as the second of two in a row, RX_VK_BARRIER_DEDUPE_OFF=1)
             static int64_t l_made, l_left;

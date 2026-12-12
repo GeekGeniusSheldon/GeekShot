@@ -1,4 +1,8 @@
-"""Build the development-only ReShade FX probe and exercise real upstream shaders."""
+"""Build the development-only ReShade FX probe and exercise real upstream shaders.
+
+The preprocessor is adapted by build-compile's reshade_preprocessor example, which this runs with cargo (release), or
+by the one LONGSHOT_RESHADE_PREPROCESSOR names, built already from this checkout (CI's tests job builds it once, before
+the checks)."""
 
 import argparse
 import os
@@ -34,8 +38,12 @@ def main():
         tmp = Path(temp)
         # (the preprocessor as the build adapts it: builder/crates/build-compile's reshade_preprocessor)
         adapted = tmp / "effect_preprocessor.cpp"
-        subprocess.run([args.cargo, "run", "-q", "--release", "-p", "build-compile", "--example", "reshade_preprocessor",
-                        "--", str(upstream), str(adapted)], cwd=root / "builder", check=True)
+        built = os.environ.get("LONGSHOT_RESHADE_PREPROCESSOR")
+        if built:
+            subprocess.run([built, str(upstream), str(adapted)], cwd=root / "builder", check=True)
+        else:
+            subprocess.run([args.cargo, "run", "-q", "--release", "-p", "build-compile", "--example", "reshade_preprocessor",
+                            "--", str(upstream), str(adapted)], cwd=root / "builder", check=True)
         sources.append(adapted)
         exe = tmp / ("fx_probe.exe" if windows else "fx_probe")
         # Upstream FX uses filesystem::u8string as a std::string (/Zc:char8_t- with MSVC).
@@ -44,8 +52,16 @@ def main():
             command += ["-municode", "-static", "-include", "share.h"]
         for include in (bridge, upstream, args.spirv_headers, root / "third_party" / "stb_image"):
             command += ["-I", str(include)]
-        subprocess.run([*command, "-o", exe, probe_source / "fx_probe.cpp", bridge / "fx_compile.cpp",
-                        bridge / "fx_files.cpp", bridge / "fx_preset.cpp", bridge / "fx_texture.cpp", *sources], check=True)
+        units = [probe_source / "fx_probe.cpp", bridge / "fx_compile.cpp", bridge / "fx_files.cpp", bridge / "fx_preset.cpp",
+                 bridge / "fx_texture.cpp", *sources]
+        # (each source compiled on its own, all at once, then linked: the same flags as one command, in a fraction of the time)
+        objects = [tmp / f"{i}-{unit.stem}.o" for i, unit in enumerate(units)]
+        compiles = [subprocess.Popen([*command, "-c", "-o", obj, unit]) for unit, obj in zip(units, objects)]
+        failed = [unit.name for unit, c in zip(units, compiles) if c.wait()]
+        if failed:
+            raise SystemExit(f"compile failed: {', '.join(failed)}")
+        link = [args.cxx] + (["-municode", "-static"] if windows else [])
+        subprocess.run([*link, "-o", exe, *objects], check=True)
 
         fixtures = {
             "Daltonize.fx": {"technique Daltonize 1", "uniform Type", "bindings 1 1"},

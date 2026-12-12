@@ -30,3 +30,62 @@ exclude = ["third_party/*", "gpu/third_party/*", "gpu/vk/sirit/*"]
 config = "rustfmt.toml"
 edition = "auto"   # (each file's nearest Cargo.toml)
 format = true
+
+# What a change to these files always needs tested before merge, whatever the pull request's Affects line says: the
+# review bot waits on these and on the author's own "Still to test", and on nothing else it thinks of. A change
+# outside them that runs the same everywhere needs one run on any Tier 1 PC (docs/dev/standards.md, "Hardware tiers").
+# Tests (tests/, */tests/) and vendored code never call for a run of their own.
+[[testing]]
+paths = ["*_windows.*", "*_windows/*", "*/windows.rs", "*/windows.h", "*win32*", "*mingw*", "*msvc*",
+         "builder/tools/windows-x64/*"]
+exclude = ["third_party/*", "gpu/third_party/*", "tests/*", "*/tests/*",
+           "host/posix/*"]   # (the POSIX side's stand-ins for the Win32 calls the host makes: they run on Linux)
+needs = "a run on Windows: the code changed builds or runs only there"
+
+[[testing]]
+paths = ["*_linux.*", "host/posix/*", "scripts/linux/*"]
+exclude = ["third_party/*", "tests/*", "*/tests/*"]
+needs = "a run on Linux: the code changed builds or runs only there"
+
+[[testing]]
+paths = ["host/deck_identity.h"]   # (the Deck's own detection; its button pictures show on any PC, Controls > Steam Deck)
+needs = "a run on the Steam Deck"
+
+# The renderer: its shared paths can differ by vendor. An upscaler's own files are below instead (a DLSS change can't be
+# run on AMD).
+[[testing]]
+paths = ["gpu/*"]
+exclude = ["gpu/third_party/*", "gpu/vk/sirit/*", "gpu/vk/tests/*", "gpu/LICENSES/*", "*.md",
+           "gpu/vk/*dlss*", "gpu/vk/*ngx*", "gpu/vk/shaders/dlss_*", "gpu/vk/*fsr3*", "gpu/vk/shaders/fsr3_*", "gpu/vk/*fsr4*",
+           "gpu/vk/*xess*", "gpu/vk/*sgsr2*", "gpu/vk/shaders/sgsr2_*"]
+needs = """a shared path: a run on NVIDIA and on AMD (RADV) at Tier 1, in the scene the change is for. A change only to \
+one driver's own path (AMD's Windows driver, NVIDIA's) instead needs one run, on that driver"""
+
+# Each upscaler, on what runs it (docs/dev/reference/upscalers.md, "The engines").
+[[testing]]
+paths = ["gpu/vk/*dlss*", "gpu/vk/*ngx*", "gpu/vk/shaders/dlss_*"]   # (vk_ngx_msvc_rt.cpp: NGX's runtime shim for
+                                                                      # MinGW, built with NGX on Windows)
+exclude = ["gpu/vk/tests/*", "*.md"]
+needs = """a run with DLSS (or its frame generation, for vk_dlssg*) on an NVIDIA RTX GPU: a build with NVIDIA's NGX SDK \
+(LONGSHOT_NGX) and NGX's runtime; frame generation through Streamline on Windows also needs its runtime beside the game"""
+
+[[testing]]
+paths = ["gpu/vk/*fsr3*", "gpu/vk/shaders/fsr3_*"]
+exclude = ["gpu/vk/tests/*", "*.md"]
+needs = "a run with FSR 3.1 (or its frame generation, for vk_fsr3fi*): in every build, on any Tier 1 GPU"
+
+[[testing]]
+paths = ["gpu/vk/*fsr4*"]
+exclude = ["gpu/vk/tests/*", "*.md"]
+needs = """a run with FSR 4: a build with --upscaler fsr4 and AMD's FSR 4 library on a GPU it runs on (Windows: the FSR \
+SDK's amd_fidelityfx_loader_vk.dll and amd_fidelityfx_upscaler_vk.dll beside the game)"""
+
+[[testing]]
+paths = ["gpu/vk/*xess*"]
+exclude = ["gpu/vk/tests/*", "*.md"]
+needs = "a run with XeSS on Windows (a Windows build, Intel's libxess.dll beside the game)"
+
+[[testing]]
+paths = ["gpu/vk/*sgsr2*", "gpu/vk/shaders/sgsr2_*"]
+exclude = ["gpu/vk/tests/*", "*.md"]
+needs = "a run with Snapdragon GSR 2: in every build, on any Tier 1 GPU"

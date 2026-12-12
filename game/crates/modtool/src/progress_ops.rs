@@ -101,13 +101,39 @@ fn map_placements<'a>(
     Some(found.into_iter().filter_map(|(a, ids)| Some((a, ids?))).collect())
 }
 
+// The lock remains on the pack, even when a seed places the slots in a subfolder.
+fn active_saves(profile: &Path) -> Result<PathBuf, OpError> {
+    let root = profile.join("saves");
+    if crate::packs::parent(profile).is_none() {
+        return Ok(root);
+    }
+    let name = match fs::read_to_string(root.join("modstore/active-profile.txt")) {
+        Ok(s) if !s.is_empty() => s,
+        Ok(_) => return Ok(root),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(root),
+        Err(e) => return Err(failed(e.to_string())),
+    };
+    if name.len() > api::profiles::FOLDER_MAX
+        || name.starts_with('.')
+        || name.ends_with('.')
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.+~@".contains(&b))
+    {
+        return Err(failed("invalid pack save profile"));
+    }
+    let dir = api::profiles::profiles_dir(&root).join(name);
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(failed("missing pack save profile"));
+    }
+    Ok(dir)
+}
+
 /// The slot's save: `<profile>/saves/save/<uid>/slot_NN/progress.sav`, the newest when there are several uids.
 pub(crate) fn save_file(profile: &Path, slot: u8) -> Result<PathBuf, OpError> {
     if slot > SLOT_MAX {
         return Err(OpError::new("bad_args", format!("slot {slot}: 0 to {SLOT_MAX}")));
     }
     let slot_dir = format!("slot_{slot:02}");
-    let saves = profile.join("saves").join("save");
+    let saves = active_saves(profile)?.join("save");
     let newest = fs::read_dir(&saves)
         .into_iter()
         .flatten()
@@ -426,7 +452,10 @@ fn new_backup(
 /// puts them in place again from it at its next start. A `save-work` that is there but can't be read counts as one,
 /// as build_core's user folder counts it, and so does an entry the listing can't read (it may be one).
 fn pending_journal(profile: &Path) -> bool {
-    match fs::read_dir(profile.join("saves").join("save-work")) {
+    let Ok(root) = active_saves(profile) else {
+        return true;
+    };
+    match fs::read_dir(root.join("save-work")) {
         Ok(rd) => any_journal(rd.map(|e| e.map(|e| e.file_name()))),
         Err(e) => e.kind() != std::io::ErrorKind::NotFound,
     }
@@ -461,6 +490,21 @@ mod tests {
     fn mark(s: &Scratch) -> SaveProgressMarkArgs {
         let file = save_file(s.path(), 0).unwrap();
         SaveProgressMarkArgs { slot: 0, line: CLIFF.to_owned(), revision: revision(&file, &fs::read(&file).unwrap()) }
+    }
+
+    #[test]
+    fn progress_uses_the_active_pack_slot_and_its_journal() {
+        let s = Scratch::new("pack-progress");
+        let pack = s.path().join("modpacks/test");
+        s.write("modpacks/test/modpack.json", "{}");
+        s.write("modpacks/test/saves/save/u/slot_00/progress.sav", "base");
+        s.write("modpacks/test/saves/modstore/active-profile.txt", "a~rando@seed");
+        let selected = s.write("modpacks/test/saves/save/.profiles/a~rando@seed/save/u/slot_00/progress.sav", "seed");
+        assert_eq!(save_file(&pack, 0).unwrap(), selected);
+        s.write("modpacks/test/saves/save/.profiles/a~rando@seed/save-work/run.journal", "pending");
+        assert!(pending_journal(&pack));
+        s.write("modpacks/test/saves/modstore/active-profile.txt", "../other");
+        assert!(save_file(&pack, 0).is_err());
     }
 
     /// Every flag and enum value the catalogue names, at 0: a save that has a place for whatever a line writes.

@@ -107,6 +107,8 @@ export type ContentTree = {
 };
 export type ContentItem = ContentActor & {
   readonly name?: ContentLocalized;
+  /** The pause menu's and the get box's description (its `_Caption` and `_GetCaption`): its name when left out, else
+   * its get message. An item with none of the three has no texts, and a chest giving it may wait for them. */
   readonly description?: ContentLocalized;
   /** The get box's line when Link gets it (its `_GetMessage`): its name when left out. */
   readonly getMessage?: ContentLocalized;

@@ -1,5 +1,5 @@
 /* The reactive mask's rules (vk_reactive.h), as plain functions: which of the scene's draws are its transparent ones, and
-   before which of them the scene's colour is copied. No Vulkan: tests/test_reactive_mask.cpp checks them.
+   before which of them the scene's colour is copied. No Vulkan: gpu/vk/tests/upscale/reactive_mask.cpp checks them.
 
    A temporal upscaler follows a pixel by its depth and its motion. What is blended over the scene without writing depth
    (water, smoke, fire, sparks, glows) has neither: the upscaler takes it for the surface behind, moved as that surface

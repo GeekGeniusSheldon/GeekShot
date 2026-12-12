@@ -1,6 +1,6 @@
 // (longshot) Frame overlap: what a frame's recordings do to the game's memory, and where the GPU's time goes between them
 // (vk_replay.cpp; docs/dev/reference/architecture.md, The frame pipeline, has the frame's whole sequence and
-// what was measured). Kept apart so the rules are checked without the renderer (tests/test_frame_overlap.py).
+// what was measured). Kept apart so the rules are checked without the renderer (gpu/vk/tests/replay/frame_overlap.cpp).
 //
 // The game waits once a frame, with no timeout, for the fence of the frame before's present, and only then says that its next
 // frame's data is written (the CPU signal the frame's work waits for). So the render thread gets a frame only once the GPU has

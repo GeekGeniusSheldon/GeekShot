@@ -92,6 +92,8 @@ int display_refresh_mhz();   // (vk_main.cpp: the window's display, asked once a
 HWND app_window();
 extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp: the presented picture is Native HDR)
 const char* framegen_maker_name();   // (vk_stats.cpp)
+bool mfg_unlocker_loaded();          // (vk_stats.cpp, Windows: MFG Unlocker beside the game's program; asked once)
+int mfg_unlocker_experimental_from();   // (vk_stats.cpp: the first multiplier only MFG Unlocker makes here; 0 none)
 int fps_cap_now();                   // (vk_stats.cpp: the frame rate cap in effect)
 double fps_target_ms();              // (vk_stats.cpp: the frame time the game runs to, 0 none)
 void stats_tick();                   // (vk_stats.cpp: settings/tick.cpp's, each present)

@@ -1,0 +1,22 @@
+# game.titleMenu: the title screen's buttons (api::services::title_menu over game_core::title_menu). A nested
+# namespace of `game`.
+
+[namespace]
+name = "game.titleMenu"
+since = "0.1"
+doc = """The title screen's buttons: `replaceButton` takes one over, so the player's choice of it goes to the mod and \
+the game does nothing with it. The mod shows a menu of its own (a `Window` of `longshot/ui`) and, for Continue, loads \
+the save the player picks there with the handle's `load`."""
+
+[[function]]
+name = "replaceButton"
+since = "0.1"
+permission = "ui.titlemenu"
+contexts = ["mod"]
+doc = """Takes over a button of the title screen, until it is released or the mod stops. The button looks as the \
+game's own; choosing it only fires `pressed`, and the title stays. One mod at a time has a button: a second is a \
+LimitError. Released, or with the permission taken back, the button is the game's again. With no save there is no \
+Continue, and the title is the game's."""
+params = [{ name = "button", type = "TitleButton", doc = "Which button." }]
+returns = { type = "TitleMenuButton", doc = "The button, the mod's until it is released or the mod stops." }
+throws = ["LimitError"]

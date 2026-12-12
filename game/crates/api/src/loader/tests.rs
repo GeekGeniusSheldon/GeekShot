@@ -5615,3 +5615,90 @@ fn a_rebuild_off_the_thread_with_no_room_leaves_the_mod_waiting() {
     assert!(note(&l, "local/grass").contains("larger than what the running game made room for"));
     assert_ne!(l.changed(), 0, "the restart that applies it is offered");
 }
+
+#[test]
+fn an_emulator_mods_asset_patch_is_not_served_as_a_file() {
+    // (a bare `romfs/` folder, the emulators' layout: its `.lspatch` is an asset patch, as in a manifest mod)
+    let disk = MemDisk::new();
+    disk.put("/p/mods/grass/romfs/Data/x.bin.LSPATCH", "patch");
+    disk.put("/p/mods/grass/romfs/Data/y.bin", "y");
+    // (romfslite/ under romfs/, as on the emulators; romfs_ext/'s files are no RomFS files)
+    disk.put("/p/mods/grass/romfslite/Data/y.bin", "lite");
+    disk.put("/p/mods/grass/romfslite/Data/z.bin", "z");
+    disk.put("/p/mods/grass/romfs_ext/Data/w.bin.ips", "PATCHEOF");
+    disk.put("/p/mods/grass/romfs_ext/Data/v.bin.stub", "");
+    disk.put("/p/mods/grass/romfslite/Data/x.bin.lspatch", "lite patch");
+    let sources = [LayerSource {
+        id: "local/grass".into(),
+        switched: false,
+        content: None,
+        base: Some(PathBuf::from("/p/mods/grass")),
+        language: None,
+    }];
+    let layers = content::layers::Layers::new();
+    let mut b = layers.builder();
+    let (files, n, _, _) = build_layers(&disk, Path::new("/p/modcache"), &sources, None, &mut b, None);
+    assert_eq!((files, n), (5, 1));
+    assert!(b.find(&content::layers::key("Data/x.bin.lspatch")).is_none(), "never served as a file");
+    assert!(b.find(&content::layers::key("Data/x.bin")).is_none(), "no game files read: not applied");
+    let y = b.find(&content::layers::key("Data/y.bin")).unwrap();
+    assert!(y.copies().len() == 1 && y.top().unwrap().host.ends_with("romfs/Data/y.bin"), "romfs/ over romfslite/");
+    assert!(b.find(&content::layers::key("Data/z.bin")).is_some());
+    assert!(
+        b.find(&content::layers::key("Data/w.bin.ips")).is_none()
+            && b.find(&content::layers::key("Data/w.bin")).is_none()
+    );
+}
+
+#[test]
+fn a_package_of_the_new_romfs_folders_alone_is_unpacked_for_its_files() {
+    for n in ["romfs/a.bin", "romfslite/a.bin", "romfs_ext/a.bin.ips", "romfs_ext/a.bin.stub", "patches/a.json"] {
+        assert!(package_file_served(n), "{n}");
+    }
+    for n in ["mod.toml", "src/main.ts", "romfsx/a.bin", "romfs_extra/a"] {
+        assert!(!package_file_served(n), "{n}");
+    }
+}
+
+#[test]
+fn a_layers_romfs_patch_takes_the_place_of_its_romfslite_one() {
+    let disk = MemDisk::new();
+    disk.put("/m/romfslite/Data/x.bin.lspatch", "lite");
+    disk.put("/m/romfs/Data/X.bin.LSPATCH", "romfs");
+    let layers = content::layers::Layers::new();
+    let mut b = layers.builder();
+    let mut parts = content::merge::Parts::default();
+    add_tree(&disk, &mut b, Path::new("/m/romfslite"), "", 1, 0, &mut parts);
+    add_tree(&disk, &mut b, Path::new("/m/romfs"), "", 1, 0, &mut parts);
+    assert_eq!(parts.assets.len(), 1);
+    assert!(parts.assets[0].host.ends_with("romfs/Data/X.bin.LSPATCH"));
+}
+
+/// F1 (#3774): a package whose only files are the emulators' other RomFS folders is unpacked and served.
+#[test]
+fn a_package_of_romfslite_alone_is_served() {
+    let d = scratch("package-romfslite");
+    std::fs::create_dir_all(d.join("mods")).unwrap();
+    let manifest = "id = \"a/lite\"\nname = \"a/lite\"\nversion = \"1.0.0\"\napi = \"0.3\"\n";
+    let zip = code_mods::testkit::zip_stored(&[
+        ("mod.toml", manifest.as_bytes()),
+        ("romfslite/UI/a.bin", b"lite"),
+        ("romfs_ext/UI/gone.bin.stub", b""),
+    ]);
+    std::fs::write(d.join("mods/lite.lsmod"), zip).unwrap();
+    std::fs::write(d.join("profile.json"), br#"{"v":1,"mods":[{"id":"a/lite","on":true}]}"#).unwrap();
+    let mut l = Loader::new(LoaderConfig {
+        disk: Arc::new(crate::disk::OsDisk),
+        packages: Arc::new(crate::loader::ArchivePackages),
+        game_dir: d.clone(),
+        profile: Some(d.clone()),
+        cache_dir: d.join("modcache"),
+        ..config(&Arc::new(MemDisk::new()), &[])
+    });
+    l.scan();
+    let layers = content::layers::Layers::new();
+    assert_eq!(l.publish_layers(&layers, None, None), 1, "its romfslite/ file");
+    let a = layers.live().find(&content::layers::key("UI/a.bin")).and_then(|e| e.served().map(Path::to_owned));
+    assert!(a.is_some_and(|p| p.ends_with("romfslite/UI/a.bin")));
+    std::fs::remove_dir_all(&d).unwrap();
+}

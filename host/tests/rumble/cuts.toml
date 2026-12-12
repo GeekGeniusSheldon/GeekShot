@@ -1,0 +1,44 @@
+# Pieces of host/pad_sdl.c the rumble checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[rumble_pads]
+source = "host/pad_sdl.c"
+between = ["static struct {\n", "} pads[MAX_PADS];"]
+
+[rumble_hd]
+source = "host/pad_sdl.c"
+parts = [{block = "static void hd_open(int i, void *gc) {"}, {block = "static int hd_poll(int i, const uint8_t side[3][4], long long now) {"}]
+
+[rumble_switch_poll]
+source = "host/pad_sdl.c"
+block = "static int switch_poll(int i, int64_t now, int strength) {"
+
+[rumble_map]
+source = "host/nn_hid.c"
+between = ["static float rumble_motor(float amp", "static SRWLOCK vibration_send_lock"]
+
+[[rumble_map.mutant]]
+name = "no crossfade: the light motor takes every band from 160 Hz"
+replace = [["#define RUMBLE_LIGHT_BOTTOM 200.0f", "#define RUMBLE_LIGHT_BOTTOM 160.001f"]]
+
+[rumble_strength]
+source = "host/pad_sdl.c"
+block = "static void rumble_strength(unsigned heavy, unsigned light, int percent, uint16_t out[2]) {"
+
+# (vibration_permission: nn_hid.c's vibration send and PermitVibration)
+[vibration_permission]
+source = "host/nn_hid.c"
+parts = [{between = ["static float rumble_motor", "static void vibration_value_idle"]},
+         {between = ["HLE(_ZN2nn3hid6detail15PermitVibrationEb)", "HLE(_ZN2nn3hid29IsOunceVibrationDeviceMounted"]}]
+
+[[vibration_permission.mutant]]
+name = "the game's values still play while vibration is not permitted"
+replace = [["    if (!vibration_permitted) {\n        ReleaseSRWLockExclusive(&vibration_send_lock);\n        return;\n    }\n", ""]]
+
+# (refresh: a held rumble sent again before SDL's one-second effect ends)
+[rumble_due]
+source = "host/pad_sdl.c"
+block = "static int rumble_due("
+
+[[rumble_due.mutant]]
+name = "a held rumble sent only when it changes"
+replace = [["if ((lo || hi) && now - sent_ns >= 500000000LL) return 1;", ""]]

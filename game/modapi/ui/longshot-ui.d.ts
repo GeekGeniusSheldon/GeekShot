@@ -249,7 +249,7 @@ declare module "longshot/ui" {
   }
   /** A style's definition: its properties, and those that apply while the node (or its nearest Pressable or Choice) is in
    *  a state, in this order over the base: hover, focus, press, selected, disabled; then keys, while the player uses the
-   *  keys or the controller rather than the pointer (the whole UI's mode: a Choice's arrows). */
+   *  keys or the controller rather than the pointer. */
   export interface StyleDef extends StyleProps {
     hover?: StyleProps;
     focus?: StyleProps;
@@ -317,15 +317,15 @@ declare module "longshot/ui" {
   }
   /** A box: a flex (or grid) container, its look its style. */
   /** focusRow: it is the row of the control inside it (a settings row): in the keys' and the pad's mode the focus's
-   *  highlight is drawn on it whole, label and control; the pointer's hover stays on the control alone. */
+   *  highlight is drawn on it whole, label and control; pointer feedback stays on the clickable part. */
   /** onOpen: at a slot filler's root, the slot it fills chosen again by its host (its `epoch` moved on: the Insert
    *  menu's Mods tab chosen again), to go back to its top. */
   /** density: at a HUD root, everything in it at this scale, 0.5 to 1 (as a Window's density). inert: the controls in it
    *  are drawn, and take no focus and no pointer (a Section's shut rows). page: its name (128 bytes) as a page: the Scroll
    *  it is in keeps where it was scrolled on it, and it the control focused last in it (by its focusKey), while the game
    *  runs; another page in the same Scroll starts at its own place. */
-  /** part: what it is of the SliderBase it is in, "track" or "fill"; or "handle", the drag handle of the item it is in,
-   *  in a list with onReorder. */
+  /** part: what it is of the SliderBase it is in, "track", "thumb" or "fill"; "step" for a Choice arrow cell
+   *  whose chevron mirrors in RTL, or "handle" for the drag handle of an item in a list with onReorder. */
   /** onReorder: the box is a list the player puts in order, its children the items. The pointer drags an item by its
    *  handle (part "handle"); with the focus in an item, Ctrl+Space or the controller's Y grabs it, Up and Down move it,
    *  Enter, Space or Y drop it, Esc or B put it back. Told once an item is dropped at another place; give the children
@@ -337,7 +337,7 @@ declare module "longshot/ui" {
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
     focusRow?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
-    part?: "track" | "fill" | "handle"; builtinTheme?: boolean;
+    part?: "track" | "thumb" | "fill" | "step" | "handle"; builtinTheme?: boolean;
     onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
     /** The label and help of the control the player is at in this root (the focused one, or with the pointer the one
      *  under it), as they change; both "" for none. The kit's HelpLine shows them. */
@@ -353,8 +353,7 @@ declare module "longshot/ui" {
   export function Icon(props: NodeProps & ({ name: IconName; item?: never } | { item: string; name?: never }) &
     { tint?: Color }): UiNode;
   /** What the focus reaches and the player presses: any children. Its states (hover, focus, press, selected, disabled)
-   *  are its styles' and its children's. focusRow: it is a row of its own (a labelled Checkbox's): the pointer shows by
-   *  its `hover` style alone, with no edge; the edge is the keys' and the pad's. */
+   *  are its styles' and its children's. focusRow: it is a row of its own (a labelled Checkbox's): hover fills the row. Keys and the pad outline it. */
   export function Pressable(props: InputProps & ChildrenProps & {
     selected?: boolean; onPress?: () => void; focusRow?: boolean;
   }): UiNode;
@@ -386,7 +385,8 @@ declare module "longshot/ui" {
     onChange?: (value: number) => void }): UiNode;
   /** The behaviour of the kit's Choice, with no look of its own: its children are its look (they take its states, as a
    *  Pressable's do). Left and Right step through the options (round at the ends), A opens them as a list over
-   *  everything, the pointer opens that list; the value shown is its children's to draw. banner: a menu in the host's banner (the Insert menu's power menu): drawn as its icon (`name`) at the banner's
+   *  everything, a click opens that list. With a direct Text child marked part="value", clicks to its left and right step it.
+   *  banner: a menu in the host's banner (the Insert menu's power menu): drawn as its icon (`name`) at the banner's
    *  action place, reached from the page's top Tabs as their last stop (E past the last tab, Right on the last), its
    *  options a dropdown under it; value -1 chooses none, and onChange(index) is the option picked. */
   export function ChoiceBase(props: InputProps & { options: readonly string[]; value: number;
@@ -523,6 +523,9 @@ declare module "longshot/ui" {
    *  characters, three of a mod's at once and five in all, the oldest making way. A mod's go when it stops. */
   export function notify(text: string, options?: NotifyOptions): void;
   export function hideGameHud(): Handle;
+
+  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
+  export function setHudVisibility(element: "minimap", visible: boolean): Handle;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */
   export type ActionButton = "A" | "B" | "X" | "Y";
   /** Shows `command` on the game's action ring, on the Switch button `button`, in place of what the game shows there,
@@ -668,9 +671,9 @@ declare module "longshot/ui/kit" {
   export function Button(props: {
     onPress?: () => void; disabled?: boolean; label?: string; help?: string; focusKey?: string; autoFocus?: boolean;
     onFocus?: () => void; onBlur?: () => void; onReset?: () => void; style?: StyleRef; children?: UiNode;
-    /** "secondary": the inputs' well across its room (a settings row's action, as a Choice looks); "primary": an
-     *  important action, the accent's fill; "ghost": no cell until the focus or the pointer is on it. */
-    variant?: "default" | "secondary" | "primary" | "ghost";
+    /** "row" fills a settings row, "secondary" fills the space beside a label, "primary" marks an important
+     *  action and "ghost" stays clear until hovered or focused. */
+    variant?: "default" | "secondary" | "primary" | "ghost" | "row";
   }): UiNode;
   /** On or off as a checkbox; with a label, a settings row that is the control whole: a click anywhere on it (its
    *  label, the room between, the box) checks it once, and the pointer lights the row. labelled false: the box alone,
@@ -680,8 +683,8 @@ declare module "longshot/ui/kit" {
     focusKey?: string; autoFocus?: boolean; onReset?: () => void; style?: StyleRef; labelled?: boolean;
   }): UiNode;
   /** One of `options` by its index `value` (-1: none): with the keys and the pad Left and Right step through them and A
-   *  opens the list; with the pointer, a dropdown. */
-  export function Choice(props: InputProps & { options: readonly string[]; value: number;
+   *  opens the list; click an arrow to step or the value to open the list. */
+  export function Choice(props: InputProps & { options: readonly string[]; value: number; valueText?: string;
     onChange?: (index: number) => void }): UiNode;
   /** A number along a track: its value shown at its end as its own text of the step (options) or the number and its
    *  unit; displayScale shows the number times it. commitOnRelease: onChange once, as a drag ends. */

@@ -3,7 +3,7 @@
 // them, the compute fallback where not, and for the task + mesh draws of the GPUs task_mesh_fallback_default names on
 // Windows), 1 Native (no fallback where there are mesh shaders), 2 Compute (the fallback on every GPU). A launch switch,
 // RX_VK_MESH_SHADERS, not a menu row: changing it translates every shader again and drops the pipeline caches for no gain
-// a player could see. A mesh_shaders= line in longshot_options.ini does not choose. Nothing of Vulkan here: tests/test_mesh_mode_switch.py, tests/test_task_mesh_fallback_devices.py.
+// a player could see. A mesh_shaders= line in longshot_options.ini does not choose. Nothing of Vulkan here: gpu/vk/tests/mesh/mesh_mode.cpp, gpu/vk/tests/mesh/task_mesh_fallback_devices.cpp.
 #pragma once
 #include <cctype>
 #include <cstdint>

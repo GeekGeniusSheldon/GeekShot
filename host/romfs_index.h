@@ -1,14 +1,15 @@
-/* (longshot) The game's RomFS read in place from the player's .nup, through the index the builder wrote into the game
+/* (longshot) The game's RomFS read in place from the player's .nup or .nx, through the index the builder wrote into the game
    folder (longshot_romfs.idx: builder/crates/game-files/src/romfs.rs has the format). The builder no longer unpacks the
    26 GB: each file is read from the .nup at its offset, as it is, or (a file the .nup keeps as a zstd frame) its frame
-   read whole and decoded by the caller (romfs.c, when the file is opened).
+   read whole and decoded by the caller (romfs.c, when the file is opened). NX block runs are read and checked
+   inside the index reader, so romfs.c sees the same interface as for raw NUP files.
 
    The index is read whole at open, checked (every entry within the .nup, the names in order) and never changes after:
    every lookup is a binary search over it, and every read a positional read on the .nup's one handle (pread; on
    Windows an overlapped ReadFile that waits for its own), so any number of threads read at once with no lock. Paths
    are the RomFS's, '/' or '\' between their parts (runs of them one), case as the game spells them.
 
-   Plain C with no host dependency, so tests/romfs_test.c builds it alone. */
+   Plain C with the same hos_zs_frame decoder as romfs.c, so builder/crates/game-files/testdata/romfs_test.c builds it alone. */
 #ifndef HOS_ROMFS_INDEX_H
 #define HOS_ROMFS_INDEX_H
 #include <stddef.h>

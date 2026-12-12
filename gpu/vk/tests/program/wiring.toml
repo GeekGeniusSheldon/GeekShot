@@ -1,0 +1,36 @@
+# The programs' wiring (tests/README.md): text a source must have (or lack).
+
+# (program_hooks: the ABI's table and constants, the draw path asking the hooks)
+[[rule]]
+file = "host/rx_backend.c"
+has = [".clipboard_put = host_clipboard_put,", ".game_program_hooks = game_program_hooks,",
+       ".game_programs_seen = game_programs_seen,", ".scene_rgba16f = host_scene_rgba16f,"]
+why = "vk_host fills version 66's, 72's and 73's members"
+
+[[rule]]
+file = "game/game.h"
+has = ["#define GAME_HOOK_WATCH 1\n", "#define GAME_HOOK_PIPELINE 2\n", "#define GAME_HOOK_CURVE 3\n", "#define GAME_HOOK_CONSTANT 4\n",
+       "#define GAME_HOOK_HISTORY 5\n", "#define GAME_PASS_AFTER_DRAW 4\n", "const struct GameProgramHookList *game_program_hooks(void);"]
+why = "the hooks' kinds and list as the mods' ABI numbers them"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["hooks->patch(ub_prog_key, index, cur->mapped + at, n,", "hooks->bias(p.key,", "fx_run_after(cmd, key, tex)", "ht->history(p.key)",
+       "history_blend(cmd, tex, level, layer, hk)", "cb.dyn_fast.hooks_gen == hooks_gen"]
+why = "a draw asks the hooks for its constants, bias, effects after it and history; the fast path follows the hooks' generation"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["program_hooks_poll();"]
+why = "the replay takes the game's new hook list"
+
+[[rule]]
+file = "gpu/vk/fx_list.h"
+has = ["case GAME_PASS_AFTER_DRAW: return MKWVK_FX_AFTER_DRAW;"]
+why = "a pass after a program's draw maps to the effects' own"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["GONE(RX_VK_PSYCHOV35_DLSS,"]
+lacks = ["SW(RX_VK_PSYCHOV35_DLSS"]
+why = "PsychoV35 is the hdr mod's curve: the old switch is only a removed name"

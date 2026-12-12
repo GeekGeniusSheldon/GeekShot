@@ -1,6 +1,31 @@
 use super::*;
 use std::collections::HashMap;
 
+#[test]
+fn pack_uses_its_own_start_slot_and_saves_and_the_parents_env_file() {
+    let p = scratch("pack");
+    let pack = p.join("modpacks/local.test");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(p.join("profile.json"), r#"{"v":1,"start_slot":"slot_03"}"#).unwrap();
+    std::fs::write(pack.join("modpack.json"), r#"{"v":1,"name":"Test","start_slot":"slot_07"}"#).unwrap();
+    std::fs::write(pack.join("longshot_env.txt"), "HOS_T_TEST=2").unwrap();
+    std::fs::write(p.join("longshot_env.txt"), "HOS_T_TEST=1").unwrap();
+    let vars = [("LONGSHOT_PROFILE", p.as_path()), ("LONGSHOT_MODPACK", pack.as_path())];
+    let get = real_of(&vars);
+    let env = resolve(&get, &p, None);
+    assert_eq!(env.get("HOS_START_SLOT"), Some("7"));
+    assert_eq!(env.get("LONGSHOT_BUILD_NAME"), Some("Test"));
+    assert_eq!(env.get("HOS_T_TEST"), Some("1"));
+    assert_eq!(crate::user_folder::saves_of(&get).unwrap(), Some(pack.join("saves")));
+    assert!(!p.join("saves").exists());
+    std::fs::write(pack.join("modpack.json"), r#"{"v":1}"#).unwrap();
+    assert_eq!(resolve(&get, &p, None).get("HOS_START_SLOT"), None);
+    for any in [false, true] {
+        assert!(refused("LONGSHOT_MODPACK", "other", any).is_some());
+    }
+    let _ = std::fs::remove_dir_all(&p);
+}
+
 fn scratch(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("build-core-game-env-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -128,7 +153,8 @@ fn the_file_is_hos_env_file_s_else_the_profile_s_else_the_game_folder_s() {
 fn the_start_slot_is_the_profile_s() {
     let d = scratch("slot");
     std::fs::write(d.join("profile.json"), r#"{"v":1,"start_slot":"slot_07"}"#).unwrap();
-    let e = resolve_text(&|_| Some("3".into()), Some(("HOS_START_SLOT=5\n", true)), Some(&d));
+    let e =
+        resolve_text(&|k| (k == "HOS_START_SLOT").then(|| "3".into()), Some(("HOS_START_SLOT=5\n", true)), Some(&d));
     assert_eq!((e.get("HOS_START_SLOT"), e.unset.as_slice()), (Some("7"), &["HOS_START_SLOT".to_owned()][..]));
     std::fs::write(d.join("profile.json"), r#"{"v":1,"start_slot":"slot_100"}"#).unwrap();
     let e = resolve_text(&|_| None, None, Some(&d));
@@ -272,6 +298,39 @@ fn apply_sets_the_command_s_environment_and_says_its_notes() {
     assert!(said.iter().any(|l| l.starts_with("env: longshot_env.txt: HOS_SANDBOX left out")), "{said:?}");
     assert!(said.iter().any(|l| l.contains("HOS_T_NO_SUCH is set, and is not a switch")), "{said:?}");
     let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Developer runs use the same command environment and channel hello as a player start.
+#[test]
+fn a_developer_run_shares_the_profile_and_keeps_the_pack_separate() {
+    let p = scratch("pack-command");
+    let pack = p.join("modpacks/local.test");
+    std::fs::create_dir_all(&pack).unwrap();
+    std::fs::write(pack.join("modpack.json"), r#"{"v":1,"name":"Flora","start_slot":"slot_12"}"#).unwrap();
+    std::fs::write(p.join("dev.txt"), "LONGSHOT_MODPACK=other\nHOS_START_SLOT=9\nHOS_T_TEST=1\n").unwrap();
+    let mut c = std::process::Command::new(p.join("longshot-game"));
+    c.current_dir(&p)
+        .arg("--user")
+        .arg(p.join("user"))
+        .env("HOS_ENV_FILE", "dev.txt")
+        .env("LONGSHOT_PROFILE", &p)
+        .env("LONGSHOT_MODPACK", &pack)
+        .env("LONGSHOT_BUILD_NAME", "queue test")
+        .env("HOS_START_SLOT", "6");
+    apply(&mut c, &mut |_| {});
+    assert_eq!(real(&c)("HOS_START_SLOT"), Some("12".into()));
+    assert_eq!(real(&c)("LONGSHOT_BUILD_NAME"), Some("Flora · queue test".into()));
+    assert_eq!(real(&c)("HOS_T_TEST"), Some("1".into()));
+    let start = crate::channel::Start::of(&c);
+    assert_eq!(start.settings, Some(p.join("settings/settings.toml")));
+    assert_eq!(start.saves, Some(pack.join("saves")));
+    assert_eq!(start.saves_refused, None);
+    assert!(!p.join("saves").exists());
+    c.env("LONGSHOT_MODPACK", "relative");
+    let refused = crate::channel::Start::of(&c);
+    assert!(refused.saves.is_none() && refused.saves_refused.is_some());
+    assert!(!p.join("saves").exists(), "never fall back to the parent's saves");
+    let _ = std::fs::remove_dir_all(&p);
 }
 
 /// A relative `HOS_ENV_FILE` is the game's working folder's: the command's, else the builder's own, which the game

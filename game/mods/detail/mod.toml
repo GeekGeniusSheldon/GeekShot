@@ -1,0 +1,122 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/detail"
+name = "View distance"
+version = "1.0.0"
+description = "Model detail, vegetation, bloom and fog resolution."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["hooks.unsafe"]
+system = { enabled = "always" }
+sites = ["lod.modelStartCoefDocked", "lod.modelStartCoefHandheld", "foliage.lodDistances", "foliage.undergrowthDistances", "foliage.groundDetail", "bloom.resolutionScale", "volumeFog.resScale"]
+
+[[settings]]
+id = "view_distance_preset"
+textWhen = [
+  { when = "view.custom", text = "Custom" },
+  { when = "value == 0 && (view.tier == 0)", text = "Auto (Performance)" },
+  { when = "value == 0 && (view.tier == 1)", text = "Auto (Original)" },
+  { when = "value == 0 && (view.tier == 2)", text = "Auto (High)" },
+  { when = "value == 0 && (view.tier == 3)", text = "Auto (Very High)" },
+  { when = "value == 0 && (view.tier == 4)", text = "Auto (Ultra)" },
+  { when = "value == 0 && (view.tier == 5)", text = "Auto (Extreme)" },
+]
+type = "choice"
+options = ["Auto", "Performance", "Original", "High", "Very High", "Ultra", "Extreme"]
+default = 0
+label = "View distance preset"
+help = "Choose distances together. This clears individual distance overrides and keeps your simulated grass choices."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "world", order = 0 }
+
+[[settings]]
+id = "lod_distance"
+textWhen = [
+  { when = "value == 6 && (view.tier == 0)", text = "Auto (75%)" },
+  { when = "value == 6 && (view.tier == 1)", text = "Auto (100%)" },
+  { when = "value == 6 && (view.tier == 2)", text = "Auto (125%)" },
+  { when = "value == 6 && (view.tier == 3)", text = "Auto (150%)" },
+  { when = "value == 6 && (view.tier == 4 || view.tier == 5)", text = "Auto (200%)" },
+]
+type = "choice"
+options = ["75%", "88%", "Game's", "125%", "150%", "200%", "Auto"]
+default = 6
+label = "Object detail distance"
+help = "How far scenery and terrain keep their more detailed models."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "world", order = 1 }
+
+[[settings]]
+id = "foliage_distance"
+textWhen = [
+  { when = "value == 5 && (view.tier == 0)", text = "Auto (75%)" },
+  { when = "value == 5 && (view.tier == 1)", text = "Auto (100%)" },
+  { when = "value == 5 && (view.tier == 2)", text = "Auto (125%)" },
+  { when = "value == 5 && (view.tier == 3 || view.tier == 4 || view.tier == 5)", text = "Auto (150%)" },
+]
+type = "choice"
+options = ["60%", "75%", "Game's", "125%", "150%", "Auto"]
+default = 5
+label = "Tree and bush distance"
+help = "How far trees, bushes and their low tree shadows reach."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "vegetation", order = 2 }
+
+[[settings]]
+id = "ground_detail_distance"
+textWhen = [
+  { when = "value == 0 && (view.tier == 0 || view.tier == 1)", text = "Auto (100%)" },
+  { when = "value == 0 && (view.tier == 2)", text = "Auto (200%)" },
+  { when = "value == 0 && (view.tier == 3)", text = "Auto (300%)" },
+  { when = "value == 0 && (view.tier == 4 || view.tier == 5)", text = "Auto (400%)" },
+]
+type = "choice"
+options = ["Auto", "100%", "150%", "200%", "250%", "300%", "350%", "400%"]
+default = 0
+label = "Ground detail distance"
+help = "How far pebbles and small flowers remain visible, including their shadows."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "vegetation", order = 3 }
+
+[[settings]]
+id = "view_reset_auto"
+type = "button"
+label = "Reset to recommended"
+help = "Restore Auto for all distances and simulated grass on this page."
+verb = "Reset"
+place = { tab = "sim_turf_settings", section = "sun", order = 30 }
+
+[[settings]]
+id = "view_reset_original"
+type = "button"
+label = "Restore original game settings"
+help = "Restore Original for all distances and simulated grass on this page."
+verb = "Reset"
+place = { tab = "sim_turf_settings", section = "sun", order = 31 }
+
+[[settings]]
+id = "bloom_resolution"
+type = "choice"
+label = "Bloom resolution"
+help = "Lower values soften the glow around bright lights."
+options = ["50%", "75%", "Original"]
+default = 2
+store = "options"
+presetExempt = true
+place = { tab = "graphics", section = "detail", before = "shadow_resolution" }
+
+[[settings]]
+id = "fog_resolution_limit"
+type = "choice"
+label = "Fog resolution limit"
+help = "Caps the resolution of fog and light shafts without changing fog density."
+options = ["50%", "75%", "Original"]
+default = 2
+store = "options"
+presetExempt = true
+hideWhen = "fog_volumetric_off != 0"
+place = { tab = "fog_settings", order = 15 }

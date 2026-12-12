@@ -20,6 +20,8 @@ export default {
     await game.frames(2);
     assert.deepEqual(game.faults, [], "no fault");
     assert.ok(game.menuRow("grass_distance"), "its row in the Insert menu");
+    game.setSetting("grass_distance", 0);
+    await game.frames(2);
     assert.equal(game.setting("grass_distance"), 0);
     assert.deepEqual(game.gfx.constants, [], "Game's: no hook, nothing copied");
     for (const [choice, factor] of [[3, 4], [1, 2], [2, 3]]) {

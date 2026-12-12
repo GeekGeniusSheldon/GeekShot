@@ -322,7 +322,7 @@ const XESS_FILES: &[File] = &[
 ];
 
 /// NVIDIA Streamline 2.14.16's release zip, which its runtime comes out of: its URL and SHA-256 (scripts/sl_sdk.py's
-/// URL and ZIP_SHA256, tests/test_sl_sdk.py).
+/// URL and ZIP_SHA256, tests/py/test_sl_sdk.py).
 const SL_ZIP: (&str, &str) = (
     "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
     "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b",

@@ -20,7 +20,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | Function | Writes | Values |
 |---|---|---|
 | `flags.set(name, value)` (`longshot/game`) | any flag that is a switch or a counter, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; a flag with a [range](#ranges) within it |
-| `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to 999 |
+| `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to his wallet's size (`player.state().maxRupees`) |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `player.setSpeedRate(rate)`, `player.clearSpeedRate()` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it (the two together 0.25 to 4 times his own). One mod holds it at once. `setSpeedRate` is taken in play only (`false` outside it, whoever holds the rate); in play, another mod's `setSpeedRate` throws `ArgumentError` naming the holder. `clearSpeedRate` ends the mod's own hold at any time, a load too (`true` when it held one) | 0.25 to 4 |
@@ -75,9 +75,11 @@ writes. Two rules say when:
   frame's frozen records, and `flags.get` reads the value before the writes: every mod sees the same frame, whatever
   the others write. From the next frame on, reads see the new values.
 
-How the game takes it: a **counter** (an Int flag: life, rupees, the game's other counts) is written in place; a
-**switch** (a Bool flag) goes through the game's own setter, the one it uses itself, which also queues the save's copy
-and is applied at the game's next update. Either way the next frame reads it.
+How the game takes it: a **switch** (a Bool flag) goes through the game's own setter, the one it uses itself, and a
+**counter** (an Int flag: rupees, keys, the game's other counts) through the game's own adder, by its difference from
+the value it has; both also queue the save's copy and are applied at the game's next update (#3719: a counter written
+in place was not in the next save). Link's life and magic are the exception: written in place, as they are kept up
+against his own records frame by frame. Either way the next frame reads it.
 
 **A speed rate is a hold, not a queued write.** `player.setSpeedRate` follows the first rule (taken in play only, `false`
 outside it), but nothing waits for the frame's writes: a taken call sets the rate at once, in Longshot's own state, and
@@ -103,7 +105,7 @@ and the table below is the flags' and `player.set`'s.
 `flag`, not `name`: an error's `name` is its class's.)
 
 A value outside the range is **refused, not clamped**: the mod learns it asked for too much, and nothing changes.
-Clamp it yourself (`Math.min(p.rupees + 5, 999)`). The error's message says which rule refused it.
+Clamp it yourself (`Math.min(p.rupees + 5, p.maxRupees)` (from `player.state()`)). The error's message says which rule refused it.
 
 ## Flags no mod writes
 
@@ -128,7 +130,7 @@ saved", and why a mod that changes progression should say so in its description.
 | Flag | Values | Why |
 |---|---|---|
 | `PlayerStatus.Life` | 0 to `PlayerStatus.MaxLife` now | quarter hearts, never more than the hearts Link has |
-| `PlayerStatus.CurrentRupee` | 0 to 999 | not the wallet's size: `player.state().maxRupees` reads that, and a count above it is the game's to handle (whether it clamps it is not checked yet) |
+| `PlayerStatus.CurrentRupee` | 0 to `maxRupees` now | the wallet's size (200, 500 or 1000 rupees), the same `player.state().maxRupees` reads |
 
 Every switch is 0 or 1, and every counter fits 32 bits (−2,147,483,648 to 2,147,483,647), as the game keeps them.
 
@@ -136,7 +138,8 @@ Every switch is 0 or 1, and every counter fits 32 bits (−2,147,483,648 to 2,14
 
 A write changes the game's own data, and **the game saves its data as it always does**: the next save, by the player or
 the game's own autosave, is meant to keep the change (a switch's, written through the game's setter, goes to the
-save's copy with it; a counter's is [not yet checked](#not-yet-checked-in-the-game)). There is no separate copy:
+save's copy with it, and so does a counter's, through the game's adder; Link's life and magic, written in place,
+are [not yet checked](#not-yet-checked-in-the-game)). There is no separate copy:
 
 - turning the mod off (or any stop of it) **undoes its changes not saved yet**, each only where the game still has the
   mod's value; changes already in a save stay ([lifecycle](scripting.md#undoing-a-mods-changes)). A mod whose folder
@@ -213,7 +216,7 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 |---|---|
 | Link's position as a flag | Not a flag: `player.setPosition` moves him through his character controller's own method, as the Debug tab's Mark and Return do, within his map (a change of map is the game's own event's) |
 | Link's velocity | Read (`player.state().velocity`, his controller's), not written |
-| The wallet | Read (`player.state().maxRupees`), not written; the rupee range stays 999 |
+| The wallet | Read (`player.state().maxRupees`), not written; it bounds the rupee range |
 | Heart containers | Progress the game gives with its items; [items](items.md) leaves hearts out for now |
 | Options, floats, texts and other kinds of flag | Their meanings are not known well enough to check a value; refused with `WriteRefusedError` (`reason` `"kind"`) |
 
@@ -222,8 +225,7 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 These need a run in the game before the writes leave preview:
 
 - a switch written through the game's setter shows up by the next frame, and is in the next save;
-- a counter written in place is in the next save (the setter queues the save's copy of a switch; whether a counter
-  written in place reaches the save at once or at the game's own next change of it is not yet known);
+- Link's life and magic, written in place, are in the next save;
 - the HUD follows a life or rupee write (the hearts and the rupee count redraw);
 - the moment a write is made (after the last `update` listener, at the acquire phase): that the game's own update in
   that frame does not overwrite a counter the mods just wrote. Link's life is the exception found so far: the game copies
@@ -249,7 +251,8 @@ into the fake game's `schema.json` and into the reference. The game applies them
 rules changes in the same commit; the fake game's `lib/services.js` applies them in the same order. Both queue what
 passes and make it after `update` (`Services::writes_apply_step`, in the services' frame after the update event; the
 fake game's `_applyWrites`). The writes themselves are `game_core::flags`': `set_bool_queued` (the game's Bool setter,
-through `game_call`) and `set_int`, called by `api::services::writes`. To deny a flag or bound one, add an entry
+through `game_call`), `add_int_queued` (the game's Int adder, for a counter) and `set_int` (Link's life and magic),
+called by `api::services::writes`. To deny a flag or bound one, add an entry
 with its reason to the schema and to `api::services::writes`' table, and run `cargo run -p schema-gen`. `player.set`
 takes the options record `PlayerChanges`, whose fields must be exactly the ranges' `field`s (the generator checks both
 ways); a record parameter is the generator's (an options record whose fields the adapter hands over by name, as a

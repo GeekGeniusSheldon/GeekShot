@@ -50,6 +50,9 @@ export interface SettingsHostDecl {
   /** A choice's values in the order its list shows them (Render resolution's Auto, then lowest to highest); empty: as
    *  declared. The values keep their numbers: only the list's order changes. */
   readonly shownOrder: readonly number[];
+  /** A slider's named values, in the order the menu lists them (`[]` none): the row is then a dropdown of them and
+   *  Custom, with the slider's field under it while the value is none of them. */
+  readonly presets: readonly { readonly label: string; readonly value: number; readonly hint: string }[];
   /** The texts of `lo` onwards when they never change (a toggle's Off and On); else empty, and `texts` gives each. */
   readonly choices: readonly string[];
   /** A choice's hint for each of its values from `lo` (`""` none), whatever the value is now: what a search reads.
@@ -86,9 +89,19 @@ export interface SettingsHostStatus {
   readonly question: "" | "restart" | "keep";
   /** The Output resolution preview's seconds left before it goes back by itself (0: none). */
   readonly previewSeconds: number;
-  /** The latest save asked for with the button `save`: which one, counted from 1, and how it went (`""` none yet).
-   *  `"saved"` once the game's save is written. */
-  readonly save: { readonly run: number; readonly state: "" | "saving" | "saved" | "failed" };
+  /** The latest save request, numbered from 1. The state is empty before the first request.
+   *  "saved" means the host committed the save. On failure, `why` identifies the title screen, loading,
+   *  a conversation or cutscene ("cutscene"), or the game's pause menu ("paused").
+   *  The menu checks once per frame. If it still sees no new write after two seconds, it reports "busy"
+   *  and cancels any pending quit or restart. The game may still save later. Until the write starts,
+   *  otherwise valid retries report "busy" immediately. While the game writes progress.sav, the menu
+   *  rejects new requests with an empty `why`.
+   *  For other failures and whenever the state is not "failed", `why` is empty. */
+  readonly save: {
+    readonly run: number;
+    readonly state: "" | "saving" | "saved" | "failed";
+    readonly why: "" | "cutscene" | "loading" | "title" | "paused" | "busy";
+  };
   /** While the question is `"restart"`: the labels of the settings a restart applies, in the menu's order ("the mods"
    *  for the mods' order or switches); else empty. */
   readonly restart: readonly string[];
@@ -236,7 +249,7 @@ contexts = ["mod"]
 doc = """What the renderer does now: the question it waits on (Restart Needed, or the Output resolution preview's Keep \
 changes and its seconds left), the microphone test's state and levels, the upscaler that runs, whether the menu is \
 open, whether a mod's permission prompt waits. `changed` fires when any of it moves on."""
-returns = { type = "value", doc = "`{ question, previewSeconds, restart, mic: { state, levels }, upscaler, menuOpen, prompt, save: { run, state } }`: `restart` the labels of the settings a restart applies, while the question is Restart Needed; `prompt` true while a mod's permission prompt waits (the Mods tab draws it); `save` the latest Save's request and how it went." }
+returns = { type = "value", doc = "`{ question, previewSeconds, restart, mic: { state, levels }, upscaler, menuOpen, prompt, save: { run, state, why } }`: `restart` the labels of the settings a restart applies, while the question is Restart Needed; `prompt` true while a mod's permission prompt waits (the Mods tab draws it); `save` the latest request number, its state and the reason for any failure." }
 ts = "status(): SettingsHostStatus"
 
 [[function]]
@@ -303,6 +316,16 @@ params = [
 ]
 returns = { type = "bool", async = true, doc = "True once bound." }
 ts = "bind(key: string, slot: number, input: number | string | null, swap: boolean): Promise<boolean> & { readonly call: number }"
+
+[[function]]
+name = "reset"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """Reset a player mod's menu row. Removes its override so it follows the pack preset, including presets added later. A normal set to the same value remains an explicit choice. Rejects unknown or locked rows."""
+params = [{ name = "key", type = "string", doc = "The player mod row's key." }]
+returns = { type = "bool", async = true, doc = "True once taken." }
+ts = "reset(key: string): Promise<boolean> & { readonly call: number }"
 
 [[event]]
 name = "changed"

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // (longshot) Whether the pipeline cache's file (cache/longshot_vk_pipelines.bin, 1.2 GB after a preparation) is read
 // at the start (vk_draw.cpp pcache_init), where RX_VK_PCACHE_LOAD does not say, and how NVIDIA's own shader cache is found for
-// that. Nothing of Vulkan here: tests/test_pcache_load.py.
+// that. Nothing of Vulkan here: gpu/vk/tests/pipeline/pcache_load.cpp.
 //
 // Read, the file is handed whole to vkCreatePipelineCache and the driver keeps its copy in the process's private memory for
 // the session. On Linux NVIDIA's driver keeps its own shader cache too, with room for the preparation's pipelines

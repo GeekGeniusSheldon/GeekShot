@@ -10,7 +10,7 @@
 //
 // Reach counts the live imports by span class (class c holds spans in [2^(c-1), 2^c)); bound() is 2^c of the highest class with
 // one in it, an upper bound on every span counted (within twice the largest). Adding and removing are O(1) and O(64); nothing is
-// allocated. Pure: no Vulkan. Tests: tests/test_import_reach.py (tests/import_reach_test.cpp).
+// allocated. Pure: no Vulkan. Tests: gpu/vk/tests/memory/import_reach.cpp (tests/import_reach_test.cpp).
 #pragma once
 #include <bit>
 #include <cstdint>

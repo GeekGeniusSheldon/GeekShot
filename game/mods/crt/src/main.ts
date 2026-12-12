@@ -2,9 +2,10 @@
 // (ported from gpu/vk/settings/crt.cpp, #1633; the player's guide: docs/user/graphics-and-controls.md). TypeScript, through
 // the public API alone: an output effect of longshot/gfx (docs/modding/gfx.md#output-effects) and two settings.
 //
-// The effect is two passes over the picture at present, after the window's scaling, frame generation and the HUD,
+// The effect runs at present, after the window's scaling, frame generation and the HUD,
 // before Longshot's overlays. effects/downsample.glsl reduces the picture into a virtual raster of the mod's size (240,
-// 480 or 720 lines, at most half the output's height, as wide as its aspect makes them; RGBA8, an area-weighted box), and
+// 480 or 720 lines, at most half the output's height, as wide as its aspect makes them; RGBA8, an area-weighted box).
+// The Lottes styles decode that raster into linear light once before filtering. Then
 // the filter's shader (effects/lottes.glsl, hyllian.glsl, zfast.glsl, the pinned libretro sources' adapters:
 // third_party/crt_shaders) draws the output from it, sampled nearest (zfast: linear) with an opaque-black edge. The
 // shaders are compiled beside them by `Longshot.exe mod shaders`.

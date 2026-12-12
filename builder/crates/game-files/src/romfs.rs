@@ -20,7 +20,7 @@
 //! 0x00  "LSRI"
 //! 0x04  u32 version (1)
 //! 0x08  u32 entries
-//! 0x0c  u32 flags (0)
+//! 0x0c  u32 flags (0 NUP, 1 NX)
 //! 0x10  u64 the .nup's size
 //! 0x18  [32] the .nup's TOC SHA-256 (its header's, at +0x18)
 //! 0x38  u32 the .nup's path's length in bytes
@@ -33,11 +33,15 @@
 //! then  the names: each file's path under the romfs, "/" between its parts, UTF-8, not 0-terminated
 //! ```
 //!
+//! For NX the identity is the selected header's declared size and SHA-256. All entries have codec 2, offset and stored
+//! are the first block reference and count. After the names come the selected 256-byte NX header, the
+//! 24-byte NX block descriptors in reference order and the integrity table (length at header +112).
+//!
 //! Folders are not listed: a folder is the common start of the names under it (sorted, they are together). An
 //! incomplete dump's damaged files point at their stand-ins' data ([`stand_ins`]).
 
 use crate::le::{le32, le64};
-use crate::nup::{Nup, Part, Title, read_at};
+use crate::nup::{Nup, Part, Title, nx, read_at};
 use crate::zstd::starts_as_zstd;
 use build_core::{Error, IoContext, Result};
 use std::fs::File;
@@ -63,7 +67,7 @@ pub struct Entry {
     pub size: u64,
     /// The data's size in the .nup.
     pub stored: u64,
-    /// 0: the file as it is; 1: a zstd frame of `stored` bytes whose content is the file.
+    /// 0 raw, 1 a zstd frame, 2 an NX run (`offset` is the first reference, `stored` is the count).
     pub codec: u8,
 }
 
@@ -93,7 +97,9 @@ pub fn entries(nup: &Nup, t: &Title, progress: &mut dyn FnMut(usize, usize)) -> 
     let mut out = Vec::with_capacity(files.len());
     for (k, (name, i)) in files.iter().enumerate() {
         let r = &nup.files[*i];
-        let (codec, stored) = if r.size == 0 {
+        let (codec, stored) = if nup.nx.is_some() {
+            (2, r.stored)
+        } else if r.size == 0 {
             (0, 0)
         } else if r.codec == 1 {
             (1, r.stored)
@@ -128,6 +134,9 @@ pub fn damaged(nup: &Nup, entries: &[Entry], progress: &mut dyn FnMut(usize, usi
 
 /// The first `n` bytes of an entry's file.
 fn head(nup: &Nup, e: &Entry, n: usize) -> Result<Vec<u8>> {
+    if let Some(nx) = &nup.nx {
+        return nx.read(nup.file(), e.offset, e.stored, n);
+    }
     if e.codec == 0 {
         let mut b = vec![0u8; n.min(e.size as usize)];
         let got = read_at(nup.file(), &mut b, e.offset)
@@ -228,10 +237,10 @@ pub const MAX_NUP_PATH: usize = 1023;
 /// Why the game would refuse an index of these entries (sorted by name) of a .nup of `nup_len` bytes, if it would:
 /// host/romfs_index.c's `entries_sane`, check for check, so the builder refuses at build time what the game would
 /// refuse at its start (a change to one is a change to both: `the_host_s_reader` feeds them the same indexes).
-fn refused(entries: &[Entry], nup_len: u64) -> Option<String> {
+fn refused(entries: &[Entry], nup_len: u64, nx: Option<&nx::Blocks>) -> Option<String> {
     let mut prev: Option<&str> = None;
     for e in entries {
-        if e.name.is_empty() || e.name.len() > usize::from(u16::MAX) || e.codec > 1 {
+        if e.name.is_empty() || e.name.len() > MAX_NUP_PATH || (if nx.is_some() { e.codec != 2 } else { e.codec > 1 }) {
             return Some(format!("an entry of no name, too long a name or an unknown codec ({:?})", e.name));
         }
         // (a zstd-stored file is decoded whole in memory: at most 1 GB, its frame at most a little larger than its
@@ -241,7 +250,11 @@ fn refused(entries: &[Entry], nup_len: u64) -> Option<String> {
         }
         // (every file's data inside the .nup, one at offset 0 too)
         let extent = if e.codec == 1 { e.stored } else { e.size };
-        if extent > nup_len || e.offset > nup_len - extent {
+        if let Some(nx) = nx {
+            if !nx.fits(e.offset, e.stored, e.size) {
+                return Some(format!("{}: invalid NX block run", e.name));
+            }
+        } else if extent > nup_len || e.offset > nup_len - extent {
             return Some(format!("{}: its data runs past the .nup's end", e.name));
         }
         if prev.is_some_and(|p| p.as_bytes() >= e.name.as_bytes()) {
@@ -269,7 +282,7 @@ pub fn encode(nup: &Nup, nup_path: &Path, entries: &[Entry]) -> Result<Vec<u8>> 
         Error::player(
             "nup_path_not_unicode",
             format!(
-                "The .nup's path {} is not valid Unicode: move it to a folder with a plain name.",
+                "The game file's path {} is not valid Unicode: move it to a folder with a plain name.",
                 nup_path.display()
             ),
         )
@@ -278,24 +291,29 @@ pub fn encode(nup: &Nup, nup_path: &Path, entries: &[Entry]) -> Result<Vec<u8>> 
         return Err(Error::player(
             "nup_path_too_long",
             format!(
-                "The .nup's path {} is {} bytes long, more than the game takes ({MAX_NUP_PATH}): move it to a folder \
+                "The game file's path {} is {} bytes long, more than the game takes ({MAX_NUP_PATH}): move it to a folder \
                  with a shorter path.",
                 nup_path.display(),
                 path.len()
             ),
         ));
     }
-    if let Some(why) = refused(entries, nup.len) {
+    if let Some(why) = refused(entries, nup.indexed_len(), nup.nx.as_ref()) {
         return Err(Error::player(
             "nup_damaged",
             format!(
-                "The .nup {} lists its files in a way the game can't read ({why}): copy it again from the dumper, or \
+                "The package {} lists its files in a way the game can't read ({why}): copy it again from the dumper, or \
                  dump the game again.",
                 nup_path.display()
             ),
         ));
     }
-    Ok(write_index(nup.len, &nup.toc_sha256, path, entries))
+    let mut out = write_index(nup.indexed_len(), &nup.toc_sha256, path, entries);
+    if let Some(nx) = &nup.nx {
+        out[12] = 1;
+        nx.append(&mut out);
+    }
+    Ok(out)
 }
 
 /// An index's bytes as they are, checked or not (the tests make damaged ones with it).
@@ -355,7 +373,7 @@ pub fn index(nup: &Nup, t: &Title, game: &Path, progress: &mut dyn FnMut(f64)) -
 pub const INDEX_NOTE: &str = ".longshot_romfs.json";
 
 /// The rules an index is made by: [`VERSION`] (raised by hand for a change of format) and the hash of the sources that
-/// decide what it holds (game-files' build.rs: romfs.rs, nup.rs, zstd.rs, le.rs), so an index made by other code is
+/// decide what it holds (game-files' build.rs: romfs.rs, nup.rs, nx.rs, zstd.rs, le.rs), so an index made by other code is
 /// made again.
 pub const RECIPE: &str = concat!("romfs index 1, sources ", env!("ROMFS_SOURCES"));
 
@@ -421,6 +439,7 @@ pub fn identity(path: &Path) -> Option<(u64, [u8; 32])> {
 pub struct Index {
     nup: PathBuf,
     file: File,
+    nx: Option<nx::Blocks>,
     entries: Vec<Entry>,
 }
 
@@ -436,16 +455,24 @@ impl Index {
             (le32(&raw, 8) as usize, le32(&raw, 0x38) as usize, le32(&raw, 0x3c) as usize);
         let table_at = (HEADER + path_len).div_ceil(8) * 8;
         let names_at = table_at + count * ENTRY;
-        if path_len > MAX_NUP_PATH || raw.len() != names_at + names_len {
+        if path_len > MAX_NUP_PATH || raw.len() < names_at + names_len {
             return Err(bad());
         }
+        let tail = &raw[names_at + names_len..];
+        let nx = match le32(&raw, 12) {
+            0 if tail.is_empty() => None,
+            1 => Some(nx::Blocks::from_index(tail, le64(&raw, 16))?),
+            _ => return Err(bad()),
+        };
         let nup = PathBuf::from(std::str::from_utf8(&raw[HEADER..HEADER + path_len]).map_err(|_| bad())?);
         let mut entries = Vec::with_capacity(count);
         for k in 0..count {
             let e = &raw[table_at + k * ENTRY..table_at + (k + 1) * ENTRY];
             let (no, nl) = (le32(e, 24) as usize, u16::from_le_bytes([e[28], e[29]]) as usize);
-            let name =
-                raw.get(names_at + no..names_at + no + nl).and_then(|n| std::str::from_utf8(n).ok()).ok_or_else(bad)?;
+            let name = raw[names_at..names_at + names_len]
+                .get(no..no + nl)
+                .and_then(|n| std::str::from_utf8(n).ok())
+                .ok_or_else(bad)?;
             if crate::nup::package_parts(name).is_err() || e[31] != 0 {
                 return Err(bad());
             }
@@ -458,28 +485,38 @@ impl Index {
             });
         }
         // (what the game refuses, refused here, before the .nup is opened as the game does: host/romfs_index.c)
-        if refused(&entries, le64(&raw, 0x10)).is_some() {
+        if refused(&entries, le64(&raw, 0x10), nx.as_ref()).is_some() {
             return Err(bad());
         }
         let gone = |why: String| {
             Error::player(
                 "nup_moved",
                 format!(
-                    "The game reads its files from your .nup {}, which {why}. Build again from the .nup where it is now, \
-                     or, for the same .nup moved, point the game folder at it: longshot-builder index --game <the .nup> \
+                    "The game reads its files from your game file {}, which {why}. Build again from its current location, \
+                     or, for the same file moved, point the game folder at it: longshot-builder dev index --game <file> \
                      --out <the game folder>.",
                     nup.display()
                 ),
             )
         };
         let file = File::open(&nup).map_err(|_| gone("is not there".into()))?;
-        let mut head = [0u8; 0x80];
-        let n = read_at(&file, &mut head, 0).at(&nup)?;
         let len = file.metadata().at(&nup)?.len();
-        if n < 0x80 || len != le64(&raw, 0x10) || head[24..56] != raw[0x18..0x38] {
+        let indexed = le64(&raw, 0x10);
+        let same = if let Some(map) = &nx {
+            use sha2::Digest;
+            len >= indexed
+                && nx::header(&file).is_ok_and(|h| h == map.header && sha2::Sha256::digest(h)[..] == raw[24..56])
+        } else {
+            let mut head = [0u8; 0x80];
+            len == indexed
+                && read_at(&file, &mut head, 0).at(&nup)? == head.len()
+                && &head[..4] == b"NUP\x01"
+                && head[24..56] == raw[24..56]
+        };
+        if !same {
             return Err(gone("is not the one the game was built from".into()));
         }
-        Ok(Index { nup, file, entries })
+        Ok(Index { nup, file, nx, entries })
     }
 
     /// The .nup it reads.
@@ -507,6 +544,9 @@ impl Index {
     /// A whole file's bytes.
     pub fn read(&self, rel: &str) -> Result<Vec<u8>> {
         let e = self.find(rel).ok_or_else(|| Error::format("romfs", format!("no file {rel}")))?;
+        if let Some(nx) = &self.nx {
+            return nx.read(&self.file, e.offset, e.stored, e.size as usize);
+        }
         let mut data = vec![0u8; if e.codec == 1 { e.stored } else { e.size } as usize];
         let n = read_at(&self.file, &mut data, e.offset).at(&self.nup)?;
         if n != data.len() {
@@ -714,6 +754,8 @@ mod tests {
                 with(&|e| (e[raw].offset, e[raw].size, e[raw].stored) = (0, len + 1, len + 1)),
                 "nup_damaged",
             ),
+            // (the host's 1024-byte lookup buffer must also hold the terminating zero)
+            ("member_too_long", with(&|e| e.last_mut().unwrap().name = "é".repeat(512)), "nup_damaged"),
             // (the names out of order: a lookup is a binary search)
             ("unsorted", with(&|e| e.swap(0, 1)), "nup_damaged"),
             // (two zstd-stored entries at one offset, of other sizes: a read of the smaller's copy as the larger's
@@ -771,12 +813,12 @@ mod tests {
         let t = nup.pick_title(None).unwrap().clone();
         index(&nup, &t, &d, &mut |_| {}).unwrap();
         let (path, good) = entries_of(&std::fs::read(d.join(INDEX_FILE)).unwrap());
-        assert_eq!(refused(&good, nup.len), None);
+        assert_eq!(refused(&good, nup.len, None), None);
         // (a raw file at offset 0 inside the .nup is taken, as the game takes it)
         let mut at_0 = good.clone();
         let raw = at_0.iter().position(|e| e.codec == 0 && e.size > 0).unwrap();
         at_0[raw].offset = 0;
-        assert_eq!(refused(&at_0, nup.len), None);
+        assert_eq!(refused(&at_0, nup.len, None), None);
         for (name, bytes, code) in refused_indexes(&nup, &path, &good) {
             let bad = d.join(format!("{name}.idx"));
             std::fs::write(&bad, &bytes).unwrap();
@@ -788,12 +830,10 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
-    /// host/romfs_index.c, built with the C compiler on the PATH (`cc`, or `CC`), reads the same bytes as the folder an
-    /// extraction makes, from four threads (tests/romfs_index_test.c). Left out where there is no compiler.
     /// `sources` (from the repository) built into `exe` with `-Werror`, with the vendored zstd decoder as it is (no
     /// assembly): whether it built.
     #[cfg(unix)]
-    fn build_c(cc: &str, repo: &Path, d: &Path, exe: &Path, sources: &[&str], defines: &[&str]) -> bool {
+    pub(super) fn build_c(cc: &str, repo: &Path, d: &Path, exe: &Path, sources: &[&str], defines: &[&str]) -> bool {
         let zstd = repo.join("third_party/zstd/lib");
         let mut objects = Vec::new();
         for (k, src) in [
@@ -841,7 +881,7 @@ mod tests {
     }
 
     /// host/zs.c streams a .zs file the .nup wraps in a frame of its own without decoding it whole
-    /// (tests/zs_test.c). Left out where there is no compiler.
+    /// (builder/crates/game-files/testdata/zs_test.c). Left out where there is no compiler.
     #[cfg(unix)]
     #[test]
     fn the_host_streams_a_wrapped_zs() {
@@ -863,7 +903,7 @@ mod tests {
             &repo,
             &d,
             &exe,
-            &["tests/zs_test.c", "host/romfs.c", "host/romfs_index.c"],
+            &["builder/crates/game-files/testdata/zs_test.c", "host/romfs.c", "host/romfs_index.c"],
             &["-DHOS_ZS_ALONE"]
         ));
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata");
@@ -916,7 +956,7 @@ mod tests {
                 &repo,
                 &d,
                 &exe,
-                &["tests/romfs_test.c", "host/zs.c", "host/romfs.c", "host/romfs_index.c"],
+                &["builder/crates/game-files/testdata/romfs_test.c", "host/zs.c", "host/romfs.c", "host/romfs_index.c"],
                 &["-DHOS_ZS_ALONE"]
             ),
             "the C reader builds"
@@ -983,3 +1023,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "nx_tests.rs"]
+mod nx_tests;

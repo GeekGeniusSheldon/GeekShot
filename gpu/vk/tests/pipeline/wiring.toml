@@ -1,0 +1,87 @@
+# The pipeline code's wiring (tests/README.md): text a source must have (or lack).
+
+# (test_bounded_wait: the load-at-create start waits through bounded_wait.h, #1373, #1405)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ['#include "bounded_wait.h"']
+why = "precompile_at_create's wait for the start's builds is bounded_wait.h's"
+
+# ---- the drivers' own shader caches (driver_cache_env.h; driver_cache_env, driver_cache_env_source) ----
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["#include \"driver_cache_env.h\""]
+why = "vk_draw.cpp counts and names the drivers' caches through driver_cache_env.h"
+
+[[rule]]
+file = "docs/dev/developing.md"
+has = ["vk: driver shader cache:", "longshot_driver_env.txt"]
+why = "the developer docs explain the driver shader cache lines and the environments' records"
+
+# ---- the programs the driver faulted on stay out of it (driver_faults.h, issue 996; driver_faults.cpp) ----
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["#include \"driver_faults.h\"", "constexpr VkResult kDriverFault = (VkResult)-77;",
+       "q.set_serial(driver_faults_mode() == 2 || dev.policy.fault_gate_serial);",
+       "std::clamp(atoi(getenv(\"RX_VK_DRIVER_FAULTS\")), 0, 2)"]
+why = "the quarantine is driver_faults.h's, a fault its own result, one build at a time where device_policy.h says or RX_VK_DRIVER_FAULTS=2, the switch read as 0, 1 or 2"
+
+[[rule]]
+file = "gpu/vk/device_policy.h"
+has = ["p.fault_gate_serial = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;"]
+why = "the serial gate is AMD's Windows driver's, where the hang was seen"
+
+# (gpl_libraries: the cold libraries' jobs, their counts in the frame statistics, the default cache of a part)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["jobs_push([job, i] { gpl_build_cold(*job->p, job->s, job->at, job->topo, i + 1, job->cold[i]); });",
+       "thread_local VkPipelineCache driver_ask_cache = VK_NULL_HANDLE;"]
+why = "a cold library is handed to a worker with a job a waiting draw would not run; a part outside the pipeline cache gets none"
+
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["if (draw_stats4(&links, &link_ms, &lib_hits, &lib_cold, &lib_built, &lib_build_ms))"]
+why = "the libraries had, cold and built by the workers are in the frame statistics"
+
+# (pcache_fetch_lock: every build with a cache is one that holds it from a fetch; the close's bound)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["if (serial) jobs_push_serial(std::move(build), failed, true);", "create_cached(guarded_graphics_held, ci, pl)",
+       "create_cached(guarded_compute_held, ci, pl)", "int pipeline_cache_close_wait_ms() { return kFetchQueueMs; }"]
+why = "the game's dispatches are built serially first, builds hold the cache from fetches, and XeSS's close waits kFetchQueueMs"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ['#include "pcache_load.h"']
+why = "pcache_load_off decides by pcache_load.h's rule (pcache_load)"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ['#include "pcache_stamp.h"']
+why = "pcache_drop_stale judges the cache's files by pcache_stamp.h"
+
+[[rule]]
+file = "gpu/vk/vk_programs.cpp"
+has = ["ip.shaderModuleIdentifierAlgorithmUUID, pipelines_stamp_ok);"]
+why = "the module identifiers (longshot_module_ids.bin) are kept across a program cache format change, as the rest of the pipeline side"
+
+# (precompile_save: the header and the switch)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ['#include "precompile_save.h"']
+why = "the precompile's save before the title is precompile_save.h's rule"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["\nSW(RX_VK_PRECOMPILE_SAVE_S,"]
+why = "RX_VK_PRECOMPILE_SAVE_S has its row"
+
+# ---- (batch 22) the state lists' programs given back ----
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_STATE_GIVE_BACK, kill, bool,"]
+why = "RX_VK_STATE_GIVE_BACK has its row"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["if (budget_ms <= 0 || program_modules_dropped(p)) return false;"]
+why = "quick_pipeline makes only what is required, never with its program's modules let go (saveload_warm_cache's guard)"

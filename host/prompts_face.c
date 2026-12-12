@@ -1,6 +1,6 @@
 /* (longshot) The button prompts' faces (host/prompts.c): their names and the Switch's default pad inputs, as the build draws
    them (prompts_faces.h, generated from builder/crates/build-assets/src/prompts/faces.rs), and the face Auto picks for a
-   controller by its name and the type SDL gives it. tests/test_prompt_auto_face.py compiles this file. */
+   controller by its name and the type SDL gives it. host/tests/prompts/auto_face.c compiles this file. */
 #include "prompts_parts.h"
 #include "prompts_faces.h"
 #include "hd_rumble.h"   /* (hd_rumble_kind: SDL's types of the Switch's controllers) */

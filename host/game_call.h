@@ -38,13 +38,17 @@ int game_call(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *args,
 
 /* What game_call_more adds to a call, for a call made as the game's own code makes it: x8 (AAPCS64's indirect result: the
    address the callee writes a returned record to) and LR as the caller gives them, in place of the context's x8 and LR 0;
-   and s0 and s1 as the callee left them (a float result, a position). */
+   and s0 and s1 as the callee left them (a float result, a position). A mod's call (hooks.call) also gives float
+   arguments in v0.. and reads the float results of up to v3. */
 typedef struct {
     int set_x8;
     uint64_t x8;
     int set_lr;
     uint64_t lr;
     float *s0, *s1;   /* (not NULL: the callee's s0, s1, the low 32 bits of v0, v1) */
+    int nvargs;               /* v0.. set from vargs[0..nvargs), each its low 64 bits, the upper half zeroed; 0 to 8 */
+    const uint64_t *vargs;
+    uint64_t *vret;           /* not NULL: the low 64 bits of the callee's v0, v1, v2 and v3 */
 } GameCallMore;
 
 /* game_call with *more (NULL: game_call itself): the same refusals, core rule and context put back */

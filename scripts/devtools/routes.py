@@ -10,7 +10,7 @@ A route is recorded by the game itself (host/input_movie.c, HOS_INPUT_ROUTE=1) f
 controller, motion, the mouse camera's turns, the Debug tools' actions and rows, the loads (anchors), Link's positions
 and the camera's angles, as numbers. Nothing in it is read from the game's files or memory words: no guest words (the
 camera's state block, its inputs), no addresses (the menu mouse's screens and buttons), no texts but the format's. That
-is what `check` holds it to, as tests/test_routes.py does in CI, so a route can be committed like a play profile.
+is what `check` holds it to, as tests/py/test_routes.py does in CI, so a route can be committed like a play profile.
 """
 import argparse
 import json

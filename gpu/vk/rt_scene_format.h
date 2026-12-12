@@ -3,7 +3,7 @@
 // same linear light, values past 1 included; the tone map runs after every RT pass. A pass that writes the scene through a
 // storage image has one build for each (the shader's SCENE_RGBA16F define, shaders/rt_scene_format.glsl), picked by the
 // target's own format each time, so a change of the HDR setting while the game runs takes the other build at the next frame
-// and the game's new targets. Nothing of Vulkan here, so that tests/test_rt_scene_format.py can build and run it without the game.
+// and the game's new targets. Nothing of Vulkan here, so that gpu/vk/tests/rt/rt_scene_format.cpp can build and run it without the game.
 #pragma once
 
 #include <cstdint>

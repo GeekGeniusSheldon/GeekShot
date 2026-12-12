@@ -99,6 +99,7 @@ pub fn wanted(exe: &Path, args: &[String]) -> Option<Vec<String>> {
 struct PlayArgs {
     /// `--profile <id or dir>` overrides the default player profile.
     profile: Option<String>,
+    modpack: Option<String>,
     builds_dir: Option<String>,
     /// The game's arguments: every other one, and all after a `--`.
     rest: Vec<String>,
@@ -120,6 +121,8 @@ fn split_args(args: &[String]) -> PlayArgs {
         };
         if let Some(v) = option("--profile") {
             p.profile = Some(v);
+        } else if let Some(v) = option("--modpack") {
+            p.modpack = Some(v);
         } else if let Some(v) = option("--builds-dir") {
             p.builds_dir = Some(v);
         } else {
@@ -327,7 +330,7 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
                     format!(
                         "Longshot isn't set up yet: the profile {} names no game files. Set it up with your launcher \
                          (RecompLauncher's Easy Setup), which builds it from your copy of the game, or build it once \
-                         with longshot-builder build --profile <this profile> --game <your .nup file or dump folder>.",
+                         with longshot-builder build --profile <this profile> --game <your .nup, .nx or dump folder>.",
                         dir.display()
                     ),
                 )
@@ -584,6 +587,7 @@ impl Host for Player<'_> {
             // (the mod store: the profile's mods from sources, read through their records; the sandbox reads it)
             .env(play::MOD_STORE_VAR, play::mod_store())
             .envs(self.env.iter().map(|(k, v)| (k, v)));
+        play::game_profile(&mut c, profile);
         // (a restart the game asked for: not a Safe start again, nor --set's settings, which were the first start's)
         if again {
             for var in play::ONE_OFF_VARS {
@@ -650,6 +654,13 @@ impl Host for Player<'_> {
         let status = build_core::run_game_with(
             &mut c,
             &mut |pid| {
+                if modhook::packs::parent(profile).is_some() {
+                    let folder = crate::after::folder_of(program);
+                    let stamp = folder.file_name().and_then(|s| s.to_str()).unwrap_or("default");
+                    if let Err(e) = modhook::packs::remember(profile, self.version, stamp, true) {
+                        tracing::warn!("could not record pack build: {e}");
+                    }
+                }
                 if foreground {
                     build_core::allow_game_foreground(pid);
                 }
@@ -739,7 +750,17 @@ pub fn request(req: PlayRequest) -> Result<(Vec<String>, modhook::Env), String> 
         .profile
         .to_str()
         .ok_or_else(|| format!("the profile folder {} is not named in Unicode", req.profile.display()))?;
-    let mut args = vec!["--profile".to_string(), profile.to_string(), "--".to_string()];
+    let mut args = if let Some(parent) = modhook::packs::parent(&req.profile) {
+        vec![
+            "--profile".to_string(),
+            parent.to_string_lossy().into_owned(),
+            "--modpack".to_string(),
+            req.profile.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            "--".to_string(),
+        ]
+    } else {
+        vec!["--profile".to_string(), profile.to_string(), "--".to_string()]
+    };
     for a in req.game_args {
         args.push(a.into_string().map_err(|a| format!("the game's argument {a:?} is not Unicode"))?);
     }
@@ -1024,7 +1045,7 @@ pub fn run_with(
     }
     let env = env.as_slice();
     crate::after::set_builder(release, builder);
-    let PlayArgs { profile, builds_dir, rest } = split_args(&args);
+    let PlayArgs { profile, modpack, builds_dir, rest } = split_args(&args);
     if let Some(dir) = builds_dir {
         if dir.is_empty() {
             say("--builds-dir needs a directory.", true, true);
@@ -1092,6 +1113,24 @@ pub fn run_with(
     }
     if let Some(modules) = upscalers {
         p.upscalers = modules;
+    }
+    let profile = if let Some(name) = modpack {
+        match modhook::packs::resolve(&profile, &name) {
+            Ok(dir) => dir,
+            Err(e) => {
+                say(&e.to_string(), true, true);
+                return FAILED;
+            }
+        }
+    } else {
+        profile
+    };
+    if modhook::packs::parent(&profile).is_some()
+        && !env.iter().any(|(key, _)| key == play::SAFE_START_VAR)
+        && let Err(why) = check_pack(&version, &profile)
+    {
+        say(&why, true, true);
+        return FAILED;
     }
     // (a crash record of an earlier run nobody showed: shown first)
     for folder in crate::after::game_folders(&version) {
@@ -1175,6 +1214,21 @@ pub fn run_with(
     }
 }
 
+/// The same check as the launcher's version picker, using the selected builder and store.
+pub(crate) fn check_pack(version: &Path, dir: &Path) -> Result<(), String> {
+    let cx = modhook::BuilderCx::resolve(
+        version,
+        Some(dir),
+        build_driver::layout::cache_root(build_driver::env_os),
+        modhook::Output::Text,
+        &|_| std::process::ExitCode::FAILURE,
+        &|_| false,
+    );
+    build_driver::read::source_mods_whole(&cx.cache_dir, dir, &mut |line| eprintln!("{line}"))
+        .map_err(|e| e.to_string())?;
+    modhook::with_modtool(&cx, |m| modhook::packs::require_fit(m).map_err(|e| e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1252,6 +1306,7 @@ mod tests {
     fn its_own_options_are_taken_and_the_rest_goes_to_the_game() {
         let play = |profile: Option<&str>, rest: &str| PlayArgs {
             profile: profile.map(String::from),
+            modpack: None,
             rest: words(rest),
             ..PlayArgs::default()
         };

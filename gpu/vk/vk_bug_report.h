@@ -4,7 +4,7 @@
 // at their defaults, and a picture of the game's frame without the menu (vk_replay.cpp's shot_ask takes it at its next
 // present, into the game's own temp folder, and it goes to the builder as a file of the game's, never a path). The builder
 // adds this PC, where the player is, the switches and both logs, the home folder and the user's name out of them. Nothing
-// is sent anywhere: the player attaches the files to an issue. Apart from Vulkan and the menu, for tests/test_bug_report.py.
+// is sent anywhere: the player attaches the files to an issue. Apart from Vulkan and the menu, for gpu/vk/tests/menu/bug_report.cpp.
 // And this PC's CPU and system, as the renderer's report lines and the performance summaries say them.
 #pragma once
 

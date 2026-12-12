@@ -7,7 +7,7 @@
 
 /* The SDK's memcpy, memmove, memset, memcmp, strlen and strcmp done by the host's: ENTRY_HOOK_SYM(_FROM)s, spliced at the entry of the
    SDK's own functions by the lift (builder/crates/edits/src/entry_hooks.rs), which stay behind them. Each does what the SDK's does for
-   every call it takes (tests/test_libc_hooks.py): memcpy is the SDK's memmove-safe one (overlapping copies come out as
+   every call it takes (host/tests/libc/): memcpy is the SDK's memmove-safe one (overlapping copies come out as
    memmove's), memcpy, memmove and memset return the destination as they found it in x0, memcmp and strcmp the difference of
    the first unequal bytes (unsigned) as a 32-bit int, zero-extended in x0 as the SDK's leaves it. What they write is marked
    for the GPU mirror's scan as the lifted stores mark it: every 4 KB page of the range, after the data (HOS_WRITTEN).

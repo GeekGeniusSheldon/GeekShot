@@ -1,5 +1,5 @@
 // Which cards keep every large decoded ASTC texture as BC3, the finer blocks (UI, characters) too (vk_texture.cpp).
-// tests/test_astc_bc_policy.py
+// gpu/vk/tests/texture/astc_bc_policy.cpp
 #pragma once
 #include <cstdint>
 

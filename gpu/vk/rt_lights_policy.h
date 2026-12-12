@@ -1,5 +1,5 @@
 // The lantern lights as the ray tracing passes read them (rt_emitters_policy.h makes them, rt_light_grid.h holds them, shaders/rt_lights.glsl reads them): the record, and the
-// arithmetic that lights a point with one light, with no Vulkan in it, so that tests/test_rt_lights.py builds and runs it without the game.
+// arithmetic that lights a point with one light, with no Vulkan in it, so that gpu/vk/tests/rt/rt_lights.cpp builds and runs it without the game.
 //
 // A light is a sphere in the game's lamp units: its colour is an irradiance at the sphere's radius, and the game's own lit programs weigh a sphere lamp the same way
 // (window clamp(1 - (d / range)^4)^2, then 1 / max(d / radius, 1)^2). Or an AREA light, a glowing surface or a pane (area > 0): its colour is the surface's radiance, its record has the

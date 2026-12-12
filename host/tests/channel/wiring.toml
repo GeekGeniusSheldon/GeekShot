@@ -1,0 +1,18 @@
+# The builder channel's wiring (tests/README.md): text a source must have.
+
+# (test_builder_channel: the game's variable is the builder's, and no switches file may set it. File-wide: the old check
+# looked inside env_own's PATH_BY_NAME list)
+[[rule]]
+file = "host/builder_channel.h"
+has = ['#define LONGSHOT_BUILDER_CHANNEL "LONGSHOT_BUILDER_CHANNEL"']
+why = "the variable's name the game reads"
+
+[[rule]]
+file = "builder/crates/build-core/src/channel.rs"
+has = ['pub const ENV: &str = "LONGSHOT_BUILDER_CHANNEL";']
+why = "build_core::channel gives the same name host/builder_channel.h reads"
+
+[[rule]]
+file = "builder/crates/build-core/src/env_own.rs"
+has = ['"LONGSHOT_BUILDER_CHANNEL",']
+why = "longshot_env.txt may not set the channel (build_core::env_own refuses it by name)"

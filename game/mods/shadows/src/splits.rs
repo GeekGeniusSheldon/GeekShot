@@ -92,7 +92,9 @@ pub fn slices(s: &[f32], o: &[f32], n: usize) -> Vec<(f32, f32)> {
 /// What the split hook keeps between fits.
 #[derive(Debug, Clone, Default)]
 pub struct SplitFit {
-    /// Cascade 0's and cascade 1's far ends asked for; 0 for the game's.
+    /// Sun shadow reach, independent of the two inner cascade ends.
+    pub(crate) distance: i64,
+    /// The first two cascade ends in metres, zero for the game's.
     want: [f64; 2],
     /// The game's splits as last seen.
     game: [f32; MAX + 1],
@@ -120,7 +122,12 @@ impl SplitFit {
     /// At the cascade fit's start, `view` its view: the moved splits written into the sun's view's array. The line to
     /// log, the first time they are refused.
     pub fn fit(&mut self, view: u64) -> Option<String> {
-        if !self.on() || view == 0 || hooks::sun_view() != Some(view) {
+        if view == 0 || hooks::sun_view() != Some(view) {
+            return None;
+        }
+        let distance = api::settings::view_distance::resolve(4, self.distance, api::settings::view_distance::current());
+        // Restore a retained far plane even when the inner cascade override is disabled.
+        if !self.on() && distance == 2 && self.put_ok == 0 {
             return None;
         }
         let asked = layout::VIEW_CASCADES.read(view)?.cast_signed().max(1); // (the game's clamp, main+0x712f6c)
@@ -135,6 +142,7 @@ impl SplitFit {
         for (k, v) in s.iter_mut().enumerate().take(n + 1) {
             *v = mem::read::<f32>(sa, 4 * k as u64)?;
             if self.put_ok >> k & 1 == 0 || *v != self.put[k] {
+                self.put_ok &= !(1 << k);
                 self.game[k] = *v; // (the game's, new)
             }
         }
@@ -142,6 +150,14 @@ impl SplitFit {
             *v = mem::read::<f32>(oa, 4 * k as u64)?;
         }
         let mut want = self.game;
+        // Use the original far plane even if the game retains our previous array.
+        let scale = match distance {
+            1 => 0.75,
+            3 => 1.25,
+            4 => 1.5,
+            _ => 1.0,
+        };
+        want[n] *= scale;
         for j in 0..2 {
             if j + 1 < n && self.want[j] > 0.0 {
                 #[allow(clippy::cast_possible_truncation, reason = "the game's splits are floats")]
@@ -150,16 +166,22 @@ impl SplitFit {
                 }
             }
         }
-        let sl = slices(&want, &o, n);
-        let ok = sl.iter().enumerate().all(|(k, &(lo, hi))| {
-            lo < hi
-                && (k == 0 || {
-                    let (plo, phi) = sl[k - 1];
-                    lo > plo && hi > phi && lo < phi + 1e-3
-                })
-        });
+        let valid = |candidate: &[f32]| {
+            let sl = slices(candidate, &o, n);
+            sl.iter().enumerate().all(|(k, &(lo, hi))| {
+                lo < hi
+                    && (k == 0 || {
+                        let (plo, phi) = sl[k - 1];
+                        lo > plo && hi > phi && lo < phi + 1e-3
+                    })
+            })
+        };
+        // Prefer valid explicit inner ends when a shorter last cascade would cross them.
+        if !valid(&want) && scale < 1.0 {
+            want[n] = self.game[n];
+        }
         let mut note = None;
-        if !ok {
+        if !valid(&want) {
             if !self.refused {
                 self.refused = true;
                 note = Some(format!(
@@ -170,10 +192,14 @@ impl SplitFit {
             }
             want = self.game;
         }
-        for k in 1..n {
+        for k in 1..=n {
             if want[k] != s[k] && mem::write::<f32>(sa, 4 * k as u64, want[k]) {
                 self.put[k] = want[k];
-                self.put_ok |= 1 << k;
+                if want[k] == self.game[k] {
+                    self.put_ok &= !(1 << k);
+                } else {
+                    self.put_ok |= 1 << k;
+                }
             }
         }
         note
@@ -283,6 +309,43 @@ mod tests {
                 assert!(sl[k].0 > sl[k - 1].0 && sl[k].0 < sl[k - 1].1 && sl[k].1 > sl[k - 1].1, "{sl:?}");
             }
             assert!(((sl[0].1 - sl[1].0) - 2.0).abs() < 1e-4, "the game's overlap");
+        }
+    }
+
+    #[test]
+    fn short_reach_keeps_valid_explicit_inner_ends() {
+        let n = scene(VIEW, &GAME3);
+        game_writes(&GAME3);
+        let mut fit = SplitFit::new([100., 140.]);
+        fit.distance = 1;
+        assert_eq!(fit.fit(VIEW), None);
+        let sl = now(n);
+        assert_eq!([sl[0].1, sl[1].1, sl[2].1], [100., 140., 160.]);
+    }
+
+    #[test]
+    fn shadow_distance_works_with_original_inner_cascades() {
+        scene(VIEW, &GAME3);
+        game_writes(&GAME3);
+        let mut fit = SplitFit::new([0., 0.]);
+        for (choice, end) in [(4, 240.), (2, 160.), (1, 120.), (2, 160.)] {
+            fit.distance = choice;
+            assert_eq!(fit.fit(VIEW), None);
+            assert_eq!(getf(SPLITS + 4), GAME3[1]);
+            assert_eq!(getf(SPLITS + 8), GAME3[2]);
+            assert_eq!(getf(SPLITS + 12), end);
+        }
+    }
+
+    #[test]
+    fn shadow_distance_uses_original_far_plane_and_restores_it() {
+        scene(VIEW, &GAME3);
+        game_writes(&GAME3);
+        let mut fit = SplitFit::new([15., 45.]);
+        for (choice, end) in [(4, 240.), (4, 240.), (1, 120.), (2, 160.)] {
+            fit.distance = choice;
+            assert_eq!(fit.fit(VIEW), None);
+            assert_eq!(getf(SPLITS + 12), end);
         }
     }
 

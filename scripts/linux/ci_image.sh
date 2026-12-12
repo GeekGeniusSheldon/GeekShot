@@ -5,7 +5,7 @@
 #
 #   scripts/linux/ci_image.sh inputs           the files, one a line
 #   scripts/linux/ci_image.sh tag NAME         NAME's tag: 16 hex digits of the SHA-256 of NAME and every input's path and
-#                                              contents
+#                                              contents (mise.toml's: its [tools] table)
 #   scripts/linux/ci_image.sh context DIR      the inputs copied into DIR, for `docker build DIR` (scripts/linux/checks.sh)
 #   scripts/linux/ci_image.sh image SERVER     for ci.yml, each image's <name>=<the registry's image of its tag> and
 #                                              <name>_ready=true when SERVER's registry has it (asked anonymously: the
@@ -32,8 +32,18 @@ tag() {
   { printf 'image %s\n' "$1"
   for f in "${INPUTS[@]}"; do
     printf '%s\n' "$f"
-    sha256sum < "$f"
+    input "$f" | sha256sum
   done; } | sha256sum | cut -c1-16
+}
+# (an input as its tag hashes it: the file, but mise.toml's [tools] table alone, the one part of it an image is made
+# from (ci_rust.sh's Rust version is a line of it; the other pins are mise.lock's and ci_setup.sh's), so a pull request
+# that changes a task or a comment of mise.toml runs in main's image rather than installing the tools in every job)
+input() {
+  if [[ $1 == mise.toml ]]; then
+    awk '/^\[/ { tools = ($0 == "[tools]") } tools' "$1"
+  else
+    cat "$1"
+  fi
 }
 case ${1:-} in
   inputs) printf '%s\n' "${INPUTS[@]}" ;;

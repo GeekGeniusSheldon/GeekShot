@@ -1,5 +1,5 @@
 // Which textures the GPU drew have their texels written into guest memory soon after, and when (vk_texture.cpp).
-// tests/test_drawn_writeback.py
+// gpu/vk/tests/texture/drawn_writeback.cpp
 #pragma once
 #include <atomic>
 #include <cstddef>

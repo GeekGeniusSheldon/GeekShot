@@ -3,7 +3,7 @@
 // romfs/Pack/ZsDic.pack.zs (zstd, no dictionary). The .bfotf in it is an OpenType font behind an 8-byte header, XOR-ed with a
 // 4-byte key: the first little-endian word is 0x18029a7f XOR the key, the second the font's size (big-endian) XOR the key.
 // A font without Latin letters is not used (the menu would draw boxes): Libertinus is, then. No Vulkan or drawing here:
-// tests/test_game_font.py checks it on files of its own making.
+// gpu/vk/tests/menu/game_font.cpp checks it on files of its own making.
 #pragma once
 
 #include <cstdint>

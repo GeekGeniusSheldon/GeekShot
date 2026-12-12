@@ -1,5 +1,5 @@
 /* (longshot) Intel XeSS Super Resolution's choices as plain functions (gpu/vk/vk_xess.cpp): which quality preset takes a render
-   size, where Intel's library is looked for. No Vulkan, no Intel headers: tests/test_xess_rules.py compiles them as they are. */
+   size, where Intel's library is looked for. No Vulkan, no Intel headers: gpu/vk/tests/upscale/xess_rules.cpp compiles them as they are. */
 #pragma once
 
 #include <cmath>

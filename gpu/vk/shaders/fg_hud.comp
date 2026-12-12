@@ -6,7 +6,7 @@
 // there, 1 elsewhere. The patched interpolation (recipes.toml's patches) keeps those pixels where they are.
 // And the same crop of the picture before the HUD: FSR 3.1's own HUD-less colour (vk_fsr3fi.h Inputs::present), which it
 // interpolates instead, so no HUD of either frame is moved with the scene, and on which it lays this frame's HUD after.
-// (tests/test_fsr3fi_hudless_colour.py compiles hudless_colour as C++, and makes fg_hud_comp_spv.h: --write)
+// (gpu/vk/tests/framegen/fsr3fi_hudless_colour.cpp compiles hudless_colour as C++)
 #ifdef FG_NATIVE_PQ
 #define FG_COLOR_FORMAT rgb10_a2
 #else

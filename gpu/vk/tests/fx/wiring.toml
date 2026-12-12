@@ -1,0 +1,145 @@
+# Text the screen effects' checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["if (!host || !host->game_post_passes || !host->game_post_report) return;"]
+why = "fx_poll asks for game_post_passes and game_post_report"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["if (gen != s.gen) s.gen = gen, refresh(s, l);"]
+why = "a new list is taken only when its generation moved"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["if (ef.e.point == p && runs(s, ef))"]
+why = "fx_run draws only an effect both switches leave on"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["!fx_budget_exempt(ef.e.mod)", "ef.spikes >= kSpikes"]
+lacks = ["|| us > 8.0 * s.budget_us)) {"]
+why = "Longshot's own effects are never stopped by the budget, and one slow sample stops none"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["~Disturbed() { draw_state_disturbed(); }"]
+why = "an effect that ran makes every caller's next draw bind its own pipeline and push all again"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "void draw_state_disturbed() {\n    descriptors_disturbed();\n    bound().reset();\n}",
+]
+why = "draw_state_disturbed forgets the bound pipeline as well as the pushes"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["host->game_post_report(ef.e.id, state, us, why);"]
+why = "each effect's state and GPU time reported through game_post_report"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+lacks = ["vkWaitForFences", "vkWaitSemaphores", "vkQueueWaitIdle", "vkDeviceWaitIdle", "vk_timeline_wait"]
+why = "the effects never wait on the GPU"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = ["fx_list::take(l, FX_SPIRV_MAX_WORDS)"]
+lacks = ["fx_code"]
+why = "the effects' SPIR-V comes from the game side's list (fx_list.h), not a host function of its own"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE",
+  "picture && mods && !level && fx_any() && fx_run(cmd, MKWVK_FX_AFTER_UPSCALE",
+]
+why = "a picture only Sharpness takes is given to no effect"
+
+[[rule]]
+file = "gpu/vk/settings/actions.cpp"
+has = ["fx_player_set("]
+why = "the Mods tab's effect switch reaches the renderer's fx_player_set"
+
+[[rule]]
+file = "game/mods/mods-tab/src/main.tsx"
+has = [
+  "<Section title={t(\"Screen effects\")}>",
+  "edit(\"effect\", {",
+  "t(\"{ms} ms of the GPU a frame.\", { ms: ",
+]
+why = "a mod's page lists its screen effects, each with the player's switch and its GPU time"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_FX, ", "SETTING(RX_VK_FX_BUDGET_US, "]
+why = "RX_VK_FX and RX_VK_FX_BUDGET_US have rows"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = [".game_post_report = game_post_report,"]
+why = "vk_host sets game_post_report to the game side's"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = [
+  "fx_depth::inputs_ok(info.inputs, ef.depth.depth)",
+  "deep ? 2 : 1",
+  "bool fx_depth_wanted() { return any_depth.load(std::memory_order_relaxed); }",
+]
+why = "make_effect holds binding 1 to effects that asked, the depth is pushed only for them, and the ask is one relaxed load"
+
+[[rule]]
+file = "gpu/vk/vk_temporal.cpp"
+has = ["!fx_depth_wanted()"]
+why = "temporal_note_scene_draw keeps no scene camera for the effects' depth when none asks"
+
+[[rule]]
+file = "docs/modding/gfx.md"
+has = ["float linearDepth(vec2 uv)", "inputs: [\"depth\"]"]
+why = "the docs' depth template"
+
+[[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = [
+  "{ name = \"fx_store_e5_comp\", source = \"fx_store.comp\", target = \"vulkan1.2\", defines = [\"FX_RGB9E5\"] }",
+  "{ name = \"fx_load32_comp\", source = \"fx_load.comp\", target = \"vulkan1.2\", defines = [\"FX_LOAD32\"] }",
+]
+why = "the RGB9E5 store and the full-float load are built"
+
+[[rule]]
+file = "gpu/vk/vk_effects.cpp"
+has = [
+  "make_compute(s, BUILTIN_SPV(FX_STORE_E5_COMP_SPV), true, s.store_e5)",
+  "make_compute(s, BUILTIN_SPV(FX_LOAD32_COMP_SPV), true, s.load_square32)",
+  "s.before = VK_FORMAT_R32G32B32A32_SFLOAT;",
+  "ef.e.point == MKWVK_FX_BEFORE_UPSCALE ? s.before : VK_FORMAT_R16G16B16A16_SFLOAT",
+  "if (point == MKWVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format) && s.before == VK_FORMAT_R32G32B32A32_SFLOAT) e5_ready(s);",
+  "const bool e5 = !why && point == MKWVK_FX_BEFORE_UPSCALE && packed_e5(target, view_format);",
+  "texture_level0_view(target, VK_FORMAT_E5B9G9R9_UFLOAT_PACK32, VK_IMAGE_USAGE_SAMPLED_BIT)",
+  "texture_level0_view(target, VK_FORMAT_R32_UINT, VK_IMAGE_USAGE_STORAGE_BIT)",
+  "copy_pass(cmd, s, e5 ? s.store_e5 : s.store[rgba][root], s.img[c][at].view, store_view, w, h);",
+  "const VkFormat format = c == 0 ? s.before : VK_FORMAT_R16G16B16A16_SFLOAT;",
+  "s.before == VK_FORMAT_R32G32B32A32_SFLOAT ? s.load_square32 : s.load_square",
+]
+why = "the packed input is taken before the upscale only, through its RGB9E5 view sampled and R32UI view stored, its store made at first use, the images before the upscale in full floats"
+
+[[rule]]
+file = "gpu/vk/vk_texture.cpp"
+has = [
+  "cached_image_view(tex, key,",
+  "make_view(tex, VK_IMAGE_VIEW_TYPE_2D, format",
+  "sampled_swizzle(*tex, nf, t, v, sw, pack_sw);",
+]
+why = "texture_level0_view is the texture's cached view; texture_view takes the swizzle texture_sampled_moves_rgb asks"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "*scene_swizzled = known_view && texture_sampled_moves_rgb(in, &t, hv ? &v : nullptr);",
+  "const bool fx_on = fx_any();",
+  "&sharpen_only,\n                                             fx_on ? &scene_swizzled : nullptr);",
+  "picture && !sharpen_only && fx_on && fx_run(cmd, MKWVK_FX_BEFORE_UPSCALE, scene_in, scene_format, scene_swizzled)",
+]
+why = "the swizzle is asked only with an effect on, and the effects are run on the same look at fx_any"

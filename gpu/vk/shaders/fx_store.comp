@@ -16,7 +16,7 @@ layout(binding = 1, r11f_g11f_b10f) uniform writeonly image2D dst;
 layout(push_constant) uniform P { ivec2 size; } pc;
 layout(constant_id = 0) const bool kRoot = false;
 
-// The effects' colour as the picture keeps it (tests/test_fx_rgb9e5.py runs it): finite, not below 0 nor past what the
+// The effects' colour as the picture keeps it (gpu/vk/tests/fx/fx_rgb9e5.cpp runs it): finite, not below 0 nor past what the
 // picture holds, square-root encoded again for the upscale's input
 vec3 from_linear(vec3 c) {
 #ifdef FX_RGB9E5
@@ -32,7 +32,7 @@ vec3 from_linear(vec3 c) {
 
 #ifdef FX_RGB9E5
 // The Vulkan specification's shared exponent conversion (N = 9 mantissa bits, B = 15, Emax = 31), as
-// tests/test_fx_rgb9e5.py checks it against the specification's decode: R in bits 0 to 8, G 9 to 17, B 18 to 26, the
+// gpu/vk/tests/fx/fx_rgb9e5.cpp checks it against the specification's decode: R in bits 0 to 8, G 9 to 17, B 18 to 26, the
 // exponent 27 to 31. c is finite and not below 0 here. The specification's floor(x + 0.5) is taken as floor(x) plus one
 // where x's fraction is a half or more: x + 0.5 in floats rounds a value just under a half up to the next step. The
 // scaling is ldexp, by a power of 2, exact (exp2 need not be), so x is the value scaled exactly

@@ -47,15 +47,26 @@ and the save slot the launcher chose for this start alone (its save picker), if 
 returns = { type = "SaveStart", doc = "The start, a fresh record." }
 
 [[function]]
+name = "slots"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """The Normal Quest's save slots that hold a save, in the saves the game plays with, by slot number. Read from the saves folder \
+at each call: for a menu, not every frame."""
+returns = { type = "list<SaveSlot>", doc = "The slots, a fresh list." }
+
+[[function]]
 name = "titleSkip"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = """This run's title skip: the run starts in a save with no title screen, file list or check and no presses, \
+doc = """This run's title skip: the game tries to load a save without asking for input \
 while the system mod's `system.titleSkip` toggle is on at the start (Skip title screen's); the launcher's \
-slot (`HOS_START_SLOT`) alone starts none. The game's title graph (`Sequence/NormalTitle.module.ainb`) is served changed so that its \
-save branch goes from the title's setup straight to the saved-game load, and once the title has started the save is \
-picked as the file list's card picks it; the game then loads it its own way. The save is the launcher's slot, else \
-the newest one the file list can load (slot_00 to slot_05 with its `progress.sav` and `caption.sav`). `none` when \
-no skip was asked for; `refused` (`why` says why) when nothing changed and the title shows."""
+slot (`HOS_START_SLOT`) alone starts none. The game searches the six Normal slots or, with Save slots, \
+all 50 Normal records (folders 00–05 and even numbers 12–98). Both progress.sav and caption.sav must be \
+nonempty. An explicit launcher slot keeps the original title graph until the card is selected. If selection \
+fails the title stays interactive (`refused`). Only automatic start changes the graph before selection. It \
+tries the newest candidate by progress.sav time and can fall back to the newest usable record on the live list. \
+A failed automatic pick can leave the game to load its previous selection. The deadlines are 10 seconds from \
+seeing an incomplete list and 90 seconds overall. `none` means no skip was requested."""
 returns = { type = "TitleSkip", doc = "The skip's state now, a fresh record." }

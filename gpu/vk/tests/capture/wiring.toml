@@ -1,0 +1,11 @@
+# The capture code's wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_CAP_FREE_ASYNC,"]
+why = "RX_VK_CAP_FREE_ASYNC, the way back to destroying retired capture buffers on the replay's thread, has its row"
+
+[[rule]]
+file = "gpu/vk/vk_memory.cpp"
+has = ["capture_nt() ? copy_nt : std::memcpy"]
+why = "the guarded copy of a capture's pages uses copy_nt, the non-temporal copy its check runs"

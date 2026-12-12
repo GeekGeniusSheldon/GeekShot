@@ -1,5 +1,5 @@
 // (longshot) A VRAM mirror's blocks that hold memory (vk_memory.cpp, RX_VK_MIRROR_SPARSE), apart from Vulkan so that
-// tests/test_sparse_mirror.py can run it.
+// gpu/vk/tests/sparse/sparse_mirror.cpp can run it.
 //
 // A pool's mirror covers its import's whole range, and an import is made by chunk around what was bound: the mirrors
 // held 243-533 MB of blocks outside every game pool (padding, and pools the game has let go; most after an area change),

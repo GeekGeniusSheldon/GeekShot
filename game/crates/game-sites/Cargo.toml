@@ -27,6 +27,9 @@ fake = ["guest/fake", "host-sys/fake", "test-support"]
 test-support = []
 
 [dev-dependencies]
+# (the site tables' wrappers found defined in the sources: tests/wrappers_defined.rs)
+toml.workspace = true
+regex.workspace = true
 host-sys = { workspace = true, features = ["fake"] }
 guest = { workspace = true, features = ["fake"] }
 

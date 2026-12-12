@@ -7,7 +7,7 @@
 // and BC7 are decoded here, by the D3D block compression rules (S3TC's BC1 to BC3, RGTC's BC4 and BC5, BPTC's BC7 with its
 // eight modes; the BC7 partition and anchor tables are the BPTC specification's, as ARB_texture_compression_bptc has them).
 // The values are as stored: no colour space conversion, so an sRGB texture's picture holds its bytes, as a pack's image for
-// it would. tests/test_texture_decode.py checks them.
+// it would. gpu/vk/tests/texture/texture_decode.cpp checks them.
 #include <algorithm>
 #include <cstdint>
 #include <cstring>

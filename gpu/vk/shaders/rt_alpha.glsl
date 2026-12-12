@@ -15,7 +15,7 @@
 const uint kAlphaCap = 64u;
 
 /// The micro-triangle of the bird curve a point (barycentrics u, v of the triangle's corners 1 and 2) is in: a line for line copy
-/// of rt_hit::micro_of (gpu/vk/rt_hit_math.h), which tests/test_rt_hit.cpp proves against the bake's centre_of by exhaustion
+/// of rt_hit::micro_of (gpu/vk/rt_hit_math.h), which gpu/vk/tests/rt/rt_hit.cpp proves against the bake's centre_of by exhaustion
 uint rt_alpha_micro(vec2 bary, uint level) {
     const uint n = 1u << level;
     const vec2 p = vec2(bary.x > 0.0 ? min(bary.x, 1.0) : 0.0, bary.y > 0.0 ? min(bary.y, 1.0) : 0.0) * float(n);

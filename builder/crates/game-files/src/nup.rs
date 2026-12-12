@@ -26,6 +26,9 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+#[path = "nx.rs"]
+pub(crate) mod nx;
+
 /// A title's tree that is not there.
 pub const NONE: u32 = 0xffff_ffff;
 
@@ -60,7 +63,7 @@ pub struct Record {
     pub stored: u64,
     /// The file's SHA-256 (zeros: none given).
     pub hash: [u8; 32],
-    /// 0 raw, 1 a zstd frame of the file.
+    /// 0 raw, 1 a zstd frame, 2 an NX block run (offset and stored are first reference and count).
     pub codec: u8,
     /// Flags (none known).
     pub flags: u8,
@@ -99,12 +102,15 @@ impl Part {
 pub struct Nup {
     path: PathBuf,
     file: File,
+    pub(crate) nx: Option<nx::Blocks>,
+    pub(crate) nx_name: String,
+    pub(crate) nx_icon: u32,
     /// The file's size on disk.
     pub len: u64,
     /// The header's file size.
     pub declared_size: u64,
     toc: (u64, u64),
-    /// The TOC's SHA-256, as the header gives it: what identifies the package.
+    /// The NUP TOC's SHA-256 or the selected NX header's SHA-256.
     pub toc_sha256: [u8; 32],
     data_offset: u64,
     /// The titles.
@@ -175,7 +181,7 @@ pub fn unreadable(path: &Path, at: u64, size: Option<u64>, error: &std::io::Erro
             "nup_locked",
             format!(
                 "Windows would not let the build read {where_}: another program has that part of the file locked{said}. A \
-                 backup or sync program, or a virus scan, can do this. Close it and build again, or copy the .nup to another \
+                 backup or sync program, or a virus scan, can do this. Close it and build again, or copy the file to another \
                  folder and build from the copy."
             ),
         );
@@ -186,7 +192,7 @@ pub fn unreadable(path: &Path, at: u64, size: Option<u64>, error: &std::io::Erro
         return Error::player(
             "nup_drive_error",
             format!(
-                "Your drive could not read {where_}: {}{said}. Copy the .nup to another drive and build from the copy. If \
+                "Your drive could not read {where_}: {}{said}. Copy the file to another drive and build from the copy. If \
                  the copy fails too, that part of the drive is damaged: check the drive for errors, or dump the game again \
                  onto another drive.",
                 drive.unwrap_or("the drive reported an I/O error")
@@ -197,7 +203,7 @@ pub fn unreadable(path: &Path, at: u64, size: Option<u64>, error: &std::io::Erro
         "nup_unreadable",
         format!(
             "The build could not read {where_}{said}. Close any program that may be using the file and build again, or \
-             copy the .nup to another drive and build from the copy."
+             copy the file to another drive and build from the copy."
         ),
     )
 }
@@ -244,10 +250,11 @@ impl Nup {
     /// title and no directory inside itself).
     pub fn open(path: &Path) -> Result<Nup> {
         let file = File::open(path).map_err(|e| {
+            let kind = if path.extension().is_some_and(|s| s.eq_ignore_ascii_case("nx")) { ".nx" } else { ".nup" };
             Error::player(
                 "nup_missing",
                 format!(
-                    "Could not open your .nup file {}: {e}. Check that the file is still there, reconnect its drive if \
+                    "Could not open your {kind} file {}: {e}. Check that the file is still there, reconnect its drive if \
                      needed, or choose the file again.",
                     path.display()
                 ),
@@ -258,6 +265,9 @@ impl Nup {
             path: path.to_path_buf(),
             file,
             len,
+            nx: None,
+            nx_name: String::new(),
+            nx_icon: NONE,
             declared_size: 0,
             toc: (0, 0),
             toc_sha256: [0; 32],
@@ -270,9 +280,14 @@ impl Nup {
         };
         let mut h = [0u8; 0x80];
         if nup.read_exact_at(&mut h, 0).is_err() || h[..4] != *b"NUP\x01" {
+            let mut backup = [0; 4];
+            if &h[..4] == b"NXAR" || (read_at(&nup.file, &mut backup, 4096).ok() == Some(4) && &backup == b"NXAR") {
+                nx::open(&mut nup)?;
+                return Ok(nup);
+            }
             return Err(Error::player(
                 "not_a_nup",
-                format!("{} is not a .nup package. Choose the .nup file your dumper wrote.", path.display()),
+                format!("{} is not a .nup or .nx package. Choose the game file your dumper wrote.", path.display()),
             ));
         }
         nup.declared_size = le64(&h, 0x40);
@@ -512,7 +527,7 @@ impl Nup {
                     || t.version.to_string() == want
                     || format!("{:016x}", t.id) == want.to_lowercase()
             })
-            .ok_or_else(|| Error::player("no_such_title", format!("The .nup has no title {want}.")))
+            .ok_or_else(|| Error::player("no_such_title", format!("The package has no title {want}.")))
     }
 
     /// The package's bytes from `at`, `len` of them, as a reader.
@@ -604,6 +619,9 @@ impl Nup {
         sink: &mut dyn Write,
         packed: Option<bool>,
     ) -> std::result::Result<(), CopyError> {
+        if let Some(nx) = &self.nx {
+            return nx.copy(&self.file, r, sink);
+        }
         let exact = packed.is_some();
         let packed = match packed {
             Some(p) => p,
@@ -645,6 +663,11 @@ impl Nup {
         }
     }
 
+    /// The length the RomFS index identifies. An unfinished NX edit can leave bytes past the committed generation.
+    pub fn indexed_len(&self) -> u64 {
+        if self.nx.is_some() { self.declared_size } else { self.len }
+    }
+
     /// The open file (positional reads only).
     pub(crate) fn file(&self) -> &File {
         &self.file
@@ -684,6 +707,9 @@ impl Nup {
     /// The first `n` bytes of a file (for a raw one, read alone).
     pub fn head(&self, index: usize, n: usize) -> Result<Vec<u8>> {
         let r = &self.files[index];
+        if let Some(nx) = &self.nx {
+            return nx.read(&self.file, r.offset, r.stored, n);
+        }
         if r.codec == 0 && !self.is_packed(r, self.name(r))? {
             let mut b = vec![0u8; (n as u64).min(r.size) as usize];
             self.read_exact_at(&mut b, r.offset)?;
@@ -755,7 +781,9 @@ pub fn verify(
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<Verified> {
     let mut v = Verified::default();
-    if let Err(e) = verify_toc(nup) {
+    if nup.nx.is_none()
+        && let Err(e) = verify_toc(nup)
+    {
         v.bad.push(format!("BAD package: {e}"));
         return Ok(v);
     }
@@ -777,21 +805,23 @@ pub fn verify(
             v.checked += 1;
             let r = &nup.files[i];
             let mut reasons = Vec::new();
-            if r.codec > 1 || r.flags != 0 || r.reserved.iter().any(|&b| b != 0) {
-                reasons.push("unsupported codec/flags/reserved bytes".to_string());
-            }
-            if (r.size == 0 && (r.offset != 0 || r.stored != 0 || r.codec != 0))
-                || (r.size != 0
-                    && (r.stored == 0
-                        || r.offset < nup.data_offset
-                        || !r.offset.is_multiple_of(16)
-                        || r.offset > nup.len
-                        || r.stored > nup.len - r.offset))
-            {
-                reasons.push("invalid extent bounds".into());
-            }
-            if r.codec == 0 && r.stored != r.size {
-                reasons.push("raw extent length differs from member length".into());
+            if nup.nx.is_none() {
+                if r.codec > 1 || r.flags != 0 || r.reserved.iter().any(|&b| b != 0) {
+                    reasons.push("unsupported codec/flags/reserved bytes".to_string());
+                }
+                if (r.size == 0 && (r.offset != 0 || r.stored != 0 || r.codec != 0))
+                    || (r.size != 0
+                        && (r.stored == 0
+                            || r.offset < nup.data_offset
+                            || !r.offset.is_multiple_of(16)
+                            || r.offset > nup.len
+                            || r.stored > nup.len - r.offset))
+                {
+                    reasons.push("invalid extent bounds".into());
+                }
+                if r.codec == 0 && r.stored != r.size {
+                    reasons.push("raw extent length differs from member length".into());
+                }
             }
             if reasons.is_empty() {
                 let key = (r.offset, r.stored, r.codec, r.size);
@@ -899,7 +929,7 @@ pub fn package_parts(rel: &str) -> Result<Vec<&str>> {
     if rel.is_empty() || rel.contains('\\') || parts.iter().any(|p| unsafe_part(p)) {
         return Err(Error::player(
             "nup_unsafe_path",
-            format!("The .nup holds an unsafe path: {rel:?}. Dump the game again."),
+            format!("The package holds an unsafe path: {rel:?}. Dump the game again."),
         ));
     }
     Ok(parts)

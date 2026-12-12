@@ -1,0 +1,62 @@
+# Pieces of the host's frame pacing its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+# (the Game frame rate cap's choice, from its enum to fps_max, and the present interval)
+[host_fps_selection]
+source = "host/nn_vi.c"
+parts = [{between = ["enum { FPS_UNCAPPED", "static int fps_max(void) {"]}, {block = "static int fps_max(void) {"}]
+
+[host_vi_interval]
+source = "host/nn_vi.c"
+block = "int hos_vi_native_interval("
+
+# (pacing_policy: the cap, the native present and its acquire, the VRR query; the renderer's rows, swapchain and slots)
+[pp_host_pacing]
+source = "host/nn_vi.c"
+parts = [{between = ["enum { FPS_UNCAPPED", "static int64_t next_frame_at"]}, {block = "static DWORD WINAPI vsync_main("},
+         {between = ["static int64_t next_frame_at", "int hos_vi_native_interval("]}, {block = "int hos_vi_native_interval("},
+         {between = ["static int64_t shown_at", "/* (mkw-recomp) MKW's frame pacer"]}]
+replace = [["fps_refresh(void) {", "fps_refresh(void) {\n    ++fps_refreshes;"]]
+
+[[pp_host_pacing.mutant]]
+name = "a movie's raise to 240 ignored"
+replace = [["FPS_MOVIE = 240", "FPS_MOVIE = 60"]]
+
+[pp_host_present]
+source = "host/nn_vi.c"
+parts = [{block = "/* (cap: the rate this present was paced at"}, {block = "void hos_vi_native_presented("},
+         {block = "HLE(_ZN2nn2vi24QueryDisplayVrrSupported"}]
+
+[pp_rows]
+source = "gpu/vk/settings/settings.cpp"
+block = "int vsync_row() {"
+
+[pp_stats]
+source = "gpu/vk/vk_stats.cpp"
+parts = [{block = "int fps_cap_now() {"}, {block = "double fps_target_ms() {"}]
+
+[pp_framegen]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [{block = "int framegen_capped("}, {block = "int framegen_now() {"}, {block = "bool fixed_on_timeline("}, {block = "int64_t fifo_slot("}]
+
+[pp_swapchain_fg]
+source = "gpu/vk/vk_main.cpp"
+parts = [{block = "int swapchain_framegen() {"}, {block = "bool swapchain_dlssg() {"}]
+
+[pp_slots_max]
+source = "gpu/vk/vk_internal.h"
+between = ["constexpr int kPresentSlotsMax", ";"]
+
+[pp_slots]
+source = "gpu/vk/vk_replay.cpp"
+block = "int present_slots_for("
+
+[pp_selection]
+source = "gpu/vk/vk_main.cpp"
+between = ["    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;", "    ci.imageFormat = fmt.format;"]
+replace = [["#ifdef _WIN32", "#if TEST_WINDOWS"]]
+
+# (fps_cap_continuous: the host's clamp of a cap)
+[pacing_fps_of]
+source = "host/nn_vi.c"
+block = "static int fps_of(int want) {"

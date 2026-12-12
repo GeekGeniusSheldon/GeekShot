@@ -1,0 +1,71 @@
+# Pieces of the pop-out windows' code (host/display.c, host/posix/display_sdl.c, gpu/vk/vk_ui.cpp) their checks compile.
+
+[popout_take_win]
+source = "host/display.c"
+block = "static const uint8_t *pop_take(Pop *p, uint32_t *pw, uint32_t *ph) {"
+
+[[popout_take_win.mutant]]
+name = "the window shows the buffer the present fills"
+replace = [["return p->spare;", "return p->pix;"]]
+
+[[popout_take_win.mutant]]
+name = "the capacities are not swapped with their buffers"
+replace = [["p->spare = p->pix, p->scap = p->pcap, p->pix = t, p->pcap = tcap;", "p->spare = p->pix, p->pix = t; (void)tcap;"]]
+
+[popout_take_sdl]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static const uint8_t *pop_take(Pop *p, uint32_t *pw, uint32_t *ph) {"}, {block = "static void pop_expose(Pop *p) {"}]
+
+[popout_show]
+source = "host/display.c"
+parts = [{block = "static Pop *pop_of_window(HWND w) {"},
+         {block = "void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_t h, uint32_t stride) {"},
+         {block = "static const uint8_t *pop_take(Pop *p, uint32_t *pw, uint32_t *ph) {"},
+         {block = "static uint8_t *pop_dib(Pop *p, HDC mem, uint32_t pw, uint32_t ph) {"}]
+
+[popout_vk]
+source = "host/posix/windows.h"
+between = ["#define VK_LBUTTON 0x01", "/* the window's key state: 0x8000"]
+
+[popout_win_pop]
+source = "host/display.c"
+block = "typedef struct Pop {"
+
+[popout_win_drain]
+source = "host/display.c"
+between = ["g->nkeys = p->nkeys", "\n    }"]
+
+[popout_win_keydown]
+source = "host/display.c"
+between = ["    case WM_KEYDOWN:\n    case WM_SYSKEYDOWN: {", "    case WM_SYSCHAR:   /* (as the game window's"]
+
+[popout_sdl_top]
+source = "host/posix/display_sdl.c"
+parts = [{between = ["enum { POP_MAX = ", "\n"]}, {block = "typedef struct PopTop {"}]
+
+[popout_sdl_pop]
+source = "host/posix/display_sdl.c"
+block = "typedef struct Pop {"
+
+[popout_sdl_drain]
+source = "host/posix/display_sdl.c"
+between = ["g->nkeys = p->nkeys", "\n    }"]
+
+[popout_sdl_keys]
+source = "host/posix/display_sdl.c"
+parts = [{block = "static int scancode_vk(int sc) {"}, {block = "static int ui_key_vk(int keycode, int scancode) {"}]
+
+[popout_sdl_decoder]
+source = "host/hos_sdl.c"
+between = ["static void event_text(", "int hos_sdl_wait_event("]
+
+[popout_sdl_event]
+source = "host/posix/display_sdl.c"
+block = "static int popout_event(const HosSdlEvent *e) {"
+
+[popout_ui]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{between = ["constexpr int kRepeatKeys[] = {", "\n"]}, {block = "void utf8_put(std::string& out, uint32_t c) {"},
+         {block = "static uint32_t nav_of(int vk) {"}, {block = "static bool reserved(int vk) {"},
+         {block = "static bool ui_hears(int vk, bool listens) {"},
+         {block = "static void put_key(MkwUiInput& in, std::vector<uint16_t>& keys, int vk) {"}, {block = "static void popout_keys("}]

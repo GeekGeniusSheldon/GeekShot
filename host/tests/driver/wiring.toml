@@ -1,0 +1,7 @@
+# The drivers' environment's wiring (tests/README.md).
+
+# (test_driver_env_choose: the switch's row says what =1 does)
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["=1 keeps RADV's forced-VRS variable"]
+why = "RX_VK_HALF_RATE_SHADING is documented for players on a Steam Deck"

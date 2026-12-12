@@ -4,12 +4,12 @@
 import type { FakeGame, Tests } from "longshot/testing";
 
 const SWITCH = "example.rupee-rain";
-const rain = (game: FakeGame, rupees = 10) =>
-  game.enterMap("test-field").setPlayer({ rupees }).setFlag(SWITCH, 1, { kind: "bool" });
+const rain = (game: FakeGame, rupees = 10, maxRupees = 500) =>
+  game.enterMap("test-field").setPlayer({ rupees, maxRupees }).setFlag(SWITCH, 1, { kind: "bool" });
 
 export default {
   "does nothing while the switch is off": async (game, assert) => {
-    game.enterMap("test-field").setPlayer({ rupees: 10 }).setFlag(SWITCH, 0, { kind: "bool" });
+    game.enterMap("test-field").setPlayer({ rupees: 10, maxRupees: 500 }).setFlag(SWITCH, 0, { kind: "bool" });
     await game.frames(10, { dt: 0.25 });
     assert.equal(game.flag("PlayerStatus.CurrentRupee"), 10);
     assert.deepEqual(game.writes, []);
@@ -33,14 +33,32 @@ export default {
     assert.deepEqual(game.logs.map((l) => l.text), ["rupee rain: on", "rupee rain: off"]);
   },
 
-  "fills the wallet to 999, never past it, and turns its switch off": async (game, assert) => {
-    rain(game, 997);
+  "fills the wallet to its size, never past it, and turns its switch off": async (game, assert) => {
+    rain(game, 497);
     await game.frames(4, { dt: 0.25 });
-    assert.equal(game.flag("PlayerStatus.CurrentRupee"), 999);
+    assert.equal(game.flag("PlayerStatus.CurrentRupee"), 500);
     assert.equal(game.flag(SWITCH), 0);
     assert.deepEqual(game.writes.map((w) => [w.call, w.flag, w.value, w.result]),
-      [["player.set", "PlayerStatus.CurrentRupee", 999, "ok"], ["game.flags.set", SWITCH, 0, "ok"]]);
-    assert.equal(game.logs.at(-1)?.text, "rupee rain: the wallet is full (999), switching off");
+      [["player.set", "PlayerStatus.CurrentRupee", 500, "ok"], ["game.flags.set", SWITCH, 0, "ok"]]);
+    assert.equal(game.logs.at(-1)?.text, "rupee rain: the wallet is full (500), switching off");
+  },
+
+  "fills the Giant's Wallet to 1000": async (game, assert) => {
+    rain(game, 997, 1000);
+    await game.frames(4, { dt: 0.25 });
+    assert.equal(game.flag("PlayerStatus.CurrentRupee"), 1000);
+    assert.equal(game.flag(SWITCH), 0);
+    assert.equal(game.logs.at(-1)?.text, "rupee rain: the wallet is full (1000), switching off");
+  },
+
+  "waits for the wallet's size: no write while it is unknown": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ rupees: 10 }).setFlag(SWITCH, 1, { kind: "bool" });
+    await game.frames(4, { dt: 0.25 });
+    assert.deepEqual(game.writes, []);
+    assert.equal(game.flag(SWITCH), 1);
+    game.setPlayer({ maxRupees: 500 });
+    await game.frames(1, { dt: 0.25 });
+    assert.equal(game.flag("PlayerStatus.CurrentRupee"), 15);
   },
 
   "waits outside play: no write is tried in the pause menu": async (game, assert) => {

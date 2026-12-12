@@ -103,10 +103,10 @@ The rules (when, which default, when to remove) are in [standards](../standards.
    with `hidden = true` and `switch = "<name>"` in the area settings mod it belongs to, its reads the snapshot's field,
    and its row `SETTING(<name>, "<mod id>:<key>")`.
 
-`tests/test_switch_table.py` fails on a name read without a row, a row nothing reads, and a removed name still read.
+`tests/repo/tests/switch_table.rs` fails on a name read without a row, a row nothing reads, and a removed name still read.
 
 **Switches the shader translator reads** are part of the program cache's stamp (`translator_stamp` in
-`gpu/vk/vk_shader.cpp`; `tests/test_program_stamp_knobs.py`), so changing one translates every program again. The stamp
+`gpu/vk/vk_shader.cpp`; `gpu/vk/tests/program/stamp_knobs.cpp`), so changing one translates every program again. The stamp
 also covers the translator's sources (`builder/crates/build-compile/src/generated/shader_stamp.rs`:
 `gpu/vk/{eden,sirit,compat}/`, `vk_shader.cpp`, `vk_bank.cpp`, `vk_state.h`, C and C++ by their tokens). A code change there makes every player translate every program at their next start, so code
 the translator doesn't read belongs elsewhere.
@@ -136,7 +136,7 @@ The game writes the whole file a moment after a change (longshot-game `settings_
 `settings_file.rs`); nothing else writes it:
 
 - Each setting under its key, its declaration's id (`frame_generation`, `invert_camera_x`; a choice by its name).
-  Output resolution is `output_res = "<width>x<height>"`. `tests/test_menu_ini_keys.py` keeps the keys players' files
+  Output resolution is `output_res = "<width>x<height>"`. `game/crates/api/tests/settings_keys.rs` keeps the keys players' files
   hold.
 - Also the graphics mod's hidden settings (`memory_budget`, Auto (this PC)'s `auto_for`, `auto_tuned`, `auto_steps`), the
   device choices by id and name (`gpu_device_id`, `audio_output_device_id`, `microphone_device`, `fullscreen_monitor_id`),
@@ -149,7 +149,12 @@ Keys whose numbers are not obvious from the row:
 
 | Key | Values |
 |---|---|
-| `grass_distance` | The short decorative blades' reach: 0 Game's (default; radius 22 m, 30 m in Zora's Domain, blades thinned from 12 m to about 20 m), 1 2x, 2 3x, 3 4x. The radius (in both programs that read it: the patch picker and, where that doesn't run, the game's GPU culling) and both fades extend by that factor at once. The grass system mod's setting (`game/mods/grass`, through `gfx.programs.scaleConstant`); `LONGSHOT_SET=system/grass:grass_distance=<0 to 3>` sets it for one run. It does not change the large-scale simulated turf, whose **Simulated turf** page is the same mod's (each area's preset in `sim_turf_settings.ini`) |
+| `view_distance_preset` | system/detail. Auto (0), Performance (1), Original (2), High (3), Very High (4), Ultra (5), Extreme (6). The game resolves inherited choices when publishing settings. |
+| `lod_distance`, `foliage_distance` | system/detail. Model detail 75%, 88%, original, 125%, 150%, 200%, Auto (0–6). Trees and bushes 60%, 75%, original, 125%, 150%, Auto (0–5). |
+| `ground_detail_distance` | system/detail. Auto (0), 100% through 400% by 50% (1–7). Scales the ground decoration fade end and its squared distance. |
+| `grass_distance` | system/grass. Original (0), 2×, 3×, 4× (1–3), Auto (4). Scales decorative blade selection and both fades. |
+| `sim_turf_actor_renderer` | system/graphics. Original (0), Longshot (1), Off (2), Auto (3). Off uses zero density in the renderer snapshot and keeps the saved slider values. |
+| `shadow_distance` | system/shadows. Auto (0), 75%, 100%, 125%, 150% (1–4). Sun cascade far plane only. |
 | `hud_layout` | HUD layout. 0 Screen's edges (default), 1 Middle 16:9, 2 Custom. The widescreen system mod's setting (`game/mods/widescreen`) |
 | `hud_health_x/y/scale`, `hud_buttons_x/y/scale`, `hud_minimap_x/y/scale` | Custom HUD placement, with horizontal and vertical offsets in percent of the picture and scale in percent of the usual size |
 | `key_toggle_hud`, `pad_toggle_hud` | Session HUD shortcut, unbound by default. Uses the Controls page's normal binding format |
@@ -175,12 +180,8 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 
 | Switch | What it does |
 |---|---|
-| `LONGSHOT_CHECK_CACHE=<folder>\|0` | Where `tests/run_all.py` keeps compiled checks, shared across worktrees. Unset: `%LOCALAPPDATA%\Longshot\check-cache` on Windows when available, else `$XDG_CACHE_HOME/longshot-checks` or `~/.cache/longshot-checks`. Set a folder to move it, or `0` to turn it off. |
-| `LONGSHOT_TEST_LIBS=<folder>` | Libraries of `tests/check_libs.py` (the shader recompiler, Sirit) built already, by `tests/run_all.py --build-libs --libs-out <folder>`: `run_all.py` takes each from there when its key (compiler, flags, files) matches, and builds the rest in the compile cache's `libs/`. Unset: built there, or found from an earlier run. |
-| `LONGSHOT_CHECK_JOBS=<n>` | The compilers a check runs at once. `tests/run_all.py` sets it for each check to its share of the CPUs (the CPUs over `--jobs`, at least 1; all of them for a `RUN_ALL_ALONE` check); a check run alone uses every CPU when it is unset. |
-| `LONGSHOT_BUILDER=<path>` | A developer `longshot-builder` built already, for the site-hook checks (`tests/sitehooks.py`) instead of `cargo run` of the checkout's. |
-| `LONGSHOT_BUILDER_RELEASE=<path>` | A release `longshot-builder` built already, for `tests/test_lifter_semantics.py` instead of `cargo build --release`. |
-| `LONGSHOT_RECORD_CHILD=<path>` | The crash crate's `record_child` example built already, for `tests/test_crash_record.py` instead of `cargo build`. |
+| `LONGSHOT_BUILDER_RELEASE=<path>` | A release `longshot-builder` built already, for `tests/py/test_lifter_semantics.py` instead of `cargo build --release` (set, it also turns that slow check on). |
+| `LONGSHOT_RECORD_CHILD=<path>` | The crash crate's `record_child` example built already, for `host/tests/crash/record.cpp` instead of `cargo build`. |
 
 ### Switches for test runs
 
@@ -188,6 +189,8 @@ Upscaler switches are in [upscalers](upscalers.md#switches).
 |---|---|
 | `HOS_HEADLESS=1` | No window: the renderer draws offscreen |
 | `HOS_WINDOW_SIZE=<w>x<h>` | Window size (1280x720) |
+| `RX_VK_GPU_WRITE_WHOLE=1` | Restore whole uploads after GPU buffer writes. Sparse textures keep their usual written-page rule. |
+| `RX_VK_GPU_WRITE_LOG=1` | Log each GPU-triggered upload's payload, requested bytes and storage size. Payload counts dispatched texels or staged blocks, not memory-bus traffic. |
 | `HOS_WINDOW_NOACTIVATE=1` | The window opens behind the others without taking focus (Windows) |
 | `LONGSHOT_BUILD_NAME=<text>` | Shown under the version at the menu's top right (F1) and on the start-up screen, so a screenshot says which change it was. `dev.py queue run --desc` sets it for a game run (default: the job's name) |
 | `HOS_AUDIO=0` | Open no sound device (the mixer still runs). `HOS_AUDIO_MUTE=1` opens it and feeds it silence, as every game-test run does: the device's volume is left alone (Windows keeps a program's waveOut volume for its next launches), and `HOS_AUDIO_DUMP` and the log's loudest sample still hold what the game sent |
@@ -398,6 +401,7 @@ took each one's place).
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |
 | `RX_VK_FSR4_STANDIN=0` | No FSR 4 on a GPU AMD's library lists no FSR 4 model for (by default the INT8 Lite provider stands in there) |
 | `RX_VK_FRAMEGEN=0`, `RX_VK_DLSS_FG=0/1`, `RX_VK_FSR_FG=0/1`, `RX_VK_DLSSG=0` | Frame generation (`RX_VK_FRAMEGEN=0` keeps it off whatever the menu says; `RX_VK_DLSSG=0` keeps DLSS FG on NGX in a build with NVIDIA Streamline: [upscalers](upscalers.md#dlss-fg-through-streamline)) |
+| `RX_VK_MFG_UNLOCKER_AS=20\|30\|40\|50` | The Frame gen. multiplier's MFG Unlocker line, first in its help, as on that RTX series, on any GPU: "2x-6x EXPERIMENTAL - Enabled by MFG Unlocker" on an RTX 20 or 30, "3x-6x" on an RTX 40, none on an RTX 50 (exactly these four; any other value: the GPU's own). A test, to see the line on another GPU; the mod must be beside the game (the Launcher's `LONGSHOT_LAUNCHER_MFG_ANY_GPU=1` places it there) and DLSS FG able to run |
 | `RX_VK_ASYNC=0/1`, `RX_VK_RECORDER=sync\|defer\|thread` | Threaded rendering: the render thread, the recorder (the parallel replay is gone: [threads.md](threads.md)) |
 | `RX_VK_COMPILE_SHADERS=most\|all` | Compile shaders |
 
@@ -497,6 +501,7 @@ the vibration's stream (`hos_pad_speaker_fill`); otherwise the speaker opens its
 | `RX_VK_SKIP_PROG=<prefix>,...` | Leave out draws of these programs (`-`: none) |
 | `RX_VK_SKIP_CODE=<prefix>,...` | Leave out draws of programs with a stage whose native code key (the log's "its code:") starts with a prefix. For a task + mesh program, its models go with it: to get past a hang in a culling task shader, `RX_VK_MESH_NOCULL` ([below](#mesh-shaders)) keeps them |
 | `RX_VK_NAN_GUARD=0` | No NaN guard on float colour outputs |
+| `RX_VK_INDEX_UINT8=0` | 8-bit index buffers are not asked of the driver, as on a card that lacks them (RADV on GFX6 and GFX7, GCN 1 and 2: Hawaii's R9 290 and 390, for one; a family's name says nothing, as R9 285 and 380 are GCN 3). The draws' 8-bit indices are then widened to 16 bits on the CPU (`u8_indices_widened` in `gpu/vk/vk_draw.cpp`; the log says `vk: 8-bit indices are widened`), as they are on those cards by default, so any GPU can test that path. An indirect draw runs copies of the records the widening read. A draw whose indices or indirect records the GPU writes before it is left out there (`vk: a draw with 8-bit indices left out`), as is one whose indices or records are outside the game's pools |
 
 ### Shaders and pipelines
 

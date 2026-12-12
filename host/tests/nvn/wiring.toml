@@ -1,0 +1,17 @@
+# The host's NVN wiring (tests/README.md): text a source must have.
+
+[[rule]]
+file = "host/nvn_native.c"
+has = ["{\"nvnDeviceGetWindowOriginMode\", n_nvnDeviceGetWindowOriginMode},", "{\"nvnDeviceGetDepthMode\", n_nvnDeviceGetDepthMode},"]
+why = "both are in the proc table, so nvnDeviceGetProcAddress hands out these and not the stub"
+
+# (batch 33-34: shadow.characterSide is the core's, installed as its C callback)
+[[rule]]
+file = "game/crates/game-core/src/engine.rs"
+has = ['EngineCallback { site: "shadow.characterSide", handler: Handler::C(host_sys::sites::shadow_character_side()) }']
+why = "the core installs the shadow side's rounding"
+
+[[rule]]
+file = "builder/crates/sites/tests/site_owners.txt"
+has = ["shadow.characterSide\tcore"]
+why = "the site is the core's"

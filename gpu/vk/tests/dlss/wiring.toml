@@ -1,0 +1,4 @@
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_DLSS_FADED, kill, bool, ", "SW(RX_VK_DLSS_FADED_LOG, diag, bool, "]
+why = "the hidden-mesh rule is on unless RX_VK_DLSS_FADED=0, its log with RX_VK_DLSS_FADED_LOG=1"

@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x14b76ea3220a3e92ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x5e61a249c95068e3ull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -42,7 +42,7 @@ typedef struct LsSettings {
     int32_t camera_speed;                    /* camera_speed (controls: host) */
     int32_t controller_in_background;        /* controller_in_background (controls: host) */
     int32_t keyboard;                        /* keyboard (controls: host) */
-    int32_t stick_dead_zone;                 /* stick_dead_zone (controls: host) */
+    int32_t stick_dead_zone_percent;         /* stick_dead_zone_percent (controls: host) */
     int32_t stick_range;                     /* stick_range (controls: host) */
     int32_t vibration;                       /* vibration (controls: renderer, host) */
     int32_t rumble_strength;                 /* rumble_strength (controls: host) */
@@ -79,6 +79,8 @@ typedef struct LsSettings {
     int32_t bind_left;                       /* bind_left (controls: host) */
     int32_t bind_right;                      /* bind_right (controls: host) */
     int32_t bind_sprint;                     /* bind_sprint (controls: host) */
+    int32_t minimap_button;                  /* minimap_button (controls: host) */
+    int32_t minimap;                         /* minimap (controls: host) */
     int32_t autosave;                        /* autosave: (developer: renderer, host) */
     int32_t skip_cinematics;                 /* skip_cinematics (developer: host) */
     int32_t frame_pacing;                    /* frame_pacing (developer: renderer) */
@@ -114,6 +116,7 @@ typedef struct LsSettings {
     int32_t fog_sky_emission;                /* fog_sky_emission (fog: renderer) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
+    int32_t fast_forward_toggle;             /* fast_forward_toggle (gameplay: host) */
     int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
     int32_t nfc_tag;                         /* nfc_tag (gameplay: renderer, host) */
@@ -151,7 +154,7 @@ typedef struct LsSettings {
     int32_t game_aa;                         /* game_aa (graphics: renderer) */
     int32_t skip_upscaler_wait;              /* skip_upscaler_wait (graphics: renderer) */
     int32_t drs_min_scale;                   /* drs_min_scale (graphics: renderer) */
-    int32_t drs_target;                      /* drs_target (graphics: renderer) */
+    int32_t drs_target_fps;                  /* drs_target_fps (graphics: renderer) */
     int32_t resolution;                      /* resolution (graphics: renderer) */
     int32_t sharpness;                       /* sharpness (graphics: renderer) */
     int32_t dlss5;                           /* dlss5 (graphics: renderer) */
@@ -359,7 +362,7 @@ typedef struct LsSettings {
     X(camera_speed, "camera_speed") \
     X(controller_in_background, "controller_in_background") \
     X(keyboard, "keyboard") \
-    X(stick_dead_zone, "stick_dead_zone") \
+    X(stick_dead_zone_percent, "stick_dead_zone_percent") \
     X(stick_range, "stick_range") \
     X(vibration, "vibration") \
     X(rumble_strength, "rumble_strength") \
@@ -381,6 +384,8 @@ typedef struct LsSettings {
     X(invert_motion_x, "invert_motion_x") \
     X(invert_motion_y, "invert_motion_y") \
     X(motion_deadzone, "motion_deadzone") \
+    X(minimap_button, "minimap_button") \
+    X(minimap, "minimap") \
     X(autosave, "autosave:") \
     X(skip_cinematics, "skip_cinematics") \
     X(frame_pacing, "frame_pacing") \
@@ -416,6 +421,7 @@ typedef struct LsSettings {
     X(fog_sky_emission, "fog_sky_emission") \
     X(game_speed, "game_speed") \
     X(fast_forward_trigger, "fast_forward_trigger") \
+    X(fast_forward_toggle, "fast_forward_toggle") \
     X(fast_forward_speed, "fast_forward_speed") \
     X(pause_in_background, "pause_in_background") \
     X(nfc_tag, "nfc_tag") \
@@ -447,7 +453,7 @@ typedef struct LsSettings {
     X(game_aa, "game_aa") \
     X(skip_upscaler_wait, "skip_upscaler_wait") \
     X(drs_min_scale, "drs_min_scale") \
-    X(drs_target, "drs_target") \
+    X(drs_target_fps, "drs_target_fps") \
     X(resolution, "resolution") \
     X(sharpness, "sharpness") \
     X(dlss5, "dlss5") \

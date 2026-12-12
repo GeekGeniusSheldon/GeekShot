@@ -21,7 +21,7 @@ adapters and packaging changes are distinct from these copies.
 
 The hand-adapted sources are outside this directory, in `gpu/vk/shaders/crt_lottes.comp`, `crt_hyllian.comp` and
 `crt_zfast.comp`. Each retains its upstream notice. These are fixed native ports, not a Slang/preset loader.
-`tests/test_crt_shaders.py` compares their filter math with the pinned source sections, in addition to checking these
+`builder/crates/gen-shaders/tests/crt_shaders.rs` compares their filter math with the pinned source sections, in addition to checking these
 hashes, the defaults and the generated headers.
 
 All three replace the vertex/fragment stages and RetroArch uniforms with an 8×8 compute dispatch, binding 0 `Source`
@@ -66,7 +66,7 @@ From the repository root, with glslang installed:
 ```
 python -I -B scripts/crt_shaders.py --glslang glslangValidator
 python -I -B scripts/crt_shaders.py --check --glslang glslangValidator
-python -I -B tests/test_crt_shaders.py --glslang glslangValidator
+cargo test -p gen-shaders --test crt_shaders
 ```
 
 The generator uses `-V --target-env vulkan1.2 --vn` and writes `gpu/vk/shaders/crt_{lottes,hyllian,zfast,downsample}_comp_spv.h`;

@@ -12,7 +12,7 @@ docs: [World drawing](../../modding/world.md) and [Writes](../../modding/writes.
 | The shapes and models a mod draws, checked and capped | `game/crates/api/src/services/gfx.rs`, `game/crates/api/src/services/models.rs` |
 | Their frame's list handed to the renderer (`game_world_draws`, `game_world_models`) | `game/crates/longshot-game/src/world.rs`, `game/game.h` |
 | The actors' list, their places and attachments | `game/crates/api/src/services/actors.rs`, `game/crates/game-core/src/actors.rs`, `game/crates/game-core/src/attach.rs` |
-| The checks | `cargo test -p api` (world, gfx, models), `cargo test -p game-core` (the layouts, the slots), `cargo test -p longshot-game`, `tests/test_gfx_world.py` |
+| The checks | `cargo test -p api` (world, gfx, models), `cargo test -p game-core` (the layouts, the slots), `cargo test -p longshot-game`, `gpu/vk/tests/world/` |
 
 ## Rays
 

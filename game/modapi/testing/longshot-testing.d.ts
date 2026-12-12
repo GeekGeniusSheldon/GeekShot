@@ -528,6 +528,14 @@ declare module "longshot/testing" {
       answer: boolean; args: { [arg: string]: number | bigint | boolean } | null; off?: true };
     /** What hooks.setValue set for a data rule site (0: off). */
     value(name: string): number;
+    /** What the calls of a function of the mod's (`[[function]]`) give back from now on: each of its `returns` by name
+     *  (0 or false when left out), and for a pointer argument given as an array, the bytes the function leaves there
+     *  (no more than the array holds: a longer answer, or one for a pointer given as an address, is not written, and
+     *  the log says so). After the first frame. */
+    answer(name: string, results: { [name: string]: number | string | boolean | number[] }): FakeSites;
+    /** The arguments of each call of the function made so far, by name (a pointer's address). A call is made at the
+     *  serial point of the frame hooks.call was called in. After the first frame. */
+    calls(name: string): { [arg: string]: number | string | boolean }[];
     /** Worker visits past the 256 a frame told: dropped. */
     readonly dropped: number;
   }

@@ -1,5 +1,5 @@
 // The save scrubber (src/lib/save-scrub.ts) against scripts/longshot_saves.py scrub, the script it ports: the same
-// made-up saves (tests/test_longshot_saves.py's caption() and picture_jpeg()) scrubbed by both must come out byte for
+// made-up saves (tests/py/test_longshot_saves.py's caption() and picture_jpeg()) scrubbed by both must come out byte for
 // byte the same, and what the script refuses, the page refuses. Made-up files only, in a temporary folder.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,13 +21,14 @@ function py(code: string, ...args: string[]): string {
 import importlib.util, sys
 from pathlib import Path
 root = Path(sys.argv[1])
+sys.path.insert(0, str(root))   # (tests/py imports tests.py.support)
 def load(name, file):
     spec = importlib.util.spec_from_file_location(name, root / file)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[name] = mod
     spec.loader.exec_module(mod)
     return mod
-t = load("test_longshot_saves", "tests/test_longshot_saves.py")
+t = load("test_longshot_saves", "tests/py/test_longshot_saves.py")
 saves = t.saves
 `;
   return execFileSync(python, ['-I', '-B', '-c', prelude + code, root, ...args], { encoding: 'utf8' }).replaceAll('\r\n', '\n');

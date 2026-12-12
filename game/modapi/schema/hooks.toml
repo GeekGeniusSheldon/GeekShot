@@ -19,7 +19,8 @@ dropped). A data rule site has no listener: `setValue` sets what the game applie
 one of the game's own sites by its name (`site = "items.pouchAdd"`), by the same rules: its thread, form and arguments \
 are that site's. What a mod may do is rated by what it can reach: `hooks.observe` hears the game's own sites, \
 `hooks.change` lets a filter change them, and `hooks.unsafe` (which holds both) hooks the mod's own sites and sets \
-data rules."""
+data rules. A mod may also call functions of the game its `sites.toml` names (`call`, under `hooks.call`, which no \
+other permission holds)."""
 
 [[function]]
 name = "listen"
@@ -90,6 +91,29 @@ returns = { type = "value", doc = "What was taken since the last read: `count` a
 ts = "captures(name: string): { count: number; dropped: number; last: { values: number[]; text: string } | null; records: { values: number[]; text: string }[] }"
 throws = ["UnknownNameError"]
 unknown_name = { list = "captures", param = "name" }
+
+[[function]]
+name = "call"
+since = "0.1"
+permission = "hooks.call"
+contexts = ["mod"]
+doc = """Calls one of the game's own functions: one the mod's `sites.toml` names in a `[[function]]` row, found in the \
+player's game when it is built. The call is not made at once: it is made at this frame's serial point after the \
+`update` listeners, on the game's main thread, in the order of the mod's calls and `memory.write`s, and the Promise \
+resolves at a later frame. `args` holds each argument of the row's `args` by name: a number, a boolean, or for a \
+64-bit integer its decimal digits in a string. A pointer is a guest address, or an array of bytes (0 to 255, at most \
+1,024 bytes in a call): they are put on the game's stack for the call and the function gets their address. The \
+answer holds each of the row's `returns` by name, and each array's bytes as the function left them. At most 16 calls \
+a frame for a mod. A serial site the function runs into is not told, to any mod. A function that does not expect what \
+it is given can crash the game: nothing checks that, and a call cannot be stopped or undone."""
+params = [
+  { name = "name", type = "string", doc = "The function's name, as the mod's `sites.toml` gives it." },
+  { name = "args", type = "value", doc = "Its arguments by name (`{}` for a function with none)." },
+]
+returns = { type = "value", async = true, doc = "The results by name, and the bytes of each array given." }
+ts = "call(name: string, args: Record<string, number | string | boolean | number[]>): Promise<Record<string, number | string | boolean | null | number[]>>"
+throws = ["UnknownNameError", "ArgumentError", "LimitError"]
+unknown_name = { list = "functions", param = "name" }
 
 [[function]]
 name = "setValue"

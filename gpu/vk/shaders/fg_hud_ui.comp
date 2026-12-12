@@ -7,7 +7,7 @@
 // each made frame's own scene through; 1 where it does not know yet (the frame as presented, halo and all, as FSR 3.1's
 // composite has it there); 0 where there is no HUD. The colour is then what makes the identity hold for this frame, in the
 // frame's own encoding.
-// (tests/test_dlssg_hud_ui.py compiles hud_ui as C++, and makes fg_hud_ui_comp_spv.h: --write)
+// (gpu/vk/tests/dlssg/dlssg_hud_ui.cpp compiles hud_ui as C++)
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D shown;     // the game's frame as presented (fg_copy's crop, RGBA8)
 layout(binding = 1) uniform sampler2D hudless;   // fg_hud.comp's HUD-less colour, the same crop: shown wherever no HUD is

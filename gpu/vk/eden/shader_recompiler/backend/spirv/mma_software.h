@@ -82,7 +82,7 @@ struct SoftwareMmaStagedB {
 inline constexpr uint32_t kSoftwareMmaTileVectors = 16;
 inline constexpr uint32_t kSoftwareMmaTileBytes = kSoftwareMmaTileVectors * 16;
 /// (longshot) B through workgroup memory's indices, written once for the emitter (Ops over SPIR-V ids, DefineSoftwareMma) and for
-/// tests/test_mma_software.py (Ops over plain numbers: every lane must read the words the shuffles hand it). The subgroup's tile
+/// gpu/vk/tests/recompiler/mma_software_model.cpp (Ops over plain numbers: every lane must read the words the shuffles hand it). The subgroup's tile
 /// starts at u32x4 SubgroupId * kSoftwareMmaTileVectors; lane l stores its B word w at u32x4 tile + l / 2, component 2 (l % 2) + w;
 /// it loads its four runs j at u32x4 tile + 4 (l % 4) + j; and B's word from lane 8 (l % 4) + from (from 0-7), half upper, is
 /// component software_tile_component(from, upper) of run software_tile_run(from). Ops: imm, add, and_, shl, shr

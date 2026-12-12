@@ -1707,7 +1707,7 @@ uint64_t translator_stamp() {
     // threw the whole program cache away. What the libraries are good for is the prepare's second stamp, vk_draw.cpp warmed_stamp)
     // (and every other switch the translation reads: the storage buffer pass's (RX_VK_ALL_GLOBAL_PROGS) and the miss log's
     // buffer and block counters (RX_VK_MISS_LOG, RX_VK_BLOCK_PROBE): without them a switch did nothing for the programs
-    // already cached. tests/test_program_stamp_knobs.py checks the translator's switches against this list)
+    // already cached. gpu/vk/tests/program/stamp_knobs.cpp checks the translator's switches against this list)
     // (not a name that is no longer a switch (switches.def's GONE rows: nothing reads it), though it begins as a family
     // here does: a run that still sets one keeps the cache of a run that does not)
     for (char** e = _environ; e && *e; e++) {

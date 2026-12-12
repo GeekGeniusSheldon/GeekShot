@@ -1,4 +1,4 @@
-// Why the eviction pass let a texture go, and whether its texels went with it (vk_texture.cpp). tests/test_evict_reason.py
+// Why the eviction pass let a texture go, and whether its texels went with it (vk_texture.cpp). gpu/vk/tests/texture/evict_reason.cpp
 //
 // The "N textures retired" line said how many went, not why: a 9070 XT's log at 3.3 GB of its 6 GB budget retired 28,000
 // textures with the ground garbled until a restart (#bug-reporting: "ground and outdoor textures garble"), and the

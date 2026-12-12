@@ -1,0 +1,317 @@
+# Pieces of the descriptor code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[uniform_rounded]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "        const uint32_t n = std::clamp<uint32_t>((used + 15) & ~15u, 16, 0xA00);",
+  "\n",
+]
+
+[handle_op]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+block = "enum class HandleOp : u32 {"
+
+[push_words_pushed]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct Pushed {"
+
+[hb_handle_of]
+source = "gpu/vk/vk_draw.cpp"
+block = "template <class D>\nuint32_t handle_of("
+
+[sampler_params]
+source = "gpu/render/rx_nvn.h"
+between = ["typedef struct {\n    uint8_t minf, magf, ws, wt, wr,", "} nvn_samp_par;"]
+
+[sampler_pushed]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct Pushed {"
+
+[sampler_bind]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool bind_descriptors(VkCommandBuffer cmd, VkPipelineBindPoint bp, const Program& p) {"
+
+[tdm_bank]
+source = "gpu/vk/vk_bank.cpp"
+block = "uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint32_t offset)"
+
+[uniform_used]
+source = "gpu/vk/vk_draw.cpp"
+between = ["uint32_t used = index < Shader::Info::MAX_CBUFS", "if (index == 0 || index == 2)"]
+
+[[uniform_used.mutant]]
+name = "the generated table's reads left out of the range"
+replace = [
+  ["if (st.info.uses_global_memory)", "if (false)"],
+]
+
+[sim_turf_storage]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+parts = [
+  { between = [
+    "inline constexpr u32 kSimTurfStorageBit",
+    "[[nodiscard]] constexpr u32 SimTurfStorageOrig(",
+  ] },
+  { block = "[[nodiscard]] constexpr u32 SimTurfStorageOrig(" },
+]
+
+[handle_shader_info]
+source = "gpu/vk/eden/shader_recompiler/shader_info.h"
+parts = [
+  { block = "template <typename ReadCbuf, typename ReadStorage>\nstd::optional<u32> EvaluateHandleProgram(" },
+  { between = [
+    "inline constexpr u32 kSimTurfStorageBit",
+    "[[nodiscard]] constexpr u32 SimTurfStorageOrig(",
+  ] },
+  { block = "[[nodiscard]] constexpr u32 SimTurfStorageOrig(" },
+]
+
+[handle_texture_pass]
+source = "gpu/vk/eden/shader_recompiler/ir_opt/texture_pass.cpp"
+parts = [
+  { block = "size_t HandleOperands(HandleOp op)" },
+  { block = "void TrimTrailingTees(std::vector<u32>& code)" },
+]
+
+[handle_stage]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  { block = "uint64_t stage_storage_base(" },
+  { block = "uint32_t stage_storage_word(" },
+  { block = "uint32_t stage_handle(const NvnState& s, const Stage& st, uint32_t program, uint32_t element)" },
+  { block = "uint32_t handle_table_live(" },
+  { block = "bool handle_table_count_on()" },
+  { block = "void stage_handles(" },
+]
+
+[[handle_stage.mutant]]
+name = "the light table's count never applied"
+replace = [
+  ["return !e || atoi(e) != 0;", "return false;"],
+]
+
+[push_words_key]
+source = "gpu/vk/draw_key.h"
+between = ["/// How many words words_append gives w", "inline bool dyn_same("]
+
+[[push_words_key.mutant]]
+name = "no header word"
+replace = [
+  ["*o++ = (uint64_t)x.descriptorType << 32 | x.dstBinding;", "o++;"],
+]
+
+[[push_words_key.mutant]]
+name = "image info copied whole"
+replace = [
+  ["for (uint32_t k = 0; k < c; k++) *o++ = (uint64_t)x.pImageInfo[k].sampler, *o++ = (uint64_t)x.pImageInfo[k].imageView;", "std::memcpy(o, x.pImageInfo, (size_t)c * 16), o += (size_t)c * 2;"],
+]
+
+[[push_words_key.mutant]]
+name = "buffers: the first only"
+replace = [
+  ["std::memcpy(o, x.pBufferInfo, (size_t)c * sizeof *x.pBufferInfo), o += (size_t)c * 3;", "std::memcpy(o, x.pBufferInfo, c ? sizeof *x.pBufferInfo : 0), o += (size_t)c * 3;"],
+]
+
+[[push_words_key.mutant]]
+name = "texel views half copied"
+replace = [
+  ["std::memcpy(o, x.pTexelBufferView, (size_t)c * sizeof *x.pTexelBufferView), o += c;", "std::memcpy(o, x.pTexelBufferView, (size_t)c * 4), o += c;"],
+]
+
+[[push_words_key.mutant]]
+name = "at after the header"
+replace = [
+  ["at[i] = (uint32_t)(o - out.data());", "at[i] = (uint32_t)(o - out.data()) + 1;"],
+]
+
+[[push_words_key.mutant]]
+name = "images before buffers"
+replace = [
+  ["        if (x.pBufferInfo) {\n            std::memcpy(o, x.pBufferInfo,", "        if (x.pImageInfo && !x.pBufferInfo) {\n            for (uint32_t k = 0; k < c; k++) *o++ = (uint64_t)x.pImageInfo[k].sampler, *o++ = (uint64_t)x.pImageInfo[k].imageView;\n        } else if (x.pBufferInfo && !x.pImageInfo) {\n            std::memcpy(o, x.pBufferInfo,"],
+]
+
+[[push_words_key.mutant]]
+name = "texel views before images"
+replace = [
+  ["        } else if (x.pImageInfo) {\n", "        } else if (x.pTexelBufferView && x.pImageInfo) {\n            std::memcpy(o, x.pTexelBufferView, (size_t)c * sizeof *x.pTexelBufferView), o += c;\n        } else if (x.pImageInfo) {\n"],
+]
+
+[[push_words_key.mutant]]
+name = "words_of without texel views"
+replace = [
+  ["const size_t per = w.pBufferInfo ? 3 : w.pImageInfo ? 2 : w.pTexelBufferView ? 1 : 0;", "const size_t per = w.pBufferInfo ? 3 : w.pImageInfo ? 2 : 0;"],
+]
+
+[push_words_key_broken]
+source = "gpu/vk/draw_key.h"
+between = ["/// How many words words_append gives w", "inline bool dyn_same("]
+replace = [
+  ["*o++ = (uint64_t)x.descriptorType << 32 | x.dstBinding;", "*o++ = ((uint64_t)x.descriptorType << 32 | x.dstBinding) ^ 1;"],
+]
+
+[push_words_draw]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "void push_words_bulk_begin_recording(" },
+  { block = "void push_words_bulk_check(" },
+  { block = "inline void pushed_words_store(" },
+]
+
+[[push_words_draw.mutant]]
+name = "=check not checked"
+replace = [
+  ["if (push_words_bulk_mode == 2) push_words_bulk_check(ps, ws);", "(void)0;"],
+]
+
+[[push_words_draw.mutant]]
+name = "=check ignores where writes begin"
+replace = [
+  ["if ((words != ps.words || at != ps.at) && ++push_words_mismatches <= 20)", "if ((words != ps.words) && ++push_words_mismatches <= 20)"],
+]
+
+[[push_words_draw.mutant]]
+name = "=1 stores nothing"
+replace = [
+  ["if (push_words_bulk_mode == 1) return words_store_all(ws.data(), ws.size(), ps.words, ps.at);", "if (push_words_bulk_mode == 1) return;"],
+]
+
+[[push_words_draw.mutant]]
+name = "=0 takes the bulk path"
+replace = [
+  ["if (push_words_bulk_mode == 1) return words_store_all(ws.data(), ws.size(), ps.words, ps.at);", "if (push_words_bulk_mode != 2) return words_store_all(ws.data(), ws.size(), ps.words, ps.at);"],
+]
+
+[[push_words_draw.mutant]]
+name = "=check compares the bulk words with themselves"
+replace = [
+  ["if (push_words_bulk_mode == 1) return words_store_all(ws.data(), ws.size(), ps.words, ps.at);", "if (push_words_bulk_mode >= 1) {\n        words_store_all(ws.data(), ws.size(), ps.words, ps.at);\n        if (push_words_bulk_mode == 2) push_words_bulk_check(ps, ws);\n        return;\n    }"],
+]
+
+[[push_words_draw.mutant]]
+name = "begin_recording ignores HOS_AB"
+replace = [
+  ["push_words_bulk_mode = std::clamp(v, 0, 2);", "push_words_bulk_mode = std::clamp(env, 0, 2), (void)v;"],
+]
+
+[hb_readers]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  { block = "uint32_t stage_cbuf_word(" },
+]
+
+[[hb_readers.mutant]]
+name = "a bound bank read from the game's memory as it is now"
+replace = [
+  ["ub_read(", "host->gpu_read("],
+]
+
+[hb_descriptor_handles]
+source = "gpu/vk/vk_shader.cpp"
+parts = [
+  { block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::TextureDescriptor& d)" },
+  { block = "uint32_t descriptor_handle(const NvnState& s, const Stage& st, const Shader::ImageDescriptor& d)" },
+]
+
+[sampler_book]
+source = "gpu/vk/vk_draw.cpp"
+replace = [
+  ["std::unordered_map<SamplerInfo, Made, SamplerInfoHash> made", "FaultMap<SamplerInfo, Made, Owner, SamplerInfoHash> made"],
+  ["std::unordered_map<uint64_t, Made*> keys", "FaultMap<uint64_t, Made*, Alias> keys"],
+  ["std::vector<Retired> retired", "FaultVector<Retired, Retire> retired"],
+  ["std::unordered_map<int, std::pair<uint32_t, nvn_samp_par>> seen", "FaultMap<int, std::pair<uint32_t, nvn_samp_par>, Seen> seen"],
+  ["std::unordered_map<uint64_t, VkSampler> mine", "FaultMap<uint64_t, VkSampler, Mine> mine"],
+  ["std::unordered_set<uint64_t> failed", "FaultSet<uint64_t, Failure> failed"],
+]
+parts = [
+  { between = ["// ---- samplers (by NVN sampler parameters) ----", "VkSamplerAddressMode wrap("] },
+  { block = "VkSamplerAddressMode wrap(" },
+  { block = "uint32_t aniso_override() {" },
+  { block = "VkSampler sampler_make(int id, bool compare, bool one_level) {" },
+  { block = "VkSampler sampler_for(int id, bool compare, bool one_level) {" },
+]
+
+[tdm_memo]
+source = "gpu/vk/tex_desc_memo.h"
+whole = true
+
+[[tdm_memo.mutant]]
+name = "ignore_view_type"
+replace = [
+  ["(uint8_t)(0x80u | ((uint8_t)vt & 7u) | (is_depth ? 8u : 0u) | (defer_ok ? 16u : 0u))", "(uint8_t)(0x80u | ((void)vt, 0u) | (is_depth ? 8u : 0u) | (defer_ok ? 16u : 0u))"],
+]
+
+[[tdm_memo.mutant]]
+name = "ignore_depth"
+replace = [
+  ["(uint8_t)(0x80u | ((uint8_t)vt & 7u) | (is_depth ? 8u : 0u) | (defer_ok ? 16u : 0u))", "(uint8_t)(0x80u | ((uint8_t)vt & 7u) | ((void)is_depth, 0u) | (defer_ok ? 16u : 0u))"],
+]
+
+[[tdm_memo.mutant]]
+name = "skip_reg_sync"
+replace = [
+  ["st.reg_gen != reg_gen ||", "((void)reg_gen, false) ||"],
+]
+
+[[tdm_memo.mutant]]
+name = "skip_destroy_sync"
+replace = [
+  ["e.reg_checked = st.reg_gen;\n            }\n            if (e.destroy_gen != cur_destroy_gen) {",
+   "e.reg_checked = st.reg_gen;\n            }\n            if (((void)cur_destroy_gen, (void)exact_stale, (void)still_resolved_fn, false)) {"],
+  ["return r;\n            }\n            if (e.destroy_gen != cur_destroy_gen) {",
+   "return r;\n            }\n            if (((void)cur_destroy_gen, (void)exact_stale, (void)still_resolved_fn, false)) {"],
+]
+
+[[tdm_memo.mutant]]
+name = "skip_touch"
+replace = [
+  ["if (e.tex && e.tex_epoch != build_tex_epoch) touch_fn(st, e, build_tex_epoch, defer_ok);", "(void)build_tex_epoch; (void)touch_fn;"],
+]
+
+[[tdm_memo.mutant]]
+name = "ignore_still_resolved"
+replace = [
+  ["!still_resolved_fn(e.tex_id, e.destroy_gen, cur_destroy_gen)", "!((void)still_resolved_fn, true)"],
+  ["still_resolved_fn(e.tex_id, e.destroy_gen, cur_destroy_gen)", "((void)still_resolved_fn, true)"],
+]
+
+[[tdm_memo.mutant]]
+name = "ignore_ssbo_stamp"
+replace = [
+  ["&& e.stamp == stamp", "&& ((void)stamp, true)"],
+]
+
+[[tdm_memo.mutant]]
+name = "broken_c2_handle"
+replace = [
+  ["uint32_t h = c2_read_word(s, ns, d.cbuf_offset + k * step);", "uint32_t h = c2_read_word(s, ns, d.cbuf_offset + k * step) ^ 1u;"],
+]
+
+[[tdm_memo.mutant]]
+name = "skip_samp_sync"
+replace = [
+  ["if (!non_wiping || st.gen_tag == 0 || st.samp_gen != samp_gen) {", "if (!non_wiping || st.gen_tag == 0 || ((void)samp_gen, false)) {"],
+  ["st.reg_gen != reg_gen || st.samp_gen != samp_gen) {", "st.reg_gen != reg_gen || ((void)samp_gen, false)) {"],
+]
+
+[bank_cache]
+source = "gpu/vk/vk_draw.cpp"
+between = ["struct BankCache {", "TLS_OBJECT(bank_cache,"]
+
+[bank_cache_range]
+source = "gpu/vk/vk_draw.cpp"
+between = ["        const bool grid_same = st.nvn_stage", "\n    }\n    if (index == 1) {\n        FINE_SCOPE(FT_C1);"]
+
+[bank_texture_fill]
+source = "gpu/vk/vk_bank.cpp"
+between = ["void driver_bank_fill(", "    if (bank != 0) return;"]
+
+[[bank_cache_range.mutant]]
+name = "keep_unchecked_bank_tail"
+replace = [["            c.size = n;", ""]]
+output = "the wider range returned a stale texture handle"
+
+[[bank_cache_range.mutant]]
+name = "skip_wider_bank_comparison"
+replace = [["c.bytes.size() >= n", "c.size >= n && c.bytes.size() >= n"]]
+output = "the wider read uploaded identical bytes again"

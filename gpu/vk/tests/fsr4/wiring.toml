@@ -1,0 +1,80 @@
+# What the FSR 4 hooks (gpu/vk/vk_fsr4.cpp) and the close (gpu/vk/vk_main.cpp) must keep, read as text (tests/README.md).
+# The compiled behaviour of the bindings and dispatches is checked by gpu/vk/tests/fsr4/fsr4_bind_dispatch.cpp's conversion.
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = [
+  "\"vkDestroyBuffer\"",
+  "&destroy_buffer;",
+  "\"vkUpdateDescriptorSets\"",
+  "&update_sets;",
+  "\"vkCmdPushDescriptorSetKHR\"",
+  "&push_set;",
+  "\"vkGetDescriptorEXT\"",
+  "&get_descriptor;",
+  "\"vkGetBufferDeviceAddress\"",
+  "&buffer_address;",
+  "\"vkDestroyShaderModule\"",
+  "&destroy_shader_module;",
+]
+why = "device_proc hands the library the hooks that track buffers, bindings and modules"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["VK_BUFFER_USAGE_TRANSFER_DST_BIT"]
+why = "create_buffer makes the grown buffer a transfer destination (vkCmdUpdateBuffer writes its tail)"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["forget_locked(*b)", "forget_locked(b)", "bigs.erase"]
+why = "a destroyed buffer (or its handle given out again) is forgotten with its tail"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["bigs.find(cur)", "mod.gen = cur"]
+why = "create_shader_module rewrites against the newest live buffer and remembers which"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["fsr4_tune::covers_tail", "g.bound = -1"]
+why = "note_binding_locked checks a binding with covers_tail and marks one without the tail"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = [
+  "bound == 1",
+  "make_plain(",
+  "real_bind(cb, VK_PIPELINE_BIND_POINT_COMPUTE, use)",
+  "real_update(cb, big.buffer",
+]
+why = "cmd_dispatch writes the tail into the pipeline's own live, checked buffer, with AMD's own pipeline otherwise"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["jobs().running++", "j.running--", "if (closing) return;", "closing.exchange(true)"]
+why = "unroll threads are counted and stop when the window closes; tune::close stops them and waits for the one building"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["void fsr4_close() { tune::close(); }"]
+why = "fsr4_close is defined in the build with FSR (the other build has its own empty one)"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["return real_cb", "return real_csm", "return real_ccp", "tune::suppress"]
+why = "create_buffer, create_shader_module and create_compute_pipelines pass through while a new context is untuned"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["s.context->model != want", "make_context(ow, oh, hdr, want)"]
+why = "prepare rebuilds the context when the FSR 4 model changes"
+
+[[rule]]
+file = "gpu/vk/vk_fsr4.cpp"
+has = ["tune::expanded_unroll = best[0] == 4 && best[1] == 1 && best[2] == 2;"]
+why = "load gives the expanded unroller to FSR 4.1.2 alone (the shader set it was checked against)"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["fsr4_close();", "pipeline_cache_close();"]
+why = "mkwvk_close_asked stops FSR 4's builds before the pipeline cache's save"

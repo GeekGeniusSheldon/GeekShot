@@ -4,10 +4,12 @@
 
 // ---- the slots
 
-/// The game's own number of slots (Master Quest's are the same 6 again, `slot_06` to `slot_11`).
-pub const GAME_SLOTS: i32 = 6;
-/// The most slots a quest has: 50, the two quests taking turns past the game's 6 up to `slot_99` ([`crate::files`]).
-pub const MAX_SLOTS: i32 = 50;
+/// The game's own number of slots (Master Quest's are the same 6 again, `slot_06` to `slot_11`), as the API's
+/// [`api::save_start::GAME_SLOTS`] has it: the title skip numbers the folders by it too.
+pub const GAME_SLOTS: i32 = api::save_start::GAME_SLOTS as i32;
+/// The most slots a quest has: 50, the two quests taking turns past the game's 6 up to `slot_99` ([`crate::files`]),
+/// [`api::save_start::SLOTS_PER_QUEST`].
+pub const MAX_SLOTS: i32 = api::save_start::SLOTS_PER_QUEST as i32;
 
 // ---- the caption manager (0xb8 bytes): what Continue, Load and the save list show of each slot
 
@@ -38,6 +40,40 @@ pub const REC_STATE: u64 = 0;
 pub const REC_READY: u8 = 5;
 /// Its slot number.
 pub const REC_SLOT: u64 = 4;
+/// Its "CaptionData" heap, where its picture and text go: 0 when the game had no room for one (#3509: the game makes
+/// them out of one parent sized for its own 12 records, so with 50 a quest only the first 13 made have one). A save in
+/// a record without one is drawn as a blank card that cannot be loaded.
+pub const REC_CAPTION_HEAP: u64 = 0x20;
+/// Its picture's storage, what its "CaptionData" heap is sized for (`[rec+0x78]`, 0xCC000).
+pub const REC_PICTURE: u64 = 0x78;
+/// The extra the game adds to the picture's storage for the heap it asks for (0x4100).
+pub const CAPTION_EXTRA: u64 = 0x4100;
+/// The header a heap's block takes beyond the size its create is given (a "CaptionData" is 852,224 + 0x20).
+pub const HEAP_HEADER: u64 = 0x20;
+/// The room a parent heap keeps after an extra caption heap (#3509): the game makes the records before the module
+/// heaps and the render-target pool that come after them take their room, so the extras must leave that room and a
+/// margin. It took about 581 MiB after the records at 7680 x 2160, the largest picture the game's output check takes
+/// (`host/hos_wide_size.h`): 636.1 MiB free there before the extras, 55.2 MiB at play without them. The most extras the
+/// mod asks for with no Master Quest save are normal's 37 and Master Quest's 13 free ones, 50 at about 0.81 MiB each
+/// (40.6 MiB): with this reserve (596 MiB is the 581 and 15 more) 49 of them fit there. The order spends them: the
+/// saves' records first, then Master Quest's 13 free ones, then normal's unused records past the game's 13, so the
+/// last unused normal record is refused (normal 49 of its 50 records heaped), Master Quest keeps all 13, and play
+/// keeps about 15 MiB (it kept about 21 MiB with the 40 extras before); each Master Quest save on disk past the
+/// free ones asks for one more, and an unused record keeps the room of the records ahead of it (the saves made
+/// after it, and for a normal one Master Quest's free ones: `slots::boot_reserve`); the slot cap covers the rest. A developer's `HOS_WIDE_MAX_PX` above 7680 x 2160's pixels makes a picture the output check does not take, untested: the extras then stop here.
+pub const CAPTION_RESERVE: u64 = 596 << 20;
+/// The room kept at a load site (#3509): the game loads its records and pictures once the first frame's module heaps
+/// and render-target pool are made (measured: the picture step runs about 10 s in, at the room the boot leaves), so
+/// that site only keeps a margin and the creation site's reserve guards the game's room. At 7680 x 2160 the boot leaves
+/// about 15 MiB there with the extra heaps made, under this margin, so a save made in play into a record without a
+/// heap loads as a blank card there (Save as New goes only into records with one); at smaller pictures there is room. The saves on disk at boot have theirs from the creation site.
+pub const CAPTION_RESERVE_LOAD: u64 = 16 << 20;
+/// The unused Master Quest records given a caption heap at boot for Save as New (#3509): its first 13 (slots 0 to 12),
+/// as many as normal's records the game itself gives one, so a fresh Master Quest game can make 13 saves (7 manual
+/// beside 6 autosaves) as Normal can (BeanBot L4, about 8.1 MiB more at boot than the game's three); its records
+/// whose slot holds a save on disk get one at boot too, and the others as a save made in play loads, so only the slots
+/// that hold a save take a heap.
+pub const MQ_FREE: u32 = 13;
 /// The save's local date: year, month, day, hour, minute, second (u32 each, from +448).
 pub const REC_DATE: u64 = 448;
 /// 1: an autosave.

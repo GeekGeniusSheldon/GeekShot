@@ -749,7 +749,7 @@ mod tests {
 
     #[test]
     fn the_recomplauncher_zip_carries_the_program_and_recomplauncher_json() {
-        // (tests/test_recomplauncher_json.py's, which checked the Python this replaces)
+        // (builder/crates/launcher-profile/tests/recomplauncher_json.rs's, which checked the Python this replaces)
         let d = scratch("recomplauncher");
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let manifest = checkout.join("recomplauncher.json");

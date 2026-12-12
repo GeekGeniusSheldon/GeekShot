@@ -1,0 +1,54 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/progress"
+name = "Progress"
+author = "Longshot"
+version = "0.2.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+permissions = ["state.read", "ui.window", "ui.hud", "gfx.world", "content.read", "input.read", "storage"]
+requires = ["input.action", "content.read.placements"]
+system = { enabled = "always", required = false }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "progress_open"
+type = "keybind"
+label = "Open the Progress window"
+default = "F2"
+pad = "ls+rs"
+place = { tab = "gameplay", section = "progress", order = 5 }
+help = "Opens what the save being played has done and what is left, area by area; Esc, B or its close box closes it."
+
+[[settings]]
+id = "progress_corner"
+type = "choice"
+label = "Side panel"
+options = ["Off", "On entering an area", "Always"]
+place = { tab = "gameplay", section = "progress", order = 10 }
+default = 0
+help = "A panel at the right of the screen while you play: what you can get now in the area you are in, and the story's next step."
+
+[[settings]]
+id = "progress_marks"
+type = "toggle"
+label = "Labels over chests and Skulltulas"
+place = { tab = "gameplay", section = "progress", order = 20 }
+default = false
+help = "A label floating over each chest, Piece of Heart and Gold Skulltula you can get now, near you; paler when a wall is in front of it."
+
+[[settings]]
+id = "progress_marks_distance"
+type = "slider"
+label = "Label distance"
+min = 10
+max = 100
+step = 5
+default = 40
+unit = "m"
+shownIf = "progress_marks"
+place = { tab = "gameplay", section = "progress", order = 30 }
+help = "How far from the camera the labels over chests and Skulltulas show."

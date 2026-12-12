@@ -1,6 +1,6 @@
 //! A child started as the builder starts the game, with a crash block (build_core::crash_block), waited for as the
 //! builder waits for the game, and its run's record written by the builder's own code (crash::after_run): for
-//! tests/test_crash_record.py, whose child is host/hos_crash_record.c in a tiny program.
+//! host/tests/crash/record.cpp, whose child is host/hos_crash_record.c in a tiny program.
 //!
 //! `record_child <child> <mode> <game folder> [copy]`: prints `exit: <code>` or `exit: signal`, then `shown: yes|no`,
 //! then the run's record (`record: <name>` and its text) when there is one. `copy`: the record made from the game's

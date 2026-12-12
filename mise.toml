@@ -23,8 +23,11 @@ node = "22.23.5"
 # (CI's rust job runs the workspace's tests with it, `cargo nextest run`: each test in a process of its own, run in
 # parallel across the crates; the CI image has it, scripts/linux/ci_setup.sh part_rust)
 "github:nextest-rs/nextest" = { version = "0.9.152", version_prefix = "cargo-nextest-" }
+"github:taiki-e/cargo-llvm-cov" = "0.9.4"   # (Rust's coverage: `mise run test -- --coverage`, tests/README.md)
+cmake = "4.4.5"   # (the C/C++ checks' build: tests/CMakeLists.txt)
+ninja = "1.13.1"
 # (longshot-builder's and the lifter's: docs/dev/reference/builder.md, "Building and checking the builder";
-# tools.lock's rust, a release's and a source build's, is the same version: tests/test_mise_build.py; the Windows target
+# tools.lock's rust, a release's and a source build's, is the same version: tests/py/test_mise_build.py; the Windows target
 # checks the builder for Windows: `cargo clippy --target x86_64-pc-windows-gnullvm`, and is the game's Rust on Windows,
 # build-compile's rust.rs, which a developer's llvm-mingw build compiles. The release's Linux program is this system's own target, x86_64-unknown-linux-gnu, linked
 # against glibc 2.35: scripts/longshot_builder.py)
@@ -144,24 +147,24 @@ actionlint -color -config-file .forgejo/actionlint.yaml .forgejo/workflows/*.yml
 """
 
 [tasks.test-changed]
-description = "Only the tests a change reaches, as one build job of the PC's queue: cargo test -p of the changed crates and their dependents, and the Python checks run_all.py --changed picks (dev.py test-changed [--base REV] [--dry-run])"
+description = "Only the checks a change reaches, as one build job of the PC's queue: tests/test.py --changed (dev.py test-changed [--base REV] [--dry-run] [test.py arguments: parts, -R ...])"
 shell = "bash -c"
 run = 'python3 -I scripts/dev.py test-changed "$@"'
 
 [tasks.test]
-description = "Every game-free check, --strict (arguments: run_all.py's, such as a path filter)"
+description = "Every game-free check: C/C++, Python, Rust and the mods (tests/test.py; arguments: a part, -R NAME, --changed, --mutants, --coverage: tests/README.md)"
 shell = "bash -c"
 depends = ["shaders"]   # (the checks read the compiled shaders: nothing compiled is checked in)
-run = 'python3 -I -B tests/run_all.py --strict "$@"'
+run = 'python3 -I -B tests/test.py "$@"'
 
 [tasks.ci]
-description = "What CI checks on every change, game-free: the pinned test tools, every check (run_all.py --strict) and the website's build and checks"
+description = "What CI checks on every change, game-free: the pinned test tools, every check (tests/test.py --strict) and the website's build and checks"
 shell = "bash -c"
 depends = ["test-deps", "shaders"]
 run = """
 set -euo pipefail
 status=0
-python3 -I -B tests/run_all.py --strict || status=1   # (the same line CI runs, in parts there)
+python3 -I -B tests/test.py --strict || status=1   # (CI runs it in its tests and rust jobs)
 scripts/website_check.sh || status=1
 exit $status
 """

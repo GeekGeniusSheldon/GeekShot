@@ -242,6 +242,11 @@ pub const GAME_SUBDIRS: [&str; 5] = ["cache", "logs", "modcache", "perf_pending"
 /// launcher's `--user` layout has).
 pub const USER_SUBDIRS: [&str; 10] =
     ["save", "save-work", "temp", "cache", "nfc", "recordings", "logs", "modcache", "modstore", "screenshots"];
+/// A pack owns its saves and mod stores. The user folder still holds the player's recordings and screenshots.
+pub fn user_subdirs(pack: bool) -> impl Iterator<Item = &'static str> {
+    USER_SUBDIRS.into_iter().filter(move |sub| !pack || !matches!(*sub, "save" | "save-work" | "modstore"))
+}
+
 /// Of [`GAME_SUBDIRS`], those an organized game folder keeps in `diagnostics/`.
 pub const DIAGNOSTICS: [&str; 3] = ["logs", "perf_pending", "perf_sent"];
 /// The diagnostic switches that name a folder the game writes in (made first), roots written on both systems when the

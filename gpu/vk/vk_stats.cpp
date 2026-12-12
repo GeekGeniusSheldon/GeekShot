@@ -29,7 +29,7 @@ const char* framegen_maker_name() {
 /// version resource names it, as the launcher places it (winmm.dll) or a player under another name. Asked once: the
 /// program's own imports are loaded before the renderer, MFG Unlocker with them. Said once in the log. Nothing is loaded
 /// but version.dll, from System32, to read the resources (as vk_dlss.cpp reads DLSS 5's)
-static bool mfg_unlocker_loaded() {
+bool mfg_unlocker_loaded() {
 #ifdef _WIN32
     static const bool loaded = [] {
         std::vector<wchar_t> program(32768), path(32768);
@@ -86,6 +86,15 @@ static bool mfg_unlocker_loaded() {
 #else
     return false;
 #endif
+}
+
+/// The first Frame gen. multiplier only MFG Unlocker makes on this GPU (mfg_unlocker_rules.h experimental_from): 2 on an
+/// RTX 20 or 30, 3 on an RTX 40, 0 on any other GPU. RX_VK_MFG_UNLOCKER_AS=20, 30, 40 or 50 exactly, a test, takes that
+/// RTX series' instead, to see the menu's line on another GPU (an RTX 50, where the Launcher places the mod with its own
+/// test switch); any other value, the GPU's own. Here, beside the rules' windows.h, so caps.cpp need not include it
+int mfg_unlocker_experimental_from() {
+    static const int as = mfg_unlocker_rules::series_of(getenv("RX_VK_MFG_UNLOCKER_AS"));
+    return mfg_unlocker_rules::experimental_from(as != 0 ? mfg_unlocker_rules::arch_of_series(as) : dev.facts.arch());
 }
 
 std::atomic<int64_t> game_frames{0}, shown_frames{0};

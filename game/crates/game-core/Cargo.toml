@@ -28,6 +28,8 @@ build-assets.workspace = true
 host-sys = { workspace = true, features = ["fake"] }
 guest = { workspace = true, features = ["fake"] }
 game-sites = { workspace = true, features = ["fake"] }
+# (the cheats mod's debug.json read against travel.rs: tests/cheat_items.rs)
+serde_json.workspace = true
 
 [lints]
 workspace = true

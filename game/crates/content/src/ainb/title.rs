@@ -195,6 +195,40 @@ pub fn skip_title(b: &mut [u8]) -> Result<Skipped, Refused> {
     Ok(Skipped::Changed)
 }
 
+/// The name the title's buttons give the wait for the first of them, Continue.
+pub const CONTINUE: &str = "Pa_Button_00";
+
+/// The one change that makes choosing Continue load the save the game data has selected, with no save list: where in
+/// the title graph `b` to write, and the value. The title with a save is a sequence of its setup, its button wait and a
+/// selector on the decided button's name; the selector's `Pa_Button_00` case is to point at the saved-game load. The
+/// game makes the change in its loaded graph for a mod's load alone, and puts it back (`game_core::title_menu`).
+pub fn continue_route(b: &[u8]) -> Result<(usize, u32), Refused> {
+    let g = Graph::read(b)?;
+    let titles: Vec<u32> = (0..g.nodes).filter_map(|i| g.save_selector(i)).collect();
+    let (&[title], Some(load)) = (titles.as_slice(), g.one(|i| g.load_sequence(i))) else {
+        return Err(Refused::NotOne);
+    };
+    let children = g.links(title, LINK_CHILD);
+    if g.kind(title) != Some(SEQUENTIAL) || children.len() != 3 {
+        return Err(Refused::Route);
+    }
+    let (wait, result) = (&children[1], &children[2]);
+    let inputs = g.links(result.target, LINK_RESULT_INPUT);
+    if !g.named(wait.target, "SeqExecuteWaitScreenButtonInput")
+        || g.kind(result.target) != Some(RESULT)
+        || inputs.len() != 1
+        || inputs[0].target != wait.target
+    {
+        return Err(Refused::Route);
+    }
+    // (a string selector's child link: the node, the link's name, a word, then the case's string)
+    let cases = g.links(result.target, LINK_CHILD);
+    let mut found =
+        cases.iter().filter(|l| u32_at(g.b, l.at + 12).and_then(|s| g.string(s)) == Some(CONTINUE.as_bytes()));
+    let (Some(case), None) = (found.next(), found.next()) else { return Err(Refused::Route) };
+    Ok((case.at, load))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,5 +363,48 @@ mod tests {
             assert_eq!(skip_title(&mut b), Err(why));
             assert_eq!(b, copy);
         }
+    }
+
+    /// The title whose result selector (node 5), reading node `input`, has these cases. The test graph's link records
+    /// are 8 bytes and a string selector's are 16, so each case's record is written again at the file's end and its
+    /// body pointed at it.
+    fn title_with_cases(input: u32, cases: &[(u32, &str)]) -> (Vec<u8>, Vec<usize>) {
+        let mut nodes = title(input, &[]);
+        nodes[5].2.push((2, cases.iter().map(|&(t, _)| (t, "")).collect()));
+        let (mut b, records) = graph(&nodes);
+        let pool = u32_at(&b, 0x24).unwrap() as usize;
+        let mut ats = Vec::new();
+        for (i, &(target, case)) in cases.iter().enumerate() {
+            let string = (b.len() - pool) as u32;
+            b.extend_from_slice(case.as_bytes());
+            b.push(0);
+            let rec = b.len();
+            for word in [target, 0, 0, string] {
+                b.extend_from_slice(&word.to_le_bytes());
+            }
+            let old = record(&records, (5, 2, i)) as u32;
+            let slot = (0..pool).find(|&o| u32_at(&b, o) == Some(old)).unwrap();
+            put_u32(&mut b, slot, rec as u32);
+            ats.push(rec);
+        }
+        (b, ats)
+    }
+
+    #[test]
+    fn the_route_is_continues_case_pointed_at_the_load() {
+        let (b, ats) = title_with_cases(4, &[(9, CONTINUE), (10, "Pa_Button_01")]);
+        assert_eq!(continue_route(&b), Ok((ats[0], 6)));
+    }
+
+    #[test]
+    fn a_selector_without_exactly_one_continue_case_has_no_route() {
+        for cases in [&[(9, "Pa_Button_01")][..], &[(9, CONTINUE), (10, CONTINUE)][..]] {
+            assert_eq!(continue_route(&title_with_cases(4, cases).0), Err(Refused::Route));
+        }
+    }
+
+    #[test]
+    fn a_selector_that_reads_another_node_has_no_route() {
+        assert_eq!(continue_route(&title_with_cases(11, &[(9, CONTINUE)]).0), Err(Refused::Route));
     }
 }

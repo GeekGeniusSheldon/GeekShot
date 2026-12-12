@@ -14,7 +14,7 @@ const features = [
   { title: 'Native on your PC', text: 'Your own copy, built for Windows or Linux. The launcher handles building, starting and updating it, including mods.' },
   { title: 'Your screen, your settings', text: '60+ FPS, high resolutions, ultrawide layouts, HDR and upscaling, with quality presets for your graphics card.' },
   { title: 'Play your way', text: 'Controller, keyboard or mouse camera, motion controls, adjustable field of view and faster text.' },
-  { title: 'Make it yours', text: 'Add mods from the launcher: Longshot mods written in TypeScript, texture packs and file mods.' },
+  { title: 'Make it yours', text: 'Try a mod pack with its own settings and saves, or choose individual mods in the launcher.', link: '/mod-packs/' },
 ];
 // The project in numbers, from the same build-time collections as the team page and the list of merged changes.
 // (the team page waits for them; this page doesn't wait longer than for its own facts)
@@ -47,7 +47,7 @@ const stats = [
     <p class="eyebrow">WHAT YOU GET</p>
     <h2 id="features-title">The whole adventure, on your PC.</h2>
     <p class="lead">Longshot isn’t an emulator: it’s a native PC build of your own copy of the game, with the options a PC game should have.</p>
-    <div class="features">{features.map(f => <article><h3>{f.title}</h3><p>{f.text}</p></article>)}</div>
+    <div class="features">{features.map(f => <article><h3>{f.title}</h3><p>{f.text}</p>{f.link && <p><a href={f.link}>Explore mod packs <span aria-hidden="true">→</span></a></p>}</article>)}</div>
   </section>
 
   <section class="section development" id="development" aria-labelledby="development-title">
@@ -128,7 +128,7 @@ const stats = [
   .official { margin: 3rem 0 0; padding: 1rem 1.2rem; border: 1px solid var(--border); border-left: 4px solid var(--ink-russet); border-radius: 10px; background: var(--panel); font-size: var(--text-sm); color: var(--sl-color-gray-2); }
   .official strong { color: var(--ink-text); }
   .official + .release { margin-top: 2.75rem; }
-  .official a { color: var(--sl-color-text-accent); }
+  .official a, .features a { color: var(--sl-color-text-accent); }
   .release-actions { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
 
   .help { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 4rem; align-items: center; padding: 2.5rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }

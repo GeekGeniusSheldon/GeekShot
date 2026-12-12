@@ -1004,6 +1004,21 @@ signature = "d63f0100 9100c280 9429de57 91002260 9429de55"
 guards = [{ offset = 0x5c, signature = "9100c280 9429de5c" }]
 builds.e0f3ccfa = { fn = "f_831eaa90", offset = 0x80 }
 
+# A held owned horse whose copy was torn down is released before the scene load waits on it
+# (game_core::fixes::owned_horse).
+[[site]]
+name = "owned.horseWait"
+engine = "hos_site_owned_horse_wait"
+doc = "The scene load checks whether the owned horse manager's horses are made (x0 the manager)"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager"]
+# e0f3ccfa: SeqExecuteOwnedHorseWaitCreateHorses's check, f_8102dd80 (also f_8102dc70's): the manager kept in x21,
+# its first handle's slot (+208) loaded with writeback, then its state's test.
+signature_offset = 0x18
+signature = "aa0003f5 f84d0ea8 b4001388 b9400109 72003d3f"
+builds.e0f3ccfa = { fn = "f_8102dd80" }
+
 # The texture data heap's compaction asked for once in a while (game_core::fixes::tex_compact, HOS_TEX_COMPACT_MS).
 [[site]]
 name = "texture.compactAsk"
@@ -2996,6 +3011,24 @@ signature_offset = 0x260
 signature = "39413048 aa1603e0 aa0203e1 390ac268 94000000/fc000000 f94026c8"   # (ldrb w8, [x2, #0x4c]; mov x0, x22; mov x1, x2; strb w8, [x19, #0x2b0]; bl *; ldr x8, [x22, #0x48])
 builds.e0f3ccfa = { fn = "f_82f162f0", offset = 0x274 }
 
+# A game chest makes the item it holds from its own AI once its map is loaded (OneShotActorHolderTryRequestCreateActor
+# WithActorFileName's execute), not from its drop: a reward by the chest's place is the item it makes.
+[[site]]
+name = "rewards.content"
+doc = "An AI's actor holder is about to make an actor by its file name (x19 the AI's node, its owner the actor whose AI it is; x29 the frame, the name's pointer at [x29+0x18]): the mods' rewards by place apply"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "reward_rules_content"
+value = "rewards.drop"
+args = ["x19:ptr:node", "x29:ptr:frame"]
+signature_offset = 0xac
+signature = "f9401e68 f9400e81 910063a2 aa1f03e3 927ef508 f9400108 f9000fa8 f9400008"   # (ldr x8, [x19, #0x38]; ldr x1, [x20, #0x18]; add x2, x29, #0x18; mov x3, xzr; and x8, x8, #~3; ldr x8, [x8]; str x8, [x29, #0x18]; ldr x8, [x0])
+guards = [
+    { offset = 0x14, signature = "f9400408 aa0003f3 f9400508 f940f908" },   # (ldr x8, [x0, #8]; mov x19, x0; ldr x8, [x8, #8]; ldr x8, [x8, #0x1f0])
+]
+builds.e0f3ccfa = { fn = "f_80d472f0", offset = 0xc8 }   # (ldr x8, [x0]: the name's pointer just stored, before the holder's virtual call)
+
 # The mods' gifts (docs/dev/reference/items.md, "What an event gives").
 [[site]]
 name = "rewards.gift"
@@ -3022,6 +3055,60 @@ args = ["x29:ptr:frame", "w3:u32:count"]
 signature_offset = 0x5f0
 signature = "f9401a69 927ef529 b9400123 7100047f 5400000b/ff00001f f85683a8"   # (ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]; cmp w3, #1; b.lt *; ldur x8, [x29, #-0x98])
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x5fc }
+
+# The game's dungeon adds, which a dungeon's item by Longshot's name holds (docs/dev/reference/items.md, "A dungeon's
+# item by Longshot's name"). Each is the function every way of getting a dungeon item ends in (the event actions
+# OneShotDungeonGet*, the pouch's add of the game's own Item_Dungeon_*): x0 the scene's dungeon part, its flags'
+# struct at +0x268 (none outside a dungeon: the function returns at once), w1 the value. A chest rewarded with
+# Item_Dungeon_SmallKey_ForestTemple makes the game's own small key; the gift site gives the Forest Temple's, and in
+# another dungeon these hold the add to that one.
+[[site]]
+name = "rewards.dungeonSmallKey"
+engine = "hos_site_rewards_dungeon_small_key"
+doc = "The game is about to add w1 small keys to the dungeon the player is in (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:i32:count"]
+signature_offset = 0
+signature = "f9413408 b4000008/ff00001f d503237f a9bd7bfd f9000bf5 a9024ff4 910003fd 90000015/9f00001f"   # (ldr x8, [x0, #0x268]; cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x30]!; str x21, [sp, #0x10]; stp x20, x19, [sp, #0x20]; mov x29, sp; adrp x21, *)
+builds.e0f3ccfa = { fn = "f_832a3160" }
+
+[[site]]
+name = "rewards.dungeonMap"
+engine = "hos_site_rewards_dungeon_map"
+doc = "The game is about to set the map's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 52971f63 2a0103f3"   # (cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x20]!; str x19, [sp, #0x10]; mov x29, sp; adrp x8, *; mov w3, <IsGetMap's hash, low half>; mov w19, w1), after ldr x8, [x0, #0x268]
+builds.e0f3ccfa = { fn = "f_832a2fe0" }
+
+[[site]]
+name = "rewards.dungeonCompass"
+engine = "hos_site_rewards_dungeon_compass"
+doc = "The game is about to set the compass's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5285c7e3 2a0103f3"   # (as the map's, with IsGetCompass's hash)
+builds.e0f3ccfa = { fn = "f_832a3060" }
+
+[[site]]
+name = "rewards.dungeonBossKey"
+engine = "hos_site_rewards_dungeon_boss_key"
+doc = "The game is about to set the Boss Key's flag of the dungeon the player is in to w1 bit 0 (x0 its part of the scene): non-zero holds it"
+can_return = true
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:dungeon", "w1:u32:value"]
+signature_offset = 4
+signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5286c2e3 2a0103f3"   # (as the map's, with IsGetBossKey's hash)
+builds.e0f3ccfa = { fn = "f_832a30e0" }
 
 # The mods' scale rules (docs/dev/reference/actors.md, "Heals and falls"; docs/dev/reference/items.md, "Rupee gains").
 [[site]]
@@ -3695,6 +3782,12 @@ builds.e0f3ccfa = { fn = "f_806d2530" }
 name = "actors.setPositionDirect" # (the actor's own position set: SeqOneShotSetPlayerPos's, flag 0 directly)
 builds.e0f3ccfa = { fn = "f_80964e70" }
 [[location]]
+name = "actors.handleRelease"     # (an actor handle's slot released: (slot, 1); OwnedHorseMgr's reset's)
+builds.e0f3ccfa = { fn = "f_80b4fa30" }
+[[location]]
+name = "actors.ownedHorseVtable"  # (OwnedHorseMgr's class: owned.horseWait acts on this manager only)
+builds.e0f3ccfa = { data = 0x84bc1b28 }
+[[location]]
 name = "actors.cctChangeRotation"
 builds.e0f3ccfa = { fn = "f_806d8910" }
 [[location]]
@@ -4081,6 +4174,9 @@ builds.e0f3ccfa = { data = 0x84c0eba0 }
 name = "saves.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's vtable: its request's owner)
 builds.e0f3ccfa = { data = 0x84bcad08 }
 [[location]]
+name = "title.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInput's vtable: the title's button wait)
+builds.e0f3ccfa = { data = 0x84bcabc0 }
+[[location]]
 name = "saves.overlayVtable"      # (UISystemOverlayScreen's vtable: the app menu overlay, its button guides)
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
 [[location]]
@@ -4176,3 +4272,10 @@ builds.e0f3ccfa = { fn = "f_80bc7880" }
 [[location]]
 name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
 builds.e0f3ccfa = { fn = "f_80bc7730" }
+
+[[location]]
+name = "minimap.find"  # Screen manager lookup by name hash
+builds.e0f3ccfa = { fn = "f_80b45cd0" }
+[[location]]
+name = "minimap.class" # UIMapMenuScreen vtable
+builds.e0f3ccfa = { data = 0x84c08300 }

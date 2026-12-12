@@ -149,10 +149,10 @@ rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item
 
 | | |
 |---|---|
-| What changes | the placement's drop: the item actor the game makes for it (its model, and what reaches the pouch), as if the map had named that item. One of it: the count is the item's own (a bundle item gives several; `give.count` is for an event's give, below) |
-| When | where the game sets up the drop, as the placement's actor is created: a reward reaches the game at the frame's serial point, and applies to the drops set up after that. A chest already there keeps its item until its map is loaded again, so a mod adds its rewards at its start, before Link enters the map |
+| What changes | the item actor the game makes for the placement, as if the map had named that item: a game chest's item (an `Obj_TBox_` actor: its model in the chest, the get animation and text, and what reaches the pouch; a mod's own copy of a chest is not one, its `Drop__DropActor` is the mod's to set), a pot's or an enemy's drop (its model, and what reaches the pouch). One of it: the count is the item's own (a bundle item gives several; `give.count` is for an event's give, below) |
+| When | as the placement's actor is created and makes its item or sets up its drop (a chest makes its item as its map is loaded): a reward reaches the game at the frame's serial point, and applies to the items made after that. A chest already there keeps its item until its map is loaded again, so a mod adds its rewards at its start, before Link enters the map |
 | Who | one mod at a time: the first reward takes the claim `items.rewards` (another mod's call is refused with ClaimError naming the holder), the last one removed gives it back, and the claim goes with the mod. A manifest that lists `items.rewards` in its `claims` is kept from loading beside another that does |
-| Limits | `state.write`; at most 4,096 rewards a mod, the mods together 4,096; a later reward for the same place wins; a place the save does not keep by id (a drop nothing remembers) is never matched |
+| Limits | `state.write`; at most 4,096 rewards a mod, the mods together 4,096; a later reward for the same place wins; a drop whose place the save does not keep by id (a drop nothing remembers) is never matched |
 
 **What an event gives** (an NPC's gift, a minigame's prize, a song taught, a shop's or a business scrub's sale) is a
 reward too, by the item the game would give instead of a place:
@@ -170,10 +170,38 @@ give gives, in place of the event's own count (**Preview**: not confirmed by a r
 rewards.add({ where: { gives: "Item_Bomb", map: "KokiriForest" }, give: { item: "Item_Bomb", count: 5 } });
 ```
 
+A chest's reward that has no item model of its own (a song) is still given (the song learned), with its own get
+text, while the chest shows a green rupee's model.
+
+A placement's item must be an actor of the game (its actor table) or an item or actor a mod's content declared, by
+its game name (`Obj_M37444242_Rupee7`), or a dungeon's item by Longshot's name (below): a chest given one the game
+cannot make has nothing in it and stays shut, so `add` refuses any other with an ArgumentError.
+
+A dungeon's small key, map, compass or Boss Key goes in any chest by Longshot's name of it, which says the dungeon,
+and counts for that dungeon wherever the chest is:
+
+```ts
+rewards.add({ where: { location: "<a chest in Kokiri Forest>" }, give: { item: "Item_Dungeon_SmallKey_ForestTemple" } });
+```
+
+No actor has that name, so the chest makes the game's own item of the kind (`Item_Dungeon_SmallKey`): it shows the
+key and its text. When it gives it, the Forest Temple's count goes up, and no other dungeon's, inside a dungeon or
+out. `items.granted` reports both: the game's item through the pouch (`Item_Dungeon_SmallKey`, reason `event`, which
+counts for no dungeon) and the named one (reason `event`). The game's own item alone (`Item_Dungeon_SmallKey` as a
+reward) counts for the dungeon the player is in when it is given, and outside one for none. A dungeon's item by
+Longshot's name is a chest's reward: a pot's or an enemy's drop keeps its own item. A chest's reward of one wins over
+any gift naming the chest. An event's gift of one (`where.gives`) must replace the game's own item of its kind
+(`gives: "Item_Dungeon_SmallKey"`), and gives its `count` of small keys (none: the event's own count) when the event
+gives; an event that takes the game's item is left alone. A name of a dungeon the game has no flags of (a typo, as
+`Item_Dungeon_SmallKey_ForestTempl`) is an ArgumentError; added before the game has loaded its data, the chest keeps
+its own item instead. A chest gives what it was made with when its map loaded: a reward removed, replaced or added
+while the chest is there changes it the next time the map loads.
+
 A placement always gives one of its item, so a `count` on a placement's reward is an ArgumentError: give a bundle item
 (one the game counts as several) for more. `map` narrows it to one map, `giver` to one
-giver's placement id (an NPC whose own tree gives, as a shopkeeper; an event flow's gifts are given by the game's system
-actor and match no giver). A giver's reward wins over a map's, a map's over one for any map. Cows' milk (poured into
+giver's placement id: an NPC whose own tree gives (a shopkeeper), else the actor that started the event that gives (a
+game chest's item-get event: but a chest's reward is its `location`'s, which changes the item it shows too). An event
+whose starter has no placement matches no giver. A giver's reward wins over a map's, a map's over one for any map. Cows' milk (poured into
 a bottle, not given) is `rules.bottles`' ([below](#bottles)); a shop's price is `rules.prices`' ([below](#prices)).
 
 Each `add` returns a `Rule`, removed as the damage rules are. In the fake game, `game.dropFor(location, item)` is what

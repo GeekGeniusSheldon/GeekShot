@@ -1,0 +1,40 @@
+# Text rules on DLSS Frame Generation through Streamline that no compiled check proves (tests/README.md). The rules that
+# need a function's scope or an order are dlssg_source.cpp's and dlssg_pace.cpp's.
+
+[[rule]]
+file = "gpu/vk/dlssg_rules.h"
+has = ["s.built && !s.killed && !s.prepare_only && !s.dlss_fg_off && !s.framegen_off"]
+why = "possible(): Streamline starts only in a run that makes DLSS FG frames (no --prepare-shaders run: no window to close it)"
+
+[[rule]]
+file = "gpu/vk/vk_dlss.cpp"
+has = ["bool fg_asked() { return fg_chosen() && !dlssg_active(); }"]
+why = "NGX's DLSS-G is not asked beside Streamline's"
+
+[[rule]]
+file = "gpu/vk/settings/settings.cpp"
+lacks = ["dlssg"]
+why = "no row or option of Streamline's own: the Frame generation rows choose it"
+
+[[rule]]
+file = "gpu/vk/settings/caps.cpp"
+lacks = ["dlssg"]
+why = "no row or option of Streamline's own: the Frame generation rows choose it"
+
+[[rule]]
+file = "gpu/vk/settings/options.h"
+lacks = ["dlssg"]
+why = "no row or option of Streamline's own: the Frame generation rows choose it"
+
+[[rule]]
+file = "gpu/vk/vk_temporal.cpp"
+has = ["int temporal_row() { return dlssg_upscaler(opts.dlss); }"]
+why = "the Upscaler row as the renderer reads it is Streamline's (an Upscaler waits for its restart)"
+
+[[rule]]
+file = "gpu/vk/shaders/recipes.toml"
+has = [
+  "{ name = \"fg_hud_ui_comp\", source = \"fg_hud_ui.comp\", target = \"vulkan1.3\" }",
+  "{ name = \"fg_hudless_pq_comp\", source = \"fg_hudless_pq.comp\", target = \"vulkan1.3\" }",
+]
+why = "gen-shaders compiles the HUD alone (UI recomposition) and the HUD-less colour in Native HDR (#1075)"

@@ -7,7 +7,7 @@
    hos_zs_frame_head). zstd's decoder is third_party/zstd (BSD), built into the executable (builder/crates/build-compile)
    as into the Vulkan back end. hos_zs_write writes a frame of raw blocks (as the button prompts' patch of the files served
    does, game/mods/prompts/src/base.rs): the game's decoder takes a frame made without its dictionary. */
-#ifndef HOS_ZS_ALONE   /* (tests/zs_test.c builds this file with romfs.c alone) */
+#ifndef HOS_ZS_ALONE   /* (builder/crates/game-files/testdata/zs_test.c builds this file with romfs.c alone) */
 #include "hos.h"
 #else
 #include <stdint.h>

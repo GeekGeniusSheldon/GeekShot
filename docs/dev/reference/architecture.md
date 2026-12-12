@@ -56,7 +56,7 @@ about the game is in `game/` ([its README](../../../game/README.md)). The line b
   `host/` and `gpu/` include of `game/`. Its names are generic (`game_*`): no file of `host/` or `gpu/` names an
   `game_` symbol.
 
-`tests/test_game_boundary.py` checks both sides. Each header's other half is generated: `game.h` from the game's
+`tests/repo/tests/game_boundary.rs` checks both sides. Each header's other half is generated: `game.h` from the game's
 Rust exports, host-sys's `ffi.rs` from `game_host.h` ([the C–Rust line](ffi.md)). Each hook is a plain C function; a table of function pointers is used
 only where the host keeps one already (the control bridge's `HosControlGame`). The game's C is compiled with the
 host's flags into the same game binary; any C++ of the game's (`game/*.cpp`) too, with `-std=c++17 -fno-exceptions
@@ -327,7 +327,7 @@ frame the GPU waited (`gpu/vk/frame_overlap.h`). The `vk: frame ahead` lines cou
 
 [`gpu/vk/mem_account.h`](../../../gpu/vk/mem_account.h) is the one place where the renderer's roughly twenty memory pools
 meet. Each pool reports what it holds. One log line sums them beside the driver's count, and one arbiter asks the pools
-for memory back when the card is nearly full. `tests/test_mem_account.py` checks it.
+for memory back when the card is nearly full. `gpu/vk/tests/memory/mem_account.cpp` checks it.
 
 ### The budget line
 
@@ -465,20 +465,20 @@ you which rule broke and on which page.
 | `by a part done at the capture` | The `sync_over_gpu` candidates that `RX_VK_LATE_BY_PART` (on) did not call late: the part that wrote the page back was done when the capture was made, so its copy holds the GPU's words. `replaced` beside it counts those whose words went back anyway, the rule's to answer for (or a counter reset, as above). Use `=0` to A/B |
 
 The rules and counters are in [`gpu/vk/mem_check.h`](../../../gpu/vk/mem_check.h), which has no Vulkan in it and is
-driven by `tests/test_mem_check.py`. The hooks are in `vk_memory.cpp` (`memory_capture_submit`, `memory_take_capture`,
+driven by `gpu/vk/tests/memory/mem_check.cpp`. The hooks are in `vk_memory.cpp` (`memory_capture_submit`, `memory_take_capture`,
 `mirror_sync`) and `vk_replay.cpp` (`submit_q`, `submit_memory_work`).
 
 The check has blind spots:
 
 - A GPU write of more than 64 MB in one binding is tracked as a range, so every page in it counts as written.
 - With `RX_VK_CAPTURE_WAIT=0`, every page the GPU ever wrote is a candidate.
-- Host writes that carry no write mark are not covered. `tests/test_host_guest_writes.py` holds those to the rule by
+- Host writes that carry no write mark are not covered. `host/tests/memory/guest_writes.cpp` holds those to the rule by
   their source text instead.
 
 ## Device policy
 
 [`gpu/vk/device_policy.h`](../../../gpu/vk/device_policy.h) is where the renderer decides by the PC: the GPU's vendor and
-driver, VRAM, RAM, CPU count and OS. `tests/test_device_policy.py` runs every rule on made-up PCs.
+driver, VRAM, RAM, CPU count and OS. `gpu/vk/tests/device/device_policy.cpp` runs every rule on made-up PCs.
 
 - **`DeviceFacts`** is what `create_device` (`vk_main.cpp`) learns once, before the device is made. Rules ask the
   facts (including `arch()` / `arch_name()` from [`gpu/vk/gpu_arch.h`](../../../gpu/vk/gpu_arch.h), plus `rdna1()`..`rdna4()`
@@ -530,8 +530,8 @@ shows only its default.
    `hidden = true`, `abi = ["renderer"]`, `restart = true`), read it in `device_policy_settings` and give it an `Sw`
    value. Prefer a default that is right for every PC over a new setting.
 4. Make the site read `dev.policy`, not Vulkan, the vendor ID or the environment.
-5. Add the field to `tests/test_device_policy.py` (`BOOLS` or `NUMS`), with its value on every made-up PC and a case for
-   its setting (`SETTINGS`).
+5. Add the field to `gpu/vk/tests/device/device_policy.cpp` (`kBools` or `kNums`), with its value on every made-up PC (`kPcs`) and a
+   case for its setting (`kSettings`).
 6. If the rule changes what a GPU gets, say which GPUs and how in the pull request.
 
 Some rules are keyed on a fact that may be the wrong one, and settling each needs a run on that hardware:
@@ -578,7 +578,7 @@ read the rule before you simplify that code.
 These rules apply to a fixed frame generation multiplier, and to Auto where it runs DLSS FG at one
 ([Auto by DLSS FG](upscalers.md#auto-by-dlss-fg)). Breaking any of them looks as if frame generation were off:
 the FPS counter and the display thread's counts say the frames were made on time, but the screen shows the game's
-frame rate. `tests/test_framegen_fixed_pace.py` runs the timing functions through a model of the display loop.
+frame rate. `gpu/vk/tests/framegen/framegen_fixed_pace.cpp` runs the timing functions through a model of the display loop.
 
 1. **Frame pacing is measured on the screen, not in the log.** The display thread's `shown on time` and `shown apart`
    counts measure its present calls, and a present can still wait for the GPU after the call. Use PresentMon's
@@ -715,7 +715,7 @@ UI in Rust"). These rules keep the threads apart and the game untouched when no 
    still in flight, the frame goes untested: no fence or timeline wait is added anywhere. Each tap's depth goes back to a
    distance through the scene's own projection (`world_depth.h`; `fsr3_math.h`'s model), and the share hidden fades or
    hides the root as it is drawn. With no World root that asks, each place that would test is one relaxed load
-   (`world_depth_wanted`). `tests/test_world_depth.py` checks this. A root of `occlude="depth"` drawn in the scene is not
+   (`world_depth_wanted`). `gpu/vk/tests/world/world_depth.cpp` checks this. A root of `occlude="depth"` drawn in the scene is not
    tested here: the world layer tests each of its pixels ([the world layer](#the-world-layer), rule 7).
 6. **A mod's pictures are data the game side decodes, never work of the render thread's.** A mod's PNG is read and
    decoded by the game side on a thread of its own and capped (`services::images`, the `lsmod-images` thread); the
@@ -726,7 +726,7 @@ UI in Rust"). These rules keep the threads apart and the game untouched when no 
 
 How a texture pack's image takes a game texture's place (the Modding API spec's 6.3, spike S5; a pack's author reads
 [docs/modding/textures.md](../../modding/textures.md)). The rules live in `gpu/vk/texture_pack.h` (no Vulkan, tested by
-`tests/test_texture_pack.py`); `gpu/vk/vk_texture.cpp`'s `pack_*` functions and the game side's `game/crates/longshot-game`
+`gpu/vk/tests/texture/texture_pack.cpp`); `gpu/vk/vk_texture.cpp`'s `pack_*` functions and the game side's `game/crates/longshot-game`
 `textures.rs` (through `game/game.h`'s `game_texture_replacement*`) follow them.
 
 1. **A texture is known by its bytes, never by its address.** The renderer's texture is a GPU address and a descriptor, and
@@ -780,7 +780,7 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
 
 The renderer also exports `mkwvk_texture_decode` (`gpu/vk/texture_decode.cpp`, looked up by name by `host/rx_backend.c` when
 the back end loads, given to the game side as `hos_texture_decode`): level 0 of a BNTX texture made RGBA8 on the CPU for an
-upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`tests/test_texture_decode.py`).
+upscale recipe's job, by texdecode's block-linear and ASTC decoders and its own BC1 to BC5 and BC7 ones (`gpu/vk/tests/texture/texture_decode.cpp`).
 8. **The packs may change while the game runs.** A replacement has an id, one for its bytes and its image (path, size and
    time), which the game side keeps for the process: the renderer's decode thread and images are keyed by it, so a change
    never moves one under them. When `game_texture_replacements_generation` moves, `texture_frame` reads the list into a
@@ -796,7 +796,7 @@ Script mods' own fragment shaders over the picture (`longshot/gfx`, the Modding 
 [docs/modding/gfx.md](../../modding/gfx.md)). The game side keeps the list (`api::services::gfx`)
 and publishes each effect as a `GAME_PASS_SHADER` pass of `game_post_passes` (`longshot-game::post`); the renderer takes
 them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`, plain C, no Vulkan) and draws them
-(`gpu/vk/vk_effects.cpp`); `tests/test_gfx_effects.py` checks them.
+(`gpu/vk/vk_effects.cpp`); `gpu/vk/tests/fx/` checks them.
 
 1. **No effect, nothing runs.** `fx_poll` (once a present, beside `temporal_idle`) asks `game_post_passes` (MkwVkHost
    version 55) and, until a mod's effect has been listed once, only compares the list's generation. The dispatch path asks `fx_any()`, one relaxed load, before it looks for the upscale's picture
@@ -805,7 +805,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
 2. **Nothing but checked SPIR-V reaches a driver.** The game side checks a shader against the template when the mod makes
    the effect (`api::spirv`, the Rust port of `fx_spirv.h`, so the mod gets the reason), and the renderer
    checks the same words again before `vkCreateShaderModule`. The two share one set of cases
-   (`tests/data/spirv_cases.json`, made by `tests/spirv_cases.py`) and must judge each alike. The template allows one fragment entry point, the picture
+   (`tests/support/spirv_cases.json`, made by `tests/support/spirv_cases.py`) and must judge each alike. The template allows one fragment entry point, the picture
    at set 0 binding 0, uv at location 0, one vec4 output, a push constant block of float vectors (the params, read by
    name from the module), and nothing else: no buffer, storage image, specialization constant, discard, atomic, barrier
    or pointer cast or copy (a store is judged by the memory its pointer points into); every loop a counted one (constant start, bound and step, the counter left alone by the body), at
@@ -821,7 +821,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    in the game (its HUD is drawn right after the upscale), after the `afterUpscale` effects. With the Vanilla tone map the
    input is RGB9E5 bits in a B10G11R11 image (the game packs them through an R32UI view; the network samples them as
    RGB9E5, at every share run so far): `fx_load.comp` reads them through an RGB9E5 view and `fx_store.comp`'s `FX_RGB9E5`
-   packs them again (the specification's shared exponent conversion, exact at its ties; `tests/test_fx_rgb9e5.py`) through
+   packs them again (the specification's shared exponent conversion, exact at its ties; `gpu/vk/tests/fx/fx_rgb9e5.cpp`) through
    an R32UI view. Both views are the texture's own, each for its use alone (`texture_level0_view`: cached with the texture,
    destroyed with it, made again on a later frame after a failed allocation), only over a MUTABLE_FORMAT image and a view
    whose sampled channels are where they are (`upscale_picture`'s `scene_swizzled`, from `texture_sampled_moves_rgb`:
@@ -885,7 +885,7 @@ them (`gpu/vk/fx_list.h`), checks them against the template (`gpu/vk/fx_spirv.h`
    (`unsupported`, the reason logged once) and the others are. With no such effect, `fx_depth_wanted()` (a relaxed load)
    is false and nothing is kept for it: `temporal_note_scene_draw` keeps the camera only when something asks. After the
    upscale no depth is offered (it would be render-sized and jittered under an output-sized picture); frame generation's
-   made frames carry what the effect drew on the real frames before them. `tests/test_fx_depth.py`.
+   made frames carry what the effect drew on the real frames before them. `gpu/vk/tests/fx/fx_depth.cpp`.
 9. **The renderer's state is its status.** `gfx.renderer()` reads `LsRendererStatus.render_state` (an HDR10 swapchain,
    `present_native_pq`, the menu open, as bits) and `.memory_tier` through `longshot-game::post`'s sink, when a
    mod calls it: nothing is pushed to the game side.
@@ -899,7 +899,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
 (plain C++, no Vulkan, `tests/program_hooks_test.cpp`) once a present in `program_hooks_poll`, and the draw path asks it.
 
 1. **The renderer knows no program.** A hook names a program by its key; what the key is, is the mod's. Nothing in
-   `program_hooks.h` or `vk_program_hooks.cpp` names a key (`tests/test_program_hooks.py` checks it).
+   `program_hooks.h` or `vk_program_hooks.cpp` names a key (`gpu/vk/tests/program/hooks.cpp` checks it).
 2. **No hook, nothing asked.** `program_hooks_now()` is one acquire load, null while no mod has a hook; a watched
    program's mark is one more. The dynamic state's fast path is skipped only while a pipeline hook by program is listed (a
    bias by program is not in the packed state); one by shape keeps it, the fast state made under the hooks' generation.
@@ -918,7 +918,7 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    first colour target, when RGBA8 and storable, blended with its own last result (`history_blend`,
    `shaders/history_blend.comp`: the weight, a neighbourhood bound, the channels), with two history images a program
    kept while its hook is, under one lock, the old size's and a released hook's given back 120 presents later
-   (`tests/test_mask_history_retire.py`). A *curve* hook (`GAME_HOOK_CURVE`, `patchCurve`) names no program: it
+   (`gpu/vk/tests/draw/mask_history_retire.cpp`). A *curve* hook (`GAME_HOOK_CURVE`, `patchCurve`) names no program: it
    brings a tone map fit's constants, the luminance weights that tell its channels apart and a curve of float
    operations (`GAME_CURVE_*`, checked again here: each operand made before it, of its type). A fragment stage keeps
    a size-scaled membership summary of its aligned 32-bit code words (`program_hooks::Words`). A program whose
@@ -946,7 +946,7 @@ What script mods draw inside the 3D scene (`gfx.world` of `longshot/gfx`, the Mo
 (`api::services::gfx`) and publishes them each frame they change as `game_world_draws` (`longshot-game::world`); the
 renderer makes them its primitives (`gpu/vk/world_list.h`, into `gpu/vk/mod_world.h`'s list) and draws them
 (`gpu/vk/vk_world_layer.cpp`, its math in `gpu/vk/world_layer.h`, its shaders `shaders/world.vert`, `world.frag`);
-`tests/test_gfx_world.py` checks them. The same pass draws the UI's World roots of `occlude="depth"` (rule 7) and, before
+`gpu/vk/tests/world/` checks them. The same pass draws the UI's World roots of `occlude="depth"` (rule 7) and, before
 the shapes, the mods' glTF models (rule 8).
 
 1. **The renderer reads its own copy, never shapes being changed.** At the end of its frame the game side publishes one
@@ -1062,7 +1062,7 @@ hosted and reads the page's answer, and draws the frame it gets back. The state 
 time, and the game's and the control bridge's threads read it or ask it to hold or close.
 
 - **A setting's key is its line** in the options file and its name over the control bridge. Every saved key is in
-  FROZEN in `tests/test_menu_ini_keys.py`: a new setting's key goes there, and a setting renamed or moved keeps its key,
+  FROZEN in `game/crates/api/tests/settings_keys.rs`: a new setting's key goes there, and a setting renamed or moved keeps its key,
   or players lose that value. The menu mod's test holds every row where it is (`PLACED` in
   `game/mods/menu/test/menu.test.ts`).
 - **Its texts are the translations' keys**: a setting moved keeps its label, help and choices to the character.

@@ -5,7 +5,7 @@
 // outside them that no bound buffer holds reads 0. Whether the game has such pools was never counted: the census logs each one
 // as it comes into the pool table (the first 30), and at close how many came, their bytes outside and where they lie, before
 // the table is made to reach the whole window.
-// Rules only, no Vulkan: vk_memory.cpp keeps the census (memory_sync, page_table_census_log). tests/test_page_table_census.py
+// Rules only, no Vulkan: vk_memory.cpp keeps the census (memory_sync, page_table_census_log). gpu/vk/tests/memory/page_table_census.cpp
 // runs them.
 #pragma once
 #include <algorithm>

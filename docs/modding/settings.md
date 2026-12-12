@@ -86,9 +86,10 @@ At most 512 settings. Every setting has:
 | `default` | no | Its value until the player changes it (each type's below) |
 | `place` | no | Its row in the Insert menu, beside Longshot's own ([Rows in the Insert menu](#rows-in-the-insert-menu)): `{"tab": "gameplay", "before": "bug_report", "order": 500}` (`tab` required, a tab's or page's id; `section` a heading's id, the tab's untitled top when not given; one of `after` and `before`, the key of a row or link on that tab, which puts the row next to it whatever its `section`; `order` a whole number, lower first among the rows at the same anchor or section end, 0 when not given). Without one it is on the mod's page of the Mods tab alone |
 | `presetExempt` | no | `true`: the Quality presets leave its row alone |
-| `shownIf` | no | Its row shows only while this setting is on (not `0` or `false`): one of the mod's own by its id, or another mod's as `"<mod id>:<setting id>"` (`"system/crt:crt_filter"`) |
+| `shownIf` | no | Its row shows only while this setting is on (not `0` or `false`): one of the mod's own by its id, or another mod's as `"<mod id>:<setting id>"` (`"system/crt:crt_filter"`). When that setting has a row of its own, this one also shows only while that row does: a row behind a hidden row is hidden too (Fast-forward toggle, behind Fast-forward trigger, behind Enable cheats) |
 | `lockedBy` | no | Its row locked while another setting is on (not `0` or `false`): `{ setting = <a setting, as shownIf names one>, why = <text>, value = <a value of this setting> }`. While locked the Insert menu shows the row greyed out with `why` under its help and with `value` (its own without one), and takes no change of the player's; the value kept is left as it is, and the mod itself still sets it. Without `why`, or with a `value` this setting does not take, the manifest is refused ([Locked by another setting](#locked-by-another-setting)) |
-| `hints` | no | (choice) a line of help an option, shown under its row in the Insert menu: as many as `options` (an empty one for none). [`setHints`](#setting-the-hints) changes them while the mod runs |
+| `options` | choice | (choice) a list of labels, or of tables `{ label, hint, value, needs, hidden }` (Longshot's own area mods only: `value`, `needs`, `hidden`). A table carries its own line of help (`hint`), the value it stands for in the file and the snapshot (every option gives one, whole numbers one after another from any first, in any list order: the list's order is the order the Insert menu shows), the capability it needs of this PC (`needs`) and `hidden` (shown, never picked). `hints`, `choiceNeeds`, `notPickable`, `shownOrder` and `first` go in the tables, and are refused beside them. `default` names an option by its `value` |
+| `hints` | no | (choice, options as labels) a line of help an option, shown under its row in the Insert menu: as many as `options` (an empty one for none). [`setHints`](#setting-the-hints) changes them while the mod runs |
 | `defaultText` | no | (slider, number) its row's text at its default, over the number: `"100% (original)"` |
 | `displayScale` | no | (slider, number) its row shows the value times this, with as many decimals as it has (at most 4): `0.1` with `unit = "x"` shows a multiplier kept in tenths, `10`, as `1.0x`. The value kept, read and set stays the unscaled one |
 | `renamedFrom` | no | Its old id, or a list of them (newest first), after a rename: a value saved under an old id, and none under its id, is read as this setting's, then saved under its id |
@@ -118,7 +119,39 @@ key of its own, `<id> = <value>`, read and written as Longshot's own settings ar
 a value already there is its value. Its id is the key, so it may hold a `-`, and it never changes once players have
 it. A key belongs to one mod: a mod
 whose options key another mod's setting holds, or one of Longshot's own rows, does not start, and the Mods tab says
-why. `scope` is not given with it: the file is one for the PC.
+why. Omit `scope` for an options setting.
+
+### Settings in a mod pack
+
+A [mod pack](mod-packs.md) has its own settings. Longshot looks up each setting by **mod id and setting id**.
+The game and the builder's `mod settings` command use this order, stopping at the first valid value.
+
+1. The player's choice in this pack, in the setting's usual store.
+2. The installed pack release's `release/settings.toml`, if present.
+3. The Quality preset, for rows it controls.
+4. The mod's declared default.
+
+For example, a pack author could supply these starting values for two settings declared by `me/compass`.
+
+```toml
+["me/compass"]
+show_distance = true
+scale = 1.25
+```
+
+If the player sets `scale` to `1.5`, updating the pack keeps `1.5`. **Reset** removes the player's choice and
+uses the current release's scale. Settings the player never changed follow new presets immediately. Longshot
+checks each preset against the installed mod's declaration. A missing or out-of-range value falls through to the
+mod default. A release cannot supply a secret.
+
+The pack's `settings/settings.toml` holds the player's `store = "options"` overrides. Scoped settings stay in
+the pack's [storage](storage.md#on-the-disk). A run-only value still lasts one run. The parent profile keeps
+Longshot's own `["system/…"]` tables and `[lines]`, including controls and graphics. The pack cannot set those
+tables through presets. The parent's other mods keep their settings for the next time the player starts that
+profile without a pack.
+
+**Reset to pack** clears the pack's options and the settings stored in each scope, including each slot's
+settings. The game saves and the mods' other stored data stay in place.
 
 ### Rows in the Insert menu
 
@@ -126,7 +159,7 @@ A setting with a `place` is also a row of the Insert menu, in that tab and secti
 `label`, `help`, `hints` and `defaultText`; `shownIf` hides it while another setting is off, `lockedBy` locks it while
 another is on, and `presetExempt` keeps the Quality presets off it. The player's change there is the same change as in the Mods tab: kept where the setting is
 kept, and told to the mod by `changed` (by `"player"`). The row goes when the mod stops. Longshot's own built-in mods
-declare their rows the same way (their keys are in `tests/test_menu_ini_keys.py`).
+declare their rows the same way (their keys are in `game/crates/api/tests/settings_keys.rs`).
 
 Where in the tab the row goes, by its `place` (Longshot's own rows go by the same rule):
 
@@ -136,8 +169,7 @@ Where in the tab the row goes, by its `place` (Longshot's own rows go by the sam
   `order` among the rows there, then as declared; a `section` the tab has not puts it at the tab's end;
 - an anchor that is not on the tab, or anchors that go round in a loop, count as none.
 
-Some of a tab's sections are pages of their own (Graphics' `hdr`, `post_processing`, `detail`, `accessibility` and
-`gpu`, Debug's `developer`): name the tab and the section as before, and the row is on that page.
+A section can have its own page. For example, a row placed in the Debug tab's `developer` section appears on the Developer page.
 
 The ids of Longshot's tabs, pages and headings are in the menu mod's `game/mods/menu/src/layout.ts`, its rows' in its
 system mods' `game/mods/<name>/mod.toml`.
@@ -149,7 +181,7 @@ tab's) are declared the same way, by Longshot's own **area mods**: `system/graph
 `system/controls`, `system/interface`, `system/gameplay` and `system/developer` (`game/mods/<area>`, Rust system mods
 with no code). The game owns their values as it owns every mod's; the renderer and the host read them as a typed
 snapshot, `LsSettings` (`game/settings_abi.h`, made by `cargo run -p schema-gen` from these files). Their keys are the
-lines players' files hold (`tests/test_menu_ini_keys.py`'s FROZEN, `tests/test_settings_area_keys.py`). Their own fields:
+lines players' files hold (`game/crates/api/tests/settings_keys.rs`'s FROZEN). Their own fields:
 
 | Field | |
 |---|---|
@@ -158,7 +190,9 @@ lines players' files hold (`tests/test_menu_ini_keys.py`'s FROZEN, `tests/test_s
 | `choiceNeeds` | (choice) a capability per option, `""` always offered: an option this PC cannot run is not listed, unless it is the value (a saved one: shown by its name, its line saying why) |
 | `choicesFrom` | (choice) the list its choices go on with after its `options`: `"outputSizes"`, `"monitors"`, `"gpus"`, `"audioOutputs"`, `"reshadePresets"`... |
 | `codec` | how its line is written when not as its number: `"size"` (`output_res=3840x2160`), `"device"`, `"monitor"`, `"mic"`, `"gpu"` (by the device's id line), `"aspect"`, `"view"` (no line: a view of another setting), `"language"` (`game_language=<code>`, the player's choice of the game's language: the value its place in the game's languages plus one, 0 none chosen), `"outputText"` (a text view of `output_res`: the size typed, checked, written as `output_res=WxH`), `"preset"` (the ReShade preset by its id, `reshade_preset=off`, `user` or `<mod id>:<preset>`: the value its place among the presets installed), `"theme"` (the Menu theme: a built-in one's number, a [mod's theme](themes.md) as `menu_theme=<mod id>:<theme id>`, the value its place in the themes there are) |
-| `first` | (choice) the first option's value in the file and the snapshot (Menu size's `1`, Frame rate cap's `-1`) |
+| `first` | (choice, options as labels) the first option's value in the file and the snapshot (Menu size's `1`, Frame rate cap's `-1`); with option tables, the lowest `value` |
+| `presets` | (slider) named values of its scale, `{ label, value, hint }` each: the Insert menu shows the row as a choice of them and Custom, with the slider itself under it while the value is none of them. One setting, one key: the value is the number (Stick dead zone's `24`, `5`, ... or any percent) |
+| `legacyChoice` | (slider) the choice it was, `{ id, options = [{ label, value }] }`: its id before, and each of its options as its label and the value it meant. A value saved under that id, and none under this one, is read as that option's value, once (the options file's index, the settings file's name) |
 | `shownIn` | `shownIf`'s values that show the row, when not every one but `0` (the HDR tone mapper's `[2]`) |
 | `verb`, `confirm` | (button) its prompt's word, and the question asked before it acts |
 | `closesMenu` | (button) its press closes the Insert menu first, so a window it opens shows over the game |

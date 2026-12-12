@@ -1,0 +1,23 @@
+# Pieces of the performance code its checks compile (tests/README.md, "Cuts").
+
+# (perf_send: the game-side sender)
+[perf_send]
+source = "gpu/vk/perf_report.cpp"
+parts = [{block = "pr::SendResult send_summary(const std::string& name) {"}, {block = "void send_pending("}, {block = "void write_summary("}]
+
+[[perf_send.mutant]]
+name = "a busy relay does not stop the retry pass"
+replace = [["pr::SendResult send_summary(const std::string& name) {", "pr::SendResult send_summary_real(const std::string& name);\npr::SendResult send_summary(const std::string& name) {\n    const pr::SendResult r = send_summary_real(name);\n    return r == pr::SendResult::Busy ? pr::SendResult::Refused : r;\n}\npr::SendResult send_summary_real(const std::string& name) {"]]
+
+# (perf_pipe_waits: fps_presented's draw waits, its declarations and the perf_frame call)
+[perf_fps_declarations]
+source = "gpu/vk/vk_fps.cpp"
+between = ["int64_t slept[2] = {0, 0}", "if (last_at) {"]
+
+[perf_fps_frame]
+source = "gpu/vk/vk_fps.cpp"
+between = ["if (perf && f.ms > 0) perf_frame(", "\n"]
+
+[[perf_fps_frame.mutant]]
+name = "the draw waits dropped on the way"
+replace = [["perf_frame(f, wait_ms, waits);", "perf_frame(f, wait_ms, 0);"]]

@@ -1,0 +1,6 @@
+# Pause in background's wiring (tests/README.md).
+
+[[rule]]
+file = "host/background_pause.c"
+lacks = ["pause_pads_behind", "controller_in_background"]
+why = "Controller in background never decides whether the game holds: Pause in background wins"

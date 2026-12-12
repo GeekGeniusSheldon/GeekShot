@@ -4,7 +4,7 @@
 // total, the bar never goes back (PrepareBar), and the screen reads 100% through the second pass (91 s on a Steam Deck).
 // So one count over both, as for the predicted pipelines: the warm's steps, then the second pass's, counted before the
 // warm (create_steps) and at least one step held for it, so the warm's end is never the bar's. vk_draw.cpp precompile_run;
-// tests/test_start_progress_at_create.py.
+// gpu/vk/tests/prepare/start_progress_at_create.cpp.
 #pragma once
 
 #include <atomic>

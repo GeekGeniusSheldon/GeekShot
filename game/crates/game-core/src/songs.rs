@@ -16,7 +16,14 @@ use crate::layout::songs as layout;
 /// is there but cannot be read).
 #[must_use]
 pub fn names() -> Vec<String> {
-    let Some(entries) = host_sys::romfs::list(layout::TABLE_DIR) else { return Vec::new() };
+    actor_names().map(|keys| songs_of(&keys)).unwrap_or_default()
+}
+
+/// Every actor of the player's game: the row keys of its actor table (the RomFS's, so a mod's own actors with it), in
+/// byte order. `None` when the RomFS has no table, or when it cannot be read (said in the log).
+#[must_use]
+pub fn actor_names() -> Option<Vec<Vec<u8>>> {
+    let entries = host_sys::romfs::list(layout::TABLE_DIR)?;
     let best = entries
         .iter()
         .map(|e| e.name.as_str())
@@ -27,14 +34,15 @@ pub fn names() -> Vec<String> {
                 && n.ends_with(layout::ACTOR_TABLE_SUFFIX)
         })
         .max();
-    let Some(best) = best else { return Vec::new() };
-    let path = format!("{}/{best}", layout::TABLE_DIR);
+    let path = format!("{}/{}", layout::TABLE_DIR, best?);
     let read = host_sys::romfs::read_zs(&path, layout::TABLE_MAX).ok_or("it cannot be read");
-    match read.and_then(|data| row_keys(&data).map(|keys| songs_of(&keys))) {
-        Ok(songs) => songs,
+    match read.and_then(|data| row_keys(&data)) {
+        Ok(keys) => Some(keys),
         Err(why) => {
-            host_sys::log::info(&format!("items: the songs: {path}: {why} (no song is reported learned)"));
-            Vec::new()
+            host_sys::log::info(&format!(
+                "items: the actor table: {path}: {why} (no song is reported learned, no reward's item checked)"
+            ));
+            None
         }
     }
 }
@@ -172,9 +180,10 @@ fn row_keys(d: &[u8]) -> Result<Vec<Vec<u8>>, &'static str> {
     Ok(keys)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// An actor table of made-up rows, for game-free tests (here and in the crates above game-core).
+#[cfg(any(test, feature = "fake"))]
+pub mod fake {
+    use crate::layout::songs as layout;
 
     /// A string table's bytes (little-endian), at its offset in the document.
     fn string_table(strings: &[&str]) -> Vec<u8> {
@@ -197,7 +206,7 @@ mod tests {
     }
 
     /// A table whose rows' `__RowId` are `rows`.
-    fn table(rows: &[&str]) -> Vec<u8> {
+    pub fn table(rows: &[&str]) -> Vec<u8> {
         let keys = string_table(&["__RowId"]);
         let strs = string_table(rows);
         let (koff, soff) = (16, 16 + keys.len());
@@ -225,6 +234,12 @@ mod tests {
         }
         d
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fake::table;
+    use super::*;
 
     #[test]
     fn the_rows_keys_are_read_sorted() {

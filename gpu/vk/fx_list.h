@@ -3,7 +3,7 @@
 // effect (GAME_PASS_OUTPUT_FX: its passes listed together under its id, one entry each) with its passes' SPIR-V, images and
 // inputs (the CRT filter's and colour vision's are output effects of their system mods'). A screen effect that samples the
 // scene's depth (gfx.effect's inputs: ["depth"]) is read by fx_depth.h. A pass of a kind it does not know is no effect. No Vulkan:
-// gpu/vk/vk_effects.cpp takes the list once a present when its generation moved, and tests/test_gfx_effects.py runs it.
+// gpu/vk/vk_effects.cpp takes the list once a present when its generation moved, and gpu/vk/tests/fx/ runs it.
 #pragma once
 
 #include <cstddef>

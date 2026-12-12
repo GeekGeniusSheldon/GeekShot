@@ -1,0 +1,188 @@
+# The write marks' collection for its check (tests/README.md, "Cuts"): each included twice, as the word walk and as built.
+
+[marks_clear_256]
+source = "host/rx_backend.c"
+block = "static inline int marks_clear_256("
+
+[marks_vector]
+source = "host/rx_backend.c"
+between = ["/* (the vector walk, on x86-64 and arm64:", "static int64_t collect_in("]
+
+[marks_collect_in]
+source = "host/rx_backend.c"
+block = "static int64_t collect_in("
+
+# The write marks' summary for collect_summary.c: rt/a64.h itself over a scaled config, the bulk writers, the summary walk
+# and the host's callbacks. Its mutants are what the check must catch.
+
+[summary_a64_config]
+source = "builder/rt/a64_config.h"
+whole = true
+replace = [["#define A64_DIRTY_PAGES 0x8000000ULL", "#define A64_DIRTY_PAGES 0x10000ULL"],
+           ["#define A64_MARK_BITMAP 1 ", "#define A64_MARK_BITMAP FIXTURE_BITMAP "]]
+
+[summary_a64]
+source = "builder/rt/a64.h"
+whole = true
+replace = [['#include "a64_config.h"', '#include "cut/summary_a64_config.inc"']]
+
+[[summary_a64.mutant]]
+name = "A64_MARK's first mark relaxed"
+replace = [["(void)(__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE)",
+            "(void)(__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELAXED)"],
+           ["#define A64_MARK(a, n) (__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELEASE)",
+            "#define A64_MARK(a, n) (__atomic_store_n(&A64_DIRTY[A64_DIRTY_AT(a)], 1, __ATOMIC_RELAXED)"]]
+
+[[summary_a64.mutant]]
+name = "A64_MARK without its groups"
+replace = [["                               __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELEASE), \\",
+            "                               (void)0, \\"],
+           ["\n                        __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELEASE), \\",
+            "\n                        (void)0, \\"],
+           ["__atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT((a) + (n) - 1)), 1, __ATOMIC_RELEASE)) : (void)0)",
+            "(void)0) : (void)0)"],
+           ["__atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT((a) + (n) - 1)), 1, __ATOMIC_RELEASE))\n#endif",
+            "(void)0)\n#endif"]]
+
+# (the same header for the build without the GPU page bitmap, with the mutant only that branch shows)
+[summary_a64_no_bitmap]
+source = "builder/rt/a64.h"
+whole = true
+replace = [['#include "a64_config.h"', '#include "cut/summary_a64_config.inc"']]
+
+[[summary_a64_no_bitmap.mutant]]
+name = "A64_MARK without the GPU page bitmap: its first group's byte relaxed"
+replace = [["\n                        __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELEASE), \\",
+            "\n                        __atomic_store_n(&A64_DIRTY_SUM(A64_DIRTY_AT(a)), 1, __ATOMIC_RELAXED), \\"]]
+
+[summary_mark_written]
+source = "host/hos_mem.c"
+block = "void hos_mark_written(const void *p, size_t n) {"
+
+[[summary_mark_written.mutant]]
+name = "hos_mark_written without its groups"
+replace = [["__atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);", ";"]]
+
+[[summary_mark_written.mutant]]
+name = "hos_mark_written's groups' bytes after all its marks (sol round 7's order)"
+replace = [['''    uintptr_t q = a >> 12, last = (a + n - 1) >> 12;
+    if (last >= A64_DIRTY_PAGES) last = A64_DIRTY_PAGES - 1;
+    /* (group by group, each group of the range from its first page's to its last's: the marks of the pages its window
+       holds, up to the next group's first page, then its summary byte, rt/a64.h A64_DIRTY_SUM, before any later page's
+       mark. A walk that takes the byte then sees no mark of this range that the window does not read: host/rx_backend.c
+       collect_sum. A range that ends on a group's first page sets that group's byte too, as A64_MARK does) */
+    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {
+        const uintptr_t next = (g + 1) << A64_DIRTY_SUM_SHIFT, end = next < last ? next : last;
+        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+    }
+''', '''    for (uintptr_t q = a >> 12; q <= (a + n - 1) >> 12 && q < A64_DIRTY_PAGES; q++)
+        __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+    for (uintptr_t g = (a >> 12) >> A64_DIRTY_SUM_SHIFT; g <= ((a + n - 1) >> 12) >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++)
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+''']]
+
+[[summary_mark_written.mutant]]
+name = "hos_mark_written: a range that ends on a group's first page leaves that group's byte"
+replace = [["g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {", "q <= last && g < A64_DIRTY_SUMS; g++) {"]]
+
+[[summary_mark_written.mutant]]
+name = "hos_mark_written's group byte before its window's marks"
+replace = [['''        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+''', '''        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+''']]
+
+[[summary_mark_written.mutant]]
+name = "hos_mark_written's page marks relaxed"
+replace = [["__atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);", "__atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELAXED);"]]
+
+[summary_mark_here]
+source = "host/hos.h"
+block = "static inline void hos_mark_written_here(const void *p, size_t n) {"
+
+[[summary_mark_here.mutant]]
+name = "hos_mark_written_here without its groups"
+replace = [["__atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);", ";"]]
+
+[[summary_mark_here.mutant]]
+name = "hos_mark_written_here's groups' bytes after all its marks"
+replace = [['''    uintptr_t q = a >> 12, last = (a + n - 1) >> 12;
+    if (last >= A64_DIRTY_PAGES) last = A64_DIRTY_PAGES - 1;
+    /* (group by group, each group of the range from its first page's to its last's: the marks of the pages its window
+       holds, up to the next group's first page, then its summary byte, rt/a64.h A64_DIRTY_SUM, before any later page's
+       mark. A walk that takes the byte then sees no mark of this range that the window does not read: host/rx_backend.c
+       collect_sum. A range that ends on a group's first page sets that group's byte too, as A64_MARK does) */
+    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {
+        const uintptr_t next = (g + 1) << A64_DIRTY_SUM_SHIFT, end = next < last ? next : last;
+        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+    }
+''', '''    for (uintptr_t q = a >> 12; q <= (a + n - 1) >> 12 && q < A64_DIRTY_PAGES; q++)
+        __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
+    for (uintptr_t g = (a >> 12) >> A64_DIRTY_SUM_SHIFT; g <= ((a + n - 1) >> 12) >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++)
+        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+''']]
+
+[[summary_mark_here.mutant]]
+name = "hos_mark_written_here's group bytes relaxed"
+replace = [["__atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);",
+            "__atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELAXED);"]]
+
+# (from the summary walk's comment up to collect_sum: collect_summary_wanted, marks_any)
+[summary_walk]
+source = "host/rx_backend.c"
+between = ["/* The summary walk (HOS_COLLECT_SUMMARY", "static int64_t collect_sum("]
+
+[summary_collect_sum]
+source = "host/rx_backend.c"
+block = "static int64_t collect_sum("
+
+[[summary_collect_sum.mutant]]
+name = "the window without the next group's first page"
+replace = [["w0 = c << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1", "w0 = c << A64_DIRTY_SUM_SHIFT, w1 = w0 + g < A64_DIRTY_PAGES ? w0 + g"],
+           ["w0 = taken[i] << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1", "w0 = taken[i] << A64_DIRTY_SUM_SHIFT, w1 = w0 + g < A64_DIRTY_PAGES ? w0 + g"]]
+
+[[summary_collect_sum.mutant]]
+name = "no byte set back for a mark left"
+replace = [["if (marks_any(w0, w1)) __atomic_store_n(", "if (0 && marks_any(w0, w1)) __atomic_store_n("]]
+
+[[summary_collect_sum.mutant]]
+name = "a group two ranges share walked for the first alone"
+replace = [["if (!ntaken || c != last) {", "{"]]
+
+[[summary_collect_sum.mutant]]
+name = "the rule for a group before the last taken dropped"
+replace = [["if (ntaken && c < last) continue;", ""]]
+
+[[summary_collect_sum.mutant]]
+name = "the next group's part from its window's first page (a page given two parts)"
+replace = [["if (a >= b) continue;\n            next = b;", "if (a >= b) continue;"]]
+
+[[summary_collect_sum.mutant]]
+name = "the group's byte taken relaxed"
+replace = [["!__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)", "!__atomic_fetch_and(s, 0, __ATOMIC_RELAXED)"]]
+
+[[summary_collect_sum.mutant]]
+name = "the group's byte read, not cleared"
+replace = [["!__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)", "!__atomic_load_n(s, __ATOMIC_ACQUIRE)"]]
+
+[[summary_collect_sum.mutant]]
+name = "the group's byte read, cleared where its window was found empty"
+replace = [["!__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)", "!__atomic_load_n(s, __ATOMIC_ACQUIRE)"],
+           ["if (marks_any(w0, w1)) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 1, __ATOMIC_RELEASE);",
+            "if (!marks_any(w0, w1)) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 0, __ATOMIC_RELEASE);"]]
+
+# (the host's two callbacks, the ones built with the write marks: the first of each name)
+[summary_callbacks]
+source = "host/rx_backend.c"
+parts = [{block = "static int64_t host_collect(uint32_t **pages) {", unique = false},
+         {block = "static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) {", unique = false}]
+
+[[summary_callbacks.mutant]]
+name = "the host's callbacks with the walks swapped"
+replace = [["4096);\n    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);",
+            "4096);\n    return collect_summary_wanted() ? collect_in(ranges, n, pages) : collect_sum(ranges, n, pages);"],
+           ["pages) {\n    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);",
+            "pages) {\n    return collect_summary_wanted() ? collect_in(ranges, n, pages) : collect_sum(ranges, n, pages);"]]

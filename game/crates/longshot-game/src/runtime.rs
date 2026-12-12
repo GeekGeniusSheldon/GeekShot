@@ -110,6 +110,9 @@ pub fn choose_saves(loader: &Loader) -> profiles::Run {
             .collect()
     };
     let run = saves_in(&mods, base, &api::disk::OsDisk);
+    if !benchmark && paths::modpack().is_some() {
+        remember_pack_saves(&run, &api::disk::OsDisk);
+    }
     *CHOSEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(run.clone());
     if let (Some(folder), Some(base)) = (run.profile.folder.as_deref(), run.base.as_deref()) {
         // (the store's root as the services take it: <saves>/modstore, the user folder's when the saves are there)
@@ -220,6 +223,20 @@ pub fn arm_title_skip(loader: &Loader) {
             }
         });
     api::title_skip::arm(on);
+}
+
+// The launcher cannot infer which mods actually loaded. Record the last run's choice,
+// including the default after a separate-save mod has been switched off.
+fn remember_pack_saves(run: &profiles::Run, disk: &dyn api::disk::Disk) {
+    if let Some(base) = &run.base
+        && (!disk.make_dirs(&base.join("modstore"))
+            || !disk.write_atomic(
+                &base.join("modstore/active-profile.txt"),
+                run.profile.folder.as_deref().unwrap_or("").as_bytes(),
+            ))
+    {
+        host_sys::log::warn("saves: could not record the pack's active save profile");
+    }
 }
 
 fn saves_in(mods: &[profiles::ProfileMod], base: Option<PathBuf>, disk: &dyn api::disk::Disk) -> profiles::Run {
@@ -333,7 +350,7 @@ fn confined() -> bool {
 }
 
 /// What the loader is given, at `game_init` (on the host's main thread, before the services are made): the folders,
-/// the profile (`LONGSHOT_PROFILE`: its list, manual mods and trust file) and the development mods
+/// the active pack or profile (its list, manual mods and trust file) and the development mods
 /// (`LONGSHOT_DEV_MODS`), this Longshot's release and API, the game's build and features, the system mods, the
 /// switches.
 #[must_use]
@@ -346,7 +363,7 @@ pub fn loader_config(game_dir: &Path, hosts: &Hosts) -> LoaderConfig {
         disk: disk(),
         packages: Arc::new(api::loader::ArchivePackages),
         game_dir: game_dir.to_path_buf(),
-        profile: profile_dir(),
+        profile: paths::mod_profile(),
         dev_mods: api::loader::dev_mods(paths::switch(api::loader::DEV_MODS_SWITCH).as_deref()),
         cache_dir: game_dir.join("modcache"),
         longshot: release_of(&release),
@@ -388,11 +405,6 @@ fn systems_off(discord_status: Option<&str>) -> Vec<String> {
     }
 }
 
-/// The profile the run plays (`LONGSHOT_PROFILE`, as the builder gave it), `None` without one.
-fn profile_dir() -> Option<PathBuf> {
-    paths::switch(profile_mods::SWITCH).filter(|p| !p.is_empty()).map(PathBuf::from)
-}
-
 /// The save profile the run chose ([`choose_saves`]), once it did.
 static CHOSEN: Mutex<Option<profiles::Run>> = Mutex::new(None);
 
@@ -404,14 +416,30 @@ fn chosen() -> Option<profiles::Run> {
 /// started the game names it (`LONGSHOT_MOD_STORE`: a profile's mods from sources, read through their records,
 /// `api::store_disk`), and the script system mods embedded in the program over `<game>/system_mods`
 /// (`api::system_disk`).
+///
+/// One for the whole run, made at its first use: the loader, the services, the workers' services and the script
+/// runtime's reads of a mod's files (`script::files::use_disk`) all read a store mod through the same records.
 fn disk() -> Arc<dyn api::disk::Disk> {
-    let os: Arc<dyn api::disk::Disk> = Arc::new(api::disk::OsDisk);
-    let under: Arc<dyn api::disk::Disk> = match paths::switch(api::store_disk::SWITCH).filter(|s| !s.is_empty()) {
-        Some(store) => Arc::new(api::store_disk::StoreDisk::new(os, Path::new(&store))),
-        None => os,
-    };
-    let game = paths::dir(Dir::Game).unwrap_or_else(|| PathBuf::from("."));
-    Arc::new(api::system_disk::SystemDisk::new(under, &api::system::embedded_dir(&game), api::system_disk::built()))
+    static DISK: OnceLock<Arc<dyn api::disk::Disk>> = OnceLock::new();
+    Arc::clone(DISK.get_or_init(|| {
+        let os: Arc<dyn api::disk::Disk> = Arc::new(api::disk::OsDisk);
+        let store = paths::switch(api::store_disk::SWITCH).filter(|s| !s.is_empty()).map(PathBuf::from);
+        let under: Arc<dyn api::disk::Disk> = match &store {
+            Some(store) => Arc::new(api::store_disk::StoreDisk::new(os, store)),
+            None => os,
+        };
+        let game = paths::dir(Dir::Game).unwrap_or_else(|| PathBuf::from("."));
+        let disk: Arc<dyn api::disk::Disk> = Arc::new(api::system_disk::SystemDisk::new(
+            under,
+            &api::system::embedded_dir(&game),
+            api::system_disk::built(),
+        ));
+        // (the script runtime reads a store mod's modules and JSON through it too: its pin's folder is in no disk)
+        if let Some(store) = &store {
+            script::files::use_disk(Arc::clone(&disk), store);
+        }
+        disk
+    }))
 }
 
 /// The one per-save store's root when the run keeps its saves in a launcher profile's `saves/` (`LONGSHOT_PROFILE`, the
@@ -431,16 +459,26 @@ fn save_storage_root_of(run: Option<profiles::Run>) -> Option<PathBuf> {
 /// The services over the game's places: the mods' stores, the options file, the settings' switches. The runtime's,
 /// and the content stage's own.
 fn services_config() -> ServicesConfig {
+    services_with_options(crate::options::early_doc())
+}
+
+fn services_with_options(options: Arc<dyn api::settings::OptionsFile>) -> ServicesConfig {
     let user = paths::dir(Dir::User).unwrap_or_else(|| PathBuf::from("user"));
+    let pack = paths::modpack();
+    let profile = paths::mod_profile();
     ServicesConfig {
         disk: disk(),
-        storage_root: user.join("modstore"),
+        storage_root: pack.as_ref().unwrap_or(&user).join("modstore"),
         save_storage_root: save_storage_root(),
         save_profile: chosen().and_then(|r| r.profile.folder),
-        launcher_profile: profile_dir().is_some(),
-        mods_list: profile_dir().map(|p| p.join(profile_mods::FILE).to_string_lossy().into_owned()),
+        launcher_profile: profile.is_some(),
+        // A pack has only one list. Its own root already keeps the data separate. Use a stable profile key
+        // so copying or moving the pack cannot strand its stored settings under a hash of the old path.
+        mods_list: profile
+            .filter(|_| pack.is_none())
+            .map(|p| p.join(profile_mods::FILE).to_string_lossy().into_owned()),
         save_user: Box::new(crate::host::save_user),
-        options: crate::options::early_doc(),
+        options,
         setting_switch: Box::new(|id, setting| {
             crate::mod_tests::setting_switch(id, setting).or_else(|| crate::run_set::get(id, setting))
         }),
@@ -527,11 +565,12 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
     let mut services = services;
     services.set_log_rings(rings.clone());
     let worker_rings = rings.clone();
-    let worker_root = user.join("modstore");
-    let worker_services: script::worker::WorkerServices = Arc::new(move || {
-        // (a worker reaches longshot/log and longshot/files only: services of its own over the same places)
+    let worker_root = paths::modpack().unwrap_or(user).join("modstore");
+    let worker_services: script::worker::WorkerServices = Arc::new(move |id, root| {
+        // (a worker reaches longshot/log and longshot/files only: services of its own over the same places, its mod's
+        // folder read through the game's disk, a store mod's too)
         let mut s = Services::new(ServicesConfig {
-            disk: Arc::new(api::disk::OsDisk),
+            disk: disk(),
             storage_root: worker_root.clone(),
             save_storage_root: None,
             save_profile: None,
@@ -541,6 +580,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
             options: Arc::new(api::settings::options::MemOptions::default()),
             setting_switch: Box::new(|_, _| None),
         });
+        s.set_mod_root(id, Some(root.to_path_buf()));
         s.set_log_rings(worker_rings.clone());
         Box::new(s) as Box<dyn api::bindings::ApiServices>
     });
@@ -768,6 +808,23 @@ mod tests {
     }
 
     #[test]
+    fn a_pack_has_private_mods_and_private_storage_in_every_scope() {
+        host_sys::fake::reset();
+        host_sys::fake::set_dir(Dir::User, std::path::Path::new("/u"));
+        host_sys::fake::set_switch("LONGSHOT_PROFILE", "/parent");
+        assert_eq!(paths::mod_profile(), Some(PathBuf::from("/parent")));
+        let pack = PathBuf::from("/parent/modpacks/local.test");
+        host_sys::fake::set_switch("LONGSHOT_MODPACK", pack.to_str().unwrap());
+        host_sys::fake::set_dir(Dir::Saves, &pack.join("saves"));
+        assert_eq!(paths::mod_profile(), Some(pack.clone()));
+        let cfg = services_with_options(Arc::new(api::settings::options::MemOptions::default()));
+        assert_eq!(cfg.storage_root, pack.join("modstore"));
+        assert_eq!(cfg.save_storage_root, Some(pack.join("saves/modstore")));
+        assert_eq!(cfg.mods_list, None, "no absolute path in the pack's profile key");
+        host_sys::fake::reset();
+    }
+
+    #[test]
     fn the_mods_save_data_follows_the_save_folder() {
         host_sys::fake::reset();
         host_sys::fake::set_dir(Dir::User, std::path::Path::new("/u"));
@@ -799,6 +856,14 @@ mod tests {
         assert!(disk.make_dirs(&user.join("save/.profiles")));
         assert!(disk.write_atomic(&user.join("save/.profiles/names.json"), profiles::names_text(&names).as_bytes()));
         let run = saves_in(&[shared.clone(), rando], Some(user.into()), &disk);
+        remember_pack_saves(&run, &disk);
+        let marker = user.join("modstore/active-profile.txt");
+        assert_eq!(disk.read(&marker, 128).unwrap(), b"a~rando@seed-3");
+        remember_pack_saves(
+            &profiles::Run { base: Some(user.into()), profile: profiles::Profile::default_profile() },
+            &disk,
+        );
+        assert!(disk.read(&marker, 128).unwrap().is_empty());
         let dir = user.join("save/.profiles/a~rando@seed-3");
         assert_eq!(run.profile.id(), "a~rando@seed-3");
         assert_eq!(run.base.as_deref(), Some(user), "the names stay with the player's saves folder");

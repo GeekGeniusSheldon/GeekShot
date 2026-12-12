@@ -4,12 +4,15 @@
 // program as winmm.dll (LongshotLauncher#464), so Windows loads it with the program. The renderer only tells the FPS
 // counter that the DLSS FG it shows runs with it (vk_stats.cpp, LsFrameStats.framegen_with, longshot/stats'
 // frameGenerationWith): it finds it among the program's DLLs by its version resource and its folder, and never calls it.
-// Tested without Windows: tests/test_mfg_unlocker.py
+// The menu's Frame gen. multiplier help names the multipliers only the mod makes as experimental (experimental_from,
+// caps.cpp's LS_ROW_MFG_UNLOCKER_FROM_*). Tested without Windows: gpu/vk/tests/fps/mfg_unlocker.cpp
 #pragma once
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <string_view>
+
+#include "gpu_arch.h"
 #ifdef _WIN32
 #include <windows.h>   // (CompareStringOrdinal: same_folder)
 #endif
@@ -81,6 +84,39 @@ inline bool beside_program(std::wstring_view module, std::wstring_view program) 
 /// never with FSR 3.1 FG or the built-in one, which do not run NVIDIA's code
 inline uint32_t framegen_with(bool framegen, bool dlss_making, bool loaded) {
     return framegen && dlss_making && loaded ? kMfgUnlocker : kNothing;
+}
+
+/// The first Frame gen. multiplier only MFG Unlocker makes on a GPU of arch, which the menu names experimental while the
+/// mod is loaded and DLSS FG can run: 2 (2x) on an RTX 20 or 30, whose own DLSS FG makes no frames; 3 (3x) on an RTX 40,
+/// whose own makes 2x; 0 (none) on an RTX 50, whose own makes them all, and on every other GPU
+inline int experimental_from(GpuArch arch) {
+    switch (arch) {
+    case GpuArch::NvidiaTuring:
+    case GpuArch::NvidiaAmpere: return 2;
+    case GpuArch::NvidiaAda: return 3;
+    default: return 0;
+    }
+}
+
+/// RX_VK_MFG_UNLOCKER_AS's RTX series: 20, 30, 40 or 50 for exactly that text, else 0 (unset, empty, any other number
+/// or text: the GPU's own)
+inline int series_of(const char* text) {
+    if (!text) return 0;
+    for (const int series : {20, 30, 40, 50})
+        if (text[0] == char('0' + series / 10) && text[1] == '0' && text[2] == '\0') return series;
+    return 0;
+}
+
+/// The GPU of an RTX series (20, 30, 40, 50: RX_VK_MFG_UNLOCKER_AS, a test, for experimental_from on another GPU);
+/// Unknown for any other number
+inline GpuArch arch_of_series(int series) {
+    switch (series) {
+    case 20: return GpuArch::NvidiaTuring;
+    case 30: return GpuArch::NvidiaAmpere;
+    case 40: return GpuArch::NvidiaAda;
+    case 50: return GpuArch::NvidiaBlackwell;
+    default: return GpuArch::Unknown;
+    }
 }
 
 }  // namespace mkwvk::mfg_unlocker_rules

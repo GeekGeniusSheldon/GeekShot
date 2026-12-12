@@ -227,7 +227,7 @@ pub fn decls() -> Vec<J> {
             "key": key, "page": "recordings", "section": "", "kind": "button", "label": lit(label), "help": lit(help),
             "lo": 0, "hi": 0, "step": 1, "default": 0, "choices": [], "choiceHints": [], "opens": "", "verb": lit(verb), "confirm": lit(""),
             "unit": J::Null, "headings": [], "displayScale": J::Null, "mod": "", "after": J::Null, "before": J::Null, "order": 0,
-            "notPickable": [],
+            "notPickable": [], "presets": [],
             "flags": { "restart": false, "presetExempt": false, "stopsAtEnds": false, "wraps": false,
                 "commitOnRelease": false, "hints": true, "game": false },
         })

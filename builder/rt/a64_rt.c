@@ -111,7 +111,7 @@ static A64Fn near_fn(A64Fn f) {
     return t ? t : f;
 }
 
-/* (tests/test_game_boundary.py and the lift's tests: how many far functions have a thunk) */
+/* (tests/repo/tests/game_boundary.rs and the lift's tests: how many far functions have a thunk) */
 uint32_t a64_far_count(void) { return __atomic_load_n(&far_count, __ATOMIC_RELAXED); }
 
 static inline void a64_l1_store(uint64_t *slot, uint32_t a, A64Fn f) {

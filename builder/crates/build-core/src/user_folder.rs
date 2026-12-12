@@ -24,7 +24,7 @@
 //! to the same folder (an entry that moves too: where it will be), and never entered. (Windows) An entry with a link
 //! or a junction in it is not made again: the old place keeps every entry.
 //!
-//! The save folder: the profile's `saves/` (`LONGSHOT_PROFILE`), made with its `save/`, `save-work/` and `modstore/`
+//! The save folder: the active pack or profile's saves/, made with its `save/`, `save-work/` and `modstore/`
 //! and written to once, or refused (the game then does not start: it never falls back to the user folder's saves,
 //! which may be another profile's). As host/save_dir.h `hos_save_dir_check_from` (which a mod's save profile still
 //! uses).
@@ -521,7 +521,11 @@ impl ConcatOs for [&OsStr; 2] {
 /// `save/`, `save-work/` and `modstore/` and written to once; `Ok(None)` without a profile (the user folder's), `Err`
 /// a sentence for the player when it cannot be used.
 pub fn saves_of(get: &dyn Fn(&str) -> Option<OsString>) -> Result<Option<PathBuf>, String> {
-    let Some(profile) = get("LONGSHOT_PROFILE").filter(|p| !p.is_empty()) else { return Ok(None) };
+    let Some(profile) =
+        get("LONGSHOT_MODPACK").filter(|p| !p.is_empty()).or_else(|| get("LONGSHOT_PROFILE").filter(|p| !p.is_empty()))
+    else {
+        return Ok(None);
+    };
     let label = "the profile's saves folder";
     let mut b = profile.as_encoded_bytes().to_vec();
     while b.len() > 1 && (b.last() == Some(&b'/') || (cfg!(windows) && b.last() == Some(&b'\\'))) {

@@ -638,6 +638,22 @@ impl ItemsService {
         }
     }
 
+    /// The keyed grants whose gives a stopped mod's undo took back (their tags, [`crate::journal::Journal::grants_undone`]):
+    /// queued again, given at the mod's next start. A save after the undo keeps none of them as saved, so a key is never
+    /// known in a save that lacks its item; nor does one written while the undo was in flight (it marked the grant
+    /// saved). A grant with no key is not: its mod grants it again when it wants it.
+    pub(crate) fn undone(&mut self, tags: &[u32]) {
+        for g in self.grants.iter_mut().filter(|g| {
+            matches!(g.state, GrantState::Given | GrantState::Saved)
+                && !g.key.is_empty()
+                && g.tag != 0
+                && tags.contains(&g.tag)
+        }) {
+            (g.state, g.tag, g.reported) = (GrantState::Queued, 0, false);
+            self.dirty = true;
+        }
+    }
+
     /// The window's watch let go: the settled frames counted again from 0, the window's last reading forgotten.
     fn unsettle(&mut self) {
         (self.settled, self.window_seen, self.window_same) = (0, None, 0);
@@ -1005,17 +1021,24 @@ impl Services {
                     ));
                 }
             }
-            Ok(game_core::items::Given::Taken(added)) => {
+            Ok(game_core::items::Given::Taken(moved)) => {
                 // (a window for what the game took: none for a song or a dungeon item, flags the window has no
-                // picture for. Not by `added`: a rupee goes to the wallet, so its pouch count never moves, and a
+                // picture for. Not by what moved: a rupee goes to the wallet, so its pouch count never moves, and a
                 // pouch with no room is `Full`, not here)
                 let window = show && game_core::items::shows(&g.item);
-                // (what the game added, not what the grant asked: a song known already adds none, so a stop takes
-                // back none of what the player earned)
-                let (owner, item, count) = (ModId::new(g.owner.as_str()), g.item.clone(), added.unsigned_abs());
+                let owner = ModId::new(g.owner.as_str());
                 it.taken(i, frames, window);
                 it.dirty = true;
-                self.journal.get_mut().write(main, &owner, Write::ItemGiven { item, count });
+                // (the item the game added, a gift's in place of the one asked, and what its next update shows it
+                // added, not what the grant asked: a song known already adds none, a pouch with room for fewer adds
+                // fewer, so a stop takes back only that. One no undo can take back is not kept: a bottle (its slots),
+                // an item whose count is not known)
+                if let Some(shown) = moved.shown.and_then(|n| u32::try_from(n).ok())
+                    && game_core::items::undoable(&moved.item)
+                {
+                    let w = Write::ItemGiven { item: moved.item, count: moved.count.unsigned_abs() };
+                    self.journal.get_mut().write_item(main, &owner, w, shown, tag);
+                }
             }
             Err(game_core::items::GiveError::Refused) => {
                 host_sys::log::warn(&format!(
@@ -1310,14 +1333,18 @@ impl ItemsApi for Services {
         }
         let n = i32::try_from(count).unwrap_or(1);
         match game_core::items::take(main, &name, n) {
-            Ok(taken) => {
-                host_sys::log::info(&format!("items: {} took {taken} {name} (asked {count})", cx.mod_id));
-                // (what was taken, not what was asked: a stop gives back only that; none taken, nothing kept)
-                self.journal.borrow_mut().write(
-                    main,
-                    cx.mod_id,
-                    Write::ItemTaken { item: name, count: taken.unsigned_abs() },
-                );
+            Ok(moved) => {
+                // (asked: what it took shows at the game's next update, the journal's count, logged when it is less)
+                host_sys::log::info(&format!(
+                    "items: {} takes {} {name} (asked {count}; the game's next update shows what it took)",
+                    cx.mod_id, moved.count
+                ));
+                // (what was taken, not what was asked, as the game's next update shows it: a stop gives back only
+                // that; none taken, nothing kept)
+                if let Some(shown) = moved.shown.and_then(|n| u32::try_from(n).ok()) {
+                    let w = Write::ItemTaken { item: moved.item, count: moved.count.unsigned_abs() };
+                    self.journal.borrow_mut().write_item(main, cx.mod_id, w, shown, 0);
+                }
                 Ok(true)
             }
             Err(game_core::items::GiveError::NotNow) => Ok(false),
@@ -1748,6 +1775,51 @@ mod tests {
         let v = &told.0[0];
         assert_eq!(v.field("mod"), Some(&Value::String("me/mod".into())));
         assert_eq!(v.field("key"), Some(&Value::String("k".into())));
+    }
+
+    /// L5: a mod turned off before a save, its keyed grant's give taken back by the undo (the journal hands the grant's
+    /// tag on): the grant is queued again, so a save after it keeps no row of it as saved (its key would be known in a
+    /// save without the item, and never given again), and the mod's next start gives it.
+    #[test]
+    fn a_grant_an_undo_took_back_is_queued_again_and_a_save_does_not_keep_it() {
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
+        let mut h = Host(std::sync::Arc::default());
+        let id = ModId::new("me/mod");
+        {
+            let mut cx = CallCx::on_main(&main, &id, &mut h);
+            let p = cx.host.promise();
+            let opts = GrantOptions { count: None, key: Some("k".into()), show: None };
+            ItemsApi::grant(&s, &mut cx, "Item_Boomerang", &opts, p).unwrap();
+        }
+        {
+            // (and one with no key: its mod grants it again when it wants it, so it is not queued again)
+            let mut cx = CallCx::on_main(&main, &id, &mut h);
+            let p = cx.host.promise();
+            let opts = GrantOptions { count: None, key: None, show: None };
+            ItemsApi::grant(&s, &mut cx, "Item_Bomb", &opts, p).unwrap();
+        }
+        {
+            // (and one with a key the save marked saved while its undo was in flight)
+            let mut cx = CallCx::on_main(&main, &id, &mut h);
+            let p = cx.host.promise();
+            let opts = GrantOptions { count: None, key: Some("k2".into()), show: None };
+            ItemsApi::grant(&s, &mut cx, "Item_Hookshot", &opts, p).unwrap();
+        }
+        let grants = &mut s.items.get_mut().grants;
+        (grants[0].state, grants[0].tag) = (GrantState::Given, 7);
+        (grants[1].state, grants[1].tag) = (GrantState::Given, 8);
+        (grants[2].state, grants[2].tag) = (GrantState::Saved, 9);
+        s.mod_stopped(&main, &id);
+        s.items.get_mut().undone(&[7, 8, 9]);
+        s.items_apply(Seen { saved: 1, ..Seen::default() }, &main, &mut Told::default());
+        let rows = s.grants_of("me/mod");
+        let keyed: Vec<_> = rows.iter().filter(|r| r.0 == "Item_Boomerang").collect();
+        assert_eq!(keyed.len(), 1);
+        assert_eq!((keyed[0].2.as_str(), keyed[0].3), ("k", 'q'), "queued again");
+        assert!(!rows.iter().any(|r| r.0 == "Item_Bomb" && r.3 == 'q'), "the grant with no key is not queued again");
+        let saved: Vec<_> = rows.iter().filter(|r| r.0 == "Item_Hookshot").collect();
+        assert_eq!((saved.len(), saved[0].3), (1, 'q'), "the saved one queued again");
     }
 
     /// The game's report of the add a grant of `tag` made, as a poll gives it (the mod and key not yet filled).

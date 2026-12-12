@@ -55,4 +55,4 @@ reader's commands and their answers are documented in a comment in `host/nn_nfp.
 | `HOS_NFP_SEARCH=1` | The reader looks for a tag from the start, without the game's NFC screen |
 | `HOS_NFP_TRACE=1` | Logs the application-area calls and their results |
 
-`tests/test_nfc_list_cap.py` checks the 256-file list.
+`host/tests/nfc/list_cap.c` checks the 256-file list.

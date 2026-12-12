@@ -100,6 +100,74 @@ const DLSS: u8 = 2;
 const FSR3: u8 = 3;
 const DLSS_PAUSED: u8 = 4;
 
+/// MFG Unlocker (a community mod, NVIDIA GPU only) loaded beside the game while DLSS FG can run and makes the frames: the
+/// Frame gen. multiplier's hint starts with the line naming the multipliers only it makes (facts.rs mfg_unlocker_line,
+/// which the menu shows first, under the row's name: `"^"`), from 2x on an RTX 20 or 30 (`LS_ROW_MFG_UNLOCKER_FROM_2X`),
+/// from 3x on an RTX 40 (`_FROM_3X`; the renderer's `mfg_unlocker_rules.h` `experimental_from`), up to the slider's top
+/// (the most frames DLSS FG makes here, its choiceTop), at every value; one multiplier alone when the top is the first,
+/// none when it is below or DLSS FG reports no top. None without the mod or on an RTX 50 (no bit), or with another
+/// maker, unless RX_VK_DLSS_FG=1 chooses DLSS FG for the run. The slider's values keep their own "N x".
+#[test]
+fn mfg_unlocker_heads_the_multipliers_help() {
+    use host_sys::settings_link::{ROW_MFG_UNLOCKER_FROM_2X, ROW_MFG_UNLOCKER_FROM_3X};
+    const RANGE: &str = "^! %dx-%dx EXPERIMENTAL - Enabled by MFG Unlocker";
+    const ONE: &str = "^! %dx EXPERIMENTAL - Enabled by MFG Unlocker";
+    let d = declared();
+    let mut a = At::new();
+    a.settings.insert("frame_generation_by", 0);
+    // (DLSS FG makes 5 frames at most here, an RTX 50's runtime: the slider's top 6x)
+    let most = |n: u8| Some(LsCapabilities { dlss_fg_most: n, ..LsCapabilities::default() });
+    a.caps = most(5);
+    // (the hint's first paragraph: the line before the rest, "%s\n\n%s")
+    let lead = |a: &At, v: i64| {
+        a.hint(&d, "frame_generation_multiplier", v)
+            .and_then(|h| (h["key"] == "%s\n\n%s").then(|| h["vars"][0].clone()))
+    };
+    let is_line = |l: &J| l["key"] == RANGE || l["key"] == ONE;
+    for v in 2..=8 {
+        assert!(!lead(&a, v).is_some_and(|l| is_line(&l)), "without the mod, or on an RTX 50: {v}x");
+    }
+    a.s.row_bits = ROW_MFG_UNLOCKER_FROM_2X;
+    for v in 2..=8 {
+        assert_eq!(lead(&a, v), Some(with(RANGE, vec![json!(2), json!(6)])), "an RTX 20 or 30, at {v}x");
+    }
+    a.s.row_bits = ROW_MFG_UNLOCKER_FROM_3X;
+    for v in 2..=8 {
+        assert_eq!(lead(&a, v), Some(with(RANGE, vec![json!(3), json!(6)])), "an RTX 40, at {v}x");
+    }
+    let rest = a.hint(&d, "frame_generation_multiplier", 3).unwrap();
+    assert_eq!(rest["vars"][1]["key"], "%s\n%s", "the multiplier's own lines after it");
+    // (the slider's top from the runtime: a runtime making 2 frames at most stops at 3x, one at 2x)
+    a.caps = most(2);
+    assert_eq!(lead(&a, 3), Some(with(ONE, vec![json!(3)])), "an RTX 40 whose runtime stops at 3x");
+    a.caps = most(1);
+    assert!(!lead(&a, 2).is_some_and(|l| is_line(&l)), "an RTX 40 whose runtime stops at 2x: none");
+    a.s.row_bits = ROW_MFG_UNLOCKER_FROM_2X;
+    assert_eq!(lead(&a, 2), Some(with(ONE, vec![json!(2)])), "an RTX 20 or 30 whose runtime stops at 2x");
+    // (no top from DLSS FG: no capabilities yet, or a runtime reporting none, as with a non-temporal upscaler; the
+    // slider's own 8x is not the mod's)
+    for bits in [ROW_MFG_UNLOCKER_FROM_2X, ROW_MFG_UNLOCKER_FROM_3X] {
+        a.s.row_bits = bits;
+        for (caps, why) in [(None, "no capabilities"), (most(0), "dlss_fg_most 0")] {
+            a.caps = caps;
+            for v in 2..=8 {
+                assert!(!lead(&a, v).is_some_and(|l| is_line(&l)), "{why} (bits {bits:#x}): none at {v}x");
+            }
+        }
+    }
+    a.s.row_bits = ROW_MFG_UNLOCKER_FROM_2X;
+    a.caps = most(5);
+    for by in [1, 2] {
+        a.settings.insert("frame_generation_by", by);
+        assert!(!lead(&a, 4).is_some_and(|l| is_line(&l)), "Built-in FG (1) or FSR 3.1 FG (2): {by}");
+        a.s.fg_unavailable = 0x80;
+        assert_eq!(lead(&a, 4), Some(with(RANGE, vec![json!(2), json!(6)])), "RX_VK_DLSS_FG=1 over {by}: DLSS FG");
+        a.s.fg_unavailable = 0;
+    }
+    assert!(d["frame_generation_multiplier"].text_when.is_empty(), "the slider's values keep their own text");
+    assert_eq!(a.note(&d, "frame_generation_by", 0), None, "Frame generation by's DLSS FG: no tag of its own");
+}
+
 #[test]
 fn streamline_names_dlss_fg_and_says_its_restarts_and_its_pacing() {
     let d = declared();
@@ -496,7 +564,17 @@ fn dlss5s_rows_hide_lock_and_show_their_preset_from_the_data() {
     a.settings.insert("sim_turf_actor_fade_start", 43);
     let p = a.ctx(0, |c| c.get("simTurf.preset"));
     assert_eq!(p, Some(Val::Int(4)));
-    assert_eq!(a.ctx(4, |c| Rule::first(&d["sim_turf_actor_preset"].text_when, c)), Some(t("Max")));
+    assert_eq!(a.ctx(4, |c| Rule::first(&d["sim_turf_actor_preset"].text_when, c)), Some(t("Extreme")));
+}
+
+#[test]
+fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
+    let d = declared();
+    let row = &d["sim_turf_actor_renderer"];
+    let mut a = At::new();
+    a.caps = Some(LsCapabilities::default());
+    assert_eq!(a.ctx(2, |c| Rule::first(&row.text_when, c)), Some(t("Original")));
+    assert!(a.ctx(2, |c| Rule::first(&row.locked_when, c)).is_some());
 }
 
 /// Texts of the rows' data no strings file has yet (English until translated): every other sentence the data says is
@@ -532,7 +610,7 @@ fn every_sentence_still_has_its_translation() {
 }
 
 /// The Render resolution row's notes: each share's 3D size as the renderer gives it (`LsRendererStatus.render_size`,
-/// `gpu/vk/upscaler_rows.h` render_size, checked by `tests/test_upscaler_rows.cpp`), none at Auto.
+/// `gpu/vk/upscaler_rows.h` render_size, checked by `gpu/vk/tests/upscale/upscaler_rows.cpp`), none at Auto.
 #[test]
 fn render_resolution_says_each_shares_size() {
     let d = declared();

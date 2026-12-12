@@ -266,6 +266,36 @@ pub fn link_tree(from: &Path, to: &Path) -> Result<Placed> {
     Ok(how)
 }
 
+/// [`link_tree`] with no copy: every file of `from` hard-linked under `to`, or, at the first link refused, why (the
+/// files before it stay linked). For a tree too large to copy unasked: a dump's romfs.
+pub fn link_tree_only(from: &Path, to: &Path) -> Result<Option<std::io::Error>> {
+    link_tree_with(from, to, &|from, to| fs::hard_link(from, to))
+}
+
+/// [`link_tree_only`] with the call that makes a link given: a test's refuses one, whatever drives it has.
+pub fn link_tree_with(
+    from: &Path,
+    to: &Path,
+    link: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<Option<std::io::Error>> {
+    for rel in files_under(from)? {
+        let (from, to) = (from.join(&rel), to.join(&rel));
+        parent_made(&to)?;
+        if same_file(&from, &to) {
+            continue;
+        }
+        let tmp = temporary(&to);
+        if let Err(refused) = link(&from, &tmp) {
+            return Ok(Some(refused));
+        }
+        rename(&tmp, &to).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            crate::Error::io(&to, e)
+        })?;
+    }
+    Ok(None)
+}
+
 /// A tree of files copied under `to` as it is under `from`.
 pub fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     for rel in files_under(from)? {

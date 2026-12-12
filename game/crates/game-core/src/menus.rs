@@ -55,13 +55,24 @@ pub use host_sys::movie::MenuChoice;
 static SPRINT_MENU_SEEN: AtomicBool = AtomicBool::new(false);
 /// When one last updated (0: never).
 static MENU_NS: AtomicI64 = AtomicI64::new(0);
+/// When the pause screen itself last updated, for Save when the pause manager is unavailable.
+static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 
 /// Whether the pause menu or one of the panel's pages is up now. Any thread; takes nothing from [`sprint_active`].
 #[must_use]
 pub fn up_now() -> bool {
-    let at = MENU_NS.load(Ordering::Relaxed);
+    recent_menu(&MENU_NS)
+}
+
+/// Whether the pause screen itself updated recently.
+pub(crate) fn pause_up() -> bool {
+    recent_menu(&PAUSE_NS)
+}
+
+fn recent_menu(last: &AtomicI64) -> bool {
+    let at = last.load(Ordering::Relaxed);
     at != 0 && host_sys::time::now_ns() - at < MENU_UP_NS
 }
 
@@ -89,19 +100,17 @@ pub fn title_up() -> bool {
     at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
 }
 
-fn title_tick(screen: u64) {
-    if mem::read::<u64>(screen, 0) == Some(layout::TITLE_SCREEN_VTABLE) {
+/// Record which screen updated before platform-specific mouse handling.
+pub(crate) fn note_screen(vt: u64) {
+    if vt == layout::TITLE_SCREEN_VTABLE {
         TITLE_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
-    }
-}
-
-fn sprint_menu_tick(screen: u64) {
-    if screen == 0 {
-        return;
-    }
-    if mem::read::<u64>(screen, 0).is_some_and(|vt| layout::SPRINT_MENU_VTABLES.contains(&vt)) {
+    } else if layout::SPRINT_MENU_VTABLES.contains(&vt) {
+        let now = host_sys::time::now_ns();
         SPRINT_MENU_SEEN.store(true, Ordering::Relaxed);
-        MENU_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+        MENU_NS.store(now, Ordering::Relaxed);
+        if vt == layout::PAUSE_SCREEN_VTABLE {
+            PAUSE_NS.store(now, Ordering::Relaxed);
+        }
     }
 }
 
@@ -140,7 +149,7 @@ fn text_at(a: u64, cap: usize) -> String {
 }
 
 /// The screen's list of entries: `f(button)` for each, at most `max`; how many there were.
-fn each_entry(screen: u64, max: usize, mut f: impl FnMut(u64)) -> usize {
+pub(crate) fn each_entry(screen: u64, max: usize, mut f: impl FnMut(u64)) -> usize {
     let head = screen.wrapping_add(layout::SCREEN_LIST_HEAD);
     let off = layout::SCREEN_LIST_OFFSET.read(screen).unwrap_or(0);
     let mut node = layout::SCREEN_LIST_FIRST.read(screen).unwrap_or(0);
@@ -1783,10 +1792,10 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     if screen == 0 {
         return;
     }
-    sprint_menu_tick(screen);
-    title_tick(screen);
+    let vt = peek64(screen);
+    note_screen(vt);
     // (before the mouse menus' gate: the mouse's motion turns the item carousel on every platform, host/nn_hid.c)
-    if peek64(screen) == layout::ITEM_CHOICE_VTABLE {
+    if vt == layout::ITEM_CHOICE_VTABLE {
         host_sys::mouse::item_choice_shown();
     }
     if !MOUSE_MENUS {
@@ -1845,6 +1854,7 @@ pub(crate) fn on_menu_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let screen = g.x(layout::UPDATE_SCREEN_REG);
+    crate::pause_buttons::on_update(g, screen);
     tick(g, screen);
     if trace() {
         trace_prompts();

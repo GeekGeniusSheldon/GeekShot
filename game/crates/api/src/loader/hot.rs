@@ -291,7 +291,7 @@ impl Inputs {
                 continue;
             }
             // (noted: a path served anew that the game had opened)
-            if host.layers().opened(&c.key) {
+            if host.layers().opened(&c.key) || c.whole_folder {
                 done.loaded += 1;
                 done.first.get_or_insert_with(|| c.rel.clone());
             }
@@ -495,7 +495,8 @@ impl Loader {
             gone[0].rel,
             (host_sys::time::now_ns() - t0) / 1_000_000
         ));
-        let opened: Vec<&str> = gone.iter().filter(|c| host.layers().opened(&c.key)).map(|c| c.rel.as_str()).collect();
+        let opened: Vec<&str> =
+            gone.iter().filter(|c| host.layers().opened(&c.key) || c.whole_folder).map(|c| c.rel.as_str()).collect();
         if let Some(first) = opened.first() {
             self.restart_note.changed(u32::try_from(opened.len()).unwrap_or(u32::MAX), first);
         }

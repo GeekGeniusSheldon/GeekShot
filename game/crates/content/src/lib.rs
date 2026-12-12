@@ -19,6 +19,8 @@
 //! - [`layers`]: the RomFS layers over the host's index: what the game's opens are served.
 //! - [`merge`]: the merged-file step: member files, typed patches and new packs made into files the layers serve.
 //! - [`restbl`]: the resource size table, fitted to the files the layers serve.
+//! - [`binpatch`]: asset patches (`.lspatch`), a game file's bytes changed by a mod as a binary diff of the game's own.
+//! - [`ips`]: IPS and IPS32 patches, as the emulators apply an emulator mod's `romfs_ext/<path>.ips`.
 //! - [`archive`]: mods' zip packages checked whole, read and unpacked once into the cache; SHA-256.
 //! - [`patch`]: typed patches (keys, rows, placements, texts, flags) read and applied to BYML documents.
 //! - [`assets`]: a mod's skins, models, animations and sounds checked and made into the game's files (BFRES, BNTX, PNG,
@@ -37,10 +39,12 @@ pub use mod_archive as archive;
 pub mod assets;
 pub mod bars;
 mod bin;
+pub mod binpatch;
 pub mod byml;
 /// CRC-32 (the `mod-archive` crate's, which its zip reader checks entries with).
 pub use mod_archive::crc;
 pub mod evfl;
+pub mod ips;
 pub mod json;
 // (the parts that reach the host through host-sys: off in longshot-game's build script, which has no C host to link)
 #[cfg(feature = "runtime")]

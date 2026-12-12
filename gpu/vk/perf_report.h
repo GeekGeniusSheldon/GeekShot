@@ -4,7 +4,7 @@
    perf_pending folder; the launcher sends them to the perf relay (Longshot-api's telemetry, /telemetry/perf: telemetry/perf there, whose
    format this is) at its next start, and deletes them.
 
-   Plain functions and a summary's data: tests/test_perf_report.cpp checks them. The bucket lists are the relay's
+   Plain functions and a summary's data: gpu/vk/tests/perf/perf_report.cpp checks them. The bucket lists are the relay's
    (FRAME_BUCKETS_MS, GPU_BUCKETS_MS): change both together. */
 #pragma once
 
@@ -82,7 +82,7 @@ struct Waits {
 /// past it, and the relay takes a map's seconds up to 900: 840 leaves a minute for that frame. Its one-second samples are
 /// thinned to fit kMaxBody (summary_json), so a long period sends fewer than one a second, never a summary too big
 constexpr int kPeriodDefault = 300, kPeriodMin = 60, kPeriodMax = 840;
-/// The biggest summary the sender sends (perf.rs MAX_BODY: tests/test_perf_report.py checks they agree). One
+/// The biggest summary the sender sends (perf.rs MAX_BODY: gpu/vk/tests/perf/perf_report.cpp checks they agree). One
 /// bigger is refused there and deleted, its map totals with it
 constexpr size_t kMaxBody = 60 * 1024;
 /// What the sender may add when it re-encodes a summary: it fills in a version the game left empty

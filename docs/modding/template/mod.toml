@@ -7,6 +7,12 @@ runtime = "js"
 entry = "src/main.ts"
 permissions = ["state.read"]
 requires = ["player.state.life", "player.state.maxLife"]
+# What the mod does, a sentence or two: cards in the launcher and the mod index show it.
+# description = "Writes Link's hearts to the log."
+# Its listing (docs/modding/manifest.md#the-mods-listing): files inside the mod, which ship with it.
+# icon = "media/icon.png"                            # PNG or JPEG, square: 512x512 best, 256x256 at least
+# images = ["media/cover.png", "media/shot-1.png"]   # at most 8, the first is the cover: 16:9, 1920x1080 best
+# longDescription = "DESCRIPTION.md"                 # Markdown, at most 64 KiB: the mod's page shows it
 
 [game]
 builds = ["*"]

@@ -1,0 +1,6 @@
+# The POSIX layer's wiring (tests/README.md).
+
+[[rule]]
+file = "host/posix/windows.h"
+has = ["const char *hos_load_error(void);"]
+why = "the renderer's loaders log hos_load_error's reason (host/tests/posix/load_error)"

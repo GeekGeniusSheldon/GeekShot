@@ -14,6 +14,8 @@
 //!   (preload.choice); its hold is a setting the API sets.
 //! - [`box_light`]: a box light taken again from its pool starts neutral, not with the last owner's size and dimming
 //!   (light.boxAcquired).
+//! - [`owned_horse`]: a held owned horse whose copy was torn down released before the scene load waits on it
+//!   (owned.horseWait; the load that waited for ever after child Link registered young Epona).
 //! - [`sound_queue`]: the sound stop queue's adder run under the queue's own mutex, which the game's adder leaves
 //!   out (sound.stopQueueAdd, a wrap; the crash entering adult Lost Woods).
 //!
@@ -27,5 +29,6 @@ pub mod damaged_files;
 pub mod heap_retry;
 pub mod high_fps;
 pub mod ocb_hold;
+pub mod owned_horse;
 pub mod sound_queue;
 pub mod tex_compact;

@@ -2,8 +2,9 @@
 //!
 //! - [`ENGINE_CALLBACKS`]: the outcome sites' (a replace, or an entry that can return, on the game's worker threads).
 //!   No handler may be set there at run time: `longshot-game` installs these at the game side's start, whether the mod
-//!   runs or not, beside the core's (`game_core::engine::MOD_OUTCOME_SITES` lists them). The caption manager's two sites are
-//!   reached as the game boots, before any mod starts; the rest read the run's counts ([`crate::config`]) and the
+//!   runs or not, beside the core's (`game_core::engine::MOD_OUTCOME_SITES` lists them). The caption manager's two sites
+//!   and the two that give its records a heap when the game has no room are reached as the game boots, before any mod
+//!   starts; the rest read the run's counts ([`crate::config`]) and the
 //!   Save's state, and stand aside (the game's own) while those are the game's or no Save is under way.
 //! - [`HANDLERS`]: the other sites', added to each site's chain when the mod starts and taken off when it stops (its
 //!   manifest's `sites`, `hooks.unsafe`). Each runs the rest of the chain after it. Two are on the core's sites, for
@@ -18,6 +19,8 @@ use crate::{files, menu, pin, slots};
 pub const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("save.captionMgrSize", slots::on_caption_mgr_size),
     ("save.captionMgrMade", slots::on_caption_mgr_made),
+    ("save.captionHeap", slots::on_caption_heap),
+    ("save.captionHeapLoad", slots::on_caption_heap_load),
     ("save.chooseAuto", slots::on_choose_auto),
     ("save.chooseManual", slots::on_choose_manual),
     ("save.captionRefresh", slots::on_caption_refresh),

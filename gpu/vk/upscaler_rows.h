@@ -1,5 +1,5 @@
 /* The Insert menu's scaling rows (gpu/vk/settings/), as plain functions: what the Render resolution row steps through for each
-   Upscaler, and the names it shows for DLSS's (and FSR 3.1's, FSR 4's and XeSS's) modes. No Vulkan, no menu: tests/test_upscaler_rows.cpp checks them. */
+   Upscaler, and the names it shows for DLSS's (and FSR 3.1's, FSR 4's and XeSS's) modes. No Vulkan, no menu: gpu/vk/tests/upscale/upscaler_rows.cpp checks them. */
 #pragma once
 
 #include <algorithm>
@@ -81,7 +81,7 @@ inline const char* dlss_mode_name(int v) {
 }
 
 /// Intel XeSS's mode for a Render resolution value: the preset whose range of render sizes holds it (gpu/vk/xess_rules.h
-/// preset_for, which tests/test_xess_rules.py checks this against: since XeSS 1.3 each preset takes any size from its own
+/// preset_for, which gpu/vk/tests/upscale/xess_rules.cpp checks this against: since XeSS 1.3 each preset takes any size from its own
 /// ratio up to the output, so 92% and 83% run under Ultra Quality Plus (1.3x), 75% and 67% Ultra Quality (1.5x), 58% and 50%
 /// Balanced (2x: 7/12 is past Quality's 1.7x), 33% Ultra Performance (3x)). nullptr for Auto, or a share no stop has
 inline const char* xess_mode_name(int v) {
@@ -178,7 +178,7 @@ inline bool render_fixed(int upscaler) { return full_scale(upscaler) && native_o
 /// 2048x1152 at 0.58 drew 1195x672, so 0.67 draws 8/12, 2560x1440 at 3840x2160), 1 to 12
 inline int twelfths(float scale) { return std::min(std::max((int)(scale * 12.0f + 0.5f), 1), 12); }
 /// The size the game draws the 3D at for a share of an output of ow x oh: its twelfth, both sides rounded up (a third of
-/// 4416x1864 drew 1472x622, tests/test_dlss_checks.cpp)
+/// 4416x1864 drew 1472x622, gpu/vk/tests/dlss/dlss_checks.cpp)
 inline void share_size(uint32_t ow, uint32_t oh, float scale, uint32_t& w, uint32_t& h) {
     const uint32_t k = (uint32_t)twelfths(scale);
     w = (ow * k + 11) / 12, h = (oh * k + 11) / 12;

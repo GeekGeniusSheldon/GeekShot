@@ -19,7 +19,7 @@
    confined game's files written in place have their stand-in and its move served by the builder (build_core::files_rules
    STAND_IN), so no folder of the game's refuses it.
 
-   Tests: tests/test_settings_atomic.py kills a child at every HOS_AF_STEP; tests/test_options_path.py kills the options'
+   Tests: host/tests/settings/atomic.cpp kills a child at every HOS_AF_STEP; host/tests/settings/options.cpp kills the options'
    one-time copy. Paths are UTF-8; / and \ are one separator. */
 #pragma once
 #include <stdint.h>
@@ -45,7 +45,7 @@
 #define ERROR_SHARING_VIOLATION 32L
 #endif
 #ifndef HOS_AF_STEP
-#define HOS_AF_STEP(what) ((void)0)   /* (a test's kill point; tests/test_settings_atomic.py) */
+#define HOS_AF_STEP(what) ((void)0)   /* (a test's kill point; host/tests/settings/atomic.cpp) */
 #endif
 #define HOS_AF_PATH 1024               /* (the longest path written: a longer one is not) */
 #define HOS_AF_NEW ".hosnew"           /* a file being written: never whole */

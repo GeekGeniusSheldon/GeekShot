@@ -223,8 +223,10 @@ fn the_mixer_decodes_with_the_same_step() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../host/nn_audio.c");
     let Ok(src) = std::fs::read_to_string(&root) else { return };
     assert!(
-        src.contains("int32_t val = ((nibble * scale) << 11) + c1 * v->yn1 + c2 * v->yn2;")
-            && src.contains("val = (val + 1024) >> 11;"),
+        src.contains(
+            "const uint32_t sum = ((uint32_t)(nibble * scale) << 11) + (uint32_t)(c1 * v->yn1) + (uint32_t)(c2 * v->yn2) \
+             + 1024u;"
+        ) && src.contains("int32_t val = (int32_t)sum >> 11;"),
         "host/nn_audio.c's adpcm_sample no longer sums as adpcm_step does: the writer's check would not read its files \
          as the mixer does"
     );

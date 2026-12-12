@@ -7,11 +7,14 @@ pub mod dlss5;
 pub mod facts;
 #[cfg(feature = "runtime")]
 pub mod options;
+#[cfg(feature = "runtime")]
+pub mod pack;
 pub mod ray_tracing;
 pub mod run_entries;
 #[cfg(feature = "runtime")]
 pub mod service;
 pub mod sim_turf;
+pub mod view_distance;
 pub mod when;
 
 #[cfg(all(test, feature = "runtime"))]
@@ -71,5 +74,5 @@ pub use options::{OptionsFile, SET_BY_RUN};
 #[cfg(feature = "runtime")]
 pub use service::{
     Keybind, MenuHandle, MenuRow, NotKeybind, Publish, Published, SettingRow, SettingSwitch, Settings, Source,
-    output_text_line, value_text,
+    hide_rows_behind_hidden, output_text_line, value_text,
 };

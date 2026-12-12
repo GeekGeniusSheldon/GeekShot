@@ -40,6 +40,8 @@ impl Region {
     }
 }
 
+type FakeRegsFn = Rc<dyn Fn(u64, &crate::call::Registers) -> crate::call::Returned>;
+
 #[derive(Default)]
 struct Host {
     /// Guest memory: each mapped range (never moved once made, so pointers into it stay valid until the next reset).
@@ -52,6 +54,7 @@ struct Host {
     sys: i64,
     present: i64,
     functions: HashMap<u64, FakeFn>,
+    regs_functions: HashMap<u64, FakeRegsFn>,
     callee: u64,
     own_sp: Option<u64>,
     own_ctx: Option<Box<Ctx>>,
@@ -224,8 +227,21 @@ pub fn add_function(addr: u64, f: impl Fn(&[u64]) -> CallResult + 'static) {
     });
 }
 
+/// A function of the game at `addr` that reads every argument register, for `game_call_regs`: it is given the stack
+/// pointer the call runs on and the registers.
+pub fn add_regs_function(addr: u64, f: impl Fn(u64, &crate::call::Registers) -> crate::call::Returned + 'static) {
+    with(|h| {
+        h.regs_functions.insert(addr, Rc::new(f));
+    });
+}
+
+pub(crate) fn call_regs(addr: u64, sp: u64, regs: &crate::call::Registers) -> Option<crate::call::Returned> {
+    let f = with(|h| h.regs_functions.get(&addr).cloned())?;
+    Some(f(sp, regs))
+}
+
 pub(crate) fn has_function(addr: u64) -> bool {
-    with(|h| h.functions.contains_key(&addr))
+    with(|h| h.functions.contains_key(&addr) || h.regs_functions.contains_key(&addr))
 }
 
 pub(crate) fn call(_ctx: *mut Ctx, addr: u64, args: &[u64]) -> Option<CallResult> {

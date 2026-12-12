@@ -44,6 +44,7 @@ pub mod animations;
 pub mod audio;
 pub mod audio_mix;
 mod benchmark;
+pub mod calls;
 pub mod camera;
 pub mod content;
 pub mod curve;
@@ -92,6 +93,7 @@ mod slots;
 mod stats;
 mod store;
 pub mod time;
+mod title_menu;
 pub mod together;
 pub mod ui;
 pub mod world;
@@ -176,6 +178,7 @@ pub struct Services {
     world: RefCell<world::WorldService>,
     nav: RefCell<nav::NavService>,
     pause_menu: RefCell<pause_menu::PauseMenuService>,
+    title_menu: RefCell<title_menu::TitleMenuService>,
     progress: RefCell<progress::ProgressService>,
     settings_host: RefCell<settings_host::SettingsHostService>,
     mods_host: RefCell<mods_host::ModsHostService>,
@@ -234,7 +237,11 @@ impl Services {
             cfg.save_profile.as_deref(),
             cfg.launcher_profile,
         );
-        let shots_dir = cfg.storage_root.parent().map(|user| user.join("screenshots"));
+        // Screenshots belong to the player even when a pack supplies its own mod store.
+        let shots_dir = host_sys::paths::dir(host_sys::paths::Dir::User)
+            .as_deref()
+            .or_else(|| cfg.storage_root.parent())
+            .map(|user| user.join("screenshots"));
         let storage = Storage::new(StorageConfig {
             disk: Arc::clone(&cfg.disk),
             root: cfg.storage_root,
@@ -269,6 +276,7 @@ impl Services {
             world: RefCell::default(),
             nav: RefCell::default(),
             pause_menu: RefCell::default(),
+            title_menu: RefCell::default(),
             progress: RefCell::default(),
             settings_host: RefCell::default(),
             mods_host: RefCell::default(),

@@ -1,0 +1,21 @@
+# The host's controllers (tests/README.md; host/pad_sdl.c and its neighbours): motion, speaker, headphones, the menu's hold.
+ls_test(pads_motion_policy SOURCES motion_policy.c NO_DOCTEST CUTS pads_motion_policy FLAGS -std=c11 WARN)
+set(pads_c NO_DOCTEST FLAGS -std=c11 -Wno-unused-function WARN)
+ls_test(pads_headphones SOURCES headphones.c CUTS pads_headphones ${pads_c})
+ls_test(pads_appcontainer_win SOURCES appcontainer.c CUTS pads_start DEFINES TEST_WINDOWS=1 ${pads_c})
+ls_test(pads_appcontainer SOURCES appcontainer.c CUTS pads_start DEFINES TEST_WINDOWS=0 ${pads_c})
+ls_test(pads_after_menu SOURCES after_menu.c CUTS input_api_sw_bind input_api_pad input_api_keys pads_touchpad pads_sprint_enum
+        pads_after_menu pads_menu_block FLAGS -std=c11 -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unused-function NO_DOCTEST WARN)
+# (the controller speaker, host/pad_speaker.c included whole: a run a mode)
+foreach(mode off modes menu ride ride_other wrap reject bluetooth play legacy)
+  set(env LS_UNUSED=1)
+  if(mode STREQUAL "off")
+    set(env HOS_PAD_SPEAKER=0)
+  elseif(mode STREQUAL "legacy")
+    set(env HOS_PAD_SPEAKER_HPF=0 HOS_PAD_SPEAKER_LIMITER=0 HOS_PAD_SPEAKER_LOW_LATENCY=0)
+  endif()
+  ls_test(pads_speaker_${mode} SOURCES speaker.c NO_DOCTEST INCLUDES "${REPO}/host" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix>
+          LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> ARGS ${mode} ENV ${env} FLAGS -std=gnu11 -O1 -Wno-unused-function WARN)
+endforeach()
+ls_test(pads_ocarina SOURCES ocarina.c NO_DOCTEST CUTS pads_ocarina INCLUDES "${REPO}/gpu/vk" "${REPO}/host" "${REPO}/gpu" "${REPO}/host/tests"
+        FLAGS -std=gnu11 -Wall -Wno-unused-function)

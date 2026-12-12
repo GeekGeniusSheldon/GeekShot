@@ -1,7 +1,7 @@
 /* (longshot) The process sandbox's decisions, as plain C with no system call (host/sandbox_linux.c applies them; docs/dev/reference/sandbox.md
    says what they mean for a player): what the game reads itself: HOS_SANDBOX's mode, what a Landlock ABI restricts, whether a
    player's script may start (and why not), and the seccomp filter that takes the network from it. The Landlock rules and the
-   private folders are the builder's (build_core::sandbox_linux, build_core::private_folders). tests/test_sandbox_linux.py
+   private folders are the builder's (build_core::sandbox_linux, build_core::private_folders). host/tests/sandbox/linux_plan.c
    builds this header alone, with every ABI number, and runs the filter it makes through an interpreter of its own.
 
    The Landlock ABIs (the kernel's Documentation/userspace-api/landlock.rst):

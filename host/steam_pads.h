@@ -10,7 +10,7 @@
    as Steam set them. While a Steam stand-in pad is open, a real Valve pad gives its motion only: its buttons and sticks
    come through the stand-in pad, as the player's Steam layout maps them, and are not counted twice.
 
-   Pure (no state, no SDL): tests/test_steam_pads.py compiles it. */
+   Pure (no state, no SDL): host/tests/input/steam_pads.c compiles it. */
 #pragma once
 #include <stddef.h>
 #include <stdlib.h>

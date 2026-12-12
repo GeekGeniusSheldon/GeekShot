@@ -28,7 +28,7 @@ fn deck(m: Option<[f32; 6]>) -> [f32; 6] {
     m.expect("a reading")
 }
 
-/// The Deck's report as test_hid_imu.py built it: the packet number, buttons, pads and triggers filled in beside the
+/// The Deck's report as host/tests/input/hid_imu.c built it: the packet number, buttons, pads and triggers filled in beside the
 /// motion.
 fn deck_full(ax: i16, ay: i16, az: i16, gx: i16, gy: i16, gz: i16) -> Vec<u8> {
     let mut p = report([ax, ay, az, gx, gy, gz]);
@@ -97,7 +97,7 @@ fn a_report_in_sdl_s_frame_and_units() {
     assert!(parse(Family::Deck, &report([1; 6])[..63]).is_none() && parse(Family::Deck, &[]).is_none(), "short");
 }
 
-/// test_hid_imu.py's Deck checks: the axes, full scale, the fields where the comment says, and the input signature.
+/// host/tests/input/hid_imu.c's Deck checks: the axes, full scale, the fields where the comment says, and the input signature.
 #[test]
 fn the_deck_s_report_and_its_input_signature() {
     let r = parse(Family::Deck, &deck_full(0, 0, 16384, 0, 0, 0)).unwrap();

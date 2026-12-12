@@ -1,6 +1,6 @@
 // (longshot) The switches, in one table (switches.def): every RX_, HOS_ and LONGSHOT_ name the renderer or the host reads from
 // the environment, what kind of switch it is, what it does unset and what setting it does. The reads stay where they are used;
-// tests/test_switch_table.py fails on a name read in the source that the table does not have, on a row nothing reads, and on a
+// tests/repo/tests/switch_table.rs fails on a name read in the source that the table does not have, on a row nothing reads, and on a
 // removed name that is still read. At the start the renderer says which switches the run has set (switches::report): a log
 // then shows how far a run is from the defaults. A name that is no switch (a typo, or one from another build) and a removed
 // one are said by the builder, which gives the game its environment (build_core::game_env's strangers).

@@ -22,7 +22,8 @@ use crate::services::Services;
 
 /// The folders of a mod that say what it brings: with its manifest's bytes, what a late row that does not load is
 /// compared by, so a copy still being made when it was first seen is read again.
-const PARTS: [&str; 8] = ["romfs", "patches", "textures", "reshade", "exefs", "cheats", "native", "sites.toml"];
+const PARTS: [&str; 10] =
+    ["romfs", "romfslite", "romfs_ext", "patches", "textures", "reshade", "exefs", "cheats", "native", "sites.toml"];
 
 impl Loader {
     /// What keeps the row's mod from joining or leaving a running game (`None`: nothing does).
@@ -46,7 +47,7 @@ impl Loader {
             Some("it adds a game language")
         } else if self.data_only(r, &m) {
             None
-        } else if r.files || m.content.is_some() || has("romfs") || has("patches") {
+        } else if r.files || m.content.is_some() || super::ROMFS_PARTS.into_iter().any(has) || has("patches") {
             Some("it changes the game's files")
         } else if m.lists(Permission::GfxTextures) && self.has_recipe(r) {
             Some("its recipe sizes what the game's start makes")
@@ -95,7 +96,9 @@ impl Loader {
         r.listed_granted = granted;
         let path = r.path.clone();
         if matches!(r.kind, RowKind::Manifest { package: false })
-            && [path.join("romfs"), path.join("patches")].iter().any(|p| self.cfg.disk.kind(p) == Some(EntryKind::Dir))
+            && [path.join("romfs"), path.join("romfslite"), path.join("romfs_ext"), path.join("patches")]
+                .iter()
+                .any(|p| self.cfg.disk.kind(p) == Some(EntryKind::Dir))
         {
             self.rows[i].files = true;
         }

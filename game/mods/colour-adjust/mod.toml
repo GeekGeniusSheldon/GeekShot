@@ -1,0 +1,72 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/colour-adjust"
+name = "Picture adjustment"
+version = "1.0.0"
+description = "Brightness, contrast, saturation and gamma sliders for the whole picture, for a screen that shows the game too dark or too flat."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+requires = ["gfx.outputEffect"]
+permissions = ["gfx.shader"]
+system = { enabled = "always" }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "picture_brightness"
+type = "slider"
+label = "Brightness"
+help = "Makes the whole picture lighter or darker. 0 is the game's own picture; higher lights it up, lower darkens it. If the game looks too dark on your screen, try Gamma first: it lifts the shadows and keeps black and white where they are."
+min = -100
+max = 100
+step = 5
+default = 0
+unit = "%"
+place = { tab = "display", section = "picture", order = 0 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "picture_contrast"
+type = "slider"
+label = "Contrast"
+help = "How far the light and dark parts of the picture are apart, around mid grey. 100% is the game's own picture; lower is flatter, higher is stronger."
+min = 50
+max = 150
+step = 5
+default = 100
+unit = "%"
+place = { tab = "display", section = "picture", order = 10 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "picture_saturation"
+type = "slider"
+label = "Saturation"
+help = "How strong the colours are. 100% is the game's own picture; 0% is black and white, and higher is more vivid."
+min = 0
+max = 200
+step = 5
+default = 100
+unit = "%"
+place = { tab = "display", section = "picture", order = 20 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "picture_gamma"
+type = "slider"
+label = "Gamma"
+help = "Moves the middle tones and keeps black and white where they are. 1.00 is the game's own picture; above it lifts the shadows and the middle of the picture, which helps on a screen that is too dark."
+min = 50
+max = 200
+step = 5
+default = 100
+displayScale = 0.01
+place = { tab = "display", section = "picture", order = 30 }
+store = "options"
+presetExempt = true

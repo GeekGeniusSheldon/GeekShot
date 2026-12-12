@@ -1,0 +1,25 @@
+# Pieces of the host its libc hooks' check compiles (tests/README.md, "Cuts"). Each is debt.
+
+[libc_a64_mark]
+source = "builder/rt/a64.h"
+between = ["#define A64_DIRTY_AT(a)", "\n\n/* The host's reads and writes of guest memory"]
+
+[libc_mark_written]
+source = "host/hos_mem.c"
+block = "void hos_mark_written(const void *p, size_t n) {"
+
+[libc_nn_libc]
+source = "host/nn_libc.c"
+whole = true
+
+[[libc_nn_libc.mutant]]
+name = "a copy marked before it is written"
+replace = [["    memmove(d, s, (size_t)n);\n    HOS_WRITTEN(d, (size_t)n);", "    HOS_WRITTEN(d, (size_t)n);\n    memmove(d, s, (size_t)n);"]]
+
+[[libc_nn_libc.mutant]]
+name = "an overlapping copy over LIBC_PIECE goes forward"
+replace = [["if (d <= s || d >= s + n) {", "if (1) {"]]
+
+[[libc_nn_libc.mutant]]
+name = "memset under 8 bytes taken"
+replace = [["if (n < 8 || !hos_guest_range(ARG(0), n)) return 0;", "if (!hos_guest_range(ARG(0), n)) return 0;"]]

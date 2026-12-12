@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The ray tracing scene's alpha test in the rays (vk_rt_hit.cpp, shaders/rt_alpha.glsl), the parts that are arithmetic: where a hit's
 // point is in the opacity bits a cut-out's triangle was baked into, the record a top level instance gets, and the arena the
-// bits live in. Nothing of Vulkan here, so that tests/test_rt_hit.cpp can run it on its own.
+// bits live in. Nothing of Vulkan here, so that gpu/vk/tests/rt/rt_hit.cpp can run it on its own.
 //
 // Where the bits come from. A device without VK_EXT_opacity_micromap cannot have the structure cut a card by the game's alpha. The
 // bake that makes a micromap's states (shaders/rt_scene_cut.comp) does not need the extension: per triangle 4^level micro-triangles,

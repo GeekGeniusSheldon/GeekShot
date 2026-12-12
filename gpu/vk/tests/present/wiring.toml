@@ -1,0 +1,57 @@
+# The presentation code's wiring (tests/README.md): text a source must have (or lack). Orders are antilag.cpp's.
+
+# (test_antilag: the device asks for Anti-Lag 2's extension and feature; the row is kept in an atomic)
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["antilag_device_extensions(want, exts);", "antilag_device_features(tail);", "antilag_device_created();"]
+why = "create_device asks for VK_AMD_anti_lag and its feature, and tells vk_antilag.cpp the device is made"
+
+[[rule]]
+file = "gpu/vk/settings/framegen.cpp"
+has = ["std::atomic<int> live_antilag"]
+why = "AMD Anti-Lag 2's row is kept in an atomic for the presentation threads"
+
+[[rule]]
+file = "gpu/vk/vk_framegen.cpp"
+has = ["set->antilag_id = antilag_frame();"]
+why = "a frame generation set keeps its game frame for the present stage"
+
+# (test_output_trial: a trial's frame acknowledged at its own present's wait; the preview on SDR swapchains)
+[[rule]]
+file = "gpu/vk/vk_replay.cpp"
+has = ["if (w == VK_SUCCESS && res == VK_SUCCESS && target == id) acknowledge_output_trial_frame(trial);", "dev.swapchain && !dev.hdr"]
+lacks = ["dev.swapchain_generation && !dev.hdr"]
+why = "a trial is acknowledged by its own present's wait alone (present_depth.h), and the preview runs on an SDR swapchain"
+
+# (batch 17-18: present_pace, present_ahead)
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_PRESENT_PACE, kill, bool,", "SW(HOS_STEP_SHOWN, kill, bool,"]
+why = "the present pacer's and the host's step switches have their rows"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["dev.swap_spare = n > caps.minImageCount ? n - caps.minImageCount : 0;"]
+why = "the swapchain's spare images (present ahead's room) are counted from the surface's minImageCount"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_PRESENT_SHOWN_WAIT, kill, bool,"]
+why = "the present depth's switch has its row"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["GONE(RX_VK_PRESENT_QUEUE,"]
+lacks = ["SW(RX_VK_PRESENT_QUEUE,"]
+why = "RX_VK_PRESENT_QUEUE is gone: LONGSHOT_SET sets the Present queue row for a run"
+
+# (test_vsync_row: Auto is the default; a change makes the swapchain again)
+[[rule]]
+file = "gpu/vk/settings/options.h"
+has = ["int vsync = 0;"]
+why = "V-Sync's default is Auto, the renderer's choice before the row"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["const int vsync = vsync_row();", "if (vsync != 1) {", "const bool want_immediate = vsync == 2;"]
+why = "create_swapchain chooses by the V-Sync row (the choice itself: vsync_row)"

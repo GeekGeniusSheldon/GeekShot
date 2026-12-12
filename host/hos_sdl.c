@@ -1584,7 +1584,7 @@ int hos_sdl_pad_rumble_triggers(void *pad, uint16_t left, uint16_t right, uint32
 const char *hos_sdl_pad_path(void *pad) {
     PAD_REMOTE("");
     /* (looked up here, on first use, not with the rest at load: the connection diagnostics read no path or serial
-       number, tests/test_sdl_pad_diagnostics.py. The path only opens the device; it is never logged) */
+       number, host/tests/sdl/pad_diag.c. The path only opens the device; it is never logged) */
     static void *path_of;
     static int looked;
     if (!looked) {

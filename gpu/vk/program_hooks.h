@@ -267,7 +267,7 @@ struct Table {
 };
 
 /// FNV-1a's start, its offset basis, in decimal: the renderer names no 16-digit program key in hex
-/// (tests/test_program_hooks.py)
+/// (gpu/vk/tests/program/hooks.cpp)
 inline constexpr uint64_t hash_start = 14695981039346656037ull;
 
 /// FNV-1a over n bytes, on from h

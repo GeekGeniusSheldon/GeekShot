@@ -400,7 +400,7 @@ pub enum GameCopy {
 /// The check `game_copy`.
 pub fn copy_check(c: &GameCopy) -> DoctorCheck {
     let set_up = "Set the game up from your launcher (RecompLauncher's Easy Setup), or start Longshot once with --game \
-                  <your .nup file or dump folder>.";
+                  <your .nup, .nx or dump folder>.";
     match c {
         GameCopy::NotSet(None) => check("game_copy", "warn", "The profile names no game files yet.", set_up),
         GameCopy::NotSet(Some(why)) => check("game_copy", "fail", why.clone(), set_up),

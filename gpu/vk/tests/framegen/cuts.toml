@@ -1,0 +1,486 @@
+# Pieces of frame generation's sources its checks compile (tests/README.md, "Cuts").
+
+[fg_pick_frame_ring]
+source = "gpu/vk/vk_framegen.cpp"
+block = "int pick_frame_ring("
+
+[fg_fsr3_output_format]
+source = "gpu/vk/vk_fsr3.cpp"
+parts = [
+  { block = "bool b10g11r11_supported()" },
+  { block = "VkFormat default_output_format(" },
+]
+
+[fg_wanted]
+source = "gpu/vk/vk_framegen.cpp"
+block = "bool framegen_wanted("
+
+[fg_hold_restart_value]
+source = "gpu/vk/settings/framegen.cpp"
+between = ["int framegen_restart_value(int v) {", "\n"]
+
+[fg_hold_start]
+source = "gpu/vk/vk_main.cpp"
+between = ["if (fg_restart && row_takes_restart", "\n"]
+
+[fg_hdr_img]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct Img {"
+
+[fg_hdr_outset]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct OutSet {"
+
+[fg_hdr_job]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct Job {"
+
+[fg_hdr_pipe]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct Pipe {"
+
+[fg_hdr_fixed_clock]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct FixedClock {"
+
+[fg_hdr_state]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct State {"
+
+[fg_hdr_record_setup]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["bool framegen_record(", "    if (!fg.thread_started)"]
+
+[fg_windowless_start]
+source = "gpu/vk/vk_main.cpp"
+between = ["pf.framegen = ", ";\n"]
+
+[fg_windowless_row]
+source = "gpu/vk/vk_main.cpp"
+between = ["pf.game_queue_low = ", ";\n"]
+
+[fg_windowless_follows]
+source = "gpu/vk/vk_main.cpp"
+between = ["const bool follows_fg = ", ";\n"]
+
+[fg_fifo_min_interval]
+source = "gpu/vk/vk_reflex.cpp"
+block = "uint32_t fifo_min_interval_us() {"
+
+[fg_auto]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "int auto_cap()" },
+  { block = "int multiplier()" },
+  { block = "int auto_slots(" },
+]
+
+[fg_auto_dlss_back]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["std::atomic<bool> auto_dlss_back", "\n"]
+
+[fg_pace_slots_max]
+source = "gpu/vk/vk_internal.h"
+between = ["constexpr int kPresentSlotsMax = ", ";"]
+
+[fg_pace_clock_place]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct ClockPlace {"
+
+[fg_pace_slots_for]
+source = "gpu/vk/vk_replay.cpp"
+block = "int present_slots_for("
+
+[fg_h2d_fsr3]
+source = "gpu/vk/vk_fsr3.cpp"
+block = "bool fsr3_upscale("
+
+[fg_h2d_dlss_holds]
+source = "gpu/vk/vk_dlss.cpp"
+block = "bool dlss_fg_holds()"
+unique = false
+
+[fg_h2d_state]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct Img {", "int64_t now_ns()"]
+
+[fsr3fi_drs_image]
+source = "gpu/vk/vk_fsr3fi.cpp"
+block = "struct Image {"
+
+[fsr3fi_drs_state]
+source = "gpu/vk/vk_fsr3fi.cpp"
+block = "struct State {"
+
+[fsr3fi_drs_transitions]
+source = "gpu/vk/vk_fsr3fi.cpp"
+block = "if (!g.in_general"
+
+[fsr3fi_hud_capture]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "bool gameplay_network(" },
+  { block = "static Texture* upscale_picture(" },
+]
+
+[fg_hud_structs]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct Img {", "int64_t now_ns()"]
+
+[fg_hud_state]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct HudState {", "void hud_retire("]
+
+[fgb_pack_layer]
+source = "gpu/vk/shaders/fg_hud_layer.comp"
+block = "vec4 pack_layer("
+
+[fgb_unpack_layer]
+source = "gpu/vk/shaders/fg_hud_composite.comp"
+block = "vec4 unpack_layer("
+
+[fgs_drop_pipe]
+source = "gpu/vk/vk_framegen.cpp"
+block = "void drop_pipe(Pipe& p) {"
+
+[fgs_scale_state]
+source = "gpu/vk/vk_framegen.cpp"
+block = "struct ScaleState {"
+
+[fgs_wide_sides]
+source = "gpu/vk/vk_framegen.cpp"
+between = ["struct WideSides {", "\n"]
+
+[fg_flow_shader]
+source = "gpu/vk/shaders/fg_flow.comp"
+strip = ["glsl_cpp"]
+parts = [
+  { whole = true },
+]
+
+[[fg_flow_shader.mutant]]
+name = "the search reads the wrong texel of the second tile"
+replace = [
+  ["lb_tile[brow + rx]", "lb_tile[brow + rx + 1]"],
+]
+
+[framegen_flow_fits]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "constexpr uint32_t flow_lds_bytes(int r) {" },
+  { block = "constexpr bool flow_tiled_fits(int r, uint32_t max_shared_bytes) {" },
+]
+
+[[framegen_flow_fits.mutant]]
+name = "tiles exactly the device's size do not fit"
+replace = [
+  ["flow_lds_bytes(r) <= max_shared_bytes", "flow_lds_bytes(r) < max_shared_bytes"],
+]
+
+[fg_scale_filters]
+source = "gpu/vk/shaders/fg_scale.comp"
+replace = [
+  ["const float PI", "static const float PI"],
+  ["const float kMaxStretch", "static const float kMaxStretch"],
+]
+parts = [
+  { between = ["const float PI = ", "\n"] },
+  { between = ["const float kMaxStretch = ", "\n"] },
+  { block = "float lanczos2(" },
+  { block = "float catmull(" },
+  { block = "float tent(" },
+  { block = "float kernel(" },
+  { block = "float reach(" },
+]
+
+[fg_scale_shader]
+source = "gpu/vk/shaders/fg_scale.comp"
+whole = true
+strip = ["glsl_floats"]
+replace = [
+  ["#version 450", ""],
+  ["layout(local_size_x = 8, local_size_y = 8) in;", "static const int kLocalX = (8), kLocalY = (8);"],
+  ["layout(binding = 0) uniform sampler2D src;", "static sampler2D src;"],
+  ["layout(binding = 1, rgb10_a2) uniform writeonly image2D dst;", "static image2D dst;"],
+  ["layout(binding = 1, rgba8) uniform writeonly image2D dst;", "static image2D dst;"],
+  ["layout(binding = 2) uniform sampler2D small;", "static sampler2D small;"],
+  ["layout(push_constant) uniform P {", "static struct P {"],
+  ["void main() {", "void shader_main() {"],
+]
+
+[fg_resources_structs]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { between = ["struct Img {", "// Used only by present_image"] },
+  { between = ["struct ScaleState {", "int64_t now_ns()"] },
+]
+
+[fg_resources_functions]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void drop_pipe(" },
+  { block = "bool make_pipe(" },
+  { block = "void drop_setup(" },
+  { block = "constexpr uint32_t flow_lds_bytes(" },
+  { block = "constexpr bool flow_tiled_fits(" },
+  { block = "bool init()" },
+  { block = "bool init_scale()" },
+  { block = "bool make_img(" },
+  { block = "void drop_img(" },
+  { block = "void drop_size(" },
+  { block = "void drain_framegen_sets(" },
+  { block = "bool ensure_size(" },
+  { block = "bool framegen_wanted(" },
+  { block = "bool framegen_on()" },
+]
+
+[fg_hold]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { between = ["int framegen_capped(int framegen, int dlss_most) {", "FgMaker framegen_maker() {"] },
+  { between = [
+    "bool framegen_wanted(int menu_value, int allow) {",
+    "void framegen_idle(bool recorded) {",
+  ] },
+]
+
+[fg_hdr_allocation]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void drop_size()" },
+  { block = "void drain_framegen_sets()" },
+  { block = "bool ensure_size(" },
+]
+
+[fg_capped]
+source = "gpu/vk/vk_framegen.cpp"
+block = "int framegen_capped("
+
+[[fg_capped.mutant]]
+name = "the row's multiplier runs past DLSS FG's most"
+replace = [
+  ["std::min(framegen, dlss_most + 1)", "framegen"],
+]
+
+[fg_fifo_catch_up]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "int fifo_pick(int frames, int shown, int k) {" },
+  { block = "int fifo_catch_up(int made, const int64_t* due, int64_t slot, int left, int64_t refresh, int64_t now, int64_t hand_due) {" },
+]
+
+[fg_auto_dlss]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "bool auto_dlss_off() {" },
+  { block = "void framegen_auto_dlss_update() {" },
+  { block = "int framegen_auto_dlss_why() {" },
+]
+
+[fg_auto_dlss_keeps]
+source = "gpu/vk/vk_framegen.cpp"
+block = "bool framegen_auto_dlss_keeps() {"
+
+[[fg_auto_dlss_keeps.mutant]]
+name = "Auto the renderer's own lets DLSS-G's feature go"
+replace = [
+  ["bool framegen_auto_dlss_keeps() {", "bool framegen_auto_dlss_keeps() { if (1) return false;"],
+]
+
+[fg_auto_dlss_idle]
+source = "gpu/vk/vk_replay.cpp"
+between = ["if (swapchain_framegen() < 2 && !framegen_auto_dlss_keeps()) dlss_fg_idle();", "\n"]
+
+[fg_pace]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void fixed_dues(" },
+  { block = "ClockPlace fixed_clock(" },
+  { block = "bool pace_feeds(" },
+  { block = "int64_t pace_lead(" },
+  { block = "int64_t pace_delay(" },
+  { block = "bool fixed_on_timeline(" },
+  { block = "int64_t fifo_slot(" },
+  { block = "int fifo_pick(" },
+  { block = "int fifo_catch_up(" },
+  { block = "int64_t fixed_hand_due(" },
+]
+
+[fg_h2d_temporal]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [
+  { block = "bool temporal_scene_size(" },
+  { block = "bool temporal_scene_format(" },
+  { block = "bool temporal_colour_pair(" },
+  { block = "bool temporal_sharpen_pair(" },
+  { block = "void temporal_note_scene_draw(" },
+  { block = "bool temporal_scene_now(" },
+  { block = "void temporal_note_scene()" },
+  { block = "bool temporal_note_scene_upscale(" },
+  { block = "bool temporal_upscale(" },
+]
+
+[fg_h2d_draw]
+source = "gpu/vk/vk_draw.cpp"
+replace = [
+  ["static bool upscale_program(", "[[maybe_unused]] static bool upscale_program("],
+]
+parts = [
+  { block = "bool gameplay_network(" },
+  { block = "static bool upscale_program(" },
+  { block = "bool fsr3_stand_in(" },
+  { block = "bool temporal_stand_in(" },
+  { block = "bool taau_stand_in(" },
+  { block = "static void scene_upscale_at(" },
+]
+
+[fg_h2d_record]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void fixed_dues(" },
+  { block = "ClockPlace fixed_clock(" },
+  { block = "int64_t pace_lead(" },
+  { block = "int64_t fixed_hand_due(" },
+  { block = "int pick_frame_ring(" },
+  { block = "bool fg_holds()" },
+  { block = "bool framegen_record(" },
+]
+
+[fsr3fi_drs_prepare]
+source = "gpu/vk/vk_fsr3fi.cpp"
+parts = [
+  { block = "bool optical_flow_half_res(" },
+  { block = "std::vector<Image*> display_images()" },
+  { block = "std::vector<Image*> render_images()" },
+  { block = "std::vector<Image*> all_images()" },
+  { block = "bool ensure_made(" },
+  { block = "bool prepare(" },
+]
+
+[fg_hud_gate]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "bool dlss_fg_takes_hud(" },
+  { block = "bool dlssg_takes_hud(" },
+  { block = "bool framegen_hud_wanted(" },
+]
+
+[fg_hud_functions]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void hud_retire(" },
+  { block = "void hud_free_dead(" },
+  { block = "bool hud_image(" },
+  { block = "bool hud_layer_wanted(" },
+  { block = "bool hudless_wanted(" },
+  { block = "VkFormat hud_layer_format(" },
+  { block = "bool hud_layer(" },
+  { block = "bool hud_ui(" },
+  { block = "bool hudless_pq(" },
+  { block = "bool hud_source(" },
+  { block = "void framegen_hud_before(" },
+  { block = "int fsr3fi_frames(" },
+]
+
+[fg_hud_alpha]
+source = "gpu/vk/shaders/fg_hud.comp"
+between = ["imageStore(dst, g, vec4(shown, ", "));"]
+replace = [
+  ["imageStore(dst, g, vec4(shown, ", ""],
+]
+
+[[fg_hud_alpha.mutant]]
+name = "the HUD marked where nothing was drawn over the picture"
+replace = [
+  ["0.0 : 1.0", "1.0 : 0.0"],
+]
+
+[fg_hud_pixel]
+source = "gpu/vk/shaders/recipes.toml"
+replace = [
+  ["inout FfxFloat32x3 fColor", "FfxFloat32x3& fColor"],
+  ["inout FfxFloat32 fInPaintingWeight)", "FfxFloat32& fInPaintingWeight)"],
+]
+parts = [
+  { block = "FfxBoolean LongshotHud(" },
+  { block = "void LongshotStaticPixel(" },
+]
+
+[fg_hudless_colour]
+source = "gpu/vk/shaders/fg_hud.comp"
+parts = [
+  { block = "float srgb1(" },
+  { block = "vec3 srgb(" },
+  { block = "vec3 hudless_colour(" },
+]
+
+[[fg_hudless_colour.mutant]]
+name = "the linear copy given where no HUD is"
+replace = [
+  ["if (scene == drawn) return shown;", ""],
+]
+
+[fgb_hud_functions]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "void hud_retire(" },
+  { block = "void hud_free_dead(" },
+  { block = "bool hud_image(" },
+  { block = "bool hud_layer_wanted(" },
+  { block = "bool hudless_wanted(" },
+  { block = "VkFormat hud_layer_format(" },
+  { block = "bool hud_layer(" },
+  { block = "bool hud_source(" },
+  { block = "void framegen_hud_before(" },
+  { block = "int fsr3fi_frames(" },
+]
+
+[[fgb_hud_functions.mutant]]
+name = "the SDR HUD layer in RGBA16F"
+replace = [
+  ["return hdr_active ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_R8G8B8A8_UNORM;", "return VK_FORMAT_R16G16B16A16_SFLOAT;"],
+]
+
+[fgs_fns]
+source = "gpu/vk/vk_framegen.cpp"
+parts = [
+  { block = "bool init_scale() {" },
+  { block = "bool framegen_wanted(" },
+  { block = "bool framegen_on() {" },
+  { block = "VkImage framegen_scale(VkCommandBuffer cmd," },
+]
+
+[fgs_temporal_format]
+source = "gpu/vk/vk_temporal.cpp"
+block = "VkFormat temporal_target_format(int mode,"
+
+[[fgs_temporal_format.mutant]]
+name = "the packed format for FSR 4 too"
+replace = [
+  ["mode == ur::FSR3", "(mode == ur::FSR3 || mode == ur::FSR4)"],
+]
+
+[fgl_fit]
+source = "gpu/vk/shaders/fg_hud_layer.comp"
+between = ["const float kKeep", "// Pack SDR"]
+strip = ["glsl_floats"]
+replace = [
+  ["out vec4 layer", "vec4& layer"],
+]
+
+[[fgl_fit.mutant]]
+name = "a changed HUD not started again"
+replace = [
+  ["if (known(f) && !explains(s1, d1, s0, d0, see_through(f))) return vec4(0.0f);", ""],
+]
+
+[fgl_over]
+source = "gpu/vk/shaders/fg_hud_composite.comp"
+between = ["float srgb1(", "// Unpack RGBA8"]
+strip = ["glsl_floats", "glsl_rgb"]
+
+[[fgl_over.mutant]]
+name = "an unknown T laid anyway"
+replace = [
+  ["if (l.a < 0.0f) return shown;", ""],
+]

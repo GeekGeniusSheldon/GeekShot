@@ -237,7 +237,8 @@ fn carry(old: Frame, new: Frame) -> Frame {
 }
 
 /// `new` over `old`, a frame the renderer never took: `old`'s texture changes kept (a page's dirty rects merged, its
-/// pixels taken whole from `new` when both changed it; images still fresh; drops of both).
+/// whole kept when `new` left it alone, its pixels taken whole from `new` when both changed it; images still fresh;
+/// drops of both).
 fn merge(old: Frame, mut new: Frame, whole: &dyn Fn(u32) -> Option<Vec<u8>>) -> Frame {
     for p in &mut new.pages {
         let Some(o) = old.pages.iter().find(|o| o.id == p.id) else { continue };
@@ -248,6 +249,7 @@ fn merge(old: Frame, mut new: Frame, whole: &dyn Fn(u32) -> Option<Vec<u8>>) -> 
         if p.dirty[2] == 0 {
             p.dirty = o.dirty;
             p.pixels.clone_from(&o.pixels);
+            p.whole.clone_from(&o.whole);
         } else {
             // (both changed it)
             let x0 = o.dirty[0].min(p.dirty[0]);
@@ -284,7 +286,7 @@ fn merge(old: Frame, mut new: Frame, whole: &dyn Fn(u32) -> Option<Vec<u8>>) -> 
 mod tests {
     use std::sync::Arc;
 
-    use super::{Shared, hand_in, hand_over, take_work};
+    use super::{Shared, carry, hand_in, hand_over, merge, take_work};
     use crate::draw::{Frame, ImageInfo, PageInfo};
 
     fn page(id: u32, fresh: bool, dirty: [u32; 4], fill: u8) -> PageInfo {
@@ -359,6 +361,29 @@ mod tests {
         assert!(p.fresh);
         assert_eq!(p.dirty, [0, 0, 4, 4]);
         assert_eq!(p.pixels, vec![6; 16]);
+        assert_eq!(
+            p.whole.as_deref(),
+            Some(&[6u8; 16][..]),
+            "the newer frame's whole, not the older held frame's snapshot"
+        );
+    }
+
+    /// A page the newer frame left alone and the earlier one changed: the merged frame takes the earlier take's whole
+    /// too, so a frame the renderer never took that dirtied the page elsewhere is still sent whole (both rects), not
+    /// just the earlier frame's rect.
+    #[test]
+    fn a_page_merged_from_an_earlier_frame_still_sends_whole() {
+        // (#3296: the merged frame took the earlier take's rect and texels, but not its `whole`: the next carry had
+        //  no texels for the union, kept that rect and lost the held frame's, leaving glyphs blank.)
+        let mut changed = page(1, false, [0, 0, 1, 1], 5);
+        changed.whole = Some(Arc::from([5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7]));
+        let merged =
+            merge(frame(2, vec![changed], vec![]), frame(3, vec![page(1, false, [0; 4], 6)], vec![]), &|_| None);
+        let f = carry(frame(1, vec![page(1, false, [3, 3, 1, 1], 7)], vec![]), merged);
+        let p = &f.pages[0];
+        assert!(p.fresh, "the page sent whole, not the merged frame's rect alone: {p:?}");
+        assert_eq!(p.dirty, [0, 0, 4, 4], "the whole page, the union of both rects");
+        assert_eq!(p.pixels, [5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7], "both dirty texels survive");
     }
 
     /// A present the UI's thread did not take yet keeps its presses in the next (l8: a headless run's scripted Tab, one

@@ -147,7 +147,21 @@ static int beside(const char *image, const char *name, char *out, size_t cap) {
 int hos_romfs_index_beside(const char *image, char *out, size_t cap) { return beside(image, "longshot_romfs.idx", out, cap); }
 int hos_romfs_dir_beside(const char *image, char *out, size_t cap) { return beside(image, "romfs", out, cap); }
 
+int hos_romfs_dir_noted(const char *image, char *out, size_t cap) {
+    char note[2048];
+    if (!cap || !beside(image, "longshot_romfs.dir", note, sizeof note)) return 0;
+    const RomfsFile f = romfs_os_open(note);
+    if (f == ROMFS_NO_FILE) return 0;
+    const int64_t size = romfs_os_size(f);
+    const int ok = size > 0 && (uint64_t)size < cap && romfs_os_read(f, 0, out, (uint64_t)size) == size;
+    romfs_os_close(f);
+    if (!ok) return 0;
+    out[size] = 0;
+    return strlen(out) == (size_t)size;
+}
+
 int hos_romfs_ready(void) { return hos_romfs_index || (hos_romfs_dir && os_stat(hos_romfs_dir, NULL) == 2); }
+int hos_romfs_is_dir(const char *path) { return os_stat(path, NULL) == 2; }
 
 /* the folder's path for rel: the folder, then each part of rel after the system's separator; 0 when too long */
 static int folder_path(const char *rel, char *out, size_t cap) {

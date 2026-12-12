@@ -6,7 +6,7 @@
 //! The renderer writes the list out and says what it alone knows ([`LsPipelineList`]). In a run the sandbox confines,
 //! the builder saves the zip and opens the folder and the issue (the game can write neither Downloads nor start a
 //! browser). The builders make the same zip with `longshot-builder share` (`build-assets`' `share.rs`): the same two
-//! files, the same checks of the list, the same template lines (`tests/test_pipeline_share.py` holds the two).
+//! files, the same checks of the list, the same template lines (`gpu/vk/tests/pipeline/pipeline_share.cpp` holds the two).
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

@@ -1,0 +1,101 @@
+# Pieces of vk_fsr4.cpp its checks compile (tests/README.md, "Cuts").
+
+[fsr4_bd_worker]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct WorkerDispatch {"
+
+[fsr4_bd_big]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct Big {"
+
+[fsr4_bd_set_layout_info]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct SetLayoutInfo {"
+
+[fsr4_bd_layout_info]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct LayoutInfo {"
+
+[fsr4_bd_layout_copy]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct LayoutCopy {"
+
+[fsr4_bd_module]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct Module {"
+
+[fsr4_bd_plain]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct Plain {"
+
+[fsr4_bd_tailpipe]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct TailPipe {"
+
+[fsr4_bd_bound]
+source = "gpu/vk/vk_fsr4.cpp"
+between = ["struct Bind {", "int layers64 = 0;"]
+
+[fsr4_bd_jobs]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "struct Jobs {"
+
+[fsr4_bd_jobs_fn]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "Jobs& jobs()"
+
+[fsr4_bd_consts]
+source = "gpu/vk/vk_fsr4.cpp"
+between = ["constexpr size_t kUnrollWords", "\nbool on() {"]
+
+[fsr4_bd_begin_context]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "void begin_context("
+
+[fsr4_bd_hooks]
+source = "gpu/vk/vk_fsr4.cpp"
+parts = [
+  { block = "void forget_locked(" },
+  { block = "VKAPI_ATTR VkResult VKAPI_CALL create_buffer(" },
+  { block = "VKAPI_ATTR void VKAPI_CALL destroy_buffer(" },
+  { block = "VKAPI_ATTR VkResult VKAPI_CALL create_shader_module(" },
+  { block = "bool layout_copy_locked(" },
+  { block = "bool make_layout(" },
+  { block = "uint32_t unrolled_lanes(" },
+  { block = "uint64_t build_want(" },
+  { block = "void build_unrolled(" },
+  { block = "VKAPI_ATTR VkResult VKAPI_CALL create_compute_pipelines(" },
+  { block = "VKAPI_ATTR void VKAPI_CALL destroy_pipeline(" },
+  { block = "VKAPI_ATTR void VKAPI_CALL cmd_bind_pipeline(" },
+  { block = "VKAPI_ATTR void VKAPI_CALL cmd_dispatch(" },
+]
+
+[[fsr4_bd_hooks.mutant]]
+name = "a destroyed pipeline's pending job is not cancelled"
+replace = [
+  ["        pending_token.erase(pl);\n        auto t = tail_pipes.find(pl);", "        auto t = tail_pipes.find(pl);"],
+]
+
+[fsr4_bd_make_context]
+source = "gpu/vk/vk_fsr4.cpp"
+between = [
+  "const bool standin =",
+  "c->backend.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;",
+]
+
+[fsr4_make_context_sig]
+source = "gpu/vk/vk_fsr4.cpp"
+between = ["std::shared_ptr<Context> make_context(", ") {"]
+replace = [
+  ["make_context(", "make_context_sig("],
+]
+
+[fsr4_prepare_shaders]
+source = "gpu/vk/vk_fsr4.cpp"
+block = "void fsr4_prepare_shaders() {\n"
+
+[[fsr4_prepare_shaders.mutant]]
+name = "the warm-up ignores the model the player picked"
+replace = [
+  ["make_context(width, height, mode != 0, fsr4_model())", "make_context(width, height, mode != 0, FSR4_MODEL_AUTO)"],
+]

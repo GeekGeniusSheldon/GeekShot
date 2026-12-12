@@ -118,6 +118,9 @@ thread_local! {
     /// The game's Bool setter's calls (`flags.setBool`, which queues the value for the game's next update): each flag's
     /// hash and value, made at the end of the frame.
     static BOOL_SETS: std::cell::RefCell<Vec<(u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The game's Int adder's calls (`flags.addInt`, `(GameDataMgr, delta, hash)`: a counter's write, queued as the
+    /// Bool setter's): each flag's hash and the difference added, made at the end of the frame in their order.
+    static INT_ADDS: std::cell::RefCell<Vec<(u32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// One of GameDataMgr's containers, as the fake game made it.
@@ -445,6 +448,7 @@ impl World {
         host_sys::fake::reset();
         locations::reset();
         BOOL_SETS.with_borrow_mut(Vec::clear);
+        INT_ADDS.with_borrow_mut(Vec::clear);
         SPAWN_ASKS.with_borrow_mut(Vec::clear);
         SPAWN_DELETES.with_borrow_mut(Vec::clear);
         SPAWN_REFUSE.with_borrow_mut(Vec::clear);
@@ -635,6 +639,17 @@ impl World {
             host_sys::call::CallResult::default()
         });
         locations::set(Location::flags_setBool, set_bool);
+        // (the game's Int adder, `(GameDataMgr, delta, hash)`, through which every counter is written: queued as the
+        //  Bool setter's, the delta's low 32 bits as the game takes them)
+        let add_int = self.alloc(8);
+        host_sys::fake::add_function(add_int, |a| {
+            if let Ok(hash) = u32::try_from(a[2]) {
+                #[allow(clippy::cast_possible_truncation, reason = "the adder takes the delta's low 32 bits")]
+                INT_ADDS.with_borrow_mut(|q| q.push((hash, a[1] as u32 as i32)));
+            }
+            host_sys::call::CallResult::default()
+        });
+        locations::set(Location::flags_addInt, add_int);
         let link = self.alloc(0x1000);
         let components = self.alloc(0x400);
         let movement = self.alloc(0x100);
@@ -2141,6 +2156,11 @@ impl World {
         self.texts_set();
         for (hash, v) in BOOL_SETS.with_borrow_mut(std::mem::take) {
             self.set_flag_hash(hash, &FlagValue::Bool(v));
+        }
+        for (hash, d) in INT_ADDS.with_borrow_mut(std::mem::take) {
+            if let Some(FlagValue::Int(now)) = self.flag_hash(hash) {
+                self.set_flag_hash(hash, &FlagValue::Int(now.wrapping_add(d)));
+            }
         }
         if matches!(self.mode, Mode::Play | Mode::Movie) {
             // (each actor's update makes the writes published for it: the site actors.write, played here)

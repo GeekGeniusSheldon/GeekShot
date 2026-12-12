@@ -31,12 +31,7 @@ memory, the log, the switches, running the lifted routine) and `game-sites` (the
 
 ```
 cargo test -p cloth
-python -I -B tests/test_cloth_kernels.py
-python -I -B tests/test_cloth_loops.py
-python -I -B tests/test_cloth_step8.py
-python -I -B tests/test_cloth_step9.py
-python -I -B tests/test_cloth_step12.py
-python -I -B tests/test_cloth_sphere.py
+mise run test -- game -R cloth   # (the kernels: game/tests/cloth, each built several ways)
 ```
 
 The Rust tests run the hooks on the stand-in host (what each hands back and writes against the kernel on the same

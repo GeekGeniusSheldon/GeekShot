@@ -16,6 +16,15 @@ pub const ITEM_CAP: usize = 64;
 /// Rules in one reward table.
 pub const REWARDS_MAX: usize = 4096;
 
+// ---- what a placement's actor makes (rewards.content) ----
+// An AI's actor holder making an actor by its file name (OneShotActorHolderTryRequestCreateActorWithActorFileName's
+// execute) keeps the name's pointer in its frame, just before it asks the holder: a game chest makes the item it holds
+// so, once its map is loaded, from its own AI. The node's owner ([[[node + 8] + 8] + 0x1f0], as an event's) is the
+// actor whose AI it is: the chest.
+
+/// Above the frame (x29, the stack pointer there): the file name's pointer the holder is asked with.
+pub const CONTENT_NAME: u64 = 0x18;
+
 // ---- what an event gives (rewards.gift, rewards.giftCount) ----
 // The action's frame keeps the name in a buffer of its own: the text pointer at [x29 - 0x98], its capacity at
 // [x29 - 0x90]. Its owner actor is [[[node + 8] + 8] + 0x1f0]: an NPC's own tree, as a shopkeeper's.
@@ -30,6 +39,10 @@ pub const GIFT_CAP_MAX: i32 = 4096;
 pub const NODE_LINK: Field<u64> = Field::new(8);
 /// The owner actor, behind the node's +8 and its +8.
 pub const NODE_OWNER: Field<u64> = Field::new(0x1f0);
+/// In the event playing (EventMgr's, [`crate::layout::state::EVENTMGR_EVENT`]): an actor link (`{ class, handle, id }`)
+/// to the actor that started it. For a chest's item-get event, whose actions run in the game's PouchSystemActor, it is
+/// the chest (seen in runs on a small and a big chest; the event's +0xf0, another link, is the item's actor).
+pub const EVENT_STARTER: u64 = 0x98;
 /// A map's name, its NUL included.
 pub const MAP_CAP: usize = 64;
 /// Gifts in one table.

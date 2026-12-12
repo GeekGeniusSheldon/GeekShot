@@ -47,7 +47,7 @@ int hos_game_module_apart(void) { return loaded == 2; }
 static char module_path[1024];
 const char *hos_game_module_path(void) { return loaded == 2 ? module_path : NULL; }
 
-/* Why table `m` cannot be used, or NULL (hos_game_module_check: tests/test_game_module.py runs it on fakes) */
+/* Why table `m` cannot be used, or NULL (hos_game_module_check: host/tests/game/module.cpp runs it on fakes) */
 const char *hos_game_module_check(const A64Module *m) {
     if (!m) return "it does not speak this runtime's module ABI (" HOS_STR(A64_MODULE_ABI) ")";
     if (m->abi != A64_MODULE_ABI || m->size < sizeof(A64Module)) return "its table is of another module ABI";

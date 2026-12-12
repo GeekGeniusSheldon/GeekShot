@@ -1,0 +1,15 @@
+# Text the descriptor checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = [
+  "stage_handles(s, st, d.handle_program, d.count, table.data(), p.key);",
+  "guard_depth_comparison(view, tex, last_view_format, d.is_depth, is_table, p.key, k)",
+  "if (is_table && k + 1 == d.count && view) {",
+]
+why = "a handle table's entries are bound, given the depth comparison's view check, and a clamped last entry logged"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_TEX_DESC_MEMO,"]
+why = "RX_VK_TEX_DESC_MEMO is listed with the switches"

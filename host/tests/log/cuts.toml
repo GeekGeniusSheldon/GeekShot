@@ -1,0 +1,10 @@
+# Pieces of the host's log writer (host/hos_thread.c) its check compiles (tests/README.md, "Cuts"). Each is debt.
+
+[log_wait]
+source = "host/hos_thread.c"
+between = ["#ifdef _WIN32\ntypedef BOOL(WINAPI *HosWaitFn)", "/* (game_host.h) the same"]
+
+[log_block]
+source = "host/hos_thread.c"
+between = ["static SRWLOCK log_lock", "\n#else\nstatic int log_queue("]
+replace = [["        log_q[(log_head + log_count) % 2048] = s;", "        pause_producer(&pause_enqueue);\n        log_q[(log_head + log_count) % 2048] = s;"]]

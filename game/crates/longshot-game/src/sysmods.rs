@@ -14,6 +14,20 @@ use guest::Ctx;
 use sysmod_sprint_walk::{Blocked, InputRead};
 use sysmod_widescreen::Picture;
 
+/// First controller's mapped buttons before Toggle. Save a new choice only on a completed hold.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_minimap_input(buttons: u64, enabled: c_int, mode: c_int, source: c_int) -> u64 {
+    use api::settings::OptionsFile;
+    let (buttons, choice) =
+        sysmod_controls::minimap_input(buttons, enabled != 0, mode, source, host_sys::time::now_ns());
+    if let Some(value) = choice
+        && let Some(doc) = crate::settings_now::opened()
+    {
+        doc.set_line("minimap", &value.to_string());
+    }
+    buttons
+}
+
 // ---- Sprint and Walk (host/nn_hid.c) ----
 
 /// One read of the controllers (`host/nn_hid.c`'s, on its thread): the buttons the game gets, with Sprint's dash held,

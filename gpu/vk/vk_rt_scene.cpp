@@ -944,7 +944,7 @@ VkAccelerationStructureGeometryKHR geometry_of(const Geo& g, uint64_t vertices, 
 /// (VUID-vkCmdBuildMicromapsEXT-pInfos-07515). Every micromap's layout comes from these: its data (the states, `words` 32-bit
 /// words a triangle) at a 256-aligned start, then its triangle array (8 bytes a triangle) at the next multiple of 256. The
 /// pooled static mesh draws' reservation in shaders/rt_scene_mesh.comp and their array in shaders/rt_scene_omm.comp do the
-/// same sums (tests/test_rt_omm_layout.py holds the three together). No field of MeshDraw carries any of it: a field put in
+/// same sums (gpu/vk/tests/rt/rt_scene_rules.cpp holds the three together). No field of MeshDraw carries any of it: a field put in
 /// its middle took a brace list's next value as an address, and the device was lost
 constexpr uint64_t kOmmAlign = 256;
 constexpr uint64_t omm_align(uint64_t x) { return (x + kOmmAlign - 1) & ~(kOmmAlign - 1); }
@@ -4867,7 +4867,7 @@ bool scene_xfb_begin(VkCommandBuffer cmd) {
     // the device was lost in the Market, VUID-vkCmdBeginTransformFeedbackEXT-None-04128 and -renderpass)
     ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);
     xfb_bind(cmd, 0, 1, &M.xfb, &offset, &size);
-    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (nothing queued since: a no-op; tests/test_recorder_sync.py wants it at each call)
+    ::mkwvk::rec::boundary(::mkwvk::rec::B_DIRECT);   // (nothing queued since: a no-op; gpu/vk/tests/recorder/recorder_sync.cpp wants it at each call)
     xfb_begin(cmd, 0, 0, nullptr, nullptr);
     return true;
 }

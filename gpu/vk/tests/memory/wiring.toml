@@ -1,0 +1,61 @@
+# The memory code's wiring (tests/README.md): text a source must have (or lack).
+
+# (test_async_safe_frees: DLSS's and FSR 4's frees wait on the GPU's progress through the temporal list)
+[[rule]]
+file = "gpu/vk/vk_temporal.cpp"
+has = ["void temporal_later(std::function<void()> f) { later(std::move(f)); }"]
+why = "temporal_later, which DLSS and FSR 4 free through, is the temporal list's later() that waits on the timeline"
+
+# (test_mirror_budget, test_mirror_inherit, test_mirror_trim: the mirrors' rules are the headers the checks run)
+[[rule]]
+file = "gpu/vk/vk_memory.cpp"
+has = ['#include "mirror_budget.h"', '#include "mirror_inherit.h"', '#include "mirror_trim.h"']
+why = "vk_memory.cpp takes the mirrors' budget, inheritance and trims from the headers mirror_rules checks"
+
+# (test_msync_pass: a device-lost report names the mirror syncs' pass by its checkpoint)
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["c == 's' ? \"mirror syncs' pass"]
+why = "checkpoint_kind names the pass's checkpoint ('s'), so a device-lost report says the GPU stopped in it"
+
+# (import_dead: the switch)
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_DEAD_IMPORTS, kill, bool,"]
+why = "dead imports given back unless RX_VK_DEAD_IMPORTS=0"
+
+# (page_table_census: the table follows the pools by itself, PR #2103's L1; the census is logged at close)
+[[rule]]
+file = "gpu/vk/vk_memory.cpp"
+has = ["guest_pages_set(p.lo, p.hi, p.address);", "guest_pages_set(p->lo, p->hi, ma);", "sparse_table(*p, ma, 0, p->has.size());",
+       "if (live != imported.end() && &live->second == &p) guest_pages_set(p.lo, p.hi, p.address);", "guest_pages_set(old->lo, old->hi, 0);"]
+why = "a pool's import, a mirror made (whole or sparse) or given back and a pool retired each move the page table: RX_VK_GP_TABLE's cover rests on it"
+
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ['page_table_census_log("close");']
+why = "mkwvk_close_asked logs the page table census's summary"
+
+# (batch 19-20, test_retired_give_back: vk_memory.cpp decides through retired_give_back.h, reads its switches by the one
+# rule, and counts what is queued once)
+[[rule]]
+file = "gpu/vk/vk_memory.cpp"
+has = ['#include "retired_give_back.h"',
+       "retired_give_back::mode(v == 1 || v == 2, v == 2, windows, dev.props.vendorID == 0x10DE)",
+       "retired_give_back::due(mode, idle, idle_ms, floor_ms, want > 0)",
+       "settings_start().retire_seconds : 30)", "settings_start().retire_min_seconds - 1 : 2)",
+       "settings_start().import_high_pct - 1 : 85, 0, 100)", "settings_start().import_low_pct : 75, 10, 95)",
+       "if (mode == Mode::GRACE && high > 0) {", "old->retired_ms = import_now_ms();",
+       "retired_give_back::settled(used, dead_import_bytes), budget, high, low)",
+       "if (retired_mode() == retired_give_back::Mode::GRACE) used = retired_give_back::settled(used, dead_import_bytes);",
+       "static const int cap_mb = settings_start().import_cap_mb > 0 ? settings_start().import_cap_mb - 1 : -1;",
+       "settings_start().import_high_pct > 0 || settings_start().import_low_pct > 0;",
+       "const uint64_t cap = retired_give_back::live_budget(budget, watermark_given, cap_mb);",
+       "const uint64_t want = retired_give_back::want(used, cap, high, low);",
+       "dead_import_bytes += p.hi - p.lo;", "dead_import_bytes -= std::min(dead_import_bytes, dead_imports.front().bytes);"]
+why = "retired imports go back by retired_give_back's rule (default by OS and vendor, the settings over it), pressure only where they wait, and queued bytes count as given back"
+
+[[rule]]
+file = "gpu/vk/vk_vma.cpp"
+has = ["env_on_or(\"RX_VK_BUFFER_BUDGET\", 1)"]
+why = "RX_VK_BUFFER_BUDGET is read, on when unset (#1879; submit_oom_placement stands in for it)"

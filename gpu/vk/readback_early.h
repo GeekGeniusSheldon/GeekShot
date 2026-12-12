@@ -1,6 +1,6 @@
 // Whether a read of GPU results written in place waits for its writer's part (RX_VK_READBACK_EARLY, vk_memory.cpp
 // readback_early_on), and whether a capture's late pages wait for the reads that need them (RX_VK_LATE_DEFER, late_defer_on):
-// the rules alone, no Vulkan (tests/test_late_defer.py).
+// the rules alone, no Vulkan (gpu/vk/tests/late/late_defer.cpp).
 //
 // RX_VK_READBACK_EARLY: on by default where the buffer pools have no VRAM mirror (integrated GPUs: the Steam Deck, AMD APUs,
 // Intel), off where they have one (discrete cards: their reads of GPU results go through the mirrors' write-back, and the

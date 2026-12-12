@@ -83,7 +83,7 @@ pub struct Options {
     /// it (sync.rs).
     pub callee_saved: bool,
     /// Each fast path ([`Op::Checked`]) counts its runs into the external `i64` `lifter_fast_checks`, and those that
-    /// took the slow path into `lifter_slow_checks` (for tests/test_lifter_semantics.py: both paths run); of those, the
+    /// took the slow path into `lifter_slow_checks` (for tests/py/test_lifter_semantics.py: both paths run); of those, the
     /// ones its middle path ([`mir::Mid`]) took into `lifter_mid_checks` (declared only where a middle path is).
     pub count_checks: bool,
     /// A development build's write-watch (docs/dev/reference/reverse-engineering.md): each store to guest memory (not

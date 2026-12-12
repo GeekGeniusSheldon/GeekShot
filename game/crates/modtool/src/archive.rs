@@ -1,17 +1,19 @@
 //! A git release fetched without git: the `.tar.gz` of the commit that its host serves (GitHub, GitLab, Codeberg,
-//! Forgejo), downloaded like a package and read in memory, so a player needs no git to install a mod released as a
+//! Forgejo), downloaded like a package, so a player needs no git to install a mod released as a
 //! commit. Nothing is trusted for it: the install checks the files' content hash against the release's, as for any
 //! fetch, and goes on to git when the archive is not the commit's files (a repository whose `.gitattributes` leaves
 //! files out of archives or rewrites them, Git LFS files) or the host serves none.
 //!
-//! Nothing of the archive is written to disk: [`read`] keeps the mod folder's shipped files, as
-//! [`crate::sources::read_folder`] would read them from a git checkout, and reads the rest of the archive past, within
-//! a limit of bytes unpacked and of entries, watching the caller's cancel flag.
+//! The archive is downloaded to a file and read as it streams from it: [`read`] writes the mod folder's shipped files
+//! into a scratch folder, as a git checkout would have them, and reads the rest of the archive past, within a limit of
+//! bytes unpacked and of entries and the disk's room, watching the caller's cancel flag. Nothing of it is held in
+//! memory.
 
 use std::io::Read;
+use std::path::Path;
 
+use crate::download::DOWNLOAD_MAX;
 use crate::ops::OpError;
-use crate::sources::MOD_MAX;
 
 /// The hosts whose archive of a commit is known, and how each names it.
 #[derive(Clone, Copy)]
@@ -74,9 +76,18 @@ pub fn url(git_url: &str, commit: &str) -> Option<String> {
     }
 }
 
+/// How much [`read`] takes from one archive: the mod's files together, all it unpacks (the files it leaves out
+/// included: the whole repository is in it), and the room on the disk it writes the mod to (`None`: not known).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bounds {
+    pub(crate) mod_max: u64,
+    pub(crate) unpacked_max: u64,
+    pub(crate) free: Option<u64>,
+}
+
 /// The most bytes [`read`] unpacks from one archive, the files it leaves out included: the whole repository is in
-/// it, the mod's folder at most [`MOD_MAX`] of it.
-pub const UNPACKED_MAX: u64 = 2 * MOD_MAX;
+/// it, the mod's folder at most [`DOWNLOAD_MAX`] of it.
+pub const UNPACKED_MAX: u64 = 2 * DOWNLOAD_MAX;
 
 /// The most entries (files, folders, links) [`read`] reads from one archive.
 pub const ENTRIES_MAX: usize = 200_000;
@@ -85,10 +96,11 @@ fn bad(why: impl std::fmt::Display) -> OpError {
     OpError::new("failed", format!("not an archive of the commit: {why}"))
 }
 
-/// The unpacked stream, cut off past [`UNPACKED_MAX`] bytes, and given up when the caller cancels.
+/// The unpacked stream, cut off past its limit of bytes, and given up when the caller cancels.
 struct Bounded<'a, R> {
     inner: R,
     read: u64,
+    max: u64,
     cancelled: &'a dyn Fn() -> bool,
 }
 
@@ -99,29 +111,53 @@ impl<R: Read> Read for Bounded<'_, R> {
         }
         let n = self.inner.read(buf)?;
         self.read += n as u64;
-        if self.read > UNPACKED_MAX {
-            return Err(std::io::Error::other(format!("more than {UNPACKED_MAX} bytes unpacked")));
+        if self.read > self.max {
+            return Err(std::io::Error::other(format!("more than {} bytes unpacked", self.max)));
         }
         Ok(n)
     }
 }
 
-/// The shipped files of the mod at `path` (`None`: the root) in the commit the `.tar.gz` `bytes` holds, read as
-/// [`crate::sources::read_folder`] reads a checkout: [`crate::files::ships`] from the mod's folder, a link as a file
-/// holding its target (git's checkout with `core.symlinks` off), sorted. Refused: an archive without exactly one top
+/// The shipped files of the mod at `path` (`None`: the root) in the commit the `.tar.gz` `src` holds (read as it
+/// streams: the download's file), written into the folder `into` (each file made new) as
+/// [`crate::sources::read_folder`] would read a checkout: [`crate::files::ships`] from the mod's folder, a link as a
+/// file holding its target (git's checkout with `core.symlinks` off). Refused: an archive without exactly one top
 /// folder, a name that leaves it, one of the mod's names the mod store refuses
 /// ([`content::archive::check_file_name`]: a device, short or trailing-dot name, ...) or met twice (a case apart
-/// included), anything but files, folders and links in the
-/// mod, more than [`MOD_MAX`] bytes or [`crate::files::FILES_MAX`] files in the mod, more than [`UNPACKED_MAX`]
-/// unpacked or [`ENTRIES_MAX`] entries in all. `cancelled` when the caller cancels.
-pub fn read(bytes: &[u8], path: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Vec<(String, Vec<u8>)>, OpError> {
+/// included), anything but files, folders and links in the mod, more than [`DOWNLOAD_MAX`] bytes,
+/// `mod_store::FILE_MAX` in one file or [`crate::files::FILES_MAX`] files in the mod, more than [`UNPACKED_MAX`]
+/// unpacked or [`ENTRIES_MAX`] entries in all, more than the room on `into`'s disk (`no_space`). `cancelled` when the
+/// caller cancels. What it wrote is left in `into` on an error: the caller's scratch folder, removed with it.
+///
+/// Each file is written to a file of its own in `into`, named by its place in the archive, never by its name: the
+/// files given back keep the archive's names as they are (each beside the file holding its bytes), which a folder on a
+/// disk that ignores case would not (`assets/a` and `Assets/b` in one folder there).
+pub fn read(
+    src: impl Read,
+    path: Option<&str>,
+    into: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Vec<(String, std::path::PathBuf)>, OpError> {
+    let free = game_files::disk::free_bytes(into);
+    read_bounded(src, path, into, cancelled, Bounds { mod_max: DOWNLOAD_MAX, unpacked_max: UNPACKED_MAX, free })
+}
+
+pub(crate) fn read_bounded(
+    src: impl Read,
+    path: Option<&str>,
+    into: &Path,
+    cancelled: &dyn Fn() -> bool,
+    bounds: Bounds,
+) -> Result<Vec<(String, std::path::PathBuf)>, OpError> {
     // (the cancel is told by the flag itself: the tar reader may wrap the stream's error in one of its own)
     let io = |e: std::io::Error| if cancelled() { OpError::new("cancelled", "cancelled") } else { bad(e) };
-    let stream = Bounded { inner: flate2::read::GzDecoder::new(bytes), read: 0, cancelled };
+    let fail = |p: &Path, e: std::io::Error| OpError::new("failed", format!("{}: {e}", p.display()));
+    let stream = Bounded { inner: flate2::read::GzDecoder::new(src), read: 0, max: bounds.unpacked_max, cancelled };
     let mut tar = tar::Archive::new(stream);
+    std::fs::create_dir_all(into).map_err(|e| fail(into, e))?;
     let mut top: Option<String> = None;
-    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
+    let mut files = Vec::new();
     let mut total = 0u64;
     for (n, entry) in tar.entries().map_err(io)?.enumerate() {
         if n >= ENTRIES_MAX {
@@ -173,37 +209,86 @@ pub fn read(bytes: &[u8], path: Option<&str>, cancelled: &dyn Fn() -> bool) -> R
         if !seen.insert(key) {
             return Err(bad(format!("{rel}: two entries of one name")));
         }
-        if files.len() >= crate::files::FILES_MAX {
+        if seen.len() > crate::files::FILES_MAX {
             return Err(bad(format!("more than {} files", crate::files::FILES_MAX)));
         }
-        let data = match kind {
+        let file = into.join(format!("{}.file", files.len()));
+        let mut out = std::fs::File::create_new(&file).map_err(|e| fail(&file, e))?;
+        let size = match kind {
             tar::EntryType::Regular | tar::EntryType::Continuous => {
-                let mut b = Vec::new();
-                (&mut entry).take(MOD_MAX.saturating_sub(total).saturating_add(1)).read_to_end(&mut b).map_err(io)?;
-                b
+                // (one past what is left of either limit read: what tells the limit passed)
+                let left = bounds.mod_max.saturating_sub(total).min(mod_store::FILE_MAX).saturating_add(1);
+                std::io::copy(&mut (&mut entry).take(left), &mut out).map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::StorageFull { no_space(into, total, bounds.free) } else { io(e) }
+                })?
             }
             tar::EntryType::Symlink => {
                 let target = entry.link_name_bytes().ok_or_else(|| bad(format!("{rel}: a link with no target")))?;
-                target.into_owned()
+                std::io::Write::write_all(&mut out, &target).map_err(|e| fail(&file, e))?;
+                target.len() as u64
             }
             _ => return Err(bad(format!("{rel}: neither a file, a folder nor a link"))),
         };
-        total = total.saturating_add(data.len() as u64);
-        if total > MOD_MAX {
-            return Err(OpError::new("failed", format!("the mod in the archive holds more than {MOD_MAX} bytes")));
+        if size > mod_store::FILE_MAX {
+            return Err(OpError::new("failed", format!("{rel}: more than {} bytes", mod_store::FILE_MAX)));
         }
-        files.push((rel.to_owned(), data));
+        total = total.saturating_add(size);
+        if total > bounds.mod_max {
+            return Err(OpError::new(
+                "failed",
+                format!("the mod in the archive holds more than {} bytes", bounds.mod_max),
+            ));
+        }
+        if bounds.free.is_some_and(|f| total > f) {
+            return Err(no_space(into, total, bounds.free));
+        }
+        files.push((rel.to_owned(), file));
     }
     if top.is_none() {
         return Err(bad("it is empty"));
     }
-    files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
     Ok(files)
+}
+
+fn no_space(into: &Path, total: u64, free: Option<u64>) -> OpError {
+    OpError::new(
+        "no_space",
+        format!("{}: the mod's files pass {total} bytes, {} free on its disk", into.display(), free.unwrap_or(0)),
+    )
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{read, url};
+    use super::{Bounds, UNPACKED_MAX, read_bounded, url};
+    use crate::download::DOWNLOAD_MAX;
+
+    /// The mod's files [`super::read`] writes from `tgz` (with no limit of the disk's room), read back sorted: or why
+    /// it refused.
+    fn read(
+        tgz: &[u8],
+        path: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Vec<(String, Vec<u8>)>, crate::ops::OpError> {
+        read_with(tgz, path, cancelled, Bounds { mod_max: DOWNLOAD_MAX, unpacked_max: UNPACKED_MAX, free: None })
+    }
+
+    fn read_with(
+        tgz: &[u8],
+        path: Option<&str>,
+        cancelled: &dyn Fn() -> bool,
+        bounds: Bounds,
+    ) -> Result<Vec<(String, Vec<u8>)>, crate::ops::OpError> {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = crate::testing::Scratch::new(&format!("targz-{n}"));
+        let into = tmp.path().join("mod");
+        let mut files: Vec<(String, Vec<u8>)> = read_bounded(tgz, path, &into, cancelled, bounds)?
+            .into_iter()
+            .map(|(rel, p)| (rel, std::fs::read(&p).unwrap()))
+            .collect();
+        files.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        Ok(files)
+    }
 
     /// A `.tar.gz` of `entries` (a name; `Some` a file's bytes, `None` a folder), as a host's archive lays one out.
     pub(crate) fn targz(entries: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
@@ -328,12 +413,37 @@ pub(crate) mod tests {
         assert_eq!(e.code, "cancelled");
     }
 
+    /// F5: the archive's names are kept as they are, each file's bytes in a file named by its place, never by its
+    /// name: a folder on a disk that ignores case would give `assets/a` and `Assets/b` one spelling.
+    #[test]
+    fn the_files_keep_the_archive_s_names() {
+        let tgz = targz(&[
+            ("r/", None),
+            ("r/mod.toml", Some(b"m")),
+            ("r/assets/a.txt", Some(b"a")),
+            ("r/Assets/b.txt", Some(b"b")),
+        ]);
+        let tmp = crate::testing::Scratch::new("targz-names");
+        let into = tmp.path().join("mod");
+        let bounds = Bounds { mod_max: DOWNLOAD_MAX, unpacked_max: UNPACKED_MAX, free: None };
+        let mut files = read_bounded(&tgz[..], None, &into, &|| false, bounds).unwrap();
+        files.sort();
+        let names: Vec<&str> = files.iter().map(|(r, _)| r.as_str()).collect();
+        assert_eq!(names, ["Assets/b.txt", "assets/a.txt", "mod.toml"]);
+        for (rel, p) in &files {
+            assert_eq!(p.parent(), Some(into.as_path()), "{rel}");
+            assert!(p.file_name().unwrap().to_string_lossy().ends_with(".file"), "{rel}: {}", p.display());
+        }
+    }
+
     #[test]
     fn unpacked_bytes_are_bounded_before_the_hash_is_checked() {
-        // (files the mod never keeps (a dot folder) still count: zeros just past UNPACKED_MAX, refused before the end)
-        let zeros = vec![0u8; 64 << 20];
+        assert_eq!(UNPACKED_MAX, 2 * DOWNLOAD_MAX);
+        // (files the mod never keeps (a dot folder) still count: zeros just past the limit, refused before the end; a
+        // limit of 1 MiB here, 16 GiB for a real archive)
+        let zeros = vec![0u8; 64 << 10];
         let mut b = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
-        for i in 0..(super::UNPACKED_MAX / zeros.len() as u64 + 1) {
+        for i in 0..((1 << 20) / zeros.len() as u64 + 1) {
             let mut h = tar::Header::new_gnu();
             h.set_entry_type(tar::EntryType::Regular);
             h.set_size(zeros.len() as u64);
@@ -341,7 +451,21 @@ pub(crate) mod tests {
             b.append_data(&mut h, format!("r/.big/{i}"), &zeros[..]).unwrap();
         }
         let tgz = b.into_inner().unwrap().finish().unwrap();
-        let e = read(&tgz, None, &|| false).unwrap_err();
+        let bounds = Bounds { mod_max: DOWNLOAD_MAX, unpacked_max: 1 << 20, free: None };
+        let e = read_with(&tgz, None, &|| false, bounds).unwrap_err();
         assert_eq!(e.code, "failed", "{}", e.text);
+    }
+
+    /// The mod's files are written to the disk, never held in memory: held to the mod's limit of bytes (8 GiB) and to
+    /// the room on the disk they are written to.
+    #[test]
+    fn the_mods_bytes_are_bounded_by_its_limit_and_the_disks_room() {
+        let tgz = targz(&[("r/mod.toml", Some(b"1")), ("r/a.bin", Some(&[7u8; 5000]))]);
+        let fits = Bounds { mod_max: 5001, unpacked_max: UNPACKED_MAX, free: Some(5001) };
+        assert_eq!(read_with(&tgz, None, &|| false, fits).unwrap().len(), 2);
+        let over = Bounds { mod_max: 5000, unpacked_max: UNPACKED_MAX, free: None };
+        assert_eq!(read_with(&tgz, None, &|| false, over).unwrap_err().code, "failed");
+        let full = Bounds { mod_max: DOWNLOAD_MAX, unpacked_max: UNPACKED_MAX, free: Some(4000) };
+        assert_eq!(read_with(&tgz, None, &|| false, full).unwrap_err().code, "no_space");
     }
 }

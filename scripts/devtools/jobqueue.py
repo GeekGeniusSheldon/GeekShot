@@ -61,6 +61,7 @@ from . import cargoenv, common, procs, runset
 PRIO = {"high": 0, "normal": 1, "low": 2}
 AGING = 1800   # (seconds of waiting that move a ticket up one level)
 POLL = 1.0
+SAMPLE = 2.0   # (seconds between a running job's looks: _keep_apart's pinning and a timed run's noise samples)
 # (mode: (GPU use, CPU use). GPU: exclusive / shared / None. CPU: quiet (a timed run's own CPUs, nothing heavy beside it) /
 # heavy (a build slot) / light (a light slot) / None (counted in no slot))
 MODES = {
@@ -973,7 +974,7 @@ def _keep_apart(s, qdir, me, child, cpu, timing_cpus, other_cpus, noise, stop):
     """Every 2 s while the job runs. A timed run: builds started outside the queue move off its CPUs, and the noise is
     sampled. Any other job: onto the other CPUs while a timed run measures, all of them back after it"""
     pinned = False
-    while not stop.wait(2):
+    while not stop.wait(SAMPLE):
         if cpu == "quiet":
             own, beside = set(), set()
             for t in read_tickets(qdir, clean=False):

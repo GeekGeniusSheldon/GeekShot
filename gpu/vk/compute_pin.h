@@ -22,7 +22,7 @@
 // preparation built.
 //
 // RX_VK_COMPUTE_PIN=all: every compute program pinned, as before; =lanes: only those that see their lanes, on any
-// GPU. Unset: lanes on Mesa's Intel driver, where it was measured, all elsewhere. tests/test_compute_pin.py.
+// GPU. Unset: lanes on Mesa's Intel driver, where it was measured, all elsewhere. gpu/vk/tests/compute/compute_pin.cpp.
 #pragma once
 
 #include <cstdint>

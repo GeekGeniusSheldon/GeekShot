@@ -24,6 +24,10 @@ pub mod tables;
 pub mod fixtures;
 
 pub use host::{HostList, HostSite, HostValue};
+/// The most bytes of a name the game reads from `mod_sites.txt` for a function a mod calls.
+pub const LISTED_NAME_MAX: usize = 63;
+/// The most bytes of an argument's or a result's name the game reads from that list.
+pub const LISTED_ARG_MAX: usize = 31;
 pub use signature::{MAX_WORDS, MaskedWord, Signature};
 pub use table::{
     Anchor, AnchorKind, Arg, ArgType, CodeSite, End, Fingerprint, Form, Guard, Kind, Part, RegClass, Returns, Rule,

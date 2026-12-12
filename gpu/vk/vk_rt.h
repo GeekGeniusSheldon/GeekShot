@@ -35,7 +35,7 @@ namespace rt {
 /// vk_draw.cpp's checkpoint_kind 'R'; the marker's key is the name's index in a table, never the pointer). `name` is a
 /// string literal: the table keeps it, and the report prints it after the frame that set it. Recorded through
 /// vk_work.h, as the work after it: before the boundary of a call that records into cmd itself. Nothing is recorded
-/// while the checkpoints are off (tests/test_rt_checkpoints.py: every dispatch and build here has a marker)
+/// while the checkpoints are off (gpu/vk/tests/rt/rt_checkpoints.cpp: every dispatch and build here has a marker)
 template <size_t N> inline void rt_mark(VkCommandBuffer cmd, const char (&name)[N]) {
     checkpoint_name_mark(cmd, name);
 }
@@ -91,7 +91,7 @@ struct TempSetLayout {
     TempSetLayout() = default;
     TempSetLayout(const TempSetLayout&) = delete;
     TempSetLayout& operator=(const TempSetLayout&) = delete;
-    ~TempSetLayout();   // (vk_rt_scene.cpp: a header calls no vkDestroy*, tests/test_recorder_sync.py)
+    ~TempSetLayout();   // (vk_rt_scene.cpp: a header calls no vkDestroy*, gpu/vk/tests/recorder/recorder_sync.cpp)
 };
 /// What a part's maker made before a later step failed, destroyed, each handle set back to none (vk_rt_scene.cpp)
 void unmake(VkPipeline& p);

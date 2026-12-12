@@ -1,0 +1,15 @@
+# Pieces of host/posix/win32_posix.c the POSIX layer's checks compile (tests/README.md, "Cuts").
+
+# (cv_wake: the condition variables over a futex, and the guest atomics' wait and wake)
+[posix_cv_wake]
+source = "host/posix/win32_posix.c"
+parts = [{between = ["static struct timespec rel_ms(", "/* (any size:"]},
+         {between = ["int hos_posix_wait_atomic32(", "/* ---- time ---- */"]}]
+
+[[posix_cv_wake.mutant]]
+name = "a wake with no sleeper enters the kernel"
+replace = [["if (!__atomic_load_n(&cv->waiters, __ATOMIC_SEQ_CST)) return;", ""]]
+
+[[posix_cv_wake.mutant]]
+name = "a guest atomic's single wake wakes them all"
+replace = [["all ? INT_MAX : 1", "INT_MAX"]]

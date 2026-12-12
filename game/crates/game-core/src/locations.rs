@@ -64,6 +64,10 @@ locations! {
     items_pickUpWindow = "items.pickUpWindow",
     /// The manager's look-up of one of its screens by its key (the manager, the key).
     items_uiScreen = "items.uiScreen",
+    /// Screen manager lookup by the screen name hash.
+    minimap_find = "minimap.find",
+    /// The map screen vtable shared by the minimap and the pause map.
+    minimap_class = "minimap.class",
     /// Gets the native array of usable-item or equipment candidate groups.
     items_shortcutGroups = "items.shortcutGroups",
     /// Resolves a candidate group in the native list for the current player.
@@ -134,6 +138,10 @@ locations! {
     actors_cctChangePosition = "actors.cctChangePosition",
     /// The actor's own position set (SeqOneShotSetPlayerPos's), direct with flag 0.
     actors_setPositionDirect = "actors.setPositionDirect",
+    /// An actor handle's slot released: (slot, 1), the slot cleared when the handle is freed; 1 when it was.
+    actors_handleRelease = "actors.handleRelease",
+    /// The owned horse manager's (OwnedHorseMgr's) vtable: owned.horseWait acts on that manager only.
+    actors_ownedHorseVtable = "actors.ownedHorseVtable",
     /// The character controller's rotation change.
     actors_cctChangeRotation = "actors.cctChangeRotation",
     /// The character controller's velocity set.
@@ -350,6 +358,8 @@ locations! {
     saves_noticeOwner = "saves.noticeOwner",
     /// The save and load list screen's vtable.
     saves_listScreenVtable = "saves.listScreenVtable",
+    /// The title's button wait node's vtable.
+    title_waitNodeVtable = "title.waitNodeVtable",
     /// The list's button wait node's vtable.
     saves_waitNodeVtable = "saves.waitNodeVtable",
     /// The app menu overlay's vtable.

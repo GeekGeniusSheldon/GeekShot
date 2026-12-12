@@ -191,7 +191,9 @@ pub fn walk(tree: &dyn Tree, dir: &Path, rel: &str, depth: usize) -> Vec<Spot> {
 fn walk_into(tree: &dyn Tree, dir: &Path, rel: &str, depth: usize, out: &mut Vec<Spot>) {
     let is_dir = |name: &str| tree.kind(&dir.join(name)) == Some(Kind::Dir);
     let manifest = depth > 0 && tree.kind(&dir.join(mod_manifest::NAME)) == Some(Kind::File);
-    let (romfs, exefs, cheats) = (is_dir("romfs"), is_dir("exefs"), is_dir("cheats"));
+    // (the emulators' RomFS folders: romfs/, romfslite/ and romfs_ext/'s patches and stubs)
+    let romfs = is_dir("romfs") || is_dir("romfslite") || is_dir("romfs_ext");
+    let (exefs, cheats) = (is_dir("exefs"), is_dir("cheats"));
     let patch_set = depth > 0 && !romfs && !exefs && !cheats && !manifest && is_patch_set(tree, dir);
     if depth > 0 && (manifest || romfs || exefs || cheats || patch_set) {
         let what = What::Folder { manifest, romfs, exefs, cheats, patch_set };

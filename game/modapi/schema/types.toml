@@ -68,8 +68,8 @@ since = "0.1"
 doc = """This run's title skip (`storage.saves.titleSkip`): where it is, and the save. Frozen."""
 fields = [
   { name = "state", type = "TitleSkipState", doc = "Where the skip is." },
-  { name = "slot", type = "int?", doc = "The save's slot, once one was chosen; else null." },
-  { name = "save", type = "string?", doc = "The save's `progress.sav`, once one was chosen; else null." },
+  { name = "slot", type = "int?", doc = "The candidate folder number, or null if unknown. In picked, the slot actually selected." },
+  { name = "save", type = "string?", doc = "The candidate progress file, or null if unavailable. In picked, the selected save's progress file." },
   { name = "why", type = "string?", doc = "With `refused` or `failed`: why, for the log; else null." },
 ]
 
@@ -79,11 +79,11 @@ since = "0.1"
 doc = "Where a title skip is (`TitleSkip.state`)."
 values = [
   { name = "none", doc = "No skip was asked for this run." },
-  { name = "waiting", doc = "A save is chosen; the game has not read its title graph yet." },
+  { name = "waiting", doc = "A candidate is waiting for the title graph or the title's Continue button." },
   { name = "changed", doc = "The title graph was served changed: the save is picked once the title has started." },
-  { name = "picked", doc = "The save is picked: the game loads it, with no title screen." },
+  { name = "picked", doc = "The save is selected and the game loads it." },
   { name = "refused", doc = "Nothing was changed and the title shows: no save the file list can load, a graph of another shape, or asked too late." },
-  { name = "failed", doc = "The graph was changed but the save could not be picked: the game loads the save its list last held." },
+  { name = "failed", doc = "The automatic skip changed the graph but could not select a save. The game may load its previous selection." },
 ]
 
 [[enum]]
@@ -237,7 +237,7 @@ doc = """What `player.set` changes: each field given is written, each left out i
 instead. A field this version does not have is an ArgumentError."""
 fields = [
   { name = "life", type = "QuarterHearts", doc = "Link's health, 0 to his heart containers (`maxLife`)." },
-  { name = "rupees", type = "int", doc = "The rupees he carries, 0 to 999 (not his wallet's size: `player.state().maxRupees` says it)." },
+  { name = "rupees", type = "int", doc = "The rupees he carries, 0 to his wallet's size (`maxRupees`)." },
 ]
 
 # ---- the game's moments (docs/modding/game-events.md; where each comes from in the game: docs/dev/reference/game-events.md) ----
@@ -811,7 +811,7 @@ fields = [
   { name = "location", type = "string", doc = "The place, as `items.checked` names it: `map/id` (`KokiriForest/00a1b2c3d4e5f607`), or the id alone (16 hex digits). The id names the place; the map is not compared." },
   { name = "gives", type = "string", doc = "An event's give: the item the game would give, by its actor's name (`Item_Melody_SariaSong`, `Item_Bottle_Empty`)." },
   { name = "map", type = "string", doc = "With `gives`: only in this map (`state().map`'s name: `LostWoods`); left out, any." },
-  { name = "giver", type = "string", doc = "With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper. The gifts of an event flow are given by the game's own system actor and match no giver: name those by `map`." },
+  { name = "giver", type = "string", doc = "With `gives`: only from this giver, by its placement's id (16 hex digits): an NPC whose own tree gives, as a shopkeeper, else the actor that started the event giving it (a game chest's item-get event; a chest's reward is its `location`'s, which changes the item it shows too). An event whose starter has no placement matches no giver: name it by `map`." },
 ]
 
 [[record]]
@@ -2796,6 +2796,63 @@ fields = [
   { name = "renderSize", type = "string", doc = "The first render line, when asked: the size the 3D is drawn at, as the last frame drew it; \"\" otherwise." },
   { name = "renderUpscale", type = "string", doc = "The second: what upscales it, with its anti-aliasing; \"\" otherwise." },
 ]
+
+# ---- the title screen's buttons (game.titleMenu) ----
+
+[[enum]]
+name = "TitleButton"
+since = "0.1"
+doc = "A button of the title screen a mod can take over."
+values = [
+  { name = "continueGame", doc = "Continue, shown when there is a save." },
+]
+
+[[record]]
+name = "TitleMenuPress"
+since = "0.1"
+doc = "What a title screen button's `pressed` carries."
+fields = [
+  { name = "frame", type = "int", doc = "The game frame it was heard in (`Frame.frame`)." },
+]
+
+[[record]]
+name = "SaveSlot"
+since = "0.1"
+doc = "A save slot of the Normal Quest that holds a save (`storage.saves.slots`). Frozen."
+fields = [
+  { name = "slot", type = "int", doc = "The slot's number as the game counts them, 0 to 49. Not always its folder's: past the first six, slot 6 is the folder `slot_12`, slot 7 `slot_14`, and so on." },
+  { name = "savedAt", type = "int", doc = "When it was saved: seconds since 1 January 1970, UTC." },
+]
+
+[[handle]]
+name = "TitleMenuButton"
+since = "0.1"
+release = "release"
+doc = "A button of the title screen the mod has taken over. Released (`release()`, a `using` block's end, the mod's stop), it is the game's again."
+
+[[handle.function]]
+name = "load"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Loads the save in a slot, from the title screen, as the game's own list does. Call it after `pressed`, while the title is still up: from the menu the press opened. The game loads it over the next frames. A slot with no save the game can load is left, with a line in the log, and the title stays. A ContextError off the title or before the player has chosen the button (choosing another button ends it), a StaleHandleError once the button is released, a PermissionError once the permission is taken back."
+params = [{ name = "slot", type = "int", doc = "The slot's number, 0 to 49 (`SaveSlot.slot`)." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Gives the button back to the game. A second release does nothing."
+
+[[handle.event]]
+name = "pressed"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 36
+payload = "TitleMenuPress"
+doc = "The player chose the button (A, or a click)."
 
 # ---- the pause menu's buttons (game.pauseMenu) ----
 

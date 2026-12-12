@@ -17,6 +17,15 @@ The Graphics tab's image was removed with the menu's rewrite as a script system 
 helper drew the old menu. A new capture waits for a game-free way to draw the new one. Earlier images and their source
 reviews remain in repository history.
 
+The Mod packs guide uses Slint previews of Installed and Export from `ui/modpacks.slint` with fictional
+packs and save counts. Check the selected pack, buttons, save count, update badge and export field labels
+when refreshing them. The companion launcher guide uses the same two previews.
+
+The seven earlier captures still show the steps for first setup, ordinary saves and adding mods. The pack
+preview adds navigation tabs and changes the Home layout, but the illustrated actions retain their labels
+and purpose. The guides explain how to get to a pack's own saves and mods. The original capture dates
+and versions remain in the manifest.
+
 An entry's `captured_source` records the capture inputs and its `reviewed_source.revision` the Git commit last compared
 with the image. Verify them with `scripts/check_guide_screenshots.py --review-sources`.
 These are real maintained views rendered with synthetic state, not screenshots of a running game or a claim of
@@ -68,7 +77,7 @@ From the Longshot checkout, using only Python's standard library:
 python -I -B scripts/check_guide_screenshots.py
 python -I -B scripts/check_guide_screenshots.py --review-sources
 python -I -B scripts/check_guide_screenshots.py --review-sources --launcher-source /path/to/LongshotLauncher
-python -I -B tests/test_guide_screenshots.py
+python -I -B -m unittest tests/py/test_guide_screenshots.py
 ```
 
 The default check validates PNG signature/header dimensions and SHA-256, manifest fields, and safe local paths.
@@ -89,7 +98,7 @@ reviewing the fixture's effect. Do not copy fresh hashes into the manifest merel
 `.forgejo/workflows/ci.yml`'s `third-party` job ("Third-party parts and guide screenshots") is an offline, read-only check on **every pull request** and each
 push to `main`, plus manual dispatch. Checking every PR avoids path-filter gaps when a recorded dependency moves
 or a shared header changes. It runs source review and the checker's regression tests; it does not build the fixture
-or access game files. The ordinary game-free test runner also discovers `tests/test_guide_screenshots.py`.
+or access game files. The ordinary game-free test runner also discovers `tests/py/test_guide_screenshots.py`.
 
 Whether its status runs on fork PRs and blocks merging depends on the
 repository's runner and branch-protection configuration, which CI does not change.

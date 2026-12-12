@@ -190,7 +190,7 @@ its id; the primitives' layout `gpu/vk/mod_world.h`), and draws in `gpu/vk/vk_wo
 World roots of `occlude="depth"` from the atlas the overlays draw them into (`world_labels_*` in
 `gpu/vk/vk_world_layer.h`; `gpu/vk/vk_ui.cpp`, `gpu/vk/vk_paint.h` `offscreen`). The rules are
 [architecture: the world layer](../dev/reference/architecture.md#the-world-layer). Checked by
-`api::services::gfx`'s tests and `tests/test_gfx_world.py`.
+`api::services::gfx`'s tests and `gpu/vk/tests/world/`.
 `RX_VK_WORLD=0` draws no mod's shapes, for an A/B.
 
 Models: the file is read by `content::assets::gltf` (`game/crates/content/src/assets/gltf.rs`: the GLB or JSON, its
@@ -199,7 +199,7 @@ buffers, accessors, nodes and materials, every offset and count checked) on the 
 it as a shape. `longshot-game::world` publishes the models as their own list (`game_world_models`, `GameWorldModel` and
 `GameModelMesh` in `game/game.h`), the renderer copies and checks each mesh once by its id (`gpu/vk/world_models.h`)
 and draws them in `gpu/vk/vk_world_layer.cpp` (`draw_models`, shaders `model.vert` and `model.frag`). Checked by
-`content`'s, `api::services::models`' and `longshot-game::world`'s tests and `tests/test_gfx_world.py`
+`content`'s, `api::services::models`' and `longshot-game::world`'s tests and `gpu/vk/tests/world/`
 (`tests/world_models_test.cpp`).
 
 ### What a game run must confirm

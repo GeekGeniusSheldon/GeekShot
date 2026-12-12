@@ -1,0 +1,38 @@
+# Pieces of the renderer's fatal paths its checks compile (tests/README.md, "Cuts"). Each is debt.
+
+[lost_wait_pieces]
+source = "gpu/vk/vk_replay.cpp"
+between = [
+  "/// (longshot) What the calling thread's last wait on the recordings' timeline came back with",
+  "} // namespace\nuint64_t vk_timeline_completed()",
+]
+
+[lost_wait_fns]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { block = "void vk_timeline_wait(uint64_t v) {" },
+  { block = "static void wait_rec_seq(uint64_t seq, uint64_t timeout_ns, int* ok) {" },
+]
+
+[rnh_head]
+source = "gpu/vk/vk_main.cpp"
+between = [
+  "// (longshot, issue 1280) The renderer's C++ allocations at Windows' commit limit",
+  "static void new_sleep_ms(int ms)",
+]
+
+[rnh_body]
+source = "gpu/vk/vk_main.cpp"
+block = "void new_refused() {"
+
+[[rnh_body.mutant]]
+name = "a refusal a while after the last try continues its wait"
+replace = [
+  ["if (t_new_tries && steady_ms() - t_new_last_ms > kNewApartMs) t_new_tries = 0;", ""],
+]
+
+[[rnh_body.mutant]]
+name = "a NewNothrow scope's new waits"
+replace = [
+  ["if (t_new_nothrow) throw std::bad_alloc();", ""],
+]

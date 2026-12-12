@@ -1491,7 +1491,7 @@ fn call_args(
         let structured = i < 32 && (f.json_args >> i) & 1 == 1;
         let record = i < 32 && (f.record_args >> i) & 1 == 1;
         let arg = if structured {
-            values::to_json(m, a)
+            values::to_json(m, a, f.path == "hooks.call")
         } else if record {
             // (a record's bit is a list of records' too: an array goes as one, anything else as a record)
             values::to_record_list(m, a)

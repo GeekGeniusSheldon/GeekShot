@@ -1,0 +1,57 @@
+# Pieces of the uniform updates' and snapshot's code the checks compile (tests/README.md, "Cuts").
+
+[ub_update_struct]
+source = "gpu/vk/vk_replay.cpp"
+between = ["struct UbUpdate {", "};"]
+
+[ub_gap_fn]
+source = "gpu/vk/vk_replay.cpp"
+block = "bool ub_gap(std::deque<UbUpdate>::const_iterator first"
+
+[[ub_gap_fn.mutant]]
+name = "a gap's left edge is the first update's end, not the nearest"
+replace = [["if (end <= addr && end > left) left = end;", "if (end <= addr && !left) left = end;"]]
+
+[ub_word_cache]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{between = ["struct UbWord {", "// (a range an update does overlap:"]}, {block = "bool ub_read(uint64_t addr, void* dst, uint64_t n) {"}]
+
+[[ub_word_cache.mutant]]
+name = "the old index: words 512 bytes apart share a slot"
+replace = [["(word + (word >> 7) + (word >> 14)) & 127", "word & 127"]]
+
+[[ub_word_cache.mutant]]
+name = "a kept word ignores its page's stamp"
+replace = [["|| w.page != memory_page_stamp(addr)) return false;", ") return false;"]]
+
+[ub_batch]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "BufferRef gpu_piece_bind(uint64_t gpu, uint64_t& n) {"}, {block = "bool gpu_put(VkCommandBuffer cmd, const BufferRef& b, const uint8_t* d, uint64_t k) {"},
+         {between = ["struct UbBatch {", "/// Whether k bytes"]}, {block = "bool ub_batch_add(UbBatch& b,"},
+         {block = "void ub_batch_emit(VkCommandBuffer cmd, UbBatch& b) {"}, {block = "void flush_ub_updates(VkCommandBuffer cmd) {"}]
+
+[[ub_batch.mutant]]
+name = "no overlap rule"
+replace = [["    if (next != b.held.end() && next->first < at + k) return false;\n    if (next != b.held.begin() && std::prev(next)->second > at) return false;\n", ""]]
+
+[[ub_batch.mutant]]
+name = "no buffers rule"
+replace = [["    if (!b.regions.empty() && (b.src != src || b.dst != dst)) return false;\n", ""]]
+
+[[ub_batch.mutant]]
+name = "no batch barrier"
+replace = [["if (b.regions.empty()) return;\n    full_barrier(cmd);", "if (b.regions.empty()) return;"]]
+
+[ub_gpu_write_guard]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["struct GpuWrite {", "// (longshot, a card without 8-bit index buffers:"]},
+         {block = "void memory_recording_value(uint64_t value, uint64_t completed) {"}]
+replace = [["static const bool on = uniform_snapshot_on();", "const bool on = uniform_snapshot_on();"]]   # (the check turns it off and on)
+
+[[ub_gpu_write_guard.mutant]]
+name = "the last submission's writes let go at the next start, done or not"
+replace = [["if (w.value <= mem_completed) continue;", "continue;"]]
+
+[[ub_gpu_write_guard.mutant]]
+name = "noted with the snapshot off"
+replace = [["if (!on || !guest || !size) return;", "if (!guest || !size) return;"]]

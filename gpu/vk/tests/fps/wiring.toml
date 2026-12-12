@@ -1,0 +1,30 @@
+# The FPS counter's wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/vk_stats.cpp"
+has = [
+  "#include \"mfg_unlocker_rules.h\"",
+  "work.framegen_with = mfg_unlocker_rules::framegen_with(",
+  "dlss && mfg_unlocker_loaded()",
+]
+why = "the renderer fills framegen_with by the rules, looking at the DLLs only while DLSS FG makes the frames"
+
+[[rule]]
+file = "gpu/vk/mfg_unlocker_rules.h"
+has = ["CompareStringOrdinal("]
+why = "folders compare by Windows' own table on Windows"
+
+[[rule]]
+file = "game/crates/api/src/services/stats.rs"
+has = ["frame_generation_with:", "MFG_UNLOCKER"]
+why = "longshot/stats' FrameStats has frameGenerationWith, filled from framegen_with"
+
+[[rule]]
+file = "gpu/vk/settings/tick.cpp"
+has = ["    stats_tick();"]
+why = "renderer_tick measures the statistics a mod reads (stats_tick, longshot/stats)"
+
+[[rule]]
+file = "gpu/vk/vk_stats.cpp"
+has = ["if (fps_take(now, "]
+why = "stats_tick takes the counter's rates through fps_take, not the frames since launch over one second"

@@ -40,7 +40,7 @@ is accepted (its flag, or a typed yes when asked; nothing is downloaded without 
 The vendors' files are theirs, under their own licenses, fetched beside them. AMD's and Intel's ask for no acceptance step;
 one is asked all the same, as for NVIDIA's: one rule for all three, and nobody gets the files without having seen the terms.
 Players' builds fetch the same files themselves: longshot-builder (builder/crates/build-driver/src/runtimes.rs, --upscaler and
---accept-licenses), with the same pins, which tests/test_ngx_sdk.py keeps the same as these. This is the developers' and
+--accept-licenses), with the same pins, which tests/py/test_ngx_sdk.py keeps the same as these. This is the developers' and
 CI's way to the files (an SDK folder for LONGSHOT_NGX_SDK, CI's DLSS link check). The tests load it as a module.
 """
 import argparse

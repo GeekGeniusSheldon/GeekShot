@@ -578,6 +578,19 @@ pub fn actor_placement_id(actor: u64) -> Option<u64> {
     layout::PLACEMENT_ID.read(record)
 }
 
+/// An actor's placement id whether or not its record has bit 3 (the saved-by-id bit): the place's id, as a check list
+/// names it (and the chest's opened flag, `IsTreasureBoxOpen.<id>`), which a chest's record carries though its bit 3 is
+/// clear. `None` with no record, or an id that reads 0 or all ones (an actor no placement made: a system actor, an
+/// item made by the game). Bounded reads: any thread.
+#[must_use]
+pub fn actor_placement_key(actor: u64) -> Option<u64> {
+    if actor == 0 {
+        return None;
+    }
+    let record = layout::ACTOR_PLACEMENT.read_ptr(actor)?;
+    layout::PLACEMENT_ID.read(record).filter(|&id| id != 0 && id != u64::MAX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,7 +764,12 @@ mod tests {
         fake::write_u64(actor + 0x3d8, record);
         fake::write_u64(record + 0x88, 0x55);
         assert_eq!(actor_placement_id(actor), None);
+        assert_eq!(actor_placement_key(actor), Some(0x55), "the place's id, saved by it or not");
         fake::write_u32(record + 0x14, 0x8);
         assert_eq!(actor_placement_id(actor), Some(0x55));
+        fake::write_u64(record + 0x88, 0);
+        assert_eq!(actor_placement_key(actor), None, "an id of 0 names no place");
+        fake::write_u64(record + 0x88, u64::MAX);
+        assert_eq!(actor_placement_key(actor), None, "nor does an id of all ones");
     }
 }

@@ -17,4 +17,4 @@ Used by `api` (its build script), `longshot-builder from-source` and, as the com
 cargo test -p gen-shaders
 ```
 
-Unit tests on the repository's recipes and on made-up trees; no glslang is needed. `tests/test_fsr3_shaders.py` and `tests/test_host_shaders.py` compile the real sources.
+Unit tests on the repository's recipes and on made-up trees; no glslang is needed. `tests/compile_twice.rs` compiles the real sources (with glslang), and `tests/crt_shaders.rs` checks the CRT ports.

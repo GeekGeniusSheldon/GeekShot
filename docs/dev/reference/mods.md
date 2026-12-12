@@ -23,8 +23,21 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
   so a large mod of the player's own disk (a randomizer of whole game files) imports as it does by hand: no byte
   limit, at most `files::FILES_MAX` (500,000) files with its `mod.toml`, each at most `mod_store::FILE_MAX` (4 GiB),
   refused when the disk has not room for it; a zip keeps the archive reader's checks (each entry's ratio and declared
-  size, its paths, no links). `mod add` and downloads, still read into memory, keep `sources::MOD_MAX` (512 MiB). The
-  launcher keeps the same limits (its `src/mods/pick.rs`).
+  size, its paths, no links). `mod add` (a package or a folder of the player's own disk) has no byte limit either: a
+  package is copied once into a scratch folder of the cache, and that copy is read, checked and kept (the file given
+  may be written again meanwhile); it is kept as a package only when the game's own reader takes it (its limits), else
+  unpacked into a folder of the profile; a folder's files are copied into a folder beside the mod's, which takes its
+  place once complete (a mod added again from its own folder keeps it). A package's files are unpacked each into a
+  file of its own, named by its place in the archive, so the mod keeps the archive's names (a disk that ignores case
+  would join `assets/` and `Assets/`), and the mod's top folder in a zip is chosen by the names that ship (a
+  `__MACOSX/` beside it does not count). A download (a release's file, an `.lsmod` source, a git host's archive of a commit) is
+  at most `download::DOWNLOAD_MAX` (8 GiB): streamed to a file of the cache as it arrives and hashed on the way
+  (never held in memory), refused before a byte is written when the server says more or the cache's disk has no room
+  for it, stopped where the body runs past either, and its file removed on any error; a try that fails in a way that may
+  pass (a timeout, a connection cut) is tried again from the start, a new file each time (curl's own retries are off:
+  they would join two tries' bytes); a cancel is seen through the unpacking and the hashing too; it is then unpacked from the
+  file as above, the mod's files (a package's, a git checkout's) at most 8 GiB together. The launcher keeps its own
+  limits (its `src/mods/pick.rs`).
 - **A patch set** (a console pack's `atmosphere/exefs_patches/<name>/`, its `.ips` and `.pchtxt` in the folder itself,
   no `exefs/`) is the exception: it brings no code until it is imported. `Longshot.exe mod import <folder>` copies its
   files into a manifest mod's `exefs/`, with the permission `exefs`; until then the game's loader takes it as a mod of
@@ -44,9 +57,11 @@ game plays). A mod made for emulators keeps **their layout** (bare `romfs/`, `ex
 
 ## What a mod is (the game's loader, the emulators' layout)
 
-For the game's loader, a folder holding a `romfs`, `exefs` or `cheats` folder, or a patch set (`exefs_patches/<name>/`
-with `.ips` or `.pchtxt` in the folder). Files under `romfs` replace or add to
-the game's RomFS; the game still has to understand them. The loader reads no manifest and checks no format or file
+For the game's loader, a folder holding a `romfs`, `romfslite`, `romfs_ext`, `exefs` or `cheats` folder, or a patch set
+(`exefs_patches/<name>/` with `.ips` or `.pchtxt` in the folder). Files under `romfs` (and `romfslite`, under it)
+replace or add to the game's RomFS; the game still has to understand them. A `romfs/<path>.lspatch` is an asset patch of
+the game's file at `<path>`, and `romfs_ext/<path>.ips` and `.stub` patch or remove a file as the emulators do
+([files.md](../../modding/files.md#asset-patches)). The loader reads no manifest and checks no format or file
 type, and no host code runs from a mod.
 
 - **ExeFS patches** (`exefs/*.ips`, IPS32, `exefs/*.pchtxt`) are applied when the game is built, since its code is

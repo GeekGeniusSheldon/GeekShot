@@ -1,6 +1,6 @@
 //! The game's executable: its name on each OS, and the Windows game's resources (`exe_resources`, which its link
 //! takes): the manifest is always among them, as `longshot_manifest.res` in the build's folder with
-//! `res::manifest_res()`'s bytes, beside the icon when the tree has one (tests/test_utf8_paths.py checks the manifest
+//! `res::manifest_res()`'s bytes, beside the icon when the tree has one (host/tests/fs/utf8_text.cpp checks the manifest
 //! itself).
 
 use super::*;
@@ -77,7 +77,7 @@ fn the_desktop_and_window_icons_use_separate_resource_groups() {
 
 #[test]
 fn the_linux_game_is_named_longshot() {
-    // (NVIDIA's Linux driver files its shader cache by the program's file name alone: tests/test_driver_cache_folder.py)
+    // (NVIDIA's Linux driver files its shader cache by the program's file name alone: host/tests/driver/driver_env.cpp)
     assert_eq!(game_exe_name(true), "longshot-game");
     assert_eq!(game_exe_name(false), "longshot-game.exe");
 }

@@ -266,7 +266,7 @@ impl std::ops::AddAssign for NativeStats {
 /// NaN result's encoding (x86's default NaN is negative, it does not follow FPCR.DN, and which operand's NaN an
 /// operation passes on can differ). The other float operations (min and max, conversions, roundings, FMULX, the
 /// reciprocal steps) keep their check: their values, not only their NaNs, differ on x86; it still sends a subnormal
-/// operand to the exact semantics, and a result FTZ flushes is one FZ flushes too. tests/test_lifter_semantics.py runs
+/// operand to the exact semantics, and a result FTZ flushes is one FZ flushes too. tests/py/test_lifter_semantics.py runs
 /// both under the MXCSR this gives (`--fp-native`, and its fixed NaN cases always). Nothing else of `f` changes; the helpers no fast path calls any more are left for the
 /// compiler to drop.
 pub fn native(f: &mut Function) -> NativeStats {
@@ -343,7 +343,7 @@ pub fn nan_mid(f: &mut Function) -> NanMidStats {
     give_mid(f, false)
 }
 
-/// [`nan_mid`] with a wrong test, for tests/test_lifter_semantics.py's negative control only: the operands' lanes are
+/// [`nan_mid`] with a wrong test, for tests/py/test_lifter_semantics.py's negative control only: the operands' lanes are
 /// not tested, the fast value's alone, so a subnormal operand beside a NaN lane takes the middle path and is not
 /// flushed under FZ.
 #[doc(hidden)]

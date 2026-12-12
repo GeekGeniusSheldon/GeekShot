@@ -1,0 +1,45 @@
+# Pieces of the host's output preview code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check
+# needs belongs in a small header it can include.
+
+# (the preview's native window swap: the owner's swap, the queue's idle marker, the rollback at acquisition, the rebuild hook)
+[output_rollback]
+source = "host/nvn_native.c"
+between = ["/* An alternate native window and three output textures", "static void detached_probe_capture(Ctx *c, uint64_t owner, const nvn_win *win) {"]
+
+[output_rollback_tag]
+source = "host/nvn_native.c"
+between = ["        uint64_t preview = 0;\n        if (__atomic_load_n(&detached_idle_enabled", "        if (preview)\n"]
+
+# (the presentation queue's idle marker: which queue and life the window last presented belongs to)
+[output_queue_received]
+source = "host/nvn_native.c"
+between = ["void nvn_detached_present_received(", "/* Called while the native presentation thread"]
+
+[output_queue_record]
+source = "host/nvn_native.c"
+between = ["            detached_last_present_window = h2g(o);", "\n        }"]
+
+# (batch 21) the window procedure, whole
+[display_wndproc]
+source = "host/display.c"
+block = "static LRESULT CALLBACK wndproc("
+
+# (test_windows_display_startup: the display thread's start and the window's creation)
+[display_start]
+source = "host/display.c"
+parts = [{block = "static void display_start_failed("}, {block = "void hos_display_start(void)"}]
+
+[display_create_window]
+source = "host/display.c"
+between = ["hwnd = CreateWindowA(", "if (window_dpi(hwnd)"]
+
+# (startup_view: the renderer known to the host during its start, #2434)
+[startup_view]
+source = "host/rx_backend.c"
+parts = [{between = ["static const MkwVkRenderer *vk;", "/* The game registers its first textures"]},
+         {block = "int rx_start(void *hwnd) {"}, {block = "int rx_startup_view(LsStartupView *out) {"}]
+
+# (batch 33-34: the Output resolution as the host reads it, and the render-target pool it makes)
+[output_resolution]
+source = "host/nn_applet.c"
+between = ["/* (longshot) The Output resolution's line as the run has it", "HLE(_ZN2nn2oe16GetOperationModeEv)"]

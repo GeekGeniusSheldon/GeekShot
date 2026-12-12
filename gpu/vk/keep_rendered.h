@@ -1,5 +1,5 @@
 // How long a texture the GPU drew, unused, stays before the eviction pass lets it go (vk_texture.cpp).
-// tests/test_keep_rendered.py
+// gpu/vk/tests/texture/keep_rendered.cpp
 #pragma once
 #include <algorithm>
 #include <cstdint>

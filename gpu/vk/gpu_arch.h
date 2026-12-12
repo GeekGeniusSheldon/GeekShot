@@ -2,7 +2,7 @@
 // (longshot) GPU architecture classification in one place (gpu_arch.h), with no Vulkan calls or environment reads.
 // device_policy.h classifies DeviceFacts once from vendor ID, PCI device ID, device name and (for RADV GCN) 16-bit
 // stage-input support so architecture-specific rules and driver workarounds share one table instead of scattered PCI ID
-// lists and string checks. Verified by tests/test_gpu_arch.py.
+// lists and string checks. Verified by gpu/vk/tests/device/gpu_arch.cpp.
 #pragma once
 
 #include <cstdint>
@@ -59,7 +59,7 @@ inline const char* gpu_arch_name(GpuArch a) {
 
 // AMD RDNA 4 (GFX12): Navi 48 (0x7550 RX 9070 series, 0x7551 Radeon AI PRO R9700) and Navi 44 (0x7590 RX 9060 series),
 // with name matching as a fallback for future or uncatalogued GFX12 cards.
-// Kept self-contained: tests/test_mma_software.py extracts and compiles is_rdna4() on its own.
+// Kept self-contained: gpu/vk/tests/recompiler/mma_software_model.cpp extracts and compiles is_rdna4() on its own.
 inline bool is_rdna4(uint32_t vendor_id, uint32_t device_id, const char* device_name) {
     if (vendor_id != 0x1002) return false;
     if (device_id == 0x7550 || device_id == 0x7551 || device_id == 0x7590) return true;

@@ -1,7 +1,7 @@
 // The FSR 4 model classes inside AMD's Vulkan upscaler (gpu/vk/fsr4_models.h): find the provider vtables by their MSVC
 // RTTI type descriptors, check the 4.1.2 vtable shape, ask each provider's own IsSupported which model AMD picks for this
 // GPU, and (Windows) install the delegating IsSupported that answers for Lite. The PE parser takes a mapped image and its
-// size, so tests/test_fsr4_models.py can run it on a synthetic image without AMD's DLL or a GPU.
+// size, so gpu/vk/tests/fsr4/fsr4_models.cpp can run it on a synthetic image without AMD's DLL or a GPU.
 #include "fsr4_models.h"
 
 #include <algorithm>

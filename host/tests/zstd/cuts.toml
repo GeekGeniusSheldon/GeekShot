@@ -1,0 +1,34 @@
+# Pieces of the host's zstd decode (host/hos_zstd.c) its checks compile (tests/README.md, "Cuts").
+
+# (native_zstd: the whole file, over the check's hos.h)
+[zstd_host]
+source = "host/hos_zstd.c"
+parts = [{between = ["#include \"hos.h\"", "int hos_zstd_frames(Ctx *c) {"]}, {block = "int hos_zstd_frames(Ctx *c) {"}]
+
+[[zstd_host.mutant]]
+name = "the staging buffer's fill never stored"
+replace = [["                S_STAGED(g) = (uint32_t)staged;\n", ""]]
+
+
+[[zstd_host.mutant]]
+name = "the whole-buffer decode's DDict not passed"
+replace = [["ZSTD_decompress_usingDDict(z, GP(dst), room, GP(src), n, d->dd)", "ZSTD_decompress_usingDDict(z, GP(dst), room, GP(src), n, NULL)"]]
+
+# (native_zstd_first: the same, for first calls from two threads at once)
+[zstd_host_first]
+source = "host/hos_zstd.c"
+parts = [{between = ["#include \"hos.h\"", "int hos_zstd_frames(Ctx *c) {"]}, {block = "int hos_zstd_frames(Ctx *c) {"}]
+
+[[zstd_host_first.mutant]]
+name = "the switch published after its log line"
+replace = [["if (zs_publish(&mode, m) && m) hos_log(\"zstd: the game's whole-buffer decode on the host's libzstd %s (HOS_NATIVE_ZSTD_FRAMES)\", ZSTD_versionString());\n", "if (m) hos_log(\"zstd: the game's whole-buffer decode on the host's libzstd %s (HOS_NATIVE_ZSTD_FRAMES)\", ZSTD_versionString());\n        zs_publish(&mode, m);\n"]]
+
+
+[[zstd_host_first.mutant]]
+name = "the switch always stored: every first caller logs"
+replace = [["    int unset = -1;\n    return __atomic_compare_exchange_n(mode, &unset, m, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED);\n", "    __atomic_store_n(mode, m, __ATOMIC_RELAXED);\n    return 1;\n"]]
+
+
+[[zstd_host_first.mutant]]
+name = "a fallback logged under zs_lock"
+replace = [["    zs_unlock();\n    if (first) hos_log(", "    if (first) hos_log("], ["hos_log(\"zstd: a decode runs lifted: %s\", why);\n}", "hos_log(\"zstd: a decode runs lifted: %s\", why);\n    zs_unlock();\n}"]]

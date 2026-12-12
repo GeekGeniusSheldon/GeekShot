@@ -1,5 +1,5 @@
 //! Structural checks: every instruction the decoder accepts lowers to IR the verifier accepts, or says why not. What
-//! the IR computes is checked against Unicorn (tests/test_lifter_semantics.py).
+//! the IR computes is checked against Unicorn (tests/py/test_lifter_semantics.py).
 
 use super::*;
 use mir::{Function, Term};
@@ -47,26 +47,48 @@ fn every_simd_word_lowers_to_valid_ir() {
         (0xbf00_0000, 0x0d00_0000),
         (0x3a00_0000, 0x2c00_0000),
     ];
-    let (mut lowered, mut mid) = (0, NanMidStats::default());
+    // (the words drawn first, in the same order; then checked on a thread per part, each word as before)
+    let mut words = Vec::with_capacity(groups.len() * 100_000);
     for &(mask, value) in &groups {
         for _ in 0..100_000 {
-            let w = (xorshift(&mut state) & !mask) | value;
-            let Some(insn) = a64::decode(w) else { continue };
-            let mut f = Function::new(0x8000_0000);
-            let b = f.start;
-            if lower(&mut f, b, 0x8000_0000, &insn).is_ok() {
-                lowered += 1;
-                f.terminate(b, Term::Return);
-                if let Err(e) = f.verify() {
-                    panic!("{w:#010x} ({insn}): {e}\n{f}");
-                }
-                // (and with the float slow paths' middle path: its helpers verify too)
-                mid += nan_mid(&mut f);
-                if let Err(e) = f.verify() {
-                    panic!("{w:#010x} ({insn}) with the middle path: {e}\n{f}");
-                }
-            }
+            words.push((xorshift(&mut state) & !mask) | value);
         }
+    }
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let parts: Vec<Result<(usize, NanMidStats), String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = words
+            .chunks(words.len().div_ceil(threads))
+            .map(|part| {
+                scope.spawn(move || {
+                    let (mut lowered, mut mid) = (0, NanMidStats::default());
+                    for &w in part {
+                        let Some(insn) = a64::decode(w) else { continue };
+                        let mut f = Function::new(0x8000_0000);
+                        let b = f.start;
+                        if lower(&mut f, b, 0x8000_0000, &insn).is_ok() {
+                            lowered += 1;
+                            f.terminate(b, Term::Return);
+                            if let Err(e) = f.verify() {
+                                return Err(format!("{w:#010x} ({insn}): {e}\n{f}"));
+                            }
+                            // (and with the float slow paths' middle path: its helpers verify too)
+                            mid += nan_mid(&mut f);
+                            if let Err(e) = f.verify() {
+                                return Err(format!("{w:#010x} ({insn}) with the middle path: {e}\n{f}"));
+                            }
+                        }
+                    }
+                    Ok((lowered, mid))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("a part's thread")).collect()
+    });
+    let (mut lowered, mut mid) = (0, NanMidStats::default());
+    for part in parts {
+        let (l, m) = part.unwrap_or_else(|e| panic!("{e}"));
+        lowered += l;
+        mid += m;
     }
     assert!(lowered > 100_000, "{lowered} lowered");
     assert!(mid.mid > 1000 && mid.mid < mid.checks, "{mid:?}");
@@ -297,7 +319,7 @@ fn each_memory_ordering_class_lowers_with_its_ordering() {
     // only memory op, in its one
     // block, its address the base register, its value computed from the instruction's registers and its result written
     // to them (what they
-    // compute is tests/test_lifter_semantics.py's, against Unicorn, but for the exclusives', which it leaves out), a
+    // compute is tests/py/test_lifter_semantics.py's, against Unicorn, but for the exclusives', which it leaves out), a
     // store's or RMW's mark after it with its size. Each word is named: the decoder must agree, so a mistyped word does
     // not pass as another instruction. The writer's spelling of each is pinned in
     // llvm::tests::each_ordered_op_is_written_with_its_ordering)

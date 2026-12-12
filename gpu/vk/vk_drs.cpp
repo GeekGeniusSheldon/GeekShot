@@ -108,7 +108,7 @@ void drs_tick(double gpu_ms, double draws, double native_fps) {
     s.upscaler = u;
     s.saved_resolution = opts.resolution;
     s.min_percent = drs::min_percent_for_option(opts.drs_min_scale);
-    s.target_fps = drs::target_fps_for_option(opts.drs_target);
+    s.target_fps = drs::target_fps_for_option(opts.drs_target_fps);
     s.integrated_gpu = drs_integrated_gpu();
     s.enabled = true;
     const drs::Result r = drs::update(drs_state, s);

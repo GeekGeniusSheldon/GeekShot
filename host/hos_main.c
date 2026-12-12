@@ -338,7 +338,7 @@ int hos_camera_trace_enabled(void) {
    discrete card's own memory is not system memory and never counts. The kernel says which card is an APU through the
    amdgpu render node's device-info query (Mesa's `is_apu`), and how much it keeps through sysfs. Anything that can't be
    read counts for nothing: the warning stays. The query is written out here (checked against libdrm's header in
-   tests/test_low_memory_notice.py) so the build needs no libdrm. */
+   host/tests/memory/low_memory.c) so the build needs no libdrm. */
 #ifndef HOS_DRM_SYSFS
 #define HOS_DRM_SYSFS "/sys/class/drm"
 #define HOS_DRM_DEV "/dev/dri"
@@ -748,6 +748,7 @@ static int game_main(int argc, char **argv) {
         else if (hos_mod_arg(argv[i])) {}
         else if (!image) image = argv[i];
     }
+    const int romfs_given = hos_romfs_dir != NULL;
     static char beside_image[HOS_PATH_CAP], beside_romfs[HOS_PATH_CAP];
     if (!image) {   /* (longshot) started with nothing, as a game is: everything beside the executable (the builder's folder) */
         char dir[HOS_PATH_CAP];
@@ -777,6 +778,16 @@ static int game_main(int argc, char **argv) {
         /* (started as `game image.bin` with no --romfs: the romfs folder beside the image, as a start with nothing has it
            beside the executable, so the index beside the image is opened when that folder is not there) */
         if (!hos_romfs_dir && hos_romfs_dir_beside(image, romfs_beside, sizeof romfs_beside)) hos_romfs_dir = romfs_beside;
+        /* (a dump the builder could not link into the game folder, read where it is: it names it beside the image. Before
+           a romfs folder there: the note goes in and out with a build's swap, a folder may be half made or half removed) */
+        static char noted[HOS_PATH_CAP];
+        if (!romfs_given && hos_romfs_dir_noted(image, noted, sizeof noted)) {
+            if (!hos_romfs_is_dir(noted))
+                hos_fatal(NULL, "romfs_moved: the game reads its files from %s, which is not there. Put your dump back "
+                                "there, or build the game again from where it is now.", noted);
+            hos_romfs_dir = noted;
+            hos_log("romfs: read in place from the dump's folder %s", noted);
+        }
         if (hos_romfs_dir && GetFileAttributesA(hos_romfs_dir) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesA(index_path) != INVALID_FILE_ATTRIBUTES) {
             extern HosRomfsIndex *hos_romfs_index;   /* nn_fs.c */

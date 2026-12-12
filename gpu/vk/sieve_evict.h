@@ -1,4 +1,4 @@
-// (longshot) SIEVE (NSDI 2024) texture cache eviction rules: pure logic, no Vulkan, tested by tests/test_sieve_and_size_class.cpp.
+// (longshot) SIEVE (NSDI 2024) texture cache eviction rules: pure logic, no Vulkan, tested by gpu/vk/tests/texture/sieve_and_size_class.cpp.
 //
 // Pure LRU orders every texture solely by last_frame: a stream of one-hit-wonder cutscene or flyby textures pushes hot terrain
 // and character textures out of VRAM. SIEVE keeps a single `visited` bit per texture:

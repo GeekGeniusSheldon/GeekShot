@@ -5,7 +5,7 @@
 // HUD goes over the made frame's own scene, B + T * scene, as the game drew it over its picture: its glows, shadows and faint
 // icons show the made frame's background, not a halo of the real frame's. Where T is unknown, the frame as presented, as
 // before. In the picture's encoding: the frame is the picture sRGB-encoded (pq: the native HDR picture, encoded already).
-// (tests/test_fsr3fi_hud_layer.py compiles hud_over as C++, and makes fg_hud_composite_comp_spv.h: --write)
+// (gpu/vk/tests/framegen/fsr3fi_hud_layer.cpp compiles hud_over as C++)
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0, rgba8) uniform image2D made;   // a made frame (the set's copy of it), written over in place
 layout(binding = 1) uniform sampler2D shown;       // the game's frame as presented (fg_copy's crop, RGBA8)

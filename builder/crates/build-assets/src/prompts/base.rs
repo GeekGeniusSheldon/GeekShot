@@ -110,8 +110,8 @@ mod tests {
         assert_eq!(&b[at + 12..at + 27], &file[10..25]);
     }
 
-    /// The reader the game's was ported from (tests/oracles/prompts_base.c, the Button prompts mod's oracle), built
-    /// alone with tests/oracles/prompts_base_test.c, run on a synthetic file, its runs and its base.
+    /// The reader the game's was ported from (tests/support/oracles/prompts_base.c, the Button prompts mod's oracle), built
+    /// alone with tests/support/oracles/prompts_base_test.c, run on a synthetic file, its runs and its base.
     #[test]
     fn the_host_patches_the_stream() {
         let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
@@ -148,8 +148,8 @@ mod tests {
         let exe = d.join("prompts_base_test");
         let built = std::process::Command::new(&cc)
             .args(["-std=gnu11", "-O1", "-Wall", "-Wextra", "-Werror"])
-            .arg(repo.join("tests/oracles/prompts_base_test.c"))
-            .arg(repo.join("tests/oracles/prompts_base.c"))
+            .arg(repo.join("tests/support/oracles/prompts_base_test.c"))
+            .arg(repo.join("tests/support/oracles/prompts_base.c"))
             .arg("-o")
             .arg(&exe)
             .status()

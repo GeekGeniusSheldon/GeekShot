@@ -15,7 +15,7 @@
 // page takes from the GPU is the late pages' own business; this only completes the list.
 //
 // Not a page whose newest write is one the GPU made in place (no mirror: nothing is synced over it). Pure: no Vulkan.
-// Tests: tests/test_late_replay.py, tests/test_late_by_part.py (landed_by_part).
+// Tests: gpu/vk/tests/late/late_replay.cpp, gpu/vk/tests/late/late_by_part.cpp (landed_by_part).
 #pragma once
 #include <cstddef>
 #include <cstdint>

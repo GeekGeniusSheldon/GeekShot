@@ -1,6 +1,6 @@
 //! `longshot-builder dev site-hooks`: hook sites of the tables as the lift lowers them, each as a function a C test can
 //! call, so a test of a host callback runs the hook the game runs (the flag test, the call, a replaced call's return
-//! address and callee, a rule inline) and not a copy of it (tests/sitehooks.py).
+//! address and callee, a rule inline) and not a copy of it.
 //!
 //! Each site is lifted in a small function of its own (instructions assembled here, none from the game) with the site
 //! placed at its form's point, through the passes and the IR writer as the whole lift does, and wrapped in

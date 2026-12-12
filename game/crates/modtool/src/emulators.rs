@@ -118,7 +118,7 @@ fn title_folders(p: &Path) -> Vec<PathBuf> {
 }
 
 fn has_mod_folders(d: &Path) -> bool {
-    ["romfs", "exefs", "cheats"].iter().any(|n| real_dir(&d.join(n)))
+    ["romfs", "romfslite", "romfs_ext", "exefs", "cheats"].iter().any(|n| real_dir(&d.join(n)))
 }
 
 type Ini = BTreeMap<String, BTreeMap<String, String>>;
@@ -217,10 +217,13 @@ fn files_under(root: &Path) -> Vec<(String, u64)> {
     out
 }
 
-/// What a mod's folder holds: romfs files and bytes, ExeFS patches (`.ips`, `.pchtxt`) and code modules (the other
+/// What a mod's folder holds: romfs files and bytes (`romfs/` and `romfslite/`), `romfs_ext/` files (IPS patches and
+/// stubs), ExeFS patches (`.ips`, `.pchtxt`) and code modules (the other
 /// ExeFS files), cheat files.
 fn holds(folder: &Path) -> Value {
-    let romfs = files_under(&folder.join("romfs"));
+    let mut romfs = files_under(&folder.join("romfs"));
+    romfs.extend(files_under(&folder.join("romfslite")));
+    let ext = files_under(&folder.join("romfs_ext"));
     let exefs = files_under(&folder.join("exefs"));
     let is_patch = |n: &str| {
         let n = n.to_ascii_lowercase();
@@ -229,18 +232,20 @@ fn holds(folder: &Path) -> Value {
     let patches: Vec<&str> = exefs.iter().map(|(n, _)| n.as_str()).filter(|n| is_patch(n)).collect();
     let modules: Vec<&str> = exefs.iter().map(|(n, _)| n.as_str()).filter(|n| !is_patch(n)).collect();
     json!({"romfs_files": romfs.len(), "romfs_bytes": romfs.iter().map(|(_, s)| s).sum::<u64>(),
-           "patches": patches, "modules": modules, "cheats": files_under(&folder.join("cheats")).len()})
+           "romfs_ext": ext.len(), "patches": patches, "modules": modules,
+           "cheats": files_under(&folder.join("cheats")).len()})
 }
 
 /// What says two mods are the same, as the launcher has it: the paths and sizes of every file in their `romfs/`,
-/// `exefs/` and `cheats/` (links left out) and the bytes' hash of the code and cheat files up to 1 MiB; `None` with
+/// `romfslite/`, `romfs_ext/`, `exefs/` and `cheats/` (links left out) and the bytes' hash of the `romfs_ext/`, code
+/// and cheat files up to 1 MiB; `None` with
 /// no such file.
 pub fn fingerprint(folder: &Path) -> Option<String> {
     let mut lines = Vec::new();
-    for top in ["romfs", "exefs", "cheats"] {
+    for top in ["romfs", "romfslite", "romfs_ext", "exefs", "cheats"] {
         for (rel, size) in files_under(&folder.join(top)) {
             let mut line = format!("{top}/{rel}\0{size}");
-            if top != "romfs" && size <= 1 << 20 {
+            if !matches!(top, "romfs" | "romfslite") && size <= 1 << 20 {
                 let bytes = std::fs::read(folder.join(top).join(&rel)).unwrap_or_default();
                 line.push_str(&format!("\0{}", content::archive::sha256_hex(&bytes)));
             }
@@ -364,6 +369,17 @@ pub fn scan(places: &Places<'_>, mods_dir: Option<&Path>) -> Value {
 mod tests {
     use super::*;
     use crate::testing::Scratch;
+
+    #[test]
+    fn romfs_ext_revisions_of_one_size_differ_and_the_new_folders_are_held() {
+        let s = Scratch::new("emulators-ext");
+        s.write("a/romfs_ext/UI/x.bin.ips", "PATCH\0\0\0\0\x01AEOF");
+        s.write("a/romfslite/y.bin", "y");
+        s.write("b/romfs_ext/UI/x.bin.ips", "PATCH\0\0\0\0\x01BEOF");
+        assert_ne!(fingerprint(&s.path().join("a")), fingerprint(&s.path().join("b")));
+        let h = holds(&s.path().join("a"));
+        assert_eq!((h["romfs_files"].as_u64(), h["romfs_ext"].as_u64()), (Some(1), Some(1)));
+    }
 
     #[test]
     fn eden_and_ryujinx_mods_are_found_with_their_switches() {

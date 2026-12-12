@@ -1,0 +1,20 @@
+# Pieces of the renderer the FPS counter's checks compile (tests/README.md, "Cuts").
+
+[fps_take]
+source = "gpu/vk/vk_stats.cpp"
+block = "              double* shown_rate, double* game_rate) {"
+replace = [
+  ["              double* shown_rate", "bool fps_take(int64_t now, int64_t shown, int64_t game, int64_t* next, int64_t* last_shown, int64_t* last_game, double* shown_rate"],
+]
+
+[[fps_take.mutant]]
+name = "the first sample publishes the frames since launch"
+replace = [
+  ["if (have) {", "if (true) {"],
+]
+
+[[fps_take.mutant]]
+name = "a late sample's rate over a half-second"
+replace = [
+  ["(now - *next + 500000000) / 1e9", "0.5"],
+]

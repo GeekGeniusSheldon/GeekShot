@@ -48,6 +48,7 @@ fn template(rule: Rule) -> Template {
         Rule::SpawnRulesLife => ("hos_rules_spawn_life", &[X("target"), X("cell"), W("value")], Some("value")),
         Rule::QueryAnswer => ("hos_query_answer", &[X("node"), W("answer")], Some("answer")),
         Rule::RewardRulesDrop => ("hos_rewards_drop", &[X("drop"), X("info")], None),
+        Rule::RewardRulesContent => ("hos_rewards_content", &[X("node"), X("frame")], None),
         Rule::RewardRulesGift => ("hos_rewards_gift", &[X("frame"), X("node")], None),
         Rule::RewardRulesCount => ("hos_rewards_gift_count", &[X("frame"), W("count")], Some("count")),
         Rule::PriceRules => ("hos_rules_price", &[X("node"), X("shop"), X("at"), W("price")], Some("price")),

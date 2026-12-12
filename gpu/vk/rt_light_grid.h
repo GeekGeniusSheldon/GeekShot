@@ -1,6 +1,6 @@
 // (Ported from #1151, Drommedhar's emissive lights thread, GPL.)
 // The world light grid of the lantern lights (vk_rt_emitters.cpp, vk_rt_lights.cpp, shaders/rt_lights.glsl, docs/dev/reference/ray-tracing.md, Lantern lights).
-// The pure part, with no Vulkan in it, so that tests/test_rt_light_grid.py builds and runs it (tests/test_rt_light_grid.cpp).
+// The pure part, with no Vulkan in it, so that gpu/vk/tests/rt/rt_light_grid.cpp builds and runs it.
 //
 // WHICH LIGHTS REACH A SURFACE DEPENDS ON WHERE THE SURFACE IS, NEVER ON WHERE THE CAMERA IS. The lights are entered into a grid of cubic cells of a fixed size (kCell, 8 m): a
 // light is in every cell its range sphere touches. A pixel finds the cell of its world position and walks the lights of that cell and nothing else. A cell holds at most `per_cell` lights (24): when more reach it, the ones

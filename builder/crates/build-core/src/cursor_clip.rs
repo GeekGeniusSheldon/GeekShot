@@ -219,7 +219,8 @@ mod tests {
         clip_with(&D, &S, GAME, true, true).unwrap();
         D.front.store(7, Ordering::SeqCst);
         let until = std::time::Instant::now() + WATCH * 20;
-        while held(&S).is_some() && std::time::Instant::now() < until {
+        // (both: the watch drops its hold and then lets the clip go, so between the two one is done and not the other)
+        while (held(&S).is_some() || D.clip_now().is_some()) && std::time::Instant::now() < until {
             std::thread::sleep(WATCH / 4);
         }
         assert!(held(&S).is_none(), "the watch let it go by itself");

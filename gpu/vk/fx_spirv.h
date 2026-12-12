@@ -3,8 +3,8 @@
    rules). Plain C with no Vulkan. The game side checks a shader when gfx.effect() is called with its Rust port of this
    file (game/crates/api/src/spirv.rs), so the mod gets the reason as an ArgumentError, and the renderer checks the
    same bytes again with this one before it makes a pipeline (gpu/vk/vk_effects.cpp). Both are kept and both must judge
-   alike: they share the cases of tests/data/spirv_cases.json (tests/spirv_cases.py makes them), which each runs, and a
-   rule changed in one is changed in the other. tests/test_gfx_effects.py also feeds this one glslang's output.
+   alike: they share the cases of tests/support/spirv_cases.json (tests/support/spirv_cases.py makes them), which each runs, and a
+   rule changed in one is changed in the other. gpu/vk/tests/fx/ also feeds this one glslang's output.
 
    Pointers: made by a variable, an access chain or a parameter alone (never copied or chosen), and a store is refused
    by the memory its pointer points into, whatever chain it came through; every type and result type names a type.

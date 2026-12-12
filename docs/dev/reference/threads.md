@@ -283,7 +283,7 @@ out-of-memory line and notice (as the renderer's `new_handler` does at the commi
 the renderer's `vk: FATAL:` line (exit code 3). Only `std::exception` is caught, never `catch (...)`: an access
 violation or a driver's own exception (`0xe06d7363`) stays the crash record's, with its backtrace. The recorder thread
 and the background workers catch their own (`vk_recorder.h` `Recorder::main`, `vk_jobs.cpp` `run_guarded`). Game-free
-test: `tests/test_cxx_escape.py`.
+test: `gpu/vk/tests/fatal/cxx_escape.cpp`.
 
 ## Measuring
 

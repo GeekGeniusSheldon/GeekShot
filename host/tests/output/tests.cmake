@@ -1,0 +1,14 @@
+# The host's output preview (tests/README.md): the native window it swaps in, and the way back.
+ls_test(output_rollback SOURCES output_rollback.c NO_DOCTEST CUTS output_rollback output_rollback_tag INCLUDES "${REPO}/gpu/render"
+        FLAGS -std=gnu11 -Wall -Werror -Wno-unused-function -Wno-unused-variable)
+ls_test(output_queue SOURCES output_queue.cpp CUTS output_queue_received output_queue_record WARN)
+# (batch 21: the window procedure on Win32 mocks: the screen saver, focus, close)
+ls_test(screensaver SOURCES screensaver.c NO_DOCTEST CUTS display_wndproc DEFINES _CRT_SECURE_NO_WARNINGS
+        FLAGS -std=c11 -O0 -include "${REPO}/gpu/vk/compat/longshot_env.h" WARN)
+# (batch 27-28)
+ls_test(display_startup SOURCES display_startup.c NO_DOCTEST CUTS display_start display_create_window FLAGS -std=c11 -O0 -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unknown-warning-option -Wno-unused-but-set-global WARN)
+# (batch 33-34: the picture the renderer is told, host/hos_wide_size.h)
+# (batch 35-36: the start-up view reaches the game side while the renderer starts, #2434)
+ls_test(startup_view SOURCES startup_view.c NO_DOCTEST CUTS startup_view FLAGS -std=gnu11 -w)
+ls_test(output_resolution SOURCES resolution.cpp NO_DOCTEST CUTS output_resolution
+        FLAGS -include "${REPO}/gpu/vk/compat/longshot_env.h" -Wno-unused-function TIMEOUT 120)

@@ -7,8 +7,18 @@
 #include <iterator>
 #include <map>
 #include <tuple>
+#include <vector>
 
 namespace mkwvk {
+using UploadRanges = std::vector<std::pair<uint64_t, uint64_t>>;
+
+// Both history indexes walk disjoint spans in address order.
+inline void append_upload_range(UploadRanges& out, uint64_t lo, uint64_t hi, uint64_t start, uint64_t end) {
+    const uint64_t a = std::max(start, lo) - lo, b = std::min(end, hi) - lo;
+    if (!out.empty() && out.back().second == a) out.back().second = b;
+    else out.emplace_back(a, b);
+}
+
 class GpuWriteHistory {
     struct Span {
         uint64_t end, value;
@@ -169,6 +179,16 @@ public:
             pending_ranges -= batch->second.size();
             batch = pending.erase(batch);
         }
+    }
+
+    // An empty result after history truncation requests a whole upload.
+    void changed_ranges(uint64_t lo, uint64_t hi, uint64_t since, UploadRanges& out) const {
+        if (finished_floor > since) return;
+        auto it = finished.upper_bound(lo);
+        if (it != finished.begin()) --it;
+        for (; it != finished.end() && it->first < hi; ++it)
+            if (it->second.end > lo && it->second.value > since)
+                append_upload_range(out, lo, hi, it->first, it->second.end);
     }
 
     uint64_t newest(uint64_t lo, uint64_t hi, uint32_t drawn_id = 0) const {

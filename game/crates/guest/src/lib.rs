@@ -24,7 +24,9 @@ mod mem;
 mod pod;
 mod ptr;
 
-pub use ctx::{CallError, CallOpts, GameFn, GuestCtx, call_own_thread, call_own_thread_with, own_thread_sp};
+pub use ctx::{
+    CallError, CallOpts, GameFn, GuestCtx, call_own_thread, call_own_thread_regs, call_own_thread_with, own_thread_sp,
+};
 pub use host_sys::Ctx;
 pub use mem::{read_bytes, read_cstr, write_bytes};
 pub use pod::Pod;

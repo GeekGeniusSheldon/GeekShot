@@ -6,8 +6,8 @@
 //!
 //! - its code accepted: `trust.json`'s `"accepted"` set to `api::loader::code_hash` of its code files (its
 //!   `sites.toml`, and with `exefs` its ExeFS patches and code modules: `api::loader::folder_code_files`);
-//! - the unsafe tier's permissions its `mod.toml` requires (`memory.read`, `memory.write`, `hooks.unsafe`, `native`,
-//!   `exefs`) granted: `trust.json`'s `"granted"`, the ones it had kept. Optional ones stay the game's prompt's.
+//! - the unsafe tier's permissions its `mod.toml` requires (`memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`,
+//!   `native`, `exefs`) granted: `trust.json`'s `"granted"`, the ones it had kept. Optional ones stay the game's prompt's.
 //!
 //! The safe tier's grants (the entry's `"granted"` in `profile.json`) are written only when `permissions` names them
 //! (the Mods tab's permission page, with a channel). The game is untrusted, so the list is checked before anything is

@@ -30,7 +30,7 @@ struct Options {
     int resolution = 0;   // the 3D's (Render resolution): 0 Auto (the game's dynamic resolution), else a share of the output,
                           // 1..6 = 100%, 75%, 67%, 50%, 58%, 33% (upscaler_rows.h; the hook sites dynres.*, render.fixedScale*)
     int drs_min_scale = 2; // (longshot) Dynamic resolution minimum floor: 0 33%, 1 42%, 2 50% (default), 3 58%, 4 67%, 5 75% (drs.h)
-    int drs_target = 0;    // (longshot) Dynamic resolution target: 0 Auto (cap / V-Sync), else drs.h target_fps_for_option
+    int drs_target_fps = 0;    // (longshot) Dynamic resolution target in FPS: 0 Auto (cap / V-Sync), else drs.h target_fps_for_option
     int upscale = 0;      // to the window (Window scaling filter, saved as upscaling): 0 off (the plain copy), 1 Catmull-Rom, 2 Lanczos
     int reflex = 0;       // NVIDIA Reflex: 0 off, 1 on, 2 on + boost (vk_reflex.cpp; NVIDIA GPUs with VK_NV_low_latency2)
     int dlss = 0;         // the Upscaler (its name from before FSR: options files and the tests' stand-ins keep it): 0 the game's

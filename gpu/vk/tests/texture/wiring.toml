@@ -1,0 +1,26 @@
+# The texture code's wiring (tests/README.md): text a source must have (or lack).
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ['SETTING(RX_VK_BC_SMALL_LAYERS, "system/memory-settings:bc_small_layers")', "SW(RX_VK_BC_LEVELS, kill, bool,"]
+why = "RX_VK_BC_SMALL_LAYERS sets the bc_small_layers setting; RX_VK_BC_LEVELS=0 turns the level groups off"
+[[rule]]
+file = "gpu/vk/settings/options.h"
+lacks = ["int vram_mb", "int mirror_mb", "int vram_budget", "preset_caps_memory"]
+why = "Options has no VRAM budgets (no preset or row sets them)"
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ['SETTING(RX_VK_TEX_AHEAD_MS, "system/memory-settings:texture_ahead_us"']
+why = "the preparing's time a light frame is the memory mod's texture_ahead_us setting"
+
+# (test_texture_decode: the host's hos_texture_decode; file-wide here, was load_vulkan's and hos_texture_decode's own text,
+# and the lookup before init(&vk_host))
+[[rule]]
+file = "host/rx_backend.c"
+has = ['GetProcAddress(m, "mkwvk_texture_decode")', "? -3 : -2"]
+why = "the decoder is taken when the back end loads; -2 before then, -3 when there is none"
+
+[[rule]]
+file = "host/game_host.h"
+has = ["int hos_texture_decode(uint32_t format"]
+why = "the game side gets hos_texture_decode"

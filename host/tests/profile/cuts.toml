@@ -1,0 +1,73 @@
+# Pieces of the profilers (host/slow_frames.c, host/posix/prof.c, host/mkw_glue.c) their checks compile (tests/README.md, "Cuts").
+# (batch 35-36: the slow-frame recorder and prof.c's relist ask)
+
+[slow_frames]
+source = "host/slow_frames.c"
+parts = [{between = ["enum { SLOW_RING", "void hos_slow_sweep_done(void) {"]}, {block = "void hos_slow_sweep_done(void) {"}]
+
+[prof_relist]
+source = "host/posix/prof.c"
+between = ["static volatile unsigned relist_gen;", "\n\n"]
+
+# (batch 33-34: the Linux samplers' modules and their walk's fault; the Windows walk's helpers)
+[prof_modules]
+source = "host/posix/prof.c"
+between = ["/* a code address as module + offset", "static uintptr_t exe_base(void)"]
+
+[prof_sampling]
+source = "host/posix/prof.c"
+between = ["/* ---- one thread's stack, taken inside it ---- */", "/* the thread's frames, leaf first, into pcs;"]
+
+[prof_win_walk]
+source = "host/mkw_glue.c"
+between = ["typedef struct { uint64_t lo, hi; } StackRange;", "static LONG WINAPI report_crash("]
+replace = [["#endif", ""]]
+
+# (left-3: HOS_HLE_STATS, the HLE macro, the host calls' counts and report, the NVN exports' dispatch)
+[hle_macro]
+source = "host/hos.h"
+between = ["typedef struct HleCount", "/* HOS_GAME_VERSION"]
+
+[[hle_macro.mutant]]
+name = "an HLE macro that never counts"
+replace = [["if (hos_hle_stats) hos_hle_counted(", "if (0) hos_hle_counted("]]
+
+[[hle_macro.mutant]]
+name = "an HLE macro that counts with the switch off"
+replace = [["if (hos_hle_stats) hos_hle_counted(", "if (1) hos_hle_counted("]]
+
+[hle_hostcall]
+source = "host/hos_hostcall.c"
+between = ["#define HOS_HOSTCALL_BASE", "/* HOS_HOSTCALL_STATS=1: at exit"]
+
+[[hle_hostcall.mutant]]
+name = "truncated names merge HLE overloads"
+replace = [['hos_log("hle: %lu %s;",', 'hos_log("hle: %lu %.64s;",']]
+
+[[hle_hostcall.mutant]]
+name = "host calls kept direct with the switch on"
+replace = [['|| hos_trace || hos_hle_stats || env_on("HOS_HOSTCALL_SLOW")', '|| hos_trace || env_on("HOS_HOSTCALL_SLOW")']]
+
+[[hle_hostcall.mutant]]
+name = "a report capped at 150 rows"
+replace = [["for (int i = 0; i < n; i++) {", "for (int i = 0; i < n && i < 150; i++) {"]]
+
+[[hle_hostcall.mutant]]
+name = "a count compared signed (skipped across the wrap)"
+replace = [["const unsigned long d = (ULONG)now - (ULONG)calls[i].before;", "const unsigned long d = now > calls[i].before ? (ULONG)now - (ULONG)calls[i].before : 0;"]]
+
+[[hle_hostcall.mutant]]
+name = "a fabricated five-second duration"
+replace = [["(double)(end_ns - begin_ns) / 1e9", "5.0"]]
+
+[[hle_hostcall.mutant]]
+name = "counting after a failed thread creation"
+replace = [['if (!thread) { hos_hle_stats = 0; hos_log("hle: call counters could not start; counting stays off"); return; }', 'if (!thread) hos_log("hle: failed");']]
+
+[hle_nvn_dispatch]
+source = "host/nvn_native.c"
+between = ["static void nvn2_counted(", "/* nvnBootstrapLoader"]
+
+[[hle_nvn_dispatch.mutant]]
+name = "NVN exports not counted"
+replace = [["&& hos_hle_stats) fn = nvn2_counted", "&& 0) fn = nvn2_counted"]]

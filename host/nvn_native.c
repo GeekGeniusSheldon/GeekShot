@@ -552,7 +552,7 @@ static uint64_t scratch_map(uint64_t size, uint64_t lr) {
     AcquireSRWLockExclusive(&lock);
     if (size > have) {
         have = (size + 0xffff) & ~0xffffull;
-        at = hos_sys_alloc(have, 0x1000);
+        at = hos_sys_xalloc(have, 0x1000);
     }
     const uint64_t r = at;
     if (told++ < 4) hos_log("nvn: a buffer of no memory pool mapped (lr %#llx): %#llx bytes of scratch", (unsigned long long)lr,

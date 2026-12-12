@@ -7,7 +7,7 @@ The game's speed, NFC tags, the bug report, Save, Restart and Quit.
 ## Settings and keys
 
 Its `mod.toml` declares each setting with its key in `longshot_options.ini` as players' files hold it
-(`tests/test_menu_ini_keys.py`'s FROZEN). Besides any mod's fields, Longshot's own area mods say who reads a setting
+(`game/crates/api/tests/settings_keys.rs`'s FROZEN). Besides any mod's fields, Longshot's own area mods say who reads a setting
 natively (`"abi"`: the renderer, the host), what it needs of the PC (`"needs"`, `"choiceNeeds"`), the list its choices
 continue with (`"choicesFrom"`), how its line is written (`"codec"`, `"first"`) and when its row shows (`"shownIn"`):
 [settings.md](../../../docs/modding/settings.md).

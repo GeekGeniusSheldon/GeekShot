@@ -169,7 +169,7 @@ A name goes in when it hashes to an entry of the game's flag list: the name's Mu
 in name order, with its kind (the `kind` `mod data` gives that hash, in lower case), a category and what is known of
 it; not a name that carries a placement's id. A name found by trying many words against
 many hashes needs more than its hash (one 32-bit match in thousands of tries can be chance): its meaning has to fit
-what the flag holds, or a struct member has to match on its own too. `tests/test_flag_names.py` checks the file's form
+what the flag holds, or a struct member has to match on its own too. `game/crates/modtool/tests/flag_names.rs` checks the file's form
 and that no two names share a hash.
 
 ## Credits

@@ -1,6 +1,6 @@
 // (longshot) What the order's watch thread (vk_replay.cpp sync_watch) does with queues stopped at a wait for longer than
 // hold_ms: let them be, hold them on, or make them go past their waits (drain). Kept apart so the rule is checked without
-// the renderer (tests/test_hold_gpu.py).
+// the renderer (gpu/vk/tests/replay/hold_gpu.cpp).
 //
 // hold_ms exists for a game that polls for the stopped work itself: nothing else would ever let it on. But the game's
 // threads also wait for the GPU on recorded work of a queue with nothing stopped (the game's main thread once a frame,

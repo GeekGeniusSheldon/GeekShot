@@ -234,6 +234,190 @@ pub fn note_romfs_made(out: &Path) {
     let _ = write_note(out, &note);
 }
 
+/// A dump's romfs as the build in progress links it, beside the installed `romfs/`, which the installed game goes on
+/// reading until the swap.
+pub const ROMFS_NEW: &str = "romfs.longshot-new";
+/// The installed `romfs/` moved aside by a swap, removed once the swap is in.
+pub const ROMFS_OLD: &str = "romfs.longshot-old";
+
+/// Whether the folder `name` of the game folder is the very one a build made for a swap: the installed note has its
+/// file id. A note left by a swap that did not happen names a folder that is not there, so one the player puts there
+/// later is not taken for it.
+pub fn owns_swap_folder(out: &Path, name: &str) -> bool {
+    let path = out.join(name);
+    let Some(noted) = read_note(out).get(&format!("{name}/")).map(|i| i.stat.2) else { return false };
+    path.symlink_metadata().is_ok_and(|m| m.is_dir()) && stat_of(&path).is_some_and(|s| noted != 0 && s.2 == noted)
+}
+
+/// The name `name` cleared for a swap's folder: an earlier build's there is removed. Anything else there is the
+/// player's: left as it is, and the build stops.
+pub fn clear_swap_name(out: &Path, name: &str) -> Result<()> {
+    let path = out.join(name);
+    let Ok(there) = path.symlink_metadata() else { return Ok(()) };
+    if owns_swap_folder(out, name) {
+        return fsx::remove_tree(&path);
+    }
+    // (an empty folder holds nothing to lose: a build stopped between making it and noting it leaves one)
+    if there.is_dir() && std::fs::remove_dir(&path).is_ok() {
+        return Ok(());
+    }
+    Err(Error::player(
+        "romfs_folder_theirs",
+        format!(
+            "The game folder has {}, which the builder did not make, and it needs that name to replace the romfs \
+             folder. Move it out of the game folder, then build again.",
+            path.display()
+        ),
+    ))
+}
+
+/// The note told that the folder at `at`, which is or is about to be named `name`, is a swap's of the builder's.
+pub fn note_swap_folder(out: &Path, name: &str, at: &Path) -> Result<()> {
+    let id = stat_of(at).map_or(0, |s| s.2);
+    let mut note = read_note(out);
+    note.insert(format!("{name}/"), Installed { sha256: TREE.into(), stat: (0, 0, id) });
+    write_note(out, &note).map_err(|e| Error::format("the build record", e))
+}
+
+/// A swap's folder of the builder's removed, and its name given up (best effort: one that can't be removed stays noted,
+/// for the next build to remove).
+pub fn drop_swap_folder(out: &Path, name: &str) {
+    if owns_swap_folder(out, name) && fsx::remove_tree(&out.join(name)).is_err() {
+        return;
+    }
+    if out.join(name).symlink_metadata().is_err() {
+        let mut note = read_note(out);
+        if note.remove(&format!("{name}/")).is_some() {
+            let _ = write_note(out, &note);
+        }
+    }
+}
+
+/// The build record made to name the game files a swap puts in, as part of that swap: dropped without
+/// [`RecordGame::keep`] (the swap failed), it names the old ones again. The game's sandbox lets it read a dump's romfs
+/// only when the record names that dump.
+#[must_use]
+pub struct RecordGame {
+    out: PathBuf,
+    was: Option<Record>,
+}
+
+impl RecordGame {
+    /// The record of `out`, if it has one that names other game files, written to name `game`.
+    pub fn set(out: &Path, game: &GameSource) -> Result<RecordGame> {
+        let mut change = RecordGame { out: out.to_owned(), was: None };
+        if let Ok(mut record) = Record::read(out)
+            && &record.game != game
+        {
+            // (kept before the write: one that fails after the new record is in, removing an old builder's, is undone
+            // as `change` is dropped)
+            change.was = Some(record.clone());
+            record.game = game.clone();
+            record.write(out)?;
+        }
+        Ok(change)
+    }
+
+    /// The swap is in: the record stays. Whether it was changed.
+    pub fn keep(mut self) -> bool {
+        self.was.take().is_some()
+    }
+}
+
+impl Drop for RecordGame {
+    fn drop(&mut self) {
+        if let Some(was) = self.was.take() {
+            let _ = was.write(&self.out);
+        }
+    }
+}
+
+/// The `romfs/` folder's part of a build's swap: the installed one moved aside and, for [`RomfsDir::Replace`], the new
+/// one moved in. Dropped without [`RomfsSwap::commit`] (the files' swap failed), both go back.
+///
+/// [`RomfsDir::Replace`]: crate::stages::RomfsDir::Replace
+#[must_use]
+pub struct RomfsSwap {
+    out: PathBuf,
+    replace: bool,
+    moved_old: bool,
+    moved_new: bool,
+    committed: bool,
+}
+
+impl RomfsSwap {
+    /// The folders moved as `romfs_dir` says (nothing for a folder that stays). One that can't be moved (Windows: the
+    /// running game has a file of it open) stops the build with the game folder as it was.
+    pub fn begin(out: &Path, romfs_dir: crate::stages::RomfsDir) -> Result<RomfsSwap> {
+        use crate::stages::RomfsDir;
+        let replace = romfs_dir == RomfsDir::Replace;
+        let mut swap = RomfsSwap { out: out.to_owned(), replace, moved_old: false, moved_new: false, committed: false };
+        if !replace && romfs_dir != RomfsDir::Remove {
+            return Ok(swap);
+        }
+        let (live, old, new) = (out.join("romfs"), out.join(ROMFS_OLD), out.join(ROMFS_NEW));
+        let stuck = |e: std::io::Error| {
+            Error::player(
+                "game_running",
+                format!("Could not replace {} ({e}). Close the game, then build again.", live.display()),
+            )
+        };
+        if live.symlink_metadata().is_ok() {
+            clear_swap_name(out, ROMFS_OLD)?;
+            note_swap_folder(out, ROMFS_OLD, &live)?;
+            std::fs::rename(&live, &old).map_err(|e| {
+                // (nothing moved: the note of the move goes, so nothing later is taken for the builder's by it)
+                drop_swap_folder(out, ROMFS_OLD);
+                stuck(e)
+            })?;
+            swap.moved_old = true;
+        }
+        if replace {
+            std::fs::rename(&new, &live).map_err(stuck)?;
+            swap.moved_new = true;
+        }
+        Ok(swap)
+    }
+
+    /// The swap is in: the folder's note says whose `romfs/` is there, and the old one goes (best effort).
+    pub fn commit(mut self) {
+        self.committed = true;
+        if self.replace {
+            note_romfs_made(&self.out);
+        } else if self.moved_old {
+            let mut note = read_note(&self.out);
+            if note.remove("romfs/").is_some() {
+                let _ = write_note(&self.out, &note);
+            }
+        }
+        if self.moved_new {
+            // (it is romfs/ now: its name is given up)
+            drop_swap_folder(&self.out, ROMFS_NEW);
+        }
+        if self.moved_old {
+            // (noted again: the files' swap wrote the note as it was before this one began)
+            let _ = note_swap_folder(&self.out, ROMFS_OLD, &self.out.join(ROMFS_OLD));
+            drop_swap_folder(&self.out, ROMFS_OLD);
+        }
+    }
+}
+
+impl Drop for RomfsSwap {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let live = self.out.join("romfs");
+        if self.moved_new {
+            let _ = std::fs::rename(&live, self.out.join(ROMFS_NEW));
+        }
+        // (its name given up only once it is back: never a removal of what could not be moved)
+        if self.moved_old && std::fs::rename(self.out.join(ROMFS_OLD), &live).is_ok() {
+            drop_swap_folder(&self.out, ROMFS_OLD);
+        }
+    }
+}
+
 /// Whether the game folder's `romfs/` is the builder's to remove: the installed note says a build made it, or (a
 /// build before the note said so) every file in it is a hard link of the file of the same place in the dump the
 /// folder's record says it was last built from. Never a folder of the player's own.
@@ -279,13 +463,24 @@ pub fn after_swap(out: &Path, remove: &[String], romfs_dir: crate::stages::Romfs
 /// game, so an old builder's game in the folder stays the one there is to play.
 pub fn index_removals(out: &Path, remove: &[String], romfs_dir: crate::stages::RomfsDir) -> Vec<String> {
     let mut gone = Vec::new();
+    let mut noted = read_note(out);
+    let mut forgotten = false;
     for rel in remove.iter().filter(|r| fsx::relative_ok(r)) {
         let p = build_core::game_layout::data(out).join(rel);
         if p.is_file() && std::fs::remove_file(&p).is_ok() {
             gone.push(rel.clone());
         }
+        // (gone, removed here or by the read stage writing in place (`dev index`): out of the installed note too, or
+        // `verify` would call it missing)
+        if !p.exists() {
+            forgotten |= noted.remove(&rel_name(out, &p)).is_some();
+        }
     }
-    if romfs_dir == crate::stages::RomfsDir::Remove && fsx::remove_tree(&out.join("romfs")).is_ok() {
+    if forgotten {
+        let _ = write_note(out, &noted);
+    }
+    let romfs_there = out.join("romfs").symlink_metadata().is_ok();
+    if romfs_dir == crate::stages::RomfsDir::Remove && romfs_there && fsx::remove_tree(&out.join("romfs")).is_ok() {
         let mut note = read_note(out);
         if note.remove("romfs/").is_some() {
             let _ = write_note(out, &note);
@@ -515,6 +710,19 @@ pub fn install(
     remove: &[PathBuf],
     base: Option<&Path>,
 ) -> Result<InstallCount> {
+    install_with(out, files, pins, remove, base, || Ok(())).map(|(count, ())| count)
+}
+
+/// [`install`], with `before_swap` called once every new file is staged, just before the first is swapped in: what it
+/// returns is handed back after the swap, or dropped when the swap fails (a [`RomfsSwap`], which then moves back).
+pub fn install_with<T>(
+    out: &Path,
+    files: &[(PathBuf, PathBuf)],
+    pins: &[(PathBuf, &str)],
+    remove: &[PathBuf],
+    base: Option<&Path>,
+    before_swap: impl FnOnce() -> Result<T>,
+) -> Result<(InstallCount, T)> {
     let mut note = read_note(out);
     let base_note = base.map(read_note).unwrap_or_default();
     for rel in note.keys().filter(|r| !r.ends_with('/')) {
@@ -602,6 +810,13 @@ pub fn install(
     for dst in remove.iter().filter(|d| owned(&note, out, d)) {
         staged.push((dst.clone(), None, String::new()));
     }
+    let held = match before_swap() {
+        Ok(held) => held,
+        Err(e) => {
+            unstage(&staged);
+            return Err(e);
+        }
+    };
     // (each step: the old file aside, the new one in (none: a removal); undone in reverse on the first that fails)
     let mut done: Vec<(&PathBuf, Option<PathBuf>, bool)> = Vec::new();
     let mut failed = None;
@@ -666,7 +881,7 @@ pub fn install(
         count.copied += 1;
     }
     count.note_unwritten = write_note(out, &note).err();
-    Ok(count)
+    Ok((count, held))
 }
 
 /// `p`, writable by its owner (and no one more).
@@ -745,7 +960,7 @@ pub fn keep_chosen_language(old: Option<&str>, profile: &Path) -> Result<bool> {
 /// settings from before fills (build_core::settings_folder::carry, which takes a file of that line alone for none).
 pub fn settings_path(profile: Option<&Path>, out: &Path) -> PathBuf {
     let dir = match profile {
-        Some(p) => p.join(launcher_profile::SETTINGS_DIR),
+        Some(p) => modtool::packs::parent(p).unwrap_or(p).join(launcher_profile::SETTINGS_DIR),
         None => build_core::settings_folder::game_folder_dir(out, build_core::game_layout::organized(out)),
     };
     let toml = dir.join(launcher_profile::SETTINGS);

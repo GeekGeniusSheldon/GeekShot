@@ -7,7 +7,7 @@
 // on a multiple of its own size, a power of two of at least 4 GB, so an address's high word alone says whether it is in one
 // ((hi & mask) == base_hi), and its entry is ((hi + delta) << 20) | (lo >> 12), the page in the low word (20 bits) below it.
 // The page offset is the low word's low 12 bits. spirv_emit_context.cpp emits exactly fast32_lookup's operations, in its
-// order; tests/test_guest_page_fast32.py checks it against the 64-bit form at every window's edges and pages.
+// order; gpu/vk/tests/recompiler/guest_page_fast32.cpp checks it against the 64-bit form at every window's edges and pages.
 #include <cstdint>
 
 namespace Shader::Backend::SPIRV {
@@ -16,7 +16,7 @@ struct GuestPageWindow {
     uint64_t base, bytes;
 };
 // (spirv_emit_context.cpp kGuestPagesBase .. kGuestPagesBytes3; page_table_census.h kPageWindows, checked equal by
-// tests/test_page_table_census.py)
+// gpu/vk/tests/memory/page_table_census.cpp)
 inline constexpr GuestPageWindow kGuestPageWindows[3] = {
     {0x1000000000ull, 8ull << 30}, {0x7c00000000ull, 16ull << 30}, {0x10000000000ull, 4ull << 30}};
 

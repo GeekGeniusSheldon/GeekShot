@@ -26,7 +26,7 @@ constexpr int kBytes = 4;         // (each tap's room in the buffer: a depth cop
 
 /// A World root's occlude prop (MKWVK_UI_OCCLUDE_*): hidden behind the scene, dimmed behind it, or never tested
 enum Mode : uint8_t { kHide = 0, kFade = 1, kNone = 2 };
-constexpr float kFadeFloor = 0.3f;   // (occlude="fade": what a root wholly behind the scene keeps of its alpha)
+constexpr float kFadeFloor = 0.55f;  // (occlude="fade": what a root wholly behind the scene keeps of its alpha: a mark seen through a wall still reads)
 
 /// The depth image's format, as the copy lays out its depth aspect (Vulkan's buffer layout for depth/stencil copies)
 enum Format : uint8_t { kUnknown = 0, kD32F, kD24, kD16 };

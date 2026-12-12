@@ -552,6 +552,8 @@ pub struct Input {
     pub program_files: Vec<PathBuf>,
     pub user_dirs: Vec<PathBuf>,
     pub save_dir: Option<PathBuf>,
+    /// A pack keeps its mod storage and saves separate even from the user folder's stores.
+    pub modpack: Option<PathBuf>,
     pub writable_files: Vec<PathBuf>,
     pub read_only: Vec<PathBuf>,
     pub nup: Option<PathBuf>,
@@ -846,8 +848,15 @@ pub fn served_roots_noted(input: &Input, notes: &mut Vec<String>) -> Vec<(Access
     }
     for u in i.user_dirs.iter().take(4) {
         root(Some(u), Access::FileRead, "the user folder, listed (the launcher's launcher/ in it is not read)");
-        for sub in USER_SUBDIRS {
+        for sub in crate::files_rules::user_subdirs(i.modpack.is_some()) {
             root(Some(&u.join(sub)), Access::Write, "the saves and the game's data");
+        }
+    }
+    if let Some(pack) = &i.modpack {
+        root(Some(&pack.join("modstore")), Access::Write, "the mod pack's global and profile data");
+        root(Some(&pack.join("settings")), Access::Read, "the mod pack's settings (the builder writes them)");
+        if pack.join("release").is_dir() {
+            root(Some(&pack.join("release")), Access::Read, "the mod pack's release");
         }
     }
     if let Some(s) = i.save_dir.as_deref() {
@@ -1403,7 +1412,9 @@ pub fn gather(
     i.game_dir = Some(game.clone());
     i.program_files = program_files(&exe, &game);
     let profile = var(env, "LONGSHOT_PROFILE").map(|p| PathBuf::from(OsStr::from_bytes(trim(p.as_bytes()))));
-    let part = |name: &str| profile.as_ref().map(|p| whole(Some(p.join(name).as_os_str()), cwd).unwrap_or_default());
+    i.modpack = whole(var(env, "LONGSHOT_MODPACK"), cwd);
+    let active = i.modpack.as_ref().or(profile.as_ref());
+    let part = |name: &str| active.map(|p| whole(Some(p.join(name).as_os_str()), cwd).unwrap_or_default());
 
     // (the user folder: the builder's choice, crate::user_folder, an older build's user/ moved in already by the
     // channel's start (crate::channel::Start::of); a game folder's user/ that is a link served by its real folder and
@@ -1421,8 +1432,13 @@ pub fn gather(
         i.user_dirs.push(u);
     }
     for u in &i.user_dirs {
-        for sub in USER_SUBDIRS {
+        for sub in crate::files_rules::user_subdirs(i.modpack.is_some()) {
             let _ = std::fs::create_dir_all(u.join(sub));
+        }
+    }
+    if let Some(pack) = &i.modpack {
+        for sub in ["settings", "modstore"] {
+            let _ = std::fs::create_dir_all(pack.join(sub));
         }
     }
     if let Some(saves) = part("saves") {
@@ -1435,6 +1451,15 @@ pub fn gather(
         .extend(whole(a.romfs.as_deref().or(beside.then_some(OsStr::new("romfs"))), if beside { &game } else { cwd }));
     i.read_only.extend(whole(a.image.as_deref(), cwd));
     let index_dir = a.image.as_deref().and_then(|im| whole(Some(im), cwd)?.parent().map(Path::to_path_buf));
+    // (a dump read where it is, named beside the image: the note, which an image outside the game folder has outside
+    // it too, and the dump the game folder was built from, host/hos_main.c)
+    if a.romfs.is_none() {
+        let dir = index_dir.clone().unwrap_or_else(|| crate::game_layout::data(&game));
+        let note = dir.join(crate::game_layout::ROMFS_NOTE);
+        if let Some(romfs) = crate::game_layout::romfs_granted(&game, &note) {
+            i.read_only.extend([note, romfs]);
+        }
+    }
     let index = match &index_dir {
         Some(d) => d.join("longshot_romfs.idx"),
         None if game.join("longshot_romfs.idx").exists() => game.join("longshot_romfs.idx"),
@@ -1484,7 +1509,7 @@ pub fn gather(
         for name in crate::files_rules::USER_FILES {
             let f = u.join(name);
             if name == "longshot_mod_items.txt" {
-                if items_per_save_tree && (i.save_dir.is_some() || profile.is_some()) {
+                if i.modpack.is_some() || (items_per_save_tree && (i.save_dir.is_some() || profile.is_some())) {
                     continue;
                 }
                 prepare_file(&f, "");
@@ -2364,6 +2389,27 @@ mod tests {
         ];
         want.sort();
         assert_eq!(mine, want, "the profile's roots");
+
+        let pack = profile.join("modpacks/example.pack");
+        std::fs::create_dir_all(pack.join("release")).unwrap();
+        env.insert("LONGSHOT_MODPACK".into(), pack.clone().into());
+        let (i, _) = gathered(&env, &game.join("longshot-game-process"), &[], &game);
+        let roots = served_roots(&i);
+        let grant = |dir: &Path| roots.iter().find(|(_, p, _)| p == dir).map(|(a, _, _)| *a);
+        assert_eq!(grant(&profile.join("settings")), Some(Access::Read));
+        for sub in ["mods", "saves", "saves/save", "trust.json", "profile.json", "modstore"] {
+            assert_eq!(grant(&profile.join(sub)), None, "{sub} of the parent profile");
+        }
+        assert_eq!(grant(&i.user_dirs[0].join("modstore")), None);
+        for sub in ["saves/save", "saves/save-work", "saves/modstore", "modstore"] {
+            assert_eq!(grant(&pack.join(sub)), Some(Access::Write), "pack {sub}");
+        }
+        for sub in ["release", "settings", "mods"] {
+            assert_eq!(grant(&pack.join(sub)), Some(Access::Read), "pack {sub}");
+        }
+        for sub in ["profile.json", "trust.json"] {
+            assert_eq!(grant(&pack.join(sub)), Some(Access::FileRead), "pack {sub}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

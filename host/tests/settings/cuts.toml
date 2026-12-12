@@ -1,0 +1,5 @@
+# Pieces of the start the settings checks compile (tests/README.md, "Cuts").
+
+[settings_recover_writes]
+source = "host/hos_main.c"
+block = "static void recover_writes(void) {"

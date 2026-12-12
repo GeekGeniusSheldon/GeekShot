@@ -1,12 +1,13 @@
 //! The mods' own hook sites at the build (the unsafe tier: `sites::modsites`, docs/modding/unsafe.md): which
 //! manifest mods' `sites.toml` the lift is given, and the game folder's `mod_sites.txt`.
 //!
-//! A mod's sites are its code, as an ExeFS patch is: the build takes them only when its `mod.toml` asks for the
-//! hooks tier its rows need (`hooks.unsafe` for a site of its own, `hooks.observe` at least when every row hooks one of
-//! the game's sites by name) and the player accepted its code as it is now (its hash in the trust file, the one the game's Mods
-//! tab keeps: `game_files::code_mods`), unless it is observe-only (`code_mods::observe_only`: its sites.toml alone, under
-//! `hooks.observe` alone), which asks for no acceptance. The build takes every accepted mod, on or off (a site nobody listens to costs
-//! one byte load), so switching such a mod needs no build. The lift places the taken ones (each whole or not at all)
+//! A mod's sites are its code, as an ExeFS patch is: the build takes them only when its `mod.toml` asks for what its
+//! rows need (`hooks.unsafe` for a site of its own, `hooks.observe` at least when every site hooks one of the game's by
+//! name, `hooks.call` for a function it calls) and the player accepted its code as it is now (its hash in the trust
+//! file, the one the game's Mods tab keeps: `game_files::code_mods`), unless it is observe-only
+//! (`code_mods::observe_only`: its sites.toml alone, under `hooks.observe` alone), which asks for no acceptance. The
+//! build takes every accepted mod, on or off (a site nobody listens to costs one byte load), so switching such a mod
+//! needs no build. The lift places the taken ones (each whole or not at all)
 //! and lists what became of each; the mods left out before the lift get a whole-mod line (`*`, with why), so the
 //! game's Mods tab says why a mod still waits.
 
@@ -39,17 +40,24 @@ pub fn collect(profile: Option<&Path>, store: Option<&Path>, log: &mut dyn FnMut
         };
         let hash = code_mods::code_hash(&m.files);
         let text = String::from_utf8(sites).ok();
-        // (the tier its rows need: hooks.unsafe for a site of its own, hooks.observe when every row names one of the
-        // game's sites; a table the reader refuses needs the highest, and the lift says what is wrong with it)
-        let tier = text
-            .as_deref()
-            .and_then(|t| modsites::parse_mod_table(t, SITES).ok())
-            .map_or(HOOKS_UNSAFE, |rows| modsites::table_tier(&rows));
+        // (the permissions its rows need: hooks.unsafe for a site of its own, hooks.observe when every site names one
+        // of the game's, hooks.call for a function; a table the reader refuses needs the highest it asks for, and the
+        // lift says what is wrong with it)
+        let needs = text.as_deref().and_then(|t| modsites::parse_mod_table(t, SITES).ok()).map_or_else(
+            || {
+                let call = code_mods::holds(&m.permissions, modsites::HOOKS_CALL);
+                vec![if call { modsites::HOOKS_CALL } else { HOOKS_UNSAFE }]
+            },
+            |rows| modsites::table_permissions(&rows),
+        );
+        let missing = needs.into_iter().find(|p| !code_mods::holds(&m.permissions, p));
         let why = if !choices.broken.is_empty() {
             choices.broken.clone()
-        } else if !code_mods::holds(&m.permissions, tier) {
+        } else if let Some(tier) = missing {
             if tier == HOOKS_UNSAFE {
                 "its manifest does not ask for hooks.unsafe, which a mod's own sites need".to_string()
+            } else if tier == modsites::HOOKS_CALL {
+                "its manifest does not ask for hooks.call, which a function to call needs".to_string()
             } else {
                 format!("its manifest asks for no hooks permission ({tier} at least), which its sites.toml needs")
             }

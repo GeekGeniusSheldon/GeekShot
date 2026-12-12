@@ -22,6 +22,8 @@ thiserror.workspace = true
 # third_party/miniz; pure Rust)
 miniz_oxide.workspace = true
 sha2.workspace = true
+# (asset patches: their body, one zstd frame; pure Rust)
+ruzstd.workspace = true
 
 [features]
 default = ["runtime"]

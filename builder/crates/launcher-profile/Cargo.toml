@@ -13,5 +13,9 @@ serde.workspace = true
 # (raw_value: each value the file has kept as its text, so a key this crate does not know is written back as it was)
 serde_json = { workspace = true, features = ["raw_value"] }
 
+[dev-dependencies]
+# (the mods' mod.toml read for recomplauncher.json's settings: tests/recomplauncher_json.rs)
+toml.workspace = true
+
 [lints]
 workspace = true

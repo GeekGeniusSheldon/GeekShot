@@ -1,5 +1,5 @@
 // When the dead transient render targets are looked for between the eviction's passes (vk_texture.cpp texture_frame and
-// dead_targets_sweep). tests/test_dead_targets_sweep.py
+// dead_targets_sweep). gpu/vk/tests/texture/dead_targets_sweep.cpp
 //
 // The game makes a frame's render targets one after another in a scratch heap, so their addresses shift from frame to frame and each
 // is a new image here; one whose storage another target has been drawn over from another start since its last use holds nothing

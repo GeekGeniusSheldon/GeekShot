@@ -717,3 +717,12 @@ fn the_log_names_at_most_sixteen_members_and_four_packs() {
     let bad = host_sys::fake::log_lines().into_iter().filter(|(_, l)| l.contains("cannot be read")).count();
     assert_eq!(bad, 4, "a fifth unreadable pack is counted and not named");
 }
+
+#[test]
+fn nx_update_uses_its_own_size_table_when_the_base_table_remains() {
+    host_sys::fake::reset();
+    host_sys::fake::put_romfs(&GAME_TABLE.replace(".111.", ".100."), b"base");
+    host_sys::fake::put_romfs(GAME_TABLE, b"update");
+    host_sys::fake::put_romfs(&GAME_TABLE.replace(".111.", ".999."), b"unrelated");
+    assert_eq!(HostSizes.game_table().as_deref(), Some(GAME_TABLE));
+}

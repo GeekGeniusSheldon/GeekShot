@@ -128,7 +128,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         _ if member("rules.heals") => &["rules.heal"],
         _ if member("rules.falls") => &["rules.fall"],
         _ if member("rules.rupees") => &["rules.rupees"],
-        _ if member("rules.rewards") => &["rewards.drop", "rewards.dropOther", "rewards.gift"],
+        _ if member("rules.rewards") => &["rewards.drop", "rewards.dropOther", "rewards.content", "rewards.gift"],
         _ if member("rules.prices") => &["rules.price", "rules.priceOther"],
         _ if member("rules.bottles") => &["rules.bottle"],
         "actors.setLife"
@@ -197,6 +197,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     match name {
         // (all of its sites, not any of them)
         "game.pauseMenu" | "game.pauseMenu.addButton" => game_core::pause_buttons::available(),
+        "game.titleMenu" | "game.titleMenu.replaceButton" => game_core::title_menu::available(),
         "game.flags"
         | "game.flags.get"
         | "game.flags.has"

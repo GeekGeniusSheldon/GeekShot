@@ -10,7 +10,9 @@
 //!   `1.0.0`, and the permission `exefs` when it has ExeFS patches (their code is the unsafe tier's, so the player
 //!   accepts it as for any mod's patches); its `romfs/` needs no permission (a manifest mod's `romfs/` is served as
 //!   an emulator mod's was);
-//! - its `romfs/` and `exefs/` as they were (the folder names in lower case, as a manifest mod has them). A patch
+//! - its `romfs/` and `exefs/` as they were (the folder names in lower case, as a manifest mod has them), and the
+//!   emulators' other RomFS folders, `romfslite/` and `romfs_ext/` (IPS patches and stubs), which a manifest mod's
+//!   are served as too (docs/modding/files.md); an asset patch (`.lspatch`) in its `romfs/` stays one. A patch
 //!   set's `.ips` and `.pchtxt`, which sit in the folder itself, are copied into that `exefs/`;
 //! - not its `cheats/`: a manifest mod's cheats are not run (manifest.md: "A folder with `mod.toml` brings no code by
 //!   the emulator path"), so they are left out and the result says so, as for any other file beside the three.
@@ -125,13 +127,16 @@ fn fail(p: &Path, e: impl std::fmt::Display) -> OpError {
 fn part(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
         "romfs" => Some("romfs"),
+        "romfslite" => Some("romfslite"),
+        "romfs_ext" => Some("romfs_ext"),
         "exefs" => Some("exefs"),
         "cheats" => Some("cheats"),
         _ => None,
     }
 }
 
-/// Whether `dir` is an emulator mod: no manifest (`mod.toml`), and a `romfs`, `exefs` or `cheats` folder (any case),
+/// Whether `dir` is an emulator mod: no manifest (`mod.toml`), and a `romfs`, `romfslite`, `romfs_ext`, `exefs` or
+/// `cheats` folder (any case),
 /// or a patch set (`exefs_patches/<name>/` holding `.ips` or `.pchtxt` in the folder itself).
 #[must_use]
 pub fn is_emulator_mod(dir: &Path) -> bool {
@@ -253,7 +258,9 @@ fn convert_with(dir: &Path, name: Option<&str>, file_max: u64) -> Result<Convert
             format!("exefs/{top}")
         } else {
             match part(top) {
-                Some(p @ ("romfs" | "exefs")) if !rest.is_empty() && meta.is_file() => format!("{p}/{rest}"),
+                Some(p @ ("romfs" | "romfslite" | "romfs_ext" | "exefs")) if !rest.is_empty() && meta.is_file() => {
+                    format!("{p}/{rest}")
+                }
                 Some("cheats") => {
                     if !left_out.iter().any(|l| l == "cheats") {
                         left_out.push("cheats".into());
@@ -339,16 +346,16 @@ mod tests {
         assert!(paths.iter().all(|p| crate::files::ships(p)), "every file ships");
     }
 
-    /// A mod of the player's own disk past `sources::MOD_MAX` (a randomizer's whole game files) converts: its files
+    /// A mod of the player's own disk past the 512 MiB a package was once held to (a randomizer's whole game files) converts: its files
     /// are copied, not read, and have no byte limit. Writing it is refused when the disk has not room for it.
     #[test]
     fn a_large_mod_converts_without_being_read_and_needs_room_to_be_written() {
         let s = Scratch::new("import-large");
         let big = s.write("Big/romfs/a.bin", "");
-        std::fs::File::options().write(true).open(&big).unwrap().set_len(crate::sources::MOD_MAX + 1).unwrap();
+        std::fs::File::options().write(true).open(&big).unwrap().set_len((512 << 20) + 1).unwrap();
         let c = convert(&s.path().join("Big"), None).unwrap();
         assert_eq!(c.files, [("romfs/a.bin".to_owned(), big.clone())]);
-        assert_eq!(c.size, crate::sources::MOD_MAX + 1);
+        assert_eq!(c.size, (512 << 20) + 1);
         // (a disk with less room than its files: refused before anything is written)
         s.write("Small/romfs/a.bin", "abc");
         let c = convert(&s.path().join("Small"), None).unwrap();
@@ -425,6 +432,30 @@ mod tests {
         assert_eq!(std::fs::read(to.join("romfs/a.bin")).unwrap(), b"old");
         let left: Vec<_> = std::fs::read_dir(s.path().join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["local~src"]);
+    }
+
+    #[test]
+    fn the_emulators_other_romfs_folders_and_asset_patches_are_kept() {
+        let s = Scratch::new("import-romfs-ext");
+        s.write("Ext/romfslite/a.bin", "a");
+        s.write("Ext/ROMFS_EXT/UI/b.bin.ips", "PATCHEOF");
+        s.write("Ext/romfs_ext/UI/c.bin.stub", "");
+        s.write("Ext/romfs/UI/d.bin.lspatch", "LSPATCH");
+        assert!(is_emulator_mod(&s.path().join("Ext")));
+        let (c, _) = converted(&s, "Ext");
+        let all = read(&c);
+        let paths: Vec<&str> = all.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "mod.toml",
+                "romfs/UI/d.bin.lspatch",
+                "romfs_ext/UI/b.bin.ips",
+                "romfs_ext/UI/c.bin.stub",
+                "romfslite/a.bin"
+            ]
+        );
+        assert!(c.left_out.is_empty());
     }
 
     #[test]

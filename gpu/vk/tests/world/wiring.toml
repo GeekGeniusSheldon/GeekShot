@@ -1,0 +1,11 @@
+# Text the world layer's checks cannot compile (tests/README.md); the orders and a function's scope: world_wiring.cpp.
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_WORLD, "]
+why = "RX_VK_WORLD has a row"
+
+[[rule]]
+file = "host/rx_backend.c"
+has = [".game_world_draws = game_world_draws,", ".game_world_models = game_world_models,"]
+why = "vk_host hands the renderer the game side's world lists"

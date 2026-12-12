@@ -24,7 +24,9 @@ int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *
        the context (mir HostArg::Ctx) synced; a host call without it leaves the guest state in the caller's slots, so
        the context is stale) */
     const char *const why = !c ? "no context given" : !own ? "not on a guest thread" : c != own ? "not the calling thread's context" :
-        nargs < 0 ? "a negative argument count" : nargs > 8 ? "more than 8 arguments" : nargs && !args ? "no arguments given" : NULL;
+        nargs < 0 ? "a negative argument count" : nargs > 8 ? "more than 8 arguments" : nargs && !args ? "no arguments given" :
+        more && (more->nvargs < 0 || more->nvargs > 8) ? "more than 8 float arguments, or a negative count" :
+        more && more->nvargs && !more->vargs ? "no float arguments given" : NULL;
     if (!f || why) {
         static volatile int told;
         if (f && !__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED))
@@ -43,12 +45,14 @@ int game_call_more(Ctx *c, uint64_t fn, uint64_t sp, int nargs, const uint64_t *
     memcpy((char *)&saved + past, (const char *)c + past, sizeof saved - past);
     if (sp) c->x[31] = sp & ~0xfULL;
     for (int i = 0; i < nargs; i++) c->x[i] = args[i];
+    for (int i = 0; more && i < more->nvargs; i++) c->vreg[i][0] = more->vargs[i], c->vreg[i][1] = 0;
     if (more && more->set_x8) c->x[8] = more->x8;
     c->x[30] = more && more->set_lr ? more->lr : 0;
     f(c);
     if (ret) *ret = c->x[0];
     if (more && more->s0) memcpy(more->s0, &c->vreg[0][0], 4);
     if (more && more->s1) memcpy(more->s1, &c->vreg[1][0], 4);
+    for (int i = 0; more && more->vret && i < 4; i++) more->vret[i] = c->vreg[i][0];
     memcpy(c, &saved, at);
     memcpy((char *)c + past, (const char *)&saved + past, sizeof saved - past);
     if (poll || hos_vcore_kicked()) __atomic_store_n(&c->poll, 1, __ATOMIC_RELAXED);

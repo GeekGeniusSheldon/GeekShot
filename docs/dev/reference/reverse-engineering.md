@@ -141,7 +141,7 @@ guest stack; a release store `stlr` through SP is seen), exclusive and atomic st
 
 ### A worked example (synthetic)
 
-`tests/test_re.py` builds the index over a made-up program and runs each query on it; the example follows it. The
+`tests/py/test_re.py` builds the index over a made-up program and runs each query on it; the example follows it. The
 program: `nnMain` calls `a` (0x80002000) and `b` (0x80003000); `a` makes "Hello"'s address and tail-calls `c`
 (0x80004000); `b` calls through vtable slot 0x18; `c` is slot 8 of the table at 0x90000000, loads the float 1.0,
 compares with 0x123 and writes a structure's fields.
@@ -170,8 +170,8 @@ call another site already finds.
 | What | Where |
 |---|---|
 | The facts | `builder/crates/longshot-builder/src/dev/facts.rs` (`dev facts`, `dev disasm`; tests over a synthetic image) |
-| The index and the commands | `scripts/re.py`; `tests/test_re.py` |
+| The index and the commands | `scripts/re.py`; `tests/py/test_re.py` |
 | The trace's window | `host/guest_profile.c` (`hos_re_trace`) |
-| The write-watch | `builder/crates/llvm` (`Options::watch_stores`), `host/re_watch.c` (`hos_re_watch`, `hos_watch_hit`); `tests/test_re_dev.py`, `tests/re_dev_test.c` |
+| The write-watch | `builder/crates/llvm` (`Options::watch_stores`), `host/re_watch.c` (`hos_re_watch`, `hos_watch_hit`); `host/tests/profile/re_dev.c`, `tests/re_dev_test.c` |
 | The bridge's `trace` and `watch` | `host/control.c`; `tests/control_test.c` |
 | The build | `python -I scripts/dev.py rt --re` (`--guest-profile generate`, `LONGSHOT_WATCH_STORES=1`, its own work folder) |

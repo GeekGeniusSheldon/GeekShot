@@ -1,0 +1,724 @@
+# Pieces of the draw path its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs in
+# a small header it can include.
+
+[draw_dummy_family_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct DepthDummyFamily "
+
+[draw_writes_memory]
+source = "gpu/vk/vk_draw.cpp"
+between = ["static bool writes_memory(const Program& p) {", "enum class FallbackRole"]
+
+[draw_readiness]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    static const bool always_wait =", "    dlss_trace_draw(s, p, d, at);"]
+
+[stats_meta]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct StatsMeta {"
+
+[stats_query]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct StatsQuery {"
+
+[stats_code_keys]
+source = "gpu/vk/vk_draw.cpp"
+block = "void stats_code_keys(FILE* f, uint32_t n)"
+
+[dsv_sim_turf_sample]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct SimTurfSample {"
+
+[dsv_recording_res]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct RecordingRes {"
+
+[dsv_flush]
+source = "gpu/vk/vk_draw.cpp"
+block = "void draw_flush_recording("
+
+[dsv_begin]
+source = "gpu/vk/vk_draw.cpp"
+block = "void draw_begin_recording("
+
+[dsv_submit]
+source = "gpu/vk/vk_replay.cpp"
+block = "void submit_recording("
+
+[tie_camera]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [
+  { block = "void temporal_note_tie_scene(" },
+  { block = "bool temporal_scene_depth_jittered(" },
+]
+
+[tie_camera_fsr3]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+parts = [
+  { block = "void note_tie_scene(" },
+  { block = "bool scene_depth_jittered(" },
+]
+
+[pb_work]
+source = "gpu/vk/vk_work.h"
+between = ["namespace mkwvk {\nextern thread_local uint64_t work_epoch;", "} // namespace mkwvk"]
+end_first = true
+
+[ra_pool]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "uint32_t pool_shift_first() {" },
+  { block = "VkDescriptorPool make_pool(" },
+]
+
+[ra_bank_cache]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct BankCache {"
+
+[ra_bank_branch]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (index == 0 || index == 2)"
+
+[cmdfast_tpl]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "size_t build_desc_template_entries(" },
+  { block = "void pack_template_data(" },
+]
+
+[cmdfast_push]
+source = "gpu/vk/vk_draw.cpp"
+block = "void push_constants("
+
+[cmdfast_pending]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct PendingClears {"
+
+[cmdfast_match]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool pending_targets_match("
+
+[cmdfast_pass]
+source = "gpu/vk/vk_draw.cpp"
+block = "void begin_pass("
+
+[cmdfast_hazards]
+source = "gpu/vk/vk_draw.cpp"
+block = "uint16_t draw_hazards("
+
+[dol_pushed]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct Pushed {"
+
+[dol_words]
+source = "gpu/vk/vk_draw.cpp"
+block = "inline int lean_words_same_store("
+
+[dol_push_words]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "void push_words_bulk_check(" },
+  { block = "inline void pushed_words_store(" },
+]
+
+[draw_dummy_depth_guard]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "VkFormatFeatureFlags2 depth_compare_features(" },
+  { block = "void guard_depth_comparison(" },
+]
+
+[draw_dummies]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "void make_depth_family(" },
+  { block = "void make_depth_dummies(" },
+  { block = "void make_dummies(" },
+]
+
+[draw_ordinary_descriptor]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "Texture* tex = nullptr;\n                    upload_defer_ok = tm_defer;",
+  "const uint64_t r_now",
+]
+end_first = true
+
+[draw_table_descriptor]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = [
+    "Texture* tex = nullptr;\n                VkImageView view = VK_NULL_HANDLE;\n                if (is_table && have_prev",
+    "// (the shader clamps its index",
+  ] },
+  { between = [
+    "const bool depth_img = view && is_depth_texture(tex);",
+    "if (tm_mode == 2 && !is_table)",
+  ] },
+]
+
+[dsv_stream]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "bool stream_insert(" },
+  { block = "bool stream_next(" },
+  { block = "bool stream_reserve(" },
+  { block = "uint64_t stream_alloc(" },
+  { block = "BufferRef stream_copy(" },
+]
+
+[tie_fns]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "bool tie_switch_on(" },
+  { block = "bool tie_reads_destination(" },
+  { block = "bool tie_bias_wanted(" },
+]
+
+[[tie_fns.mutant]]
+name = "a draw that writes depth gets the tie bias"
+replace = [
+  ["t.tests = s.ds.dt, t.writes = s.ds.dw;", "t.tests = s.ds.dt, t.writes = false;"],
+]
+
+[tie_dyn_types]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["#define DYN_CHANGED(f)", "\n"] },
+  { between = ["constexpr int kDynF", "/// What this thread's command buffer"] },
+]
+
+[tie_state_head]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    const bool tie = tie_bias_wanted(", "\n"] },
+  { between = ["    if (!dump_on() && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },
+]
+
+[[tie_state_head.mutant]]
+name = "the fast path ignores the tie decision"
+replace = [
+  ["cb.dyn_fast.tie == tie && ", ""],
+]
+
+[tie_state_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    d.bias[0] = s.poly_offset[1]", "    // (longshot) the mods' depth bias"] },
+  { between = ["        if (tie) {", "    }\n    d.st = stencil"] },
+  { between = [
+    "    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(",
+    "    if (!cb.dyn_valid) vkCmdSetLineWidth",
+  ] },
+  { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "}\n#undef DYN_CHANGED"] },
+]
+
+[mask_retire]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "struct MaskOld {",
+  "void history_blend(VkCommandBuffer cmd, Texture* tex, uint32_t level, uint32_t layer, const program_hooks::History& hk) {",
+]
+
+[mesh_args]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["constexpr uint32_t kMeshArgs =", "uint32_t mesh_args_take(uint32_t n)"] },
+  { block = "uint32_t mesh_args_take(uint32_t n)" },
+]
+
+[history_guard]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "    struct HistoryGuard {",
+  "    // (longshot) the mods' effects after this program's draws",
+]
+
+[tie_fns_replay]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "bool tie_switch_on(" },
+  { block = "bool tie_reads_destination(" },
+  { block = "bool tie_bias_wanted(" },
+]
+
+[pb_macros]
+source = "gpu/vk/vk_work.h"
+between = ["#define MKWVK_CMD0_(a", "\n\n\n// (diag, RX_VK_CALL_COUNT"]
+
+[[pb_macros.mutant]]
+name = "a dispatch counted as a draw pass's work"
+replace = [
+  ["#define vkCmdDispatch(...) (::mkwvk::note_other_work(),", "#define vkCmdDispatch(...) (::mkwvk::note_work(),"],
+]
+
+[pb_barriers]
+source = "gpu/vk/vk_texture.cpp"
+parts = [
+  { between = ["thread_local VkCommandBuffer last_barrier_cmd = VK_NULL_HANDLE;", "\n"] },
+  { between = ["thread_local uint64_t work_epoch = 0;", "void texture_begin_recording("] },
+]
+
+[[pb_barriers.mutant]]
+name = "other work ignored"
+replace = [
+  ["if (always_full || other_work_since_barrier || cmd != last_barrier_cmd ||", "if (always_full || cmd != last_barrier_cmd ||"],
+]
+
+[[pb_barriers.mutant]]
+name = "another command buffer trusted"
+replace = [
+  ["other_work_since_barrier || cmd != last_barrier_cmd || work_epoch", "other_work_since_barrier || work_epoch"],
+]
+
+[[pb_barriers.mutant]]
+name = "the full barrier not clearing the other work"
+replace = [
+  ["    other_work_since_barrier = false;\n", "\n"],
+]
+
+[[pb_barriers.mutant]]
+name = "the vertex stages held back"
+replace = [
+  ["b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |", "b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT |"],
+]
+
+[[pb_barriers.mutant]]
+name = "the source narrowed"
+replace = [
+  ["    b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;\n    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;\n    b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT", "    b.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;\n    b.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;\n    b.dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT"],
+]
+
+[[pb_barriers.mutant]]
+name = "RX_VK_PASS_BARRIER=full ignored"
+replace = [
+  ["const bool on = e && !strcmp(e, \"full\");", "const bool on = e && !strcmp(e, \"never\");"],
+]
+
+[[pb_barriers.mutant]]
+name = "the game's barrier: its disallowed bits ignored"
+replace = [
+  ["if (!on || !(bits & kFrag) || (bits & ~kAllowed)) return false;", "if (!on || !(bits & kFrag) || (bits & ~kAllowed & 0)) return false;"],
+]
+
+[[pb_barriers.mutant]]
+name = "the game's barrier: no ordering bit needed"
+replace = [
+  ["if (!on || !(bits & kFrag) || (bits & ~kAllowed)) return false;", "if (!on || (bits & ~kAllowed)) return false;"],
+]
+
+[[pb_barriers.mutant]]
+name = "the game's barrier: other work and another command buffer trusted"
+replace = [
+  ["if (cmd != last_barrier_cmd || other_work_since_barrier || work_epoch == last_barrier_epoch) return false;", "if (work_epoch == last_barrier_epoch) return false;"],
+]
+
+[[pb_barriers.mutant]]
+name = "the game's barrier: the pass after it barriered again"
+replace = [
+  ["if (cmd == last_frag_cmd && work_epoch == last_frag_epoch) return;   // (the game's fragment barrier just before: the same order)", ""],
+]
+
+[[pb_barriers.mutant]]
+name = "the game's barrier: the vertex stages held back"
+replace = [
+  ["b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |", "b.dstStageMask = VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT |"],
+]
+
+[[pb_barriers.mutant]]
+name = "RX_VK_GAME_BARRIER_FRAG=0 ignored"
+replace = [
+  ["return !e || atoi(e) != 0;", "return !e || true;"],
+]
+
+[ra_recording_res]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct RecordingRes {"
+replace = [
+  ["std::vector<Stream> streams;", "FaultVector<Stream> streams;"],
+  ["std::vector<VkDescriptorPool> extra;", "FaultVector<VkDescriptorPool> extra;"],
+]
+
+[ra_descriptors]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "    ai.descriptorPool = cur->extra.empty() ? cur->pool : cur->extra.back();\n    if (!ai.descriptorPool) return false;",
+  "    return true;\n}",
+]
+end_first = true
+
+[[ra_descriptors.mutant]]
+name = "a recording with no pool asks Vulkan for a set"
+replace = [
+  ["if (!ai.descriptorPool) return false;", ""],
+]
+
+[[ra_descriptors.mutant]]
+name = "a pool the container could not keep is leaked"
+replace = [
+  ["cur->extra.push_back(pool);\n            pools_extra.fetch_add(1, std::memory_order_relaxed);\n        } catch (const std::exception&) {\n            vkDestroyDescriptorPool(dev.device, pool, nullptr);", "cur->extra.push_back(pool);\n            pools_extra.fetch_add(1, std::memory_order_relaxed);\n        } catch (const std::exception&) {"],
+]
+
+[same_prog]
+source = "gpu/vk/vk_shader.cpp"
+block = "bool prog_same("
+
+[[same_prog.mutant]]
+name = "the colour types not compared"
+replace = [
+  ["if (ct[i] != cct[i]) return false;", "(void)cct;"],
+]
+
+[dol_header]
+source = "gpu/vk/draw_overhead_lean.h"
+whole = true
+
+[[dol_header.mutant]]
+name = "parse mode check as on"
+replace = [
+  ["if (std::strcmp(e, \"check\") == 0 || std::strcmp(e, \"2\") == 0) return 2;", "if (false) return 2;"],
+]
+
+[[dol_header.mutant]]
+name = "parse mode off as on"
+replace = [
+  ["if (std::strcmp(e, \"0\") == 0 || eq_ci(e, \"off\") || eq_ci(e, \"false\") || eq_ci(e, \"no\")) return 0;", "(void)eq_ci;\n    if (std::strcmp(e, \"0\") == 0) return 0;"],
+]
+
+[[dol_header.mutant]]
+name = "stats tick ignore gp table"
+replace = [
+  ["return gp_table_loads != 0 && ((++tick_div & 4095u) == 0);", "return (void)gp_table_loads, (void)tick_div, false;"],
+]
+
+[[dol_header.mutant]]
+name = "mesh convert ignore indirect"
+replace = [
+  ["return mesh && indirect != 0;", "return (void)indirect, mesh;"],
+]
+
+[[dol_header.mutant]]
+name = "ubo ready wrong size"
+replace = [
+  ["return ubo0_addr != 0 && ubo0_size >= 0x230u;", "return ubo0_addr != 0 && ubo0_size >= 0x200u;"],
+]
+
+[[dol_header.mutant]]
+name = "temporal ignore reshade"
+replace = [
+  ["return env_active || opts_dlss != 0 || opts_framegen != 0 || reshade_depth_req;", "return (void)reshade_depth_req, env_active || opts_dlss != 0 || opts_framegen != 0;"],
+]
+
+[[dol_header.mutant]]
+name = "fsr3 ignore framegen"
+replace = [
+  ["return env_fsr3_active || opts_dlss == fsr3_row_val || opts_framegen != 0;", "return (void)opts_framegen, env_fsr3_active || opts_dlss == fsr3_row_val;"],
+]
+
+[[dol_header.mutant]]
+name = "skin check ignore framegen"
+replace = [
+  ["return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val) || opts_framegen != 0;", "return (void)opts_framegen, env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val);"],
+]
+
+[[dol_header.mutant]]
+name = "skin check ignore mako"
+replace = [
+  ["return env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val && opts_dlss != mako_row_val) || opts_framegen != 0;", "return (void)mako_row_val, env_skin_active || (opts_dlss != 0 && opts_dlss != off_row_val) || opts_framegen != 0;"],
+]
+
+[[dol_header.mutant]]
+name = "hidden depth ignore tracker"
+replace = [
+  ["return hidden_mode != 0 && (has_skinned_depth || tracker_active);", "return (void)tracker_active, hidden_mode != 0 && has_skinned_depth;"],
+]
+
+[[dol_header.mutant]]
+name = "image unbindable ignores view"
+replace = [
+  ["return !img.sampler || (!null_descriptor && !img.imageView);", "return (void)null_descriptor, !img.sampler;"],
+]
+
+[[dol_header.mutant]]
+name = "words same store ignore offset"
+replace = [
+  ["            const uint64_t v1 = b[k].offset;\n            const uint64_t v2 = b[k].range;\n            if (p[0] != v0) { p[0] = v0; same = false; }\n            if (p[1] != v1) { p[1] = v1; same = false; }", "            const uint64_t v1 = b[k].offset;\n            const uint64_t v2 = b[k].range;\n            if (p[0] != v0) { p[0] = v0; same = false; }\n            (void)v1;"],
+]
+
+[[dol_header.mutant]]
+name = "words same store ignore bounds"
+replace = [
+  ["if (static_cast<size_t>(end - o) != 1u + static_cast<size_t>(count) * 3u) return -1;", "(void)end;"],
+]
+
+[[dol_header.mutant]]
+name = "pass targets eq ignore color0"
+replace = [
+  ["if (at_n == 1) return pass_color[0] == at_color[0];", "if (at_n == 1) return true;"],
+]
+
+[dol_bind]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "bool bind_descriptors_lean(" },
+  { block = "bool bind_descriptors_ubo_delta(" },
+]
+
+[[dol_bind.mutant]]
+name = "bind lean drops last stack write"
+replace = [
+  ["if (use_stack) changed_stack[changed_n++] = wr.writes[i];", "if (use_stack && i + 1 < nw) changed_stack[changed_n++] = wr.writes[i];"],
+]
+
+[[dol_bind.mutant]]
+name = "bind lean drops heap write"
+replace = [
+  ["else changed_heap.push_back(wr.writes[i]);", "else if (i) changed_heap.push_back(wr.writes[i]);"],
+]
+
+[[dol_bind.mutant]]
+name = "bind lean publishes unbindable"
+replace = [
+  ["} else if (wr.unbindable_image) {", "} else if (false) {"],
+]
+
+[[dol_bind.mutant]]
+name = "ubo delta drops last dirty write"
+replace = [
+  ["if (!same) changed_stack[changed_n++] = wr.writes[wi];", "if (!same && wi != dirty_writes.back()) changed_stack[changed_n++] = wr.writes[wi];"],
+]
+
+[uint8_quads]
+source = "gpu/vk/vk_draw.cpp"
+between = [
+  "    const bool widen_u8 = d.indexed",
+  "\n        return;\n    }\n",
+]
+end_first = true
+
+# (RX_VK_CLEAR_LOAD_OP, clear_load_op.cpp: the clears that wait for their pass, and the functions they go through)
+
+[clo_pending]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct PendingClears {"
+
+[clo_pass_open]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool draw_pass_open()"
+
+[clo_match]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool pending_targets_match("
+
+[[clo_match.mutant]]
+name = "the depth's layout ignored"
+replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;", "// broken: ignore depth_layout"]]
+
+[[clo_match.mutant]]
+name = "the depth's layout compared for colour clears too"
+replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;", "if (a.depth && a.depth_layout != b.depth_layout) return false;"]]
+
+[clo_begin]
+source = "gpu/vk/vk_draw.cpp"
+block = "void begin_pass("
+
+[clo_pending_clears]
+source = "gpu/vk/vk_draw.cpp"
+block = "PendingClears& pending_clears("
+
+[[clo_pending_clears.mutant]]
+name = "a queued clear's colour target told only when its pass begins"
+replace = [["texture_written(at.color[i], \"a waiting clear's colour target\");", "(void)at.color[i];"]]
+
+[[clo_pending_clears.mutant]]
+name = "a queued clear's depth target told only when its pass begins"
+replace = [["texture_written(at.depth, \"a waiting clear's depth target\");", "(void)at.depth;"]]
+
+[clo_after_draws]
+source = "gpu/vk/vk_draw.cpp"
+block = "void clear_after_draws("
+
+[clo_hazards]
+source = "gpu/vk/vk_draw.cpp"
+block = "uint16_t draw_hazards("
+
+[[clo_hazards.mutant]]
+name = "a draw that samples and writes the cleared target flushes it"
+replace = [["if (samples & pending_written & ~writes) end_pass(cmd);", "if (samples & pending_written) end_pass(cmd);"]]
+
+[[clo_hazards.mutant]]
+name = "draw_hazards never flushes the waiting clears"
+replace = [["if (samples & pending_written & ~writes) end_pass(cmd);", "(void)pending_written;"]]
+
+[clo_color]
+source = "gpu/vk/vk_draw.cpp"
+block = "void clear_color_target("
+
+[[clo_color.mutant]]
+name = "a clear clipped to nothing returns early"
+replace = [["    if (clear_load_op_on() && mask == 0xF && full_rect && rect.extent.width && rect.extent.height) {", "    if (clear_load_op_on() && (!rect.extent.width || !rect.extent.height)) return;\n    if (clear_load_op_on() && mask == 0xF && full_rect) {"]]
+
+[clo_depth]
+source = "gpu/vk/vk_draw.cpp"
+block = "void clear_depth_stencil("
+
+[[clo_depth.mutant]]
+name = "a stencil-only clear overwrites the waiting depth value"
+replace = [["if (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) pend.ds_val.depth = val.depth;\n            if (aspect & VK_IMAGE_ASPECT_STENCIL_BIT) pend.ds_val.stencil = val.stencil;", "pend.ds_val = val;"]]
+
+[[clo_depth.mutant]]
+name = "RX_VK_CLEAR_LOAD_OP=0: a depth clear opening the pass not counted as a load-op clear"
+replace = [["        begin_pass(cmd, at, aspect, val);\n        st_load_op_clears++;", "        begin_pass(cmd, at, aspect, val);\n        (void)0;"]]
+
+[clo_end]
+source = "gpu/vk/vk_draw.cpp"
+block = "void end_pass("
+
+[[clo_end.mutant]]
+name = "the waiting clears not flushed by end_pass"
+replace = [["if (ps.pending.active) {", "if (false && ps.pending.active) {"]]
+
+[[clo_end.mutant]]
+name = "end_pass drops the waiting depth clear"
+replace = [["begin_pass(cmd, pend.at, pend.ds_aspect, pend.ds_val,", "begin_pass(cmd, pend.at, 0, pend.ds_val,"]]
+
+[[clo_end.mutant]]
+name = "end_pass clears the stencil of a depth-only clear too"
+replace = [["begin_pass(cmd, pend.at, pend.ds_aspect, pend.ds_val,", "begin_pass(cmd, pend.at, pend.ds_aspect | VK_IMAGE_ASPECT_STENCIL_BIT, pend.ds_val,"]]
+
+[clo_flush]
+source = "gpu/vk/vk_draw.cpp"
+block = "void flush_pending_clears("
+
+[[clo_flush.mutant]]
+name = "a burst flush ends an open pass too"
+replace = [["if (pass().pending.active) end_pass(cmd);", "end_pass(cmd);"]]
+
+[[clo_flush.mutant]]
+name = "a burst flush leaves the clears waiting"
+replace = [["if (pass().pending.active) end_pass(cmd);", "(void)cmd;"]]
+
+[clo_depth_loop]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    const bool fallback_mesh = ", "    BufferRef mesh_args{};"]
+
+[[clo_depth_loop.mutant]]
+name = "a sampled depth's waiting colour clears always go out"
+replace = [["if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))", "if (false)"]]
+
+[[clo_depth_loop.mutant]]
+name = "a sampled depth's layout checked with its clear still waiting"
+replace = [["            else\n                end_pass(cmd);", "            else\n                (void)0;"]]
+
+[[clo_depth_loop.mutant]]
+name = "colour clears of other targets wait through a sampled depth"
+replace = [["if (!ps.pending.ds_aspect && t == at.depth && !fallback_mesh && pending_targets_match(ps.pending, at))", "if (!ps.pending.ds_aspect)"]]
+
+[[clo_depth_loop.mutant]]
+name = "a fallback mesh draw's clears wait"
+replace = [["t == at.depth && !fallback_mesh && pending_targets_match", "t == at.depth && pending_targets_match"]]
+
+[[clo_depth_loop.mutant]]
+name = "the fallback mesh test inverted"
+replace = [["p.fallback && d.mesh", "p.fallback && !d.mesh"]]
+
+[clo_reader]
+source = "gpu/vk/vk_draw.cpp"
+block = "void clear_load_op_begin_recording("
+
+[[clo_reader.mutant]]
+name = "the switch's reader inverted"
+replace = [["g_clear_load_op = v != 0;", "g_clear_load_op = v == 0;"]]
+
+[u8_tail]
+source = "gpu/vk/vk_draw.cpp"
+between = ["    if (!vertex_complete) occ.drop(kOccVertexInput);", "\n}\n\n/// A dispatch over 2 ms"]
+
+[u8_restart]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool restart_in_use("
+
+[u8_helpers]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "bool restart_in_use("}, {between = ["bool u8_gpu_written(", "/// (longshot, a diagnostic for the temporal upscaler's motion:"]}]
+
+[u8_notes]
+source = "gpu/vk/vk_memory.cpp"
+between = ["struct U8Write {", "void memory_stamp_gpu("]
+
+# (u8_live: the widening's reads of pages no kept capture holds, BeanBot's F2 on #3614)
+[u8_live]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_u8_patch("}, {block = "bool memory_u8_read("}]
+
+[[u8_live.mutant]]
+name = "a page the game wrote after the submit read live"
+replace = [["if (host->page_written(pg.first) != 0) return u8_changed_left_out();", "(void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture made and not taken not looked in"
+replace = [["if (std::binary_search(c->pages.begin(), c->pages.end(), (uint32_t)pg.first)) return u8_changed_left_out();", "(void)c, (void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture scanned and not queued not looked in"
+replace = [["if (std::binary_search(e.second.begin(), e.second.end(), (uint32_t)pg.first)) return u8_changed_left_out();", "(void)e, (void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a page stamped during the checks read"
+replace = [["if (page_gen(pg.first) != pg.second) return u8_changed_left_out();", "(void)pg;"]]
+
+[[u8_live.mutant]]
+name = "a capture being taken not waited out"
+replace = [["if (captures_taking) return u8_changed_left_out();", ""]]
+
+[[u8_live.mutant]]
+name = "the replay's bytes from before a restamp kept"
+replace = [["r->second = gen, u8_live_writes.forget(page);", "r->second = gen;"]]
+
+[[u8_live.mutant]]
+name = "at capacity, the restamped pages' bytes kept"
+replace = [["if (s->second != page_gen(s->first)) u8_live_writes.forget(s->first), s = u8_replay_pages.erase(s);", "if (s->second != page_gen(s->first)) s = u8_replay_pages.erase(s);"]]
+
+[[u8_live.mutant]]
+name = "at capacity, all let go but the bytes"
+replace = [["u8_replay_pages.clear(), u8_live_writes = {};", "u8_replay_pages.clear();"]]
+
+[[u8_live.mutant]]
+name = "at capacity, all let go at once"
+replace = [["if (u8_replay_pages.size() > kU8ReplayPages * 3 / 4)", "if (true)"]]
+
+[[u8_live.mutant]]
+name = "the replay's writes not numbered"
+replace = [["u8_replay_written[page] = seq;", ""]]
+
+[[u8_live.mutant]]
+name = "no floor past the room"
+replace = [["u8_replay_written.clear(), u8_replay_floor = seq;", "u8_replay_written.clear();"]]
+
+[[u8_live.mutant]]
+name = "the number not advanced"
+replace = [["u8_replay_write_seq.store(seq, std::memory_order_release);", ""]]
+
+[[u8_live.mutant]]
+name = "a replay write vouches for the whole page"
+replace = [["if (replay_wrote(page) && u8_live_writes.covers(spans[i].first, spans[i].second - spans[i].first)) continue;", "if (replay_wrote(page)) continue;"]]
+
+[[u8_live.mutant]]
+name = "the replay's bytes not read as it wrote them"
+replace = [["else if (replay_wrote(guest >> 12)) u8_live_writes.apply(", "else if (false) u8_live_writes.apply("]]
+
+[[u8_live.mutant]]
+name = "the replay's own write refused"
+replace = [["return r != u8_replay_pages.end() && r->second == page_gen(page);", "return false;"]]
+
+[u8_gpu_write]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "void u8_writes_note_gpu("}, {block = "void gpu_write("}]
+
+[[u8_helpers.mutant]]
+name = "failed count binding consumes stream space"
+replace = [["if (!w.cnt) return {};", "if (!w.cnt) { stream_alloc(4, 4); return {}; }"]]
+
+[[u8_gpu_write.mutant]]
+name = "event lost after GPU completion"
+replace = [["if (data) memory_u8_patch(gpu, data, k);", ""]]

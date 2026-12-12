@@ -1,0 +1,11 @@
+# The settings' writes (tests/README.md): text a source must have, or lack.
+
+[[rule]]
+file = "builder/crates/build-core/src/user_folder.rs"
+has = ['crate::fsx::write_atomic(&game.join("saves-moved.txt")']
+why = "the builder's move of the saves writes saves-moved.txt whole"
+
+[[rule]]
+file = "host/options_path.c"
+lacks = ["hos_atomic_copy_file("]
+why = "the game copies no settings into a profile: the builder does, before the start"

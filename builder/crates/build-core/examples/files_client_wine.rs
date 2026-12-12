@@ -1,4 +1,4 @@
-//! The game's side of the builder's file service, alone, for tests/test_builder_files_wine.py: the game's own client
+//! The game's side of the builder's file service, alone, for tests/py/test_builder_integration.py: the game's own client
 //! (game/crates/longshot-game/src/builder_link/slots.rs and files.rs, the same files the game builds) as a static
 //! library that exports `game_builder_file` and `game_builder_file_match`, linked into a test program with
 //! host/hos_file_windows.c. There is no channel to a builder here, so a connection that dropped is not made again.

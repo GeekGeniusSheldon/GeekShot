@@ -35,11 +35,45 @@ pub struct Hit {
     pub props: Arc<NodeProps>,
     /// The Scrolls and Lists it scrolls in, innermost first (a slot filler's: then its slot's).
     pub scrollers: Vec<Key>,
-    /// A Slider's track (its `part: "track"`), target px from its start to its end: what a drag maps to its range.
-    pub track: Option<[f32; 2]>,
+    /// Horizontal bounds in target pixels of a Slider's track or a Choice's central value.
+    pub span: Option<[f32; 2]>,
+    /// The direction used by keyboard and pointer stepping.
+    pub rtl: bool,
+    /// The slider thumb's painted bounds, including its overhang at the ends of the track.
+    pub thumb: Option<[f32; 4]>,
+}
+
+/// The parts of a control with independent pointer feedback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldPart {
+    /// The slider track.
+    Track,
+    /// The draggable knob.
+    Thumb,
+    /// Step back.
+    Left,
+    /// Open the list.
+    Value,
+    /// Step forward.
+    Right,
 }
 
 impl Hit {
+    /// Use the painted boundaries for both hover and clicks.
+    pub fn choice_part(&self, x: f32) -> Option<FieldPart> {
+        if self.kind != Kind::Choice || self.props.banner {
+            return None;
+        }
+        let [l, r] = self.span?;
+        Some(if x < l {
+            FieldPart::Left
+        } else if x >= r {
+            FieldPart::Right
+        } else {
+            FieldPart::Value
+        })
+    }
+
     /// A Section's title (the kit's: its `focusKey` starts "@section:"): a page's or a tab's focus starts at its first
     /// row, not at the title over it.
     #[must_use]
@@ -57,8 +91,12 @@ impl Hit {
     /// A search over a page's rows (a focus key starting "@search").
     #[must_use]
     pub fn is_search(&self) -> bool {
-        self.props.focus_key.as_deref().is_some_and(|k| k.starts_with("@search"))
+        is_search(&self.props)
     }
+}
+
+fn is_search(p: &NodeProps) -> bool {
+    p.focus_key.as_deref().is_some_and(|k| k.starts_with("@search"))
 }
 
 fn is_section_title(p: &NodeProps) -> bool {
@@ -136,9 +174,10 @@ pub struct PaintCx<'a> {
     pub looks: &'a HashMap<Key, NodeAnim>,
     /// The control under the pointer (its id), and the tab title under it when it is a Tabs.
     pub hover: Option<(u32, Option<usize>)>,
-    /// The last input was the pointer: a Choice shows as a dropdown (no arrows), else as the keys' and the pad's
-    /// switcher.
+    /// Whether the pointer was the last input.
     pub pointer: bool,
+    /// The hovered field control and its active part, separate from hover outlines and styles.
+    pub field_hover: Option<(u32, Option<FieldPart>)>,
     /// The Choice open as a dropdown in this root, its list drawn over everything: its id, its list's scroll (virtual
     /// px), the screen's size and the pointer (target px).
     pub popup: Option<PopupPaint>,
@@ -359,7 +398,9 @@ impl P<'_, '_> {
             visible: hit,
             props: Arc::clone(props),
             scrollers: Vec::new(),
-            track: None,
+            span: None,
+            thumb: None,
+            rtl: false,
         });
         if let Some(pp) = self.cx.popup.filter(|pp| pp.id == id) {
             self.popups.push((pp, a, Arc::clone(props)));
@@ -462,22 +503,51 @@ impl P<'_, '_> {
         r.items.iter().position(|i| *i == id).and_then(|i| r.shift.get(i).copied())
     }
 
-    /// A node and its children, moved and scaled as its `translate` and `scale` say (an animation's now, if it
-    /// animates).
-    fn node(&mut self, i: usize, shift: [f32; 2], alpha: f32, clip: u32, scrollers: &[Key]) {
-        let Some(n) = self.lay.nodes.get(i) else { return };
-        let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
+    fn transform(&self, n: &Laid, shift: [f32; 2], look: Option<Look>) -> Option<Transform> {
         let vis = &n.computed.visual;
         let (mut tr, sc) = look.map_or((vis.translate, vis.scale), |l| (l.translate(), l.scale()));
         // (an item of a reorderable list held or making way: moved down by the hold's offset, its hits with it)
         tr[1] += self.held_shift(n.id).unwrap_or(0.0);
         if tr == [0.0, 0.0] && (sc - 1.0).abs() < 1e-6 {
-            self.body(i, shift, alpha, clip, scrollers, look);
-            return;
+            return None;
         }
         let (s, o, v) = (self.cx.scale, self.cx.origin, n.rect);
         let about = [o[0] + (v[0] - shift[0] + v[2] * 0.5) * s, o[1] + (v[1] - shift[1] + v[3] * 0.5) * s];
-        let t = Transform { about, scale: sc, translate: [tr[0] * s, tr[1] * s], alpha: 1.0 };
+        Some(Transform { about, scale: sc, translate: [tr[0] * s, tr[1] * s], alpha: 1.0 })
+    }
+
+    // A part writes into its owner's existing hit. Only transforms on the owner and above move that hit later.
+    fn slider_bounds(&self, mut i: usize, mut shift: [f32; 2], mut bounds: [f32; 4]) -> Option<(u32, [f32; 4])> {
+        while let Some(node) = self.lay.nodes.get(i) {
+            if node.kind == Kind::Slider {
+                return Some((node.id, bounds));
+            }
+            let look = self.cx.looks.get(&(self.doc.serial, node.id)).map(|a| a.out);
+            if let Some(t) = self.transform(node, shift, look) {
+                bounds = t.rect(bounds);
+            }
+            i = node.parent;
+            // A scroller moves its children, but its own scale centre stays in the parent viewport.
+            if let Some(parent) = self.lay.nodes.get(i)
+                && matches!(parent.kind, Kind::Scroll | Kind::List)
+                && let Some(off) = self.cx.widgets.scroll.get(&(self.doc.serial, parent.id))
+            {
+                shift[0] -= off[0];
+                shift[1] -= off[1];
+            }
+        }
+        None
+    }
+
+    /// A node and its children, moved and scaled as its `translate` and `scale` say (an animation's now, if it
+    /// animates).
+    fn node(&mut self, i: usize, shift: [f32; 2], alpha: f32, clip: u32, scrollers: &[Key]) {
+        let Some(n) = self.lay.nodes.get(i) else { return };
+        let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
+        let Some(t) = self.transform(n, shift, look) else {
+            self.body(i, shift, alpha, clip, scrollers, look);
+            return;
+        };
         self.out.list.seal();
         let (marks, hits, slots) = (self.out.list.marks(), self.out.hits.len(), self.out.slots.len());
         // (drawn unclipped, then moved, then cut to the clip it is in: its own clips cut after the move, not before)
@@ -485,6 +555,11 @@ impl P<'_, '_> {
         self.out.list.transform_since_in(marks, &t, clip);
         for h in self.out.hits.iter_mut().skip(hits) {
             h.rect = t.rect(h.rect);
+            if let Some([left, right]) = h.span {
+                let moved = t.rect([left, 0.0, right, 0.0]);
+                h.span = Some([moved[0], moved[2]]);
+            }
+            h.thumb = h.thumb.map(|r| t.rect(r));
             h.visible = t.rect(h.visible);
             if let Some(c) = self.out.list.clips.get(clip as usize)
                 && clip != 0
@@ -533,11 +608,29 @@ impl P<'_, '_> {
         if props.want & want::LAYOUT != 0 {
             self.out.sizes.push((id, [v[2], v[3]]));
         }
-        // (a Slider's track: its Slider's drag maps onto it)
-        if props.part == Some(crate::ops::Part::Track)
-            && let Some(h) = self.out.hits.iter_mut().rev().find(|h| h.kind == Kind::Slider)
+        // Use the actual track and thumb geometry, including while the thumb is being dragged.
+        let slider_part = match props.part {
+            Some(crate::ops::Part::Track) => Some(FieldPart::Track),
+            Some(crate::ops::Part::Thumb) => Some(FieldPart::Thumb),
+            _ => None,
+        };
+        if let Some(part) = slider_part
+            && let Some((owner, bounds)) = self.slider_bounds(i, shift, r)
+            && let Some(h) = self.out.hits.iter_mut().rev().find(|h| h.id == owner)
         {
-            h.track = Some([r[0], r[2]]);
+            let pad = if part == FieldPart::Track {
+                h.span = Some([bounds[0], bounds[2]]);
+                11.0 * s
+            } else {
+                h.thumb = Some(bounds);
+                7.0 * s
+            };
+            if self.cx.pointer && !h.props.disabled && self.cx.field_hover == Some((h.id, Some(part))) {
+                let halo = rect(r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad);
+                let radius = (halo[3] - halo[1]) * 0.5;
+                let fill = fade(theme.color(Color::Token(ColorToken::Hover)), a);
+                self.shape(halo, fill, [radius; 4], ([0.0; 4], [0.0; 4]), clip);
+            }
         }
         if let Some(p) = &props.page {
             let scroll = if kind == Kind::Scroll { Some(key) } else { scrollers.first().copied() };
@@ -592,7 +685,7 @@ impl P<'_, '_> {
         // (the focus shows as `:focus-visible` does: in the keys' and the pad's mode, never after a click (a pointer's
         //  focus is its hover's look); a TextInput's always, as it is typed into)
         //  In the keys' and the pad's mode the focus's target is its row when it has one (`focusRow`): the row lit whole,
-        //  label and control; the pointer's hover is the control's alone, and only in the pointer's mode)
+        //  label and control; a field suppresses the pointer highlight)
         let row_lit = self.cx.focus_row == Some(id) && self.cx.focus.is_some_and(|(_, ring)| ring);
         let focused = self.cx.focus.is_some_and(|(f, ring)| {
             f == id && (ring && (self.cx.focus_row.is_none() || self.cx.row_multi) || kind == Kind::TextInput && !ring)
@@ -603,6 +696,9 @@ impl P<'_, '_> {
             && self.cx.hover.is_some_and(|(h, _)| h == id)
             && !props.disabled
             && !is_section_title(&props)
+            && !is_search(&props)
+            && kind != Kind::Slider
+            && !matches!(self.cx.field_hover, Some((h, Some(_))) if h == id)
             && !props.focus_row;
         // (one highlight for the focus and the pointer, on the control's own box: the focus's colour, strong with the
         //  focus, faint under the pointer; the focus wins where they meet)
@@ -625,7 +721,9 @@ impl P<'_, '_> {
                 visible,
                 props: Arc::clone(&props),
                 scrollers: scrollers.to_vec(),
-                track: None,
+                span: None,
+                thumb: None,
+                rtl,
             });
         }
         // (the hosted page's top Tabs: their titles in the banner's room, the group's span their hit)
@@ -725,7 +823,17 @@ impl P<'_, '_> {
                 if let Some(ix) = props.icon {
                     let ink = props.tint.map_or(ink, |t| fade(theme.color(t), a));
                     let first = self.out.list.vertices.len();
-                    crate::icons::paint(usize::from(ix), r, ink, clip, &mut self.out.list);
+                    let mut icon = usize::from(ix);
+                    // RTL reverses the Choice's arrow cells. Keep both chevrons pointing outwards.
+                    if rtl && self.lay.nodes.get(n.parent).is_some_and(|p| p.props.part == Some(crate::ops::Part::Step))
+                    {
+                        icon = match crate::icons::NAMES.get(icon) {
+                            Some(&"chevron-left") => crate::icons::icon("chevron-right").unwrap_or(icon),
+                            Some(&"chevron-right") => crate::icons::icon("chevron-left").unwrap_or(icon),
+                            _ => icon,
+                        };
+                    }
+                    crate::icons::paint(icon, r, ink, clip, &mut self.out.list);
                     let turn = look.map_or(c.visual.rotate, |l| l.rotate());
                     if turn != 0.0 {
                         let (sin, cos) = turn.to_radians().sin_cos();
@@ -959,8 +1067,7 @@ impl P<'_, '_> {
             } else {
                 radii
             };
-            let edge = if self.cx.row_multi { [0.0; 4] } else { highlight };
-            self.shape(r, col(ColorToken::Hover), rr, ([2.0 * s; 4], edge), clip);
+            self.shape(r, col(ColorToken::Hover), rr, ([2.0 * s; 4], highlight), clip);
         }
         // (its children: cut to it when it scrolls or asks, moved by its scroll)
         let scrolls = matches!(kind, Kind::Scroll | Kind::List);
@@ -991,6 +1098,42 @@ impl P<'_, '_> {
             }
         }
         let kids = self.kids.get(i).cloned().unwrap_or_default();
+        // Only the clickable region gets a fill. It is painted before the children, without moving them.
+        let choice = if kind == Kind::Choice {
+            kids.iter().filter_map(|&k| self.lay.nodes.get(k)).find_map(|child| {
+                if child.props.part != Some(crate::ops::Part::Value) || child.rect[2] <= 0.0 {
+                    return None;
+                }
+                let x = x0 + (child.rect[0] - v[0]) * s;
+                let bounds = [x, 0.0, x + child.rect[2] * s, 0.0];
+                let look = self.cx.looks.get(&(self.doc.serial, child.id)).map(|a| a.out);
+                let painted = self.transform(child, shift2, look).map_or(bounds, |t| t.rect(bounds));
+                Some([painted[0].clamp(r[0], r[2]), painted[2].clamp(r[0], r[2])])
+            })
+        } else {
+            None
+        };
+        if choice.is_some()
+            && let Some(h) = self.out.hits.last_mut().filter(|h| h.id == id)
+        {
+            h.span = choice;
+        }
+        if self.cx.pointer
+            && !props.disabled
+            && let Some((_, part)) = self.cx.field_hover.filter(|(h, _)| *h == id)
+        {
+            let target = match (choice, part) {
+                (Some([l, _]), Some(FieldPart::Left)) => Some(rect(r[0], r[1], l, r[3])),
+                (Some([l, end]), Some(FieldPart::Value)) => Some(rect(l, r[1], end, r[3])),
+                (Some([_, end]), Some(FieldPart::Right)) => Some(rect(end, r[1], r[2], r[3])),
+                _ if props.focus_row => Some(r),
+                _ => None,
+            };
+            if let Some(target) = target {
+                let radius = theme.size(crate::style::SizeToken::Radius) * s;
+                self.shape(target, col(ColorToken::Hover), [radius; 4], ([0.0; 4], [0.0; 4]), clip);
+            }
+        }
         if kind == Kind::Compare {
             // (before on the divider's start side, after on the other: each cut to its side; the divider over both)
             #[allow(clippy::cast_possible_truncation)]

@@ -27,10 +27,11 @@ export function wanted(filter: number, lines: number): { filter: number; lines: 
 export function options(filter: number, lines: number): OutputEffectOptions {
   const [shader, sampled] = filter <= 2 ? ["effects/lottes.glsl", "nearest"] as const
     : filter === 3 ? ["effects/hyllian.glsl", "nearest"] as const : ["effects/zfast.glsl", "linear"] as const;
+  const size = { lines: RASTER_LINES[lines] ?? RASTER_LINES[0], maxScale: 0.5 };
   return {
     passes: [
-      { shader: "effects/downsample.glsl", size: { lines: RASTER_LINES[lines] ?? RASTER_LINES[0], maxScale: 0.5 },
-        format: "rgba8" },
+      { shader: "effects/downsample.glsl", size, format: "rgba8" },
+      ...(filter <= 2 ? [{ shader: "effects/lottes_linear.glsl", size, format: "rgba32f" as const }] : []),
       { shader, inputs: [{ filter: sampled, edge: "black" }], params: { style: filter } },
     ],
     order: ORDER,

@@ -90,6 +90,22 @@
       "ships": true
     },
     {
+      "path": "extracted-assets/UI/x.bntx",
+      "ships": false
+    },
+    {
+      "path": "extracted-assets/.original/UI/x.bntx",
+      "ships": false
+    },
+    {
+      "path": "sub/extracted-assets/x.bin",
+      "ships": true
+    },
+    {
+      "path": "romfs/UI/x.bntx.zs.lspatch",
+      "ships": true
+    },
+    {
       "path": "src/ui/panel.test.tsx",
       "ships": false
     },

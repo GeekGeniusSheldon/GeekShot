@@ -13,7 +13,7 @@
 //                        before every call of RX_REC_BOUNDARIES (vk_work.h: command buffer begin/end/reset, submits, presents, waits,
 //                        query and fault reads, every destruction), when vk_replay.cpp's replay_mu is let go (DrainingMutex), before
 //                        a fallback, at the soft byte budget, and when the arena has no memory (then the call is made directly).
-//                        RX_VK_RECORDER_POISON=1: the arena filled with 0xCD after each drain. tests/test_recorder_sync.py
+//                        RX_VK_RECORDER_POISON=1: the arena filled with 0xCD after each drain. gpu/vk/tests/recorder/recorder_sync.cpp
 //   RX_VK_RECORDER=thread: (step 2, serial replay only) the thread that holds vk_replay.cpp's replay_mu is the producer: its packets
 //                        go into one bounded ring (Recorder, below) and a recorder thread runs them, in order, while the replay goes
 //                        on. Before every call of RX_REC_BOUNDARIES on the producer (but those of unordered()), and when it lets
@@ -656,7 +656,7 @@ struct Recorder {
     }
     /// (the producer, an encoder starting) the next packet's place, with `room` contiguous bytes: its header, and the end of what it
     /// may use. Never more than `room`, even when the ring has more free: whether a packet is made directly depends on its size
-    /// alone, not on how far the recorder had got (tests/test_recorder_sync.py: the oversize runs)
+    /// alone, not on how far the recorder had got (gpu/vk/tests/recorder/recorder_sync.cpp: the oversize runs)
     Packet* reserve(uint8_t*& lim) {
         size_t off = (size_t)(w & mask), tail = cap - off;
         if (tail < room) {   // (the ring's tail: passed over, the packet at its start)
@@ -691,7 +691,7 @@ struct Recorder {
 /// hos_fatal), possibly while the recorder holds sleep_mu in idle(); a destructor that woke (sleep_mu) and joined it would then wait
 /// for a mutex a dead thread owns. No global destructor touches its mutexes or thread: at exit nothing needs it (what is in the
 /// ring is commands never to be submitted; it writes nothing else). stop() is the explicit teardown (vkDestroyDevice's boundary).
-/// tests/test_recorder_sync.py: recorder_exit_test.cpp
+/// gpu/vk/tests/recorder/recorder_sync.cpp: recorder_exit_test.cpp
 inline Recorder& g_rec = *new Recorder;
 
 inline bool Recorder::start() {   // (the producer, its first packet)
@@ -1081,7 +1081,7 @@ inline void Recorder::log_stats(double secs) {
 /// pool and can read or change nothing a command still in the ring could do. The ring holds vkCmd* recordings only, and every
 /// submission (vkQueueSubmit2, vkQueueBindSparse) waits for it: what has been submitted when such a call runs is what it would be
 /// with the recorder off. Each case's reason is beside it;
-/// tests/test_recorder_sync.py checks each listed call runs with packets in flight and every other one waits, and that adding
+/// gpu/vk/tests/recorder/recorder_sync.cpp checks each listed call runs with packets in flight and every other one waits, and that adding
 /// vkQueueSubmit2, vkDestroyBuffer or vkEndCommandBuffer here fails it
 constexpr bool unordered(Bound k) {
     switch (k) {
@@ -1119,7 +1119,7 @@ constexpr bool parts_unordered(Bound k) {
 /// producer goes on to allocate and write descriptor sets from the pool itself, so the calls stay direct, on the producer: only
 /// the wait goes. slot_begin() checks the recorder has run the slot's last end (the ring's position after it, produced() at that
 /// end); if not, or with the switch off, the calls wait as before. OwnSlot marks the call sites, and only those: every other
-/// reset, begin and destruction still waits (the frame's command buffer, the painter, NGX, FSR). tests/test_recorder_own_idle.py
+/// reset, begin and destruction still waits (the frame's command buffer, the painter, NGX, FSR). gpu/vk/tests/recorder/recorder_own_idle.cpp
 inline constinit thread_local bool t_slot_ready = false, t_own_slot = false;
 constexpr bool own_slot_call(Bound k) {
     return k == B_vkResetCommandPool || k == B_vkBeginCommandBuffer || k == B_vkResetDescriptorPool || k == B_vkDestroyDescriptorPool;

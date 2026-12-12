@@ -1,0 +1,28 @@
+# Pieces of host/background_pause.c and its neighbours the Pause in background checks compile (tests/README.md, "Cuts").
+
+[pause_decide]
+source = "host/background_pause.c"
+parts = [{between = ["static const int64_t PAUSE_SETTLE_NS", "\n"]}, {block = "static int pause_front_decide("},
+         {block = "static int pause_wanted("}, {block = "static int pause_due("},
+         {block = "int64_t hos_background_held_ns(void) {"}, {block = "static void pause_clock("}]
+
+[[pause_decide.mutant]]
+name = "a hold starts at once, not after 200 ms"
+replace = [["return now - *since >= PAUSE_SETTLE_NS;", "return 1;"]]
+
+[pause_movie_now]
+source = "host/nn_video.c"
+between = ["static int64_t movie_now(void) {", "\n"]
+
+[pause_hold]
+source = "host/background_pause.c"
+parts = [{between = ["enum { PAUSE_LOOK_MS = 250 };", "void hos_background_pause_point(void) {"]},
+         {block = "void hos_background_pause_point(void) {"}]
+
+[pause_rx_close]
+source = "host/rx_backend.c"
+block = "void rx_close_asked(void) {"
+
+[[pause_rx_close.mutant]]
+name = "a close does not wake the held game"
+replace = [["hos_background_close_asked();", ""]]

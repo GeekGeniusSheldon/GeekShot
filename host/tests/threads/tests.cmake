@@ -1,0 +1,68 @@
+# The host's threads (tests/README.md): the core kept for the replay, and the POSIX shim's thread records.
+ls_test(reserved_core SOURCES reserved_core.cpp CUTS rc_hos_region rc_replay_pin rc_rt_place rc_place FLAGS -O1 -w)
+ls_test(thread_records SOURCES thread_records.cpp thread_records_posix.c CUTS rc_posix rc_replay_pin_mask rc_replay_pin rc_guest_bytes
+        INCLUDES "${REPO}/host/posix" DEFINES _GNU_SOURCE FLAGS -O1 -w NEEDS linux TIMEOUT 120)
+# (batch 29-30: a small explicit stack grows past glibc's static TLS block)
+ls_test(create_thread_small_stack SOURCES small_stack.c NO_DOCTEST CUTS small_stack_create INCLUDES "${REPO}/host/posix"
+        DEFINES _GNU_SOURCE FLAGS -std=gnu11 -Werror NEEDS linux TIMEOUT 60)
+# (batch 31-32: rx_nvn_invalidate gives the caller's core up around the renderer's call)
+ls_test(invalidate_vcore SOURCES invalidate_vcore.cpp NO_DOCTEST CUTS threads_vcore_away_back threads_invalidate
+        FLAGS -Wno-unused-function WARN TIMEOUT 120)
+# (batch 29-30: a headless start loads the renderer module with the process's affinity; its module a library of its own)
+if(LINUX)
+  add_library(ls_headless_mod SHARED "${CMAKE_CURRENT_LIST_DIR}/headless_mod.c" "${REPO}/host/posix/win32_posix.c")
+  target_include_directories(ls_headless_mod PRIVATE "${REPO}/host/posix" "${REPO}/gpu/vk/compat")
+  target_compile_definitions(ls_headless_mod PRIVATE _GNU_SOURCE)
+  target_compile_options(ls_headless_mod PRIVATE -O1 -w)
+  target_link_options(ls_headless_mod PRIVATE -Wl,-Bsymbolic)
+  target_link_libraries(ls_headless_mod PRIVATE Threads::Threads dl m)
+endif()
+# (may_skip: it needs 2 to 63 logical processors)
+ls_test(headless_renderer_cpus SOURCES headless_cpus.c "${REPO}/host/posix/win32_posix.c" NO_DOCTEST CUTS headless_start LIBS dl m
+        INCLUDES "${REPO}/host/posix" "${REPO}/gpu/vk/compat" DEFINES _GNU_SOURCE "HEADLESS_MOD=\"$<TARGET_FILE:ls_headless_mod>\""
+        FLAGS -w NEEDS linux LABELS may_skip)
+if(TARGET host.headless_renderer_cpus)
+  add_dependencies(host.headless_renderer_cpus ls_headless_mod)
+endif()
+ls_test(host_cores_auto SOURCES host_cores.cpp NO_DOCTEST CUTS host_cores)
+# (batch 35-36: short sleeps wait on the timer with few processors; HOS_SHORT_SLEEP_TIMER, HOS_SHORT_SLEEP_POLLERS)
+ls_test(short_sleep_timer SOURCES short_sleep.cpp short_sleep.c NO_DOCTEST CUTS short_sleep INCLUDES "${REPO}/gpu/vk/compat"
+        FLAGS $<$<COMPILE_LANGUAGE:C>:-std=c11> -Wno-unused-function WARN)
+# (batch 35-36: HOS_SPIN_ALWAYS read once by one thread; the spin by the thread's role)
+ls_test(spin_always_once SOURCES spin_always.cpp spin_always.c NO_DOCTEST CUTS spin_begin INCLUDES "${REPO}/gpu/vk/compat" "${REPO}/host/posix"
+        FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-function NEEDS linux)
+ls_test(spin_by_role SOURCES spin_role.cpp spin_role.c NO_DOCTEST CUTS spin_role FLAGS $<$<COMPILE_LANGUAGE:C>:-std=c11> -Wno-unused-function WARN)
+# (batch 33-34: SetThreadPriority right after CreateThread on Linux; may_skip: a process already at nice 10 or more,
+# a low-priority job queue's, can't see the drop)
+ls_test(posix_priority SOURCES posix_priority.c "${REPO}/host/posix/win32_posix.c" NO_DOCTEST INCLUDES "${REPO}/host/posix"
+        LIBS dl FLAGS -std=gnu11 -O1 -w NEEDS linux LABELS may_skip TIMEOUT 60)
+# (batch 35-36: svcSetThreadCoreMask's empty mask; the texel calls give the virtual core up)
+ls_test(svc_core_mask SOURCES svc_core_mask.c NO_DOCTEST CUTS svc_core_mask FLAGS -std=c11 -w)
+ls_test(texels_vcore SOURCES texels.cpp texels.c NO_DOCTEST CUTS texels_vcore INCLUDES "${REPO}/gpu/vk/compat"
+        DEFINES _CRT_SECURE_NO_WARNINGS FLAGS $<$<COMPILE_LANGUAGE:C>:-std=c11> -Wno-unused-function)
+ls_test(thread_arg_self SOURCES thread_arg.c NO_DOCTEST CUTS thread_arg FLAGS -std=c11 -Wno-unused-function WARN)
+# (batch 35-36: the fine thread CPU clock on Windows, with and without a cycle count; the thread.* named locations)
+foreach(m cycles no-cycles)
+  set(a)
+  if(m STREQUAL "no-cycles")
+    set(a ARGS no-cycles)
+  endif()
+  ls_test(thread_cpu_clock_${m} SOURCES thread_cpu_clock.c NO_DOCTEST CUTS thread_cpu_clock thread_times_of ${a}
+          FLAGS -std=gnu11 -Wno-unused-function WARN)
+endforeach()
+ls_test(thread_locations SOURCES thread_locations.c NO_DOCTEST CUTS thread_locations FLAGS -std=c11 -Wno-unused-function WARN)
+ls_test(thread_locations_none SOURCES thread_locations.c NO_DOCTEST CUTS thread_locations ARGS none FLAGS -std=c11 -Wno-unused-function WARN)
+ls_test(thread_lookup SOURCES thread_lookup.c NO_DOCTEST CUTS thread_lookup thread_arg FLAGS -std=c11 -Wno-unused-parameter -Wno-unused-function WARN)
+ls_test(thread_wake_cleanup SOURCES thread_destroy.c NO_DOCTEST CUTS thread_destroy FLAGS -std=c11 WARN)
+# (batch 35-36: the virtual cores: escapes and starvation, mask 0, and the calls that give the core up around host work)
+set(vc_flags -O1 -w "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"")
+ls_test(vcore_escape SOURCES vcore_escape.cpp NO_DOCTEST CUTS vc_struct vc_core vc_block FLAGS ${vc_flags})
+ls_test(vcore_escape_old_rule SOURCES vcore_escape.cpp NO_DOCTEST CUTS vc_struct vc_core vc_block ARGS old ENV HOS_VCORE_STARVE_US=0 FLAGS ${vc_flags})
+ls_test(vcore_mask0 SOURCES vcore_mask0.cpp NO_DOCTEST CUTS vc_struct vc_core vc_affinity vc_block DEFINES HAVE_MASK_SET FLAGS ${vc_flags})
+ls_test(vcore_fs_open SOURCES vcore_fs_open.cpp NO_DOCTEST CUTS vc_fs_open FLAGS ${vc_flags})
+ls_test(vcore_region_free SOURCES vcore_region_free.cpp NO_DOCTEST CUTS vc_page_guard vc_region_alloc vc_region_free FLAGS -O1 -w)
+ls_test(vcore_video_acquire SOURCES vcore_video_acquire.cpp NO_DOCTEST CUTS vc_video_types vc_dec_acquire FLAGS ${vc_flags})
+# (batch 33-34: the setjmp slots of lifted code, a guest context's on any thread)
+foreach(c threads deep refused)
+  ls_test(setjmp_context_${c} SOURCES setjmp_context.c NO_DOCTEST CUTS threads_setjmp ARGS ${c} FLAGS -std=c11 WARN NEEDS unix)
+endforeach()

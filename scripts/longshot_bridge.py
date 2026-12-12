@@ -37,6 +37,17 @@ GAME_EXE = "longshot-game.exe" if WINDOWS else "longshot-game"
 CLIENT_VERSION = "1"
 MANIFEST_VERSION = 1
 LOG_LIMIT = 1024 * 1024
+# (how often a waiting owner or client looks again at a manifest, a log or the game. LONGSHOT_BRIDGE_POLL, seconds:
+# the tests' shorter one, inherited by the run's owner; nothing else sets it)
+def _poll():
+    try:
+        v = float(os.environ.get("LONGSHOT_BRIDGE_POLL") or 0.05)
+    except ValueError:
+        return 0.05
+    return min(max(v, 0.001), 0.05) if math.isfinite(v) else 0.05   # (malformed, nan or inf: the default)
+
+
+POLL = _poll()
 
 
 class Failed(Exception):
@@ -460,7 +471,7 @@ def wait_owners(session, timeout=15):
     while owners_alive(session.info()):
         if time.monotonic() >= deadline:
             raise Failed("game exited, but its owner or wrapper has not exited: %s" % session.folder, 3)
-        time.sleep(0.02)
+        time.sleep(min(0.02, POLL))
 
 
 def write_json(path, value):
@@ -636,7 +647,7 @@ class Session:
                 raise Failed("run owner ended without an exit receipt; inspect the run and use finish", 2)
             if time.monotonic() >= deadline:
                 raise Failed("no stop receipt yet: %s (the run remains owned)" % self.folder, 3)
-            time.sleep(0.05)
+            time.sleep(POLL)
 
     @session_call
     def log(self, lines=100, since=None, limit=65536):
@@ -682,7 +693,7 @@ class Session:
             if time.monotonic() >= deadline:
                 raise Failed("log expect timed out after cursor %d: %s" % (since, text), 3)
             if not part["more"] or not advanced:
-                time.sleep(0.05)
+                time.sleep(POLL)
 
 
 # (a line that says the run is lost: a host FATAL, an unhandled exception; the start's wait ends on it at once instead of
@@ -769,7 +780,7 @@ def wait_ready(session, level, timeout, process, present_timeout=None, log_start
             presented = True
         if reply is not None and ready_status(reply, level):
             return reply
-        time.sleep(min(0.05, max(0, deadline - time.monotonic())))
+        time.sleep(min(POLL, max(0, deadline - time.monotonic())))
 
 
 def stop_child(process, info, timeout, terminate):
@@ -819,6 +830,9 @@ def supervise(folder):
         if (session.folder / "cancel").exists():
             raise Failed("launch cancelled before admission", 3)
         env = dict(os.environ, **info["environment"])
+        # Only the pack validated before copying a save belongs to this run.
+        if not info["environment"].get("LONGSHOT_MODPACK"):
+            env.pop("LONGSHOT_MODPACK", None)
         # (decided here, inside the queue's job, whose mode the run's environment now says)
         headless = env.get("HOS_HEADLESS", "0") not in ("", "0")
         prefix, note = gamescope_plan(headless, info["command"], env)
@@ -866,7 +880,7 @@ def supervise(folder):
                                state="stopping" if result["process_exited"] else "running")
             if (session.folder / "cancel").exists():
                 method = "cancel-" + terminate_child(process)
-            time.sleep(0.05)
+            time.sleep(POLL)
     except BaseException as e:
         error, code = str(e), e.code if isinstance(e, Failed) else 2
         if process is not None:
@@ -903,7 +917,12 @@ def plain_tree(path, flag="--save"):
 
 def plain_save_dirs(root, flag="--save"):
     """The two entries the copier creates must be directories, not links; /home or a data root may itself be a link"""
-    for path in (Path(root) / "save", Path(root) / "save" / SAVE_USER):
+    plain_folders((Path(root) / "save", Path(root) / "save" / SAVE_USER), flag)
+
+
+def plain_folders(paths, flag):
+    """Each existing folder on the way to a save must be a plain directory."""
+    for path in paths:
         try:
             st = path.lstat()
         except FileNotFoundError:
@@ -1033,15 +1052,21 @@ PROFILE_SETTINGS_TOP = "settings.ini"
 
 
 @session_call
-def make_profile(folder, name="run", options=None):
-    """A profile for one run at folder, the only place the game takes its settings, saves and start slot from
+def make_profile(folder, name="run", options=None, pack=None):
+    """A profile for one run at folder. An optional installed pack owns the saves and start slot. The profile
     (LONGSHOT_PROFILE): profile.json ({"v": 1, "name": name}) when it has none, the run's settings copied from options
     when given (a settings.toml as the profile's settings/settings.toml; a longshot_options.ini's lines as its top
     settings.ini, which the game moves to settings/settings.ini and reads once into settings.toml), and saves/. A folder of the caller's own keeps
     what it holds, but its settings are never written over. Returns the folder, whole"""
     import shutil
     folder = os.path.abspath(folder)
-    os.makedirs(os.path.join(folder, PROFILE_SAVES), exist_ok=True)
+    if pack:
+        p = Path(pack)
+        if (not p.is_absolute() or p.parent != Path(folder) / "modpacks" or p.name.startswith(".")
+                or not (p / "modpack.json").is_file() or not (p / PROFILE_FILE).is_file()):
+            raise Failed("LONGSHOT_MODPACK must be an installed pack under LONGSHOT_PROFILE/modpacks", 2)
+        plain_folders((p.parent, p, p / PROFILE_SAVES), "LONGSHOT_MODPACK")
+    os.makedirs(os.path.join(pack or folder, PROFILE_SAVES), exist_ok=True)
     if not os.path.exists(os.path.join(folder, PROFILE_FILE)):
         write_json(Path(folder) / PROFILE_FILE, {"v": 1, "name": name})
     if options:
@@ -1260,9 +1285,9 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
                   save=None, slot=None, profile="default", headless=False, sock=None, env=None, ready="bridge",
                   timeout=600, wrapper=None, repo_save=None, repo=None, options=None, agent=None, test_label=None):
     """Start a durable supervisor, optionally through an admission wrapper (argv, never a shell command). The game plays a
-    profile, the one place it takes its settings, saves and start slot from (LONGSHOT_PROFILE): the run folder's own
+    profile (LONGSHOT_PROFILE), optionally with an installed pack (LONGSHOT_MODPACK): the run folder's own
     (<run>/profile, made by make_profile: options its settings.ini, a save copied into its saves/), or the one env's
-    LONGSHOT_PROFILE names (a save copied in must find its saves empty)"""
+    LONGSHOT_PROFILE names. A save goes to the selected pack or profile, whose saves must be empty."""
     game = os.path.abspath(game_dir)
     executable = game_exe(game, exe)
     if not os.path.isfile(executable):
@@ -1290,7 +1315,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
     if cwd and not image:
         raise Failed("--cwd needs --image (otherwise the game changes back to its image folder)", 2)
     changes = test_run_env(env)
-    if agent is not None and changes.get("LONGSHOT_PROFILE"):
+    pack = changes.get("LONGSHOT_MODPACK")
+    if agent is not None and (changes.get("LONGSHOT_PROFILE") or pack):
         raise Failed("an agent test uses its own disposable profile", 2)
     if any(not k or "=" in k or "\0" in k + v for k, v in changes.items()):
         raise Failed("--env NAME=VALUE", 2)
@@ -1321,8 +1347,8 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
     game_profile = changes.get("LONGSHOT_PROFILE") or str(folder / "profile")
     if not os.path.isabs(game_profile):
         raise Failed("LONGSHOT_PROFILE must be a whole path (the game refuses another)", 2)
-    changes["LONGSHOT_PROFILE"] = make_profile(game_profile, folder.name, options)
-    saves = os.path.join(changes["LONGSHOT_PROFILE"], PROFILE_SAVES)
+    changes["LONGSHOT_PROFILE"] = make_profile(game_profile, folder.name, options, pack)
+    saves = os.path.join(pack or changes["LONGSHOT_PROFILE"], PROFILE_SAVES)
     if save:
         copy_save(save, saves, slot)
     elif repo_save:
@@ -1410,7 +1436,7 @@ def start_session(game_dir, *, run=None, root=None, exe=None, image=None, romfs=
                 session.update(state="failed", error=error, error_code=2, process_exited=info["pid"] is None,
                                ended_at=utc_now())
                 raise Failed(error, 2)
-            time.sleep(0.05)
+            time.sleep(POLL)
     except BaseException:
         (folder / "cancel").touch()   # (also checked after a queued admission: no game may start later)
         raise

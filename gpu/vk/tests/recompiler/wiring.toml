@@ -1,0 +1,150 @@
+# Text rules on the recompiler's sources that no compiled check proves (tests/README.md).
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_atomic.cpp"
+has = ["Id EmitGlobalAtomicAddF32(EmitContext& ctx, Id address, Id value) {",
+       "return ctx.OpFunctionCall(ctx.F32[1], ctx.atomic_global_add_f32_func, address, value);"]
+why = "a float add at an untracked global address calls the fallback (compute 499dbfd0721d2858 threw 'not implemented')"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_instructions.h"
+has = ["Id EmitGlobalAtomicAddF32(EmitContext& ctx, Id address, Id value);"]
+why = "EmitGlobalAtomicAddF32 is declared with its operands"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+has = ["atomic_global_add_f32_func = func;",
+       "const Id desired{OpBitcast(U32[1], OpFAdd(F32[1], OpBitcast(F32[1], expected), value))};"]
+why = "the f32 add fallback: buffers by address, then the page table, the sum made in a compare-exchange loop"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+has = ['#include "shader_recompiler/backend/spirv/guest_page_fast32.h"',
+       "kGuestPageWindows[0].base == kGuestPagesBase"]
+why = "the emitter takes guest_page_fast32.h's windows and asserts its constants are the header's"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["SW(RX_VK_GP_FAST32,"]
+why = "RX_VK_GP_FAST32 is a switch"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/frontend/maxwell/translate/impl/atomic_operations_global_memory.cpp"
+has = ["void TranslatorVisitor::ATOM_cas(u64 insn)", "GlobalAtomicCompareExchange("]
+why = "the Maxwell frontend translates ATOM_cas (what ATOMG.E.CAS lowers to) into the global compare-exchange"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/frontend/maxwell/translate/impl/not_implemented.cpp"
+lacks = ["TranslatorVisitor::ATOM_cas"]
+why = "ATOM_cas is no longer a not-implemented stub (it threw in six compute programs)"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/ir_opt/global_memory_to_storage_buffer_pass.cpp"
+has = ["return IR::Opcode::StorageAtomicCompareExchange32;"]
+why = "the storage buffer pass turns the global compare-exchange into a storage one"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_atomic.cpp"
+has = ["Id EmitStorageAtomicCompareExchange32(", "Id EmitGlobalAtomicCompareExchange32("]
+why = "the SPIR-V back end emits both compare-exchanges"
+
+# ---- the mesh fallback (issue 640): rules on whole files; the scoped ones are mesh_fallback.cpp ----
+[[rule]]
+file = "gpu/vk/vk_main.cpp"
+has = ["dev.mesh_fallback = !dev.mesh_shader && f12.bufferDeviceAddress", "issue 640 fallback",
+       "if (!dev.mesh_shader && !dev.mesh_fallback"]
+why = "the device takes the mesh fallback with buffer device addresses, logs it, and warns only without either"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv_mesh.cpp"
+has = ["void MeshFallbackEpilogue(", "void EmitMeshFallbackVertexBody(", "Id LoadVec(",
+       "ctx.OpUDiv(ctx.U32[1], FallbackSlot(ctx), ctx.Const(ctx.runtime_info.mesh_fallback_task_threads))"]
+lacks = ["PushU64(ctx, MESH_FALLBACK_"]
+why = "the fallback's epilogue, vertex body and vector accessor; a mesh workgroup reads its task workgroup's payload; no push byte offset used as a member index"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.h"
+has = ["MESH_FALLBACK_CAPACITY", "MESH_FALLBACK_PAYLOAD_PUSH_OFFSET", "MESH_FALLBACK_RECORDS_PUSH_OFFSET",
+       "MESH_FALLBACK_CAPACITY = 65535;"]
+lacks = ["MESH_FALLBACK_COUNTER_PUSH_OFFSET"]
+why = "the fallback's push constants and capacity (the indirect task lists in Hyrule Field); the removed atomic counter is not pushed"
+
+[[rule]]
+file = "gpu/vk/vk_draw.cpp"
+has = ["bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d)",
+       "vkCmdDispatchIndirect(cmd, mesh_conv_buf, mesh_conv_off);",
+       "batch.first_task += (uint32_t)batch.groups[0];", "push_constants(cmd, p, nullptr, d.first_task);",
+       "if (p.fallback && d.mesh && !fallback_record(cmd, p, d)) {",
+       "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset, 1, sizeof(VkDrawIndirectCommand));",
+       "fallback_payload_address", "MESH_FALLBACK_PAYLOAD_PUSH_OFFSET",
+       "TLS_OBJECT(fallback_buffers, std::vector<FallbackBuffers>)",
+       "(!p.fallback || dw().prog == &p)", "out.prog = &p;",
+       "st.vk_stage & (VK_SHADER_STAGE_COMPUTE_BIT | VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT)",
+       "dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);",
+       "return p.fallback ? p.fallback_topology : drawn;", "topo = pipeline_topology(p, topo);",
+       "bool fallback_pipelines_ready(Program& p) {"]
+lacks = ["fallback_buffers()[&p]"]
+why = "the fallback's dispatches before the pass, its indirect draw from the records' header, its pushed addresses, one shared pair of buffers a recording thread (per-program pairs were ~2.2 GB on an RX 5500M), its topology and its stages out of the graphics pipeline"
+
+[[rule]]
+file = "gpu/vk/vk_vma.cpp"
+has = ["VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT"]
+why = "the allocator makes the fallback's buffers addressable"
+
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["mrt.mesh_fallback_layout = fallback ? mesh_fallback_layout() : 0;", "vrt.mesh_fallback_layout = mrt.mesh_fallback_layout;",
+       'mesh_rule::fb_layout(getenv("RX_VK_MESH_FB_LAYOUT"))']
+why = "RX_VK_MESH_FB_LAYOUT is read through mesh_rule::fb_layout and handed to the mesh stage and its vertex stage alike"
+
+[[rule]]
+file = "gpu/vk/switches.def"
+has = ["\nSW(RX_VK_MESH_FB_LAYOUT,"]
+why = "RX_VK_MESH_FB_LAYOUT is a switch"
+
+# ---- WMMA16: 16x16x16 cooperative matrices (AMD RDNA 3/4: mma_layout.h mma_wmma16; the rest in wmma16.cpp) ----
+[[rule]]
+file = "gpu/vk/sirit/include/sirit/sirit.h"
+has = ["Id OpCooperativeMatrixStoreKHR("]
+why = "Sirit has OpCooperativeMatrixStoreKHR, which the WMMA16 tiles store with"
+
+[[rule]]
+file = "gpu/vk/sirit/src/instructions/arithmetic.cpp"
+has = ["Id Module::OpCooperativeMatrixStoreKHR("]
+why = "Sirit defines OpCooperativeMatrixStoreKHR"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/mma_layout.h"
+has = ["inline bool mma_wmma16 = false;", "mma_wmma16_tile_words = 4 * 128;", "inline bool mma_wmma16_full_subgroups = false;"]
+why = "mma_layout.h has the WMMA16 switch, its tiles' size and its full-subgroups condition"
+
+[[rule]]
+file = "gpu/vk/vk_coopmat.cpp"
+has = ["bool test_multiply_wmma16()"]
+why = "the WMMA16 multiply is checked at the start"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.cpp"
+has = ["!DefineWmma16MatrixFunction(ctx, program))", "DefineWmma16PairFunction(ctx, program);"]
+why = "EmitSPIRV defines the WMMA16 single and paired functions"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.h"
+has = ["Id wmma16_function{};"]
+why = "EmitContext has the WMMA16 function"
+
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["(mma_wmma16 ? 65536u : 0u)", "(mma_wmma16_fast ? 131072u : 0u)", "(mma_wmma16 && mma_wmma16_fused ? 262144u : 0u)"]
+why = "the program cache's stamp tells WMMA16 programs apart"
+
+[[rule]]
+file = "gpu/vk/eden/shader_recompiler/backend/spirv/emit_spirv.h"
+has = ["[[nodiscard]] bool Wmma16Fits(const Profile& profile, const IR::Program& program);"]
+why = "emit_spirv.h declares Wmma16Fits, which the network gate asks"
+
+# (test_lens_eye_pass: every graphics fragment translation runs the eye pass, and the eye's vertex program its ring)
+[[rule]]
+file = "gpu/vk/vk_shader.cpp"
+has = ["LensEyePass(t->program)", "graphics && t->program.stage == Shader::Stage::Fragment", "LensEyeVertexPass(vs->program, &swirl)"]
+why = "translate runs the Lens of Truth eye pass on graphics fragment programs, and the eye's vertex program gets its ring"

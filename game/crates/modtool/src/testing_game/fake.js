@@ -265,6 +265,8 @@
       return call("sitesReach", { name, args: plain, answer: options?.answer ?? null });
     },
     value(name) { return call("sitesValue", { name }); },
+    answer(name, results) { call("sitesAnswer", { name, results }); return sites; },
+    calls(name) { return call("sitesCalls", { name }); },
     get dropped() { return 0; },
   };
   const utf8 = (text) => {

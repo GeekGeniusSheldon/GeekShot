@@ -1,0 +1,761 @@
+# Pieces of the memory code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs belongs
+# in a small header it can include.
+
+[mem_bind_memo]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "uint32_t bind_slot("}, {block = "bool bind_memo_hit("}]
+
+[[mem_bind_memo.mutant]]
+name = "a bind remembered whatever its stamp"
+replace = [["&& stamp == cached_stamp", ""]]
+
+[mem_pools]
+source = "gpu/vk/vk_vma.cpp"
+parts = [{block = "static uint64_t device_local_heap_bytes()"}, {block = "static const memory_priority::Tiers& memory_tiers() {"},
+         {block = "static size_t blocks_at_start("}, {block = "static size_t make_pool("}, {block = "VmaPool images_pool() {"},
+         {block = "VmaPool textures_pool() {"}]
+
+[[mem_pools.mutant]]
+name = "the blocks made at the start in the images' pool though the textures are compacted elsewhere"
+replace = [["if (!holds_textures) return 0;", ""]]
+
+[frees_reactive_dead]
+source = "gpu/vk/vk_reactive.cpp"
+between = ["    struct Dead {", "\n"]
+
+[frees_reactive]
+source = "gpu/vk/vk_reactive.cpp"
+parts = [{block = "void later("}, {block = "void free_dead("}]
+
+[[frees_reactive.mutant]]
+name = "the reactive mask freed by its frames alone"
+replace = [["&& done >= s.dead[i].value", ""]]
+
+[frees_temporal_dead]
+source = "gpu/vk/vk_temporal.cpp"
+between = ["    struct Dead {", "\n"]
+
+[frees_temporal]
+source = "gpu/vk/vk_temporal.cpp"
+parts = [{block = "void later("}, {block = "void free_dead("}]
+
+[[frees_temporal.mutant]]
+name = "the temporal upscalers' frees on a value of 0"
+replace = [["&& s.dead[i].value &&", "&&"]]
+
+[frees_fsr3_dead]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+between = ["    struct Dead {", "\n"]
+
+[frees_fsr3]
+source = "gpu/vk/vk_fsr3_inputs.cpp"
+parts = [{block = "void later("}, {block = "void free_dead("}]
+
+[[frees_fsr3.mutant]]
+name = "the FSR 3 inputs freed by their frames alone"
+replace = [["&& done >= s.dead[i].value", ""]]
+
+# (the direct-buffer binding and its write pages: tests direct_buffer_writes, through direct_write_types.h and
+# direct_write_actual.h)
+[dw_dims]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["constexpr uint64_t kPageShift = 12", "\n"]}, {between = ["constexpr uint64_t kPages = ", "\n"]}]
+
+[dw_heat]
+source = "gpu/vk/ubo_ssbo_fast.h"
+parts = [{block = "inline uint64_t read_span_heat_cap("}, {block = "inline uint64_t read_span_heat_of("}]
+
+[dw_buffer_ref]
+source = "gpu/vk/vk_internal.h"
+block = "struct BufferRef {"
+
+[dw_pool]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct Pool {"
+
+[dw_tl_pool]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct TlPool {"
+
+[dw_write_back]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct WriteBack {"
+
+[dw_pages]
+source = "gpu/vk/vk_memory.cpp"
+between = ["std::mutex wb_pages_mu;", "void wb_pages_note("]
+
+[dw_page_fns]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void wb_pages_note("}, {block = "bool memory_writeback_ever("}, {block = "uint64_t memory_writeback_value("}, {block = "inline uint64_t calc_bind_stamp("}, {block = "uint64_t gpu_bind_stamp("}, {block = "uint32_t bind_slot("}, {block = "bool bind_memo_hit("}]
+
+[dw_bind_memo]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct BindMemo {"
+
+[dw_span_memo]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct SpanMemo {"
+
+[dw_span_memo_table]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct SpanMemoTable {"
+
+[dw_span_fns]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["struct U8BigDirect {", "uint32_t generation = ~0u;"]}, {block = "void span_memo_flush("}, {block = "bool span_memo_hit("}, {block = "void span_memo_store("}, {block = "void note_direct_write("}, {block = "void shadow_forget(Pool& p, uint64_t at, uint64_t len) {"}]
+
+[dw_sparse]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "uint64_t sparse_block("}, {block = "bool block_has("}, {block = "bool sparse_has("}]
+
+[dw_guest_pool]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct GuestPool {"
+
+[dw_bind]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "bool sparse_none("}, {block = "bool sparse_gaps_outside_pools("}, {block = "void sparse_touch("}, {block = "void sparse_want("}, {block = "BufferRef gpu_buffer_bind("}]
+
+[[dw_span_fns.mutant]]
+name = "a direct write's pages not noted for write-back"
+replace = [["wb_pages_note(p.lo + off,", "(void)(p.lo + off,"]]
+
+# (batch 11: the imports of guest memory)
+[import_log_guest_pool]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct GuestPool {"
+
+[import_log_holds]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "bool import_on_hold("}, {block = "void import_remember_failure("}]
+
+[import_log_attempt]
+source = "gpu/vk/vk_memory.cpp"
+between = ["for (int pass = 0; pass < 2 && !ok; pass++) {", "for (uint64_t k : overlapped) {"]
+
+[import_log_close]
+source = "gpu/vk/vk_memory.cpp"
+block = "void import_stats_log(const char* when) {"
+
+[import_pool_struct]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct Pool {"
+
+[import_heat]
+source = "gpu/vk/ubo_ssbo_fast.h"
+parts = [{block = "inline uint64_t read_span_heat_cap()"}, {block = "inline uint64_t read_span_heat_of("}]
+
+[import_table]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["import_reach::Reach live_reach;", "\n"]}, {block = "std::map<uint64_t, Pool>::iterator imported_add("},
+         {block = "std::map<uint64_t, Pool>::node_type imported_take("}]
+
+[import_scans]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void retire_pool(std::map<uint64_t, Pool>::iterator it) {"}, {block = "void bg_drain("},
+         {block = "void prefetch_chunks("}, {block = "void span_game_pools("}, {block = "Pool* pool_lookup(uint64_t guest, uint64_t size) {"},
+         {block = "Pool* pool_of(uint64_t guest, uint64_t size) {"}, {block = "bool import_in_background("},
+         {block = "void memory_note_gpu_write("}, {block = "int memory_guest_imported("}]
+
+[[import_scans.mutant]]
+name = "a scan down the import table stops 1 GiB below its address"
+replace = [["if (import_reach::beyond(live_reach, c->second.lo, range.hi)) break;", "if (c->second.hi + (1ull << 30) < range.hi) break;"]]
+
+[import_span_pools]
+source = "gpu/vk/vk_memory.cpp"
+block = "void span_game_pools("
+
+[[import_span_pools.mutant]]
+name = "the range is never grown over pools across its ends"
+replace = [["void span_game_pools(uint64_t& lo, uint64_t& hi, uint64_t chunk) {", "void span_game_pools(uint64_t& lo, uint64_t& hi, uint64_t chunk) { return;"]]
+
+[import_windows_guard]
+source = "gpu/vk/vk_memory.cpp"
+between = ["bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {", "    p.lo = lo;"]
+
+[import_windows_lookup]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void prefetch_chunks(uint64_t lo, uint64_t hi, uint64_t chunk) {"},
+         {between = ["uint64_t import_chunk() {", "Pool* pool_lookup(uint64_t guest, uint64_t size) {"]},
+         {block = "Pool* pool_lookup(uint64_t guest, uint64_t size) {"}, {block = "Pool* pool_of(uint64_t guest, uint64_t size) {"}]
+
+[import_commit]
+source = "gpu/vk/vk_memory.cpp"
+between = ["    // (pages the game has not touched yet may be only reserved:", "#ifdef __linux__\n    if (import_dma_buf("]
+
+[imports_line]
+source = "gpu/vk/vk_memory.cpp"
+between = ["uint64_t live_bytes = 0;", "void mirror_free(Pool& p) {"]
+
+[[imports_line.mutant]]
+name = "an import is idle at 599 submissions"
+replace = [["mem_rec_value - std::min(mem_rec_value, p.last_value) >= 600", "mem_rec_value - std::min(mem_rec_value, p.last_value) >= 599"]]
+
+# (test_mirror_budget: mirror_budget()'s rule, built where uint64_t is unsigned long, as on Linux)
+[mirror_budget_rule]
+source = "gpu/vk/vk_memory.cpp"
+between = ["static const uint64_t b = [] {", "();\n    return b + mirror_heat_extra;"]
+replace = [["static const uint64_t b = ", ""]]
+
+# (test_mirror_trim: a trimmed import's old mirror waits until every live part has its own)
+[mirror_trims_settle]
+source = "gpu/vk/vk_memory.cpp"
+block = "void trims_settle() {"
+
+# (test_mirror_bookkeeping: the replay's own report words and the CPU-written pages, noted only with mirrors)
+[mirror_bookkeeping]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::mutex cpu_words_mu;", "void cut_cpu_words_baseline("]},
+         {block = "void memory_cpu_owned(uint64_t guest, uint64_t size) {"},
+         {between = ["std::mutex shadow_written_mu;", "int64_t st_wbd_known_game"]},
+         {block = "void shadow_written_to("}, {block = "void shadow_written(const uint32_t* pages, int64_t n) {"},
+         {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
+         {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
+
+# (test_msync_pass: the mirror syncs' pass, its switch, its chunks and its tables)
+[msync_switch]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool msync_pass_on()"
+
+[msync_wbd_split]
+source = "gpu/vk/vk_memory.cpp"
+block = "template <class F> void wbd_split("
+
+[msync_chunk]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct WbdChunk"
+
+[msync_copy]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct MsyncCopy"
+
+[msync_pass_add]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool msync_pass_add(Pool& p, VkBuffer buf, const std::vector<VkBufferCopy>& rs) {"
+
+[msync_blocks]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["struct MsyncBlock {", "MsyncBlock* msync_block_get("]}, {block = "MsyncBlock* msync_block_get("},
+         {block = "void msync_pass_flush() {"}]
+
+# (gpu_pools_overlap: the pool table and its lookups)
+[memory_guest_pool]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct GuestPool {"
+
+[memory_pools_sync]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::atomic<int64_t> memsync_lock_wait_ns{0};", "// ---- page write generations ----"]},
+         {block = "static bool game_pool_of("}, {block = "uint64_t gpu_pool_piece("}]
+
+# (guest_imported: which guest pages an import holds)
+[memory_guest_imported]
+source = "gpu/vk/vk_memory.cpp"
+block = "int memory_guest_imported("
+
+# (batch 11: the program cache's modules let go and remade: model_progcache.h's cuts)
+[pc_stage]
+source = "gpu/vk/vk_shader.h"
+block = "struct Stage {"
+
+[pc_program]
+source = "gpu/vk/vk_shader.h"
+block = "struct Program {"
+
+[pc_disk_record]
+source = "gpu/vk/vk_progcache.h"
+block = "struct DiskRecord {"
+
+[pc_answers]
+source = "gpu/vk/vk_shader.cpp"
+parts = [{block = "uint64_t answers_hash("}, {block = "bool answers_fit("}]
+
+[pc_idx_put]
+source = "gpu/vk/vk_progcache.cpp"
+block = "void idx_put("
+
+[pc_reader]
+source = "gpu/vk/vk_progcache.h"
+block = "struct Reader {"
+
+[pc_io]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{between = ["void put_bytes(", "void program_cache_save("]}, {block = "void program_cache_save("},
+         {block = "bool program_cache_payload("}, {block = "void program_cache_read("}]
+
+[pc_remake]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{block = "namespace module_remake {"}, {block = "void program_cache_note_built("}, {block = "bool program_modules_dropped("},
+         {block = "bool program_cache_complete_graphics("}]
+
+[pc_linux_extra]
+source = "gpu/vk/vk_progcache.cpp"
+block = "size_t program_cache_drop_modules("
+
+[pc_loaded_extra]
+source = "gpu/vk/vk_progcache.cpp"
+parts = [{block = "bool drop_loaded_modules_on("}, {block = "int64_t program_cache_remade("}, {block = "size_t program_cache_drop_loaded("}]
+
+# (image_reaper: the textures' compaction and the image reaper)
+[vma_compaction]
+source = "gpu/vk/vk_vma.cpp"
+between = ["// ---- the textures' pool compacted", "\n// (mem_account.h) what every image made here takes"]
+
+[vma_reaper]
+source = "gpu/vk/vk_vma.cpp"
+between = ["// ---- (longshot) Images destroyed on a thread of their own", "\nuint64_t allocation_size(VmaAllocation allocation) {"]
+
+[[vma_reaper.mutant]]
+name = "the reaper frees while a pass is open"
+replace = [["return !reap_queue.empty() && !compact_in_pass && !pass_waiting;", "return !reap_queue.empty();"]]
+
+# (import_buffer_binding: an import's buffer, its failures and fallbacks)
+[import_binding]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void destroy_import_buffer("}, {block = "bool import_on_hold("}, {block = "void import_remember_failure("},
+         {block = "bool import_dma_buf("}, {block = "bool import_pool("}]
+replace = [["#ifdef __linux__", "#if TEST_DMA_FALLBACK"]]
+
+# (import_dead: the dead imports' code and the evicted pools' wait at imports_give_back's head)
+[import_dead_code]
+source = "gpu/vk/vk_memory.cpp"
+between = ["void import_evict(std::map<uint64_t, Pool>::iterator it, bool wait) {", "void imports_give_back() {"]
+
+[import_dead_grace]
+source = "gpu/vk/vk_memory.cpp"
+between = ["    const bool grace = retired_mode() != retired_give_back::Mode::AT_ONCE;", "    static uint64_t calls = 0;\n    if (high <= 0"]
+
+# (page_table_flush: the replay's page-table transfers)
+[memory_table_flush]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool memory_table_flush()"
+
+# (pool_span: the pool span cache's rule)
+[guest_span_covers]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool guest_span_covers("
+
+# (radv_import_headroom: room in RADV's system heap before a large dma-buf import)
+[radv_import_headroom]
+source = "gpu/vk/vk_memory.cpp"
+block = "void radv_import_headroom(uint64_t bytes) {"
+
+# (batch 19-20, report_words.cpp: the CPU's report words cut out of the write-backs, their two sorted sets and the set by page)
+[rw_cpu_words]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void sorted_merge("}, {block = "void cpu_words_merge("}, {block = "void cw_sync_mode("},
+         {block = "void cut_cpu_words_baseline("}, {block = "void memory_cpu_owned("}, {block = "void cut_cpu_words("}]
+
+# (test_rb_refresh_plan: memory_rb_refresh's kept plan, RX_VK_RB_REFRESH_PLAN; the refresh included three times, one a value
+# of the switch. The _broken set: the plan that ignores a new readback page, for check's mismatch lines)
+[rbp_struct]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct RbPlan {"
+
+[rbp_plan]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::atomic<int64_t> st_rb_plan_made", "\n"]}, {between = ["int64_t st_rb_plan_ns", "\n"]},
+         {block = "int rb_plan_mode() {"}, {block = "void rb_plan_make(RbPlan& plan, bool keep, bool runs = true) {"},
+         {block = "bool rb_plan_fresh(RbPlan& plan) {"}, {block = "bool rb_plan_same(const RbPlan& x, const RbPlan& y) {"},
+         {block = "const RbPlan& rb_plan_check(const RbPlan& kept, bool fresh, bool runs) {"}, {block = "void rb_plan_log() {"}]
+replace = [["bool rb_plan_same(const RbPlan& x, const RbPlan& y) {", "bool rb_plan_same_cut(const RbPlan& x, const RbPlan& y) {"]]
+
+[rbp_helpers]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_note_readback(uint64_t guest, uint64_t size) {"}, {block = "void memory_rb_recording_begun() {"},
+         {block = "void shadow_sync_copy(VkCommandBuffer up, VkBuffer src, Pool& p, const std::vector<VkBufferCopy>& rs) {"}]
+
+[rbp_refresh]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool memory_rb_refresh(VkCommandBuffer up) {"
+
+[rbp_struct_broken]
+source = "gpu/vk/vk_memory.cpp"
+block = "struct RbPlan {"
+
+[rbp_plan_broken]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["std::atomic<int64_t> st_rb_plan_made", "\n"]}, {between = ["int64_t st_rb_plan_ns", "\n"]},
+         {block = "int rb_plan_mode() {"}, {block = "void rb_plan_make(RbPlan& plan, bool keep, bool runs = true) {"},
+         {block = "bool rb_plan_fresh(RbPlan& plan) {"}, {block = "bool rb_plan_same(const RbPlan& x, const RbPlan& y) {"},
+         {block = "const RbPlan& rb_plan_check(const RbPlan& kept, bool fresh, bool runs) {"}, {block = "void rb_plan_log() {"}]
+replace = [["bool rb_plan_same(const RbPlan& x, const RbPlan& y) {", "bool rb_plan_same_cut(const RbPlan& x, const RbPlan& y) {"], ["plan.pages != rb_pages.size() ||", ""]]
+
+[rbp_helpers_broken]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_note_readback(uint64_t guest, uint64_t size) {"}, {block = "void memory_rb_recording_begun() {"},
+         {block = "void shadow_sync_copy(VkCommandBuffer up, VkBuffer src, Pool& p, const std::vector<VkBufferCopy>& rs) {"}]
+
+[rbp_refresh_broken]
+source = "gpu/vk/vk_memory.cpp"
+block = "bool memory_rb_refresh(VkCommandBuffer up) {"
+
+[[rbp_plan.mutant]]
+name = "a kept plan that ignores a pool's change"
+replace = [["if (s.p->lo != s.lo || s.p->hi != s.hi || (s.p->mstate == Pool::MIRROR_ON && s.p->mirror) != s.mirrored) return false;", "(void)s;"]]
+
+[[rbp_plan.mutant]]
+name = "a kept plan that ignores a prune"
+replace = [["|| plan.oldest + 600 < mirror_epoch)", ")"]]
+
+[[rbp_plan.mutant]]
+name = "a kept plan that ignores an import coming in"
+replace = [["plan.pools != imported.size() ||", ""]]
+
+[[rbp_plan.mutant]]
+name = "a kept plan that ignores an import leaving"
+replace = [["plan.taken != imports_taken ||", ""]]
+
+[[rbp_plan.mutant]]
+name = "a kept plan that ignores a new readback page"
+replace = [["plan.pages != rb_pages.size() ||", ""]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that makes a joined recording's copy regions with =0"
+replace = [["if (!keep && !(copied && runs)) continue;", "if (!keep && !(copied)) continue;"], ["if (copied && runs) {", "if (copied) {"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that dates its oldest read at the walk's submission (seen by check alone)"
+replace = [["        if (oldest + 600 >= mirror_epoch) plan.oldest = oldest;", "        if (oldest + 600 >= mirror_epoch) plan.oldest = mirror_epoch;"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that counts every plan check compares as copying pages"
+replace = [["st_rb_plan_copying += !now.runs.empty();", "st_rb_plan_copying++;"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that copies into the mirrors at offset 0"
+replace = [["rs.push_back({a, a, b - a});", "rs.push_back({a, 0, b - a});"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that logs check's summary every second"
+replace = [["ms - logged_ms >= 5000", "ms - logged_ms >= 1000"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that logs check's summary once"
+replace = [["ms - logged_ms >= 5000) {", "ms - logged_ms >= 5000 && !logged_ms) {"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that logs zeros in check's summary"
+replace = [["(long long)st_rb_plan_checked.load(), (long long)st_rb_plan_mismatches.load(), (long long)st_rb_plan_made.load(),\n", "0LL, 0LL, 0LL,\n"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that logs check's summary late (its time rounded up)"
+replace = [["logged_ms = ms;", "logged_ms = (ms + 4999) / 5000 * 5000;"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that counts check's plans checked twice"
+replace = [["st_rb_plan_checked++;", "st_rb_plan_checked += 2;"]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that compares no copy's size"
+replace = [[" || a.rs[k].size != b.rs[k].size", ""]]
+
+[[rbp_plan.mutant]]
+name = "a refresh that makes its plan again when its oldest read's date passes, none old enough"
+replace = [["        if (oldest + 600 >= mirror_epoch) plan.oldest = oldest;", "        (void)oldest;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that copies with no barrier before them"
+replace = [["    full_barrier(up);   // (after the older submissions' write-backs", "    // ("]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that keeps a joined recording's plan for the next recording that copies"
+replace = [["rb_plan_fresh(kept) && (kept.copies || hold)", "rb_plan_fresh(kept)"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that makes copy regions for a held recording in check"
+replace = [["rb_plan_check(kept, fresh, !hold)", "rb_plan_check(kept, fresh, true)"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that copies into the first recording's upload command buffer"
+replace = [["    up = upload_command_buffer();\n", "    static const VkCommandBuffer first_up = upload_command_buffer();\n    up = first_up;\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that returns before recording its copies"
+replace = [["    if (use.runs.empty()) return false;\n", "    if (use.runs.empty() || use.eligible) return false;\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that logs check's summary only with pages left"
+replace = [["    if (plan_mode == 2) rb_plan_log();   // (before the returns below: what was counted before the last page went is logged)\n    const bool joined = rb_joined && rb_joined == mirror_epoch;\n    if (rb_pages.empty() || !up) return false;\n", "    const bool joined = rb_joined && rb_joined == mirror_epoch;\n    if (rb_pages.empty() || !up) return false;\n    if (plan_mode == 2) rb_plan_log();\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that syncs the shadows with no barrier when more than one pool copies"
+replace = [["        if (!shadowed) transfer_barrier(up);", "        if (!shadowed && use.runs.size() == 1) transfer_barrier(up);"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that syncs only the first pool's shadow"
+replace = [["        shadow_sync_copy(up, pp->mirror, *pp, rs);\n    }", "        shadow_sync_copy(up, pp->mirror, *pp, rs);\n        break;\n    }"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that logs a summary with =0 and 1 too"
+replace = [["    const bool joined = rb_joined && rb_joined == mirror_epoch;\n    if (rb_pages.empty() || !up) return false;\n", "    const bool joined = rb_joined && rb_joined == mirror_epoch;\n    if (rb_pages.empty() || !up) return false;\n    rb_plan_log();\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that syncs each pool's shadow before its mirror's copy"
+replace = [["        shadow_sync_copy(up, pp->mirror, *pp, rs);\n    }", "    }"], ["        vkCmdCopyBuffer(up, pp->buffer, pp->mirror, (uint32_t)rs.size(), rs.data());\n", "        if (pp->shadow) transfer_barrier(up), shadow_sync_copy(up, pp->mirror, *pp, rs);\n        vkCmdCopyBuffer(up, pp->buffer, pp->mirror, (uint32_t)rs.size(), rs.data());\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that resets the span's count only in check"
+replace = [["    gp.items = 0;\n", "    if (plan_mode == 2) gp.items = 0;\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that skips the sparse shadows"
+replace = [["        if (!pp->shadow) continue;\n", "        if (!pp->shadow || pp->shadow_sparse) continue;\n"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that skips check's summary with no mirror"
+replace = [["    if (plan_mode == 2) rb_plan_log();", "    if (plan_mode == 2 && st_mirrors != st_mirrors_freed) rb_plan_log();"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that skips the prune with no mirror anywhere"
+replace = [["if (st_mirrors == st_mirrors_freed && (++unmirrored & 63)) return false;", "if (st_mirrors == st_mirrors_freed && ++unmirrored != 0) return false;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that counts check's plans kept"
+replace = [["(fresh && plan_mode == 1 ? st_rb_plan_kept : st_rb_plan_made)++;", "(fresh ? st_rb_plan_kept : st_rb_plan_made)++;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that compares no plan in a joined recording"
+replace = [["plan_mode == 2 ? rb_plan_check(kept, fresh, !hold) : plan;", "plan_mode == 2 && !hold ? rb_plan_check(kept, fresh, !hold) : plan;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that counts the merged copies as the pages refreshed"
+replace = [["        st_rb_refresh += pages;", "        st_rb_refresh += (int64_t)rs.size();"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that counts a joined recording's pages held as one"
+replace = [["        st_rb_held += use.eligible;", "        st_rb_held += use.eligible > 0;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that counts each copy's bytes twice in the span"
+replace = [["for (const VkBufferCopy& r : rs) gp.bytes += r.size;", "for (const VkBufferCopy& r : rs) gp.bytes += 2 * r.size;"]]
+
+[[rbp_refresh.mutant]]
+name = "a refresh that copies into a guest buffer too"
+replace = [["        gp.items += (int)rs.size();\n", "        gp.items += (int)rs.size();\n        vkCmdCopyBuffer(up, pp->buffer, imported.begin()->second.buffer, (uint32_t)rs.size(), rs.data());\n"]]
+
+[[rbp_plan_broken.mutant]]
+name = "a refresh that logs check's summary with no mismatch counted"
+replace = [["(long long)st_rb_plan_mismatches.load(), (long long)st_rb_plan_made.load(),\n", "0LL, (long long)st_rb_plan_made.load(),\n"]]
+
+[[rbp_plan_broken.mutant]]
+name = "a refresh that logs check's first mismatch at the second"
+replace = [["st_rb_plan_mismatches++ == 0)", "st_rb_plan_mismatches++ == 1)"]]
+
+[[rbp_plan_broken.mutant]]
+name = "a refresh that counts check's mismatches up to one"
+replace = [["st_rb_plan_mismatches++ == 0)", "(st_rb_plan_mismatches.load() ? st_rb_plan_mismatches.load() : st_rb_plan_mismatches++) == 0)"]]
+
+[[rbp_plan_broken.mutant]]
+name = "a refresh that logs check's first mismatch at the next refresh"
+replace = [["st_rb_plan_mismatches++ == 0)\n        logf(", "st_rb_plan_mismatches++ == 0)\n        first_late = true;\n    if (false) logf("], ["    if (!fresh) return kept;\n", "    static bool first_late = false;\n    if (first_late) first_late = false, logf(\"vk: RX_VK_RB_REFRESH_PLAN=check: the first mismatch, submission %llu\", (unsigned long long)mirror_epoch);\n    if (!fresh) return kept;\n"]]
+
+[[rbp_helpers.mutant]]
+name = "a refresh that notes a sparse shadow's pages synced from the regions asked, not those copied"
+replace = [["    for (const VkBufferCopy& r : *use)\n        for (uint64_t pg", "    for (const VkBufferCopy& r : rs)\n        for (uint64_t pg"]]
+
+[[rbp_helpers.mutant]]
+name = "a refresh that counts no page synced (st_lfx.sync_pages)"
+replace = [["shadow_synced.push_back({p.lo, pg, p.shadow}), st_lfx.sync_pages++;", "shadow_synced.push_back({p.lo, pg, p.shadow});"]]
+
+[[rbp_helpers.mutant]]
+name = "a refresh that copies a joined recording's pages (never joined)"
+replace = [["rb_joined = mirror_upload ? mirror_epoch : 0;", "rb_joined = 0;"]]
+
+# (batch 22) a replay read's per-page answer
+[submitted_page]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "bool submitted_page_reuse("}, {between = ["struct SubmittedPage {", "\n}"]}, {between = ["constexpr int kSubmittedPages = 32;", "\nvoid late_fix_cpu_read("], end_first = true}]
+replace = [["    uint64_t view = 0;", "    uint64_t view = 0;\n};"]]
+
+[[submitted_page.mutant]]
+name = "an answer reused across a new capture table"
+replace = [[" && view == cached_view", ""]]
+
+[[submitted_page.mutant]]
+name = "a page and the next one in the same slot"
+replace = [["(page + (page >> 5) * 13)", "(page >> 1)"]]
+
+# (test_vk_collect_window: the collection and the capture's scan)
+[collect_window]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "void memory_collect_written() {"}, {block = "int64_t capture_scan("}, {block = "void scanned_queued("}]
+
+[[collect_window.mutant]]
+name = "a scan's pages not left for the widening's reads"
+replace = [["if (made && n > 0 && !dev.index_uint8) scanned_unqueued", "if (false) scanned_unqueued"]]
+
+[[collect_window.mutant]]
+name = "a queued capture lets every scan's pages go"
+replace = [["[made](const auto& e) { return e.first == made; }", "[made](const auto&) { return made != 0; }"]]
+
+# (test_vk_desc_span_fast: ub_overlay's empty exit, update_ubo_descriptors' skip; the span cache is the dw_* cuts')
+[ds_ub_update]
+source = "gpu/vk/vk_replay.cpp"
+block = "struct UbUpdate {"
+
+[ds_ub_overlay]
+source = "gpu/vk/vk_replay.cpp"
+parts = [{block = "bool ub_gap("}, {between = ["struct UbGapCache {", "bool ub_read("]}]
+
+[ds_desc_writer]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct DescWriter {"
+
+[ds_update_ubo]
+source = "gpu/vk/vk_draw.cpp"
+block = "void update_ubo_descriptors("
+
+# (test_vk_ubo_ssbo_fast: the header whole, its mutants the old check's MUST_FAIL variants)
+[ubo_ssbo_header]
+source = "gpu/vk/ubo_ssbo_fast.h"
+whole = true
+
+[[ubo_ssbo_header.mutant]]
+name = "ignore stamp"
+replace = [["s.stamp == stamp && addr >= s.lo", "addr >= s.lo"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "ignore virtual addr"
+replace = [["if (!size || addr >= (1ull << 40)) return false;", "if (!size || false) return false;"], ["if (addr >= (1ull << 40) || span.buf", "if (false || span.buf"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "overflow bound"
+replace = [["addr <= s.hi && size <= s.hi - addr", "addr + size <= s.hi"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "ignore sparse guard"
+replace = [["std::atomic_ref<uint8_t>(const_cast<uint8_t&>(p.sparse_has_data[i])).load(std::memory_order_acquire) == 0", "false"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "ignore sync guard"
+replace = [["(p.mstate == ReadSpanMirrorState::On && p.synced_epoch == cur_mirror_epoch))", "(p.mstate == ReadSpanMirrorState::On && true))"], ["p.synced_epoch == cur_mirror_epoch && p.sparse_block", "true && p.sparse_block"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "skip heat on span hit"
+replace = [["if (count_heat && s0.heat_ptr)", "if (false && s0.heat_ptr)"], ["if (count_heat && hit.heat_ptr)", "if (false && hit.heat_ptr)"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "use lo instead of pool base"
+replace = [["addr - s0.pool_base", "addr - s0.lo"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "no mru swap way1"
+replace = [["b.ways[1] = b.ways[0];\n            b.ways[0] = hit;", "(void)hit;"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "insert by span lo"
+replace = [["Bucket& b = buckets[(addr >> 20) & kBucketMask];\n        auto same_span", "Bucket& b = buckets[(span.lo >> 20) & kBucketMask];\n        auto same_span"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "ub active bad hi"
+replace = [["if (end > cur_hi) hi.store(end, std::memory_order_relaxed);", "(void)cur_hi;"]]
+
+[[ubo_ssbo_header.mutant]]
+name = "ub active ignore overflow"
+replace = [["if (!size || size > UINT64_MAX - addr) return true;", "if (!size) return true;"]]
+
+[ds_tex_desc_memo]   # (whole, so its "vk_internal.h" is desc_span_stubs')
+source = "gpu/vk/tex_desc_memo.h"
+whole = true
+
+# (submit_oom_placement: the buffers' placement within the heaps' budgets, #1879)
+[oom_create_buffer]
+source = "gpu/vk/vk_vma.cpp"
+block = "bool create_buffer(uint64_t size, VkBufferUsageFlags usage"
+
+[oom_create_buffer_cached]
+source = "gpu/vk/vk_vma.cpp"
+block = "bool create_buffer_cached("
+
+[oom_page_table_buffer]
+source = "gpu/vk/vk_memory.cpp"
+block = "static bool create_page_table_buffer("
+
+# (batch 23-24: the texture spans aged once a present)
+[tex_spans_publish]
+source = "gpu/vk/vk_memory.cpp"
+block = "void publish_tex_spans(uint64_t frame) {"
+
+# (span_heat_plain: ubo_ssbo_fast.h whole again, for RX_VK_SPAN_HEAT_PLAIN's mutants)
+[span_heat_header]
+source = "gpu/vk/ubo_ssbo_fast.h"
+whole = true
+
+[[span_heat_header.mutant]]
+name = "the plain add dropping the heat"
+replace = [["if (plain) h.store(h.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);", "if (plain) h.store(h.load(std::memory_order_relaxed), std::memory_order_relaxed);"]]
+
+[[span_heat_header.mutant]]
+name = "the plain add doubling the heat"
+replace = [["if (plain) h.store(h.load(std::memory_order_relaxed) + n, std::memory_order_relaxed);", "if (plain) h.store(h.load(std::memory_order_relaxed) + 2 * n, std::memory_order_relaxed);"]]
+
+[[span_heat_header.mutant]]
+name = "heat counted where the caller asked for none"
+replace = [["if (count_heat && s0.heat_ptr) add_read_span_heat(", "if (s0.heat_ptr) add_read_span_heat("]]
+
+[textures_pool_usage]
+source = "gpu/vk/vk_vma.cpp"
+block = "bool textures_pool_usage("
+
+[[textures_pool_usage.mutant]]
+name = "the small pool's textures not kept: the large pool's kept free space counted returnable (#2810)"
+replace = [["if (kept) kept += std::min(sst.blockBytes, sst.allocationBytes);", ""]]
+
+[[textures_pool_usage.mutant]]
+name = "the small pool's blocks taken as reserved: kept_only on before the large pool is down to its kept blocks"
+replace = [["*reserved_bytes = texture_pool_kept;", "*reserved_bytes = kept;"]]
+
+[[import_pool_struct.mutant]]
+name = "dirty page releases adjacent mirror-only indices"
+replace = [["u8_reveal(at + start, at + i);", "u8_reveal(at, at + 4096);"]]
+
+# (u8_baseline: take_capture's comparison of a page with its previous copy, which lets go of mirror-only index bytes)
+[u8_baseline_holds]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{block = "bool u8_baseline_holds_writebacks("}, {block = "void note_direct_write("}]
+
+[[u8_baseline_holds.mutant]]
+name = "a write-back done by the copy exactly not in it"
+replace = [["return wb_pages.get(page) <= done ||", "return wb_pages.get(page) < done ||"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the part's landing not asked"
+replace = [["|| late_landed_by_part(page, done, reached);", ";"]]
+
+[[u8_baseline_holds.mutant]]
+name = "big in-place GPU writes not asked"
+replace = [["if (w.value > done && page >= w.lo >> 12", "if (false && page >= w.lo >> 12"]]
+
+[[u8_baseline_holds.mutant]]
+name = "a big write's last page past its end"
+replace = [["page <= (w.hi - 1) >> 12", "page <= w.hi >> 12"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the big writes' floor not asked"
+replace = [["if (u8_big_direct_floor > done) return false;", ""]]
+
+[[u8_baseline_holds.mutant]]
+name = "the replay's writes not asked"
+replace = [["r != u8_replay_written.end() && r->second > replay_seq", "false"]]
+
+[[u8_baseline_holds.mutant]]
+name = "the replay's floor not asked"
+replace = [["if (replay_seq < u8_replay_floor) return false;", ""]]
+
+[u8_baseline_compare]
+source = "gpu/vk/vk_memory.cpp"
+between = ["        // Compare while the previous generation is still identifiable.", "        for (uint32_t p : c->pages) stamp_page(p, g);"]
+
+[[u8_baseline_compare.mutant]]
+name = "a write-back after the previous copy not asked"
+replace = [["!u8_baseline_holds_writebacks(*it, prev->second.late_done, prev->second.late_reached, prev->second.replay_seq))", "false)"]]
+
+[[u8_baseline_compare.mutant]]
+name = "the new copy's write-backs asked instead"
+replace = [["prev->second.late_done, prev->second.late_reached, prev->second.replay_seq", "UINT64_MAX, 0, UINT64_MAX"]]
+
+[[u8_baseline_holds.mutant]]
+name = "completed writes dropped before older captures retire"
+replace = [["if (u8_big_direct.size() >= 64) {", "std::erase_if(u8_big_direct, [](const U8BigDirect& w) { return w.value <= vk_timeline_completed(); }); if (u8_big_direct.size() >= 64) {"]]

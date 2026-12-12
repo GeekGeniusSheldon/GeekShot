@@ -1,0 +1,13 @@
+# HD rumble's and Vibration strength's wiring (tests/README.md).
+
+[[rule]]
+file = "game/crates/longshot-game/src/options_store.rs"
+has = ['set(values, "vibration", 2);', "((r + 12).div_euclid(25) * 25).clamp(25, 200)"]
+why = "an options file's rumble_strength=0 from before the Vibration row is Vibration Off; others land on the steps of 25"
+
+# (test_rumble_refresh: pads_poll's sends; function-scoped in the old check, file-wide here)
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["if (rumble_due(lo, hi, pads[i].rumble_lo, pads[i].rumble_hi, now, pads[i].rumble_ns)) {", "pads[i].rumble_ns = now"]
+lacks = ["last_lo"]
+why = "each controller is sent its own rumble, again before it lapses (not one shared last strength)"

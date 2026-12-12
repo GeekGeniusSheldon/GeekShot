@@ -126,7 +126,7 @@ pub fn taffy_style(c: &Computed, rtl: bool, kind: Kind) -> Style {
     s.scrollbar_width = 0.0;
     match kind {
         Kind::Scroll | Kind::List => s.overflow = taffy::geometry::Point { x: Overflow::Scroll, y: Overflow::Scroll },
-        Kind::Window if s.padding == Rect::zero() => {
+        Kind::Window if !c.padding_set => {
             s.padding = Rect {
                 left: length(WINDOW_PAD),
                 right: length(WINDOW_PAD),

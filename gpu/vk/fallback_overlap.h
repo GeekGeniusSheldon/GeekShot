@@ -1,4 +1,4 @@
-// The mesh fallback's draws in batches, their compute side by side (vk_draw.cpp, RX_VK_FALLBACK_OVERLAP). tests/test_fallback_overlap.py
+// The mesh fallback's draws in batches, their compute side by side (vk_draw.cpp, RX_VK_FALLBACK_OVERLAP). gpu/vk/tests/fallback/fallback_overlap.cpp
 //
 // (longshot) On a GPU without mesh shaders each task and mesh draw runs as compute that writes the draw's vertex records, then
 // draws them (issue 640). The game's plants make many small ones: in Zora's River ~175 a frame, most of 2 task and ~7 mesh

@@ -1,0 +1,187 @@
+# Pieces of the host's audio code its checks compile (tests/README.md, "Cuts"). Each is debt: a function a check needs
+# belongs in a small header it can include.
+
+[host_audio_mono]
+source = "host/nn_audio.c"
+block = "static void audio_mono("
+
+[[host_audio_mono.mutant]]
+name = "the average overflows at the extremes"
+replace = [["(int16_t)(((int32_t)pcm[2 * i] + pcm[2 * i + 1]) / 2)", "(int16_t)((int16_t)(pcm[2 * i] + pcm[2 * i + 1]) / 2)"]]
+
+[host_audio_mono_call]
+source = "host/nn_audio.c"
+between = ["audio_mono(pcm, FRAME, out_channels, ", ";"]
+
+[[host_audio_mono_call.mutant]]
+name = "Auto means Mono"
+replace = [["HOS_SETTING(audio_output, 0) == 3", "HOS_SETTING(audio_output, 0) % 3 == 0"]]
+
+# (test_audio_deadline, test_audio_speaker_layout, test_audio_output_menu)
+[audio_mix_deadline]
+source = "host/nn_audio.c"
+block = "int64_t audio_mix_deadline("
+
+[[audio_mix_deadline.mutant]]
+name = "a late wake jumps to now past 100 ms, dropping the frames it was late for"
+replace = [["now - next > 3000000000LL", "now - next > 100000000LL"]]
+
+[audio_layout_channels]
+source = "host/nn_audio.c"
+between = ["/* (longshot) The channels of a mix format", "static int au_device_channels(void) {"]
+end_first = true
+
+[audio_speakers]
+source = "host/nn_audio.c"
+between = ["/* (longshot) The Insert menu's Audio output", "/* The device's format,"]
+
+# (test_audio_volume)
+[audio_gain]
+source = "host/nn_audio.c"
+parts = [{block = "static float audio_apply_gain("}, {block = "static void audio_apply_gain_mono("}, {block = "static float audio_volume_curve("},
+         {block = "static int audio_front_decide("}]
+
+# (test_audio_in: the whole file, so its own includes find audio_in_stubs/ first)
+[audio_in_whole]
+source = "host/nn_audio_in.c"
+whole = true
+
+# (test_audio_aux, test_audio_biquad, test_audio_effects, test_audio_voice_biquad, test_audio_wave_buffer_release: the
+# renderer's types, update queue, DSP and HLE entry points their fixtures run)
+[audio_aux]
+source = "host/nn_audio.c"
+parts = [{between = ["#define FRAME 240", "/* ---- wave buffers"]}, {block = "static void release_wb("},
+         {between = ["/* ---- I3DL2 reverb (", "/* ---- the mixer"]}, {between = ["/* ---- parameter updates", "/* The mixer's next deadline."]},
+         {block = "HLE(_ZN2nn5audio43GetRequiredBufferSizeForAuxSendReturnBuffer"},
+         {between = ["/* ---- Aux API", "HLE(_ZN2nn5audio17IsReverbRemovable"]}, {between = ["static Reverb *reverb_of(", "static void ret_float("]}]
+
+[audio_biquad]
+source = "host/nn_audio.c"
+parts = [{between = ["#define FRAME 240", "static int mix_depth("]}, {between = ["/* ---- parameter updates", "/* The mixer's next deadline."]},
+         {between = ["/* ---- splitters ", "/* ---- the device sink:"]}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_21BiquadFilterParameterE)"}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_22TBiquadFilterParameterIfEE)"}]
+
+[audio_effects]
+source = "host/nn_audio.c"
+parts = [{between = ["#define FRAME 240", "/* ---- wave buffers"]}, {block = "static void release_wb("},
+         {between = ["/* ---- I3DL2 reverb (", "/* ---- the mixer"]}, {between = ["/* ---- parameter updates", "/* The mixer's next deadline."]},
+         {block = "static void ret_float("},
+         {between = ["/* ---- Reverb, Delay, BiquadFilter: AddReverb(", "HLE(_ZN2nn5audio26SetBiquadFilterInputOutputEPNS0_16BiquadFilterTypeEPKaS4_i)"]},
+         {block = "HLE(_ZN2nn5audio26SetBiquadFilterInputOutputEPNS0_16BiquadFilterTypeEPKaS4_i)"}]
+
+[audio_vb_head]
+source = "host/nn_audio.c"
+parts = [{between = ["#define FRAME 240", "enum { K_VOICE"]}, {between = ["enum { K_VOICE", "static CRITICAL_SECTION lock;"]}]
+
+[audio_vb_handles]
+source = "host/nn_audio.c"
+parts = [{block = "static void put_handle("}, {block = "static int get_handle("}, {block = "static int voice_index("}, {block = "static Voice *voice_of("}]
+
+[audio_aux_ring]
+source = "host/nn_audio.c"
+parts = [{between = ["#define MAX_EFFECTS", "\n"]}, {between = ["typedef struct {\n    int32_t *data;\n    int capacity, read,", "static int aux_ring_read("]},
+         {block = "static void aux_reset("}]
+
+[audio_vb_queue]
+source = "host/nn_audio.c"
+parts = [{between = ["enum { OP_VOICE_RELEASE", "static int64_t last_update_ns;"]}, {block = "static void apply("}, {block = "static void submit("},
+         {block = "static void commit("}]
+
+[audio_a64_unimplemented]
+source = "builder/rt/a64_rt.c"
+block = "A64_WEAK void a64_unimplemented("
+
+[audio_vb_setters]
+source = "host/nn_audio.c"
+parts = [{block = "static void read_float_biquad("}, {block = "static void biquad_frame("}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_21BiquadFilterParameterE)"}, {block = "HLE(_ZN2nn5audio29SetVoiceBiquadFilterParameterEPNS0_9VoiceTypeEiRKNS0_22TBiquadFilterParameterIfEE)"}]
+
+[audio_vb_filter_loop]
+source = "host/nn_audio.c"
+block = "for (int f = 0; f < 2; f++) {"
+
+[audio_wb_body]
+source = "host/nn_audio.c"
+parts = [{block = "static void put_handle("}, {block = "static int get_handle("}, {block = "static int voice_index("}, {block = "static Voice *voice_of("},
+         {block = "static WB read_wb("}, {block = "static int wb_in_guest("}, {block = "static void release_wb("}, {block = "static int next_source_frame("},
+         {between = ["enum { OP_VOICE_RELEASE", "static int64_t last_update_ns;"]}, {block = "static void apply("}, {block = "static void submit("},
+         {block = "static void commit("}, {block = "HLE(_ZN2nn5audio16AppendWaveBufferEPNS0_9VoiceTypeEPKNS0_10WaveBufferE)"},
+         {block = "HLE(_ZN2nn5audio21GetReleasedWaveBufferEPNS0_9VoiceTypeE)"}, {block = "HLE(_ZN2nn5audio18GetWaveBufferCountEPKNS0_9VoiceTypeE)"},
+         {block = "HLE(_ZN2nn5audio17SetVoicePlayStateEPNS0_9VoiceTypeENS1_9PlayStateE)"}]
+
+# (test_audio_output_errors, test_audio_output_recovery: the output ring)
+[audio_output]
+source = "host/nn_audio.c"
+parts = [{between = ["#define FRAME 240", "#define AU_MAGIC"]}, {between = ["#define NBLOCKS", "/* ---- parameter updates"]}]
+
+# (batch 31-32: Linux playback discovery and stream lifetime on SDL)
+[linux_audio_devices]
+source = "host/audio_output_devices.c"
+parts = [{between = ["typedef struct { char *id, *name; } OutputDevice;", "int hos_audio_output_resolve(const char *id) {"]},
+         {block = "int hos_audio_output_resolve(const char *id) {"}]
+
+[linux_audio_sound]
+source = "host/hos_sdl.c"
+between = ["/* ---- sound ---- */", "/* ---- (longshot) microphones:"]
+
+[linux_audio_wave_head]
+source = "host/posix/win32_posix.c"
+between = ["/* ---- waveOut on SDL's audio", "typedef struct {\n    pthread_mutex_t mu;\n    WAVEHDR *q[64];"]
+
+[linux_audio_wave]
+source = "host/posix/win32_posix.c"
+parts = [{between = ["typedef struct {\n    pthread_mutex_t mu;\n    WAVEHDR *q[64];", "MMRESULT waveOutClose(HWAVEOUT hw) {"]},
+         {block = "MMRESULT waveOutClose(HWAVEOUT hw) {"}]
+
+# (batch 31-32: the SDL2 microphone ring and SDL3's read)
+[mic_sdl]
+source = "host/hos_sdl.c"
+parts = [{between = ["typedef struct {\n    uint32_t dev;", "static void mic2_push("]}, {block = "static void mic2_push("},
+         {block = "static void mic2_lock("}, {block = "int hos_sdl_mic_read("}]
+
+[[mic_sdl.mutant]]
+name = "a read does not move the ring's start"
+replace = [["m->start = (m->start + n) % m->cap, m->len -= n;", "m->len -= n;"]]
+
+# (test_audio_native_dsp: the mixer from its constants to render_frame's end, on its C loops and on the Rust kernels)
+[audio_native_dsp]
+source = "host/nn_audio.c"
+between = ["#define FRAME 240", "/* (the output's platform parts"]
+
+[[audio_native_dsp.mutant]]
+name = "a run's source frames not counted as played"
+replace = [["                v->played += run.pos - v->pos;\n", ""]]
+
+[[audio_native_dsp.mutant]]
+name = "the ADPCM history not taken back from a run"
+replace = [[", v->yn1 = run.yn1, v->yn2 = run.yn2;", ";"]]
+
+[[audio_native_dsp.mutant]]
+name = "a run asked for before the wave buffer's start is set up"
+replace = [["if (runs && !stepped && v->nwb && v->started_wb) {", "if (runs && !stepped && v->nwb) {"]]
+
+[[audio_native_dsp.mutant]]
+name = "a voice whose runs come to nothing asked about at every sample"
+replace = [["            if (n < 4) runs = 0;\n", ""]]
+
+[[audio_native_dsp.mutant]]
+name = "a channel's silence looked for again at each of a splitter's destinations"
+replace = [["                        if (samples != filtered) plain_zeros[ch] = zeros;\n", ""]]
+
+[[audio_native_dsp.mutant]]
+name = "a channel's silence looked for where no buffer has a volume for it"
+replace = [["            int zeros = -1;\n", "            int zeros = au_native && hos_audio_dsp_silent(out[ch], FRAME);\n"]]
+
+[[audio_native_dsp.mutant]]
+name = "the C's ADPCM sum not wrapped at 32 bits, as the kernel's is"
+replace = [["    int32_t val = (int32_t)sum >> 11;\n", "    int32_t val = (int32_t)(((int64_t)(nibble * scale) * 2048 + c1 * v->yn1 + (int64_t)(c2 * v->yn2) + 1024) >> 11);\n"]]
+
+[[audio_native_dsp.mutant]]
+name = "a ramp that starts a sample early"
+replace = [["hos_audio_dsp_mix_ramp(m->buf[b], out[ch], FRAME, g0, dg);", "hos_audio_dsp_mix_ramp(m->buf[b], out[ch], FRAME, g0 - dg, dg);"]]
+
+[[audio_native_dsp.mutant]]
+name = "the limiter's envelope not kept"
+replace = [["lim_env = hos_audio_dsp_limit(", "(void)hos_audio_dsp_limit("]]
+
+[[audio_native_dsp.mutant]]
+name = "the C's own filter changed (the kernels are held to the C, not the C to them)"
+replace = [["        z1 = b[2] * x + a[1] * y;\n", "        z1 = b[2] * x - a[1] * y;\n"]]

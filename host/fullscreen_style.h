@@ -8,7 +8,7 @@
    Framed, the default (HOS_FULLSCREEN_FRAMED=0: plain): the caption's bits stay. The sizing frame and the maximize box go, so
    the Windows key's snap shortcuts leave the window alone as they leave a plain one, and the window menu's Move, Size,
    Maximize and Restore are refused while it is fullscreen (Alt+Space: they would move or resize the fullscreen window).
-   The rule alone, no windows.h: tests/test_fullscreen_monitor_platform.py runs it with set_fullscreen. */
+   The rule alone, no windows.h: host/tests/display/fullscreen_ runs it with set_fullscreen. */
 #ifndef HOS_FULLSCREEN_STYLE_H
 #define HOS_FULLSCREEN_STYLE_H
 

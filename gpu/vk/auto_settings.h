@@ -1,5 +1,5 @@
 // The Quality preset "Auto (this PC)": the settings a PC starts with, from what it reports about itself (vk_auto.cpp,
-// auto_for_gpu). tests/test_auto_settings.py
+// auto_for_gpu). gpu/vk/tests/settings/auto_settings.cpp
 //
 // One rule table, no list of GPU models: the facts a card reports reliably (its video memory, integrated or not, mesh shaders,
 // NVIDIA RTX or AMD RDNA 4 for the upscalers) and the screen's size. How fast the card is, which a model list would only guess,
@@ -62,7 +62,7 @@ enum { GAME = 0, DLSS = 1, FSR4 = 4 };
 // (RES_FULL is the Render resolution's 100%: the picture at the Output resolution's own size)
 enum { RES_FULL = 1, RES_QUALITY = 3, RES_PERFORMANCE = 4, RES_BALANCED = 5, RES_ULTRA_PERFORMANCE = 6 };
 
-// The Render resolution each preset sets (longshot-game engine_rules PRESETS; tests/test_auto_settings.py checks they agree):
+// The Render resolution each preset sets (longshot-game engine_rules PRESETS; gpu/vk/tests/settings/auto_settings.cpp checks they agree):
 // the tier's own, with the game's own upscaler
 constexpr int kTierResolution[] = {0, 4, 2, 1, 1, 1};
 
@@ -156,7 +156,7 @@ inline Choice choose(const Hardware& h) {
 //   re-choice is not free on any PC: it re-applies the preset's rows and clears the tuning's history (settings_now.rs
 //   start_facts and its auto_steps/auto_tuned clearing), so a Deck that had stepped its row by the old rule gets the row
 //   this rule picks. What this change makes harmless is the outcome, not the cost: the row is the menu's 100% whatever the
-//   screen is (choose below, and the docked arms in tests/test_auto_settings.cpp).
+//   screen is (choose below, and the docked arms in gpu/vk/tests/settings/auto_settings.cpp).
 // - not which Deck it is, not even being a Deck: a Deck that already has settings for its hardware is not made to choose
 //   again by this change. So a Deck that picked Auto before it existed keeps the row it was given until its hardware
 //   changes or its player sets the Quality preset row to another preset and back to Auto, which chooses again. A player who
@@ -217,7 +217,7 @@ inline Load measure(Tuning& t, float gpu_ms, float draws, float fps, float cap_f
 // it means the windows are still gathering. A Steam Deck's picture is its own panel's, and from there the ladder has one
 // way to go, back to Minimum's blur (auto_settings.h choose's Deck rule, pull request #1377), so on a Deck the verdict is
 // measured and logged for the bug report and never published. A player who wants the smaller picture sets the row
-// themselves, which leaves Auto for Custom, and the step is theirs (tests/test_auto_settings.cpp runs these arms)
+// themselves, which leaves Auto for Custom, and the step is theirs (gpu/vk/tests/settings/auto_settings.cpp runs these arms)
 inline bool publish_load(gpu_clock::DeckVariant deck, Load load) {
     return load != LOAD_NONE && deck == gpu_clock::kNotDeck;
 }

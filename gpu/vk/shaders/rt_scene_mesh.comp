@@ -56,7 +56,7 @@ void main() {
         uint tris = n / 3u;
         // (with opacity states (pc.cap: a triangle's state bytes and 8 of its VkMicromapTriangleEXT) they start at a multiple
         // of 256 bytes, and so does their triangle array after them (VUID-vkCmdBuildMicromapsEXT-pInfos-07515): the sums of
-        // vk_rt_scene.cpp's omm_states_bytes and omm_bytes, which tests/test_rt_omm_layout.py holds to these)
+        // vk_rt_scene.cpp's omm_states_bytes and omm_bytes, which gpu/vk/tests/rt/rt_scene_rules.cpp holds to these)
         const uint vbytes = tris * 36u;
         const uint base = pool.w[0];
         const bool cards = pc.cap >= 8u;

@@ -7,7 +7,7 @@
 // vk_paint.cpp hdr10_of): Rec. 709's primaries to Rec. 2020's (ITU-R BT.2087), 1 at the paper white in nits (the Insert
 // menu's HDR row, the white the game is given too: vk_replay.cpp HOS_OPT_HDR_WHITE), then per channel ST 2084's PQ
 // (ITU-R BT.2100) of that light over 10000 nits, below 0 none.
-// (tests/test_dlssg_hudless_pq.py compiles pq_encode and its parts as C++, and makes fg_hudless_pq_comp_spv.h: --write)
+// (gpu/vk/tests/dlssg/dlssg_hudless_pq.cpp compiles pq_encode and its parts as C++)
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 0) uniform sampler2D before;   // the picture as the upscale left it, before the HUD (linear)
 layout(binding = 1) uniform sampler2D after;    // the picture as the game drew its HUD on it (linear)
