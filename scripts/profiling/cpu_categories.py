@@ -17,31 +17,39 @@ SYSTEM_MODULES = r"(?i)^(ntdll|kernelbase|kernel32|win32u|user32|gdi32|ucrtbase|
 # (GPU drivers' user-mode modules)
 DRIVER_MODULES = r"(?i)^(amdvlk64|amdxc64|amdxx64|amdvlk32|nvoglv64|nvwgf2umx|nvgpucomp64|nvlddmkm|igvk64|igxelpicd64|ig\w*icd64|vulkan-1|libvulkan.*|libvulkan_radeon.*|libnvidia.*|radv.*|libdrm.*)(\.dll|\.so.*)?$"
 # (symbols.GAME_MODS: longshot-game is the game's module, longshot an older build's, in its captures)
-GAME_MODULES = r"^longshot(-game)?(\.exe)?$"
+GAME_MODULES = r"^(longshot(-game)?(\.exe)?|game\.so)$"
 VK_MODULES = r"^(longshot_vk\.dll|longshot_vk\.so)$"
 
 # (system calls that wait: a sample whose leaf is one of these is blocked, not on the CPU. GdiDdDDIWaitForSynchronizationObject:
-# the driver's wait on a GPU fence from the CPU, under vkWaitSemaphores and vkWaitForFences)
-BLOCKING_SYSCALLS = r"^(Nt|Zw)(WaitFor|DelayExecution|RemoveIoCompletion|SignalAndWait|UserMsgWaitForMultipleObjects|UserGetMessage|ReadFile$|DeviceIoControlFile$|FsControlFile$|AlpcSendWaitReceivePort|GdiDdDDIWaitForSynchronizationObject)|^(futex|syscall|__futex|poll|epoll_wait|nanosleep|clock_nanosleep|pthread_cond_wait|pthread_cond_timedwait|sem_wait|read|recv)$"
+# the driver's wait on a GPU fence from the CPU, under vkWaitSemaphores and vkWaitForFences. Linux: glibc's exports, as nm -D
+# lists them; ioctl is the driver's, as DeviceIoControlFile. sem_trywait and __nptl_death_event stand for the futex waits
+# just past them, which have no exports of their own (glibc 2.4x, read from its code: a futex syscall there))
+BLOCKING_SYSCALLS = r"^(Nt|Zw)(WaitFor|DelayExecution|RemoveIoCompletion|SignalAndWait|UserMsgWaitForMultipleObjects|UserGetMessage|ReadFile$|DeviceIoControlFile$|FsControlFile$|AlpcSendWaitReceivePort|GdiDdDDIWaitForSynchronizationObject)|^(futex|syscall|__futex|poll|ppoll|epoll_wait|nanosleep|clock_nanosleep|pthread_cond_wait|pthread_cond_timedwait|sem_wait|sem_trywait|__nptl_death_event|read|recv|ioctl|__lll_lock_wait(_private)?)$"
 
 RULES = [
     # ---- runtime helpers compiled into the lifted code's own objects: by name first, so they are not counted as game ----
     (GAME_MODULES, None, r"^(a64_v?fpx|recomp_fpe|recomp_fp_estimate|recomp_fp)", "runtime/float"),
     (GAME_MODULES, None, r"^a64_.*(lookup|site_call|dispatch|resolve)", "runtime/indirect-calls"),
-    (GAME_MODULES, None, r"^a64_.*(mark|excl|monitor|atomic)", "runtime/atomics-and-marks"),
+    (GAME_MODULES, None, r"^(a64_.*(mark|excl|monitor|atomic)|recomp_(ldx|stx|clrex))", "runtime/atomics-and-marks"),
     (GAME_MODULES, None, r"^(a64_|recomp_)", "runtime/other"),
 
-    # ---- lifted game code (split further only by a local --guest-map) ----
-    (GAME_MODULES, r"^code_", None, "game/lifted"),
-    (GAME_MODULES, None, r"^f_[0-9a-fA-F]{8,16}$", "game/lifted"),
+    # (the Rust builder's helpers emitted into each lifted unit: lifter.fp.add.f32.f32.i64 and the like)
+    (GAME_MODULES, None, r"^lifter\.fp\.", "runtime/float"),
+    (GAME_MODULES, None, r"^lifter\.", "runtime/other"),
 
-    # ---- the runtime that lifted code needs (builder/rt/, gen/rt/ of a build) ----
-    (GAME_MODULES, r"^a64_hooks", None, "runtime/hooks"),
-    (GAME_MODULES, r"^a64_", r"lookup|site_call|dispatch|resolve", "runtime/indirect-calls"),
-    (GAME_MODULES, r"^a64_", r"fpx|fpe|fma|recp|rsqrt|fp_", "runtime/float"),
-    (GAME_MODULES, r"^a64_", r"mark|excl|monitor|ldxr|stxr|cas|atomic", "runtime/atomics-and-marks"),
-    (GAME_MODULES, r"^a64_", r"poll|yield|ckpt", "runtime/polls"),
-    (GAME_MODULES, r"^a64_", None, "runtime/other"),
+    # ---- lifted game code (split further only by a local --guest-map) ----
+    # (the Rust builder's units are lifted_*, lifted_hot_*, lifted_cold_*; the old builder's code_*. A function split in pieces
+    # is f_<entry>.p<n> (and LLVM's cold parts f_<entry>.cold.<n>), a mod's switched-off body f_<entry>__s<n>)
+    (GAME_MODULES, r"^(code_|lifted_)", None, "game/lifted"),
+    (GAME_MODULES, None, r"^f_[0-9a-fA-F]{8,16}(__s\d+)?(\.\w+)*$", "game/lifted"),
+
+    # ---- the runtime that lifted code needs (builder/rt/, gen/rt/ of a build; the Rust builder's lift_a64_rt) ----
+    (GAME_MODULES, r"^(lift_)?a64_hooks", None, "runtime/hooks"),
+    (GAME_MODULES, r"^(lift_)?a64_", r"lookup|site_call|dispatch|resolve", "runtime/indirect-calls"),
+    (GAME_MODULES, r"^(lift_)?a64_", r"fpx|fpe|fma|recp|rsqrt|fp_", "runtime/float"),
+    (GAME_MODULES, r"^(lift_)?a64_", r"mark|excl|monitor|ldxr|stxr|cas|atomic", "runtime/atomics-and-marks"),
+    (GAME_MODULES, r"^(lift_)?a64_", r"poll|yield|ckpt", "runtime/polls"),
+    (GAME_MODULES, r"^(lift_)?a64_", None, "runtime/other"),
 
     # ---- the HLE OS layer (host/) ----
     # (HOS_NATIVE_SYNC_FAST: the same calls on game/crates/hos-sync, whose code is in the game's Rust library)

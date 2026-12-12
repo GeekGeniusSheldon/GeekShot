@@ -25,7 +25,10 @@ python -I scripts/re.py --builder <longshot-builder> index --image <work>/image 
 folder](build.md#where-dev-data-lives), `python -I scripts/dev.py paths`). `index` runs `longshot-builder dev facts`
 (discovery as the lift runs it: about 40 s in a debug build, then a minute to load) and writes
 `~/.cache/longshot-dev/re/<build id>/index.sqlite` (about 300 MB for the game), which the other commands use from then
-on (`--db` names another). Index again only for another game build: the facts are the game's code, not Longshot's.
+on (`--db` names another). Index again when the image changes: another game build, other ExeFS mods, or a Longshot that
+implements more of the SDK itself (the image's hooks). The index records the image's SHA-256, which the
+[function map](../../../scripts/function_map/README.md) checks: it refuses one made before the index did, or from
+`--facts`.
 
 | Command | What it prints |
 |---|---|

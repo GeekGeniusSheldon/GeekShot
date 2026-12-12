@@ -63,6 +63,7 @@ everyone. This page is what an agent does on top.
 | What a change must meet (switches, code rules, PRs) | [standards](docs/dev/standards.md) |
 | Fixing a bug | the [fix-with-test skill](.claude/skills/fix-with-test/SKILL.md) |
 | Measuring a change or a switch against `main` | the [measure skill](.claude/skills/measure/SKILL.md) |
+| Seeing what limits the frame now, visually (threads, layers, slow frames) | the [function map](scripts/function_map/README.md#measured-time-overhead-threads-and-frames): make a few sampled runs of the build, then `update_map.py --samples <run folder>...`; its `REPORT.md` and `map.html` stay on your PC (game-derived) |
 | Benchmarking a stable release against `main` | the [release-benchmark skill](.claude/skills/release-benchmark/SKILL.md) |
 | The same input on every run (a bug again, a fix checked along a route) | [replay a recording](docs/dev/developing.md#replay-a-recording): record once, replay through the queue, read the log's `input: playback over` line |
 | Changing the builder (the lift, hook sites, the compile, the caches) | [the builder](docs/dev/reference/builder.md), [the build](docs/dev/reference/build.md), [hook sites](docs/dev/reference/hooks.md) |

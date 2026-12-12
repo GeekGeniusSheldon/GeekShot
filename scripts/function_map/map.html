@@ -1,0 +1,989 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Longshot native rewrites (local only: game-derived data)</title>
+<script>{ let t = null; try { t = localStorage.getItem("fmap-theme"); } catch (e) {}   /* (storage blocked: the system's theme) */
+  document.documentElement.dataset.theme = t || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); }</script>
+<style>
+  :root {
+    --page:#e8ecef; --surf:#ffffff; --ink:#18222c; --ink2:#5a6672; --line:#d5dbe0; --soft:#f3f5f7; --link:#1b64be;
+    --free:#d9dee3; --unknown:#e6e6e6; --onink:#fff; --track:#eef1f3; --chart:#f7f9fa; --bar:#9aa6b1; --grpline:#c3cbd2;
+    --gpu:#33414e; --up:#b3261e; --down:#1f7a35; --warnbg:#fff6dc; --warnline:#e9c46a; --lim:#fdf3f1; --near:#fdf8ec;
+    --tipbg:#18222c; --tipink:#eef1f4; --tipink2:#a9b4bf; --o1:#006c10; --o2:#b87700; --o3:#3b2f99; --halo:#fff; --hatch:#fff;
+    font-family: Bahnschrift, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  }
+  :root[data-theme=dark] {
+    color-scheme:dark;
+    --page:#0e1419; --surf:#172029; --ink:#e2e8ee; --ink2:#98a6b3; --line:#2c3843; --soft:#1e2832; --link:#70b2ff;
+    --free:#34404b; --unknown:#262f38; --onink:#0e1419; --track:#25303a; --chart:#121a21; --bar:#5b6875; --grpline:#3a4753;
+    --gpu:#a3b4c4; --up:#ff8073; --down:#62d27e; --warnbg:#3a3014; --warnline:#8f7120; --lim:#3b201d; --near:#342b16;
+    --tipbg:#2a3641; --tipink:#eef1f4; --tipink2:#a9b4bf; --o1:#4bd46b; --o2:#f6b93e; --o3:#a899ff; --halo:#0e1419; --hatch:#9aa7b4;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; color:var(--ink); background:var(--page); font-size:13.5px; line-height:1.4;
+         display:grid; grid-template-columns:minmax(0,1fr) 380px; grid-template-rows:auto auto auto minmax(0,1fr);
+         height:100vh; overflow:hidden; }
+  button, select, input { font:inherit; color:inherit; }
+  /* (a plain button: the page's own look, not the browser's; tabs, chips and tools set theirs) */
+  button { border:1px solid var(--line); background:var(--surf); border-radius:6px; padding:3px 12px; cursor:pointer; }
+  button:hover { border-color:var(--ink2); }
+  .marks button { padding:0 7px; margin-left:6px; color:var(--ink2); }
+  :focus-visible { outline:2px solid var(--link); outline-offset:2px; }
+  a { color:var(--link); }
+  .muted { color:var(--ink2); }
+  .num { font-variant-numeric:tabular-nums; }
+
+  /* the one loud thing: how much of the game is native */
+  #hero { position:relative; grid-column:1/3; display:grid; grid-template-columns:minmax(260px,330px) 1fr; gap:6px 28px;
+          padding:16px 20px 12px; background:var(--surf); border-bottom:1px solid var(--line); }
+  #hero h1 { margin:0; font-size:22px; font-weight:600; font-stretch:semi-condensed; letter-spacing:-.01em; line-height:1.15; }
+  #hero p { margin:4px 0 0; color:var(--ink2); max-width:60ch; }
+  .bars { display:grid; gap:10px; align-content:center; }
+  .bar { display:grid; grid-template-columns:118px 1fr; align-items:center; gap:12px; }
+  .bar > span { color:var(--ink2); text-align:right; }
+  .track { display:flex; gap:2px; height:26px; }
+  .seg { min-width:2px; height:100%; border-radius:3px; }
+  .seglab { display:flex; gap:18px; margin:3px 0 0 130px; flex-wrap:wrap; }
+  .seglab b { font-weight:600; }
+  .key { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:6px; vertical-align:-1px; }
+
+  /* controls: what you look at, then what you leave out */
+  #controls { grid-column:1/3; display:flex; flex-wrap:wrap; gap:8px 26px; align-items:end; padding:10px 20px;
+              background:var(--soft); border-bottom:1px solid var(--line); }
+  .ctl { display:grid; gap:3px; }
+  .ctl > label, .ctl > span { color:var(--ink2); font-size:12px; }
+  .seg-btns { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--surf); }
+  .seg-btns button { border:0; background:none; padding:4px 10px; cursor:pointer; }
+  .seg-btns button + button { border-left:1px solid var(--line); }
+  .seg-btns button[aria-pressed=true] { background:var(--ink); color:var(--onink); }
+  select, input[type=search], input[type=text] { padding:4px 6px; border:1px solid var(--line); border-radius:6px; background:var(--surf); }
+  input[type=search] { width:230px; }
+  .chips { display:flex; gap:4px; }
+  .chip { border:1px solid var(--line); border-radius:6px; background:var(--surf); padding:3px 8px; cursor:pointer; }
+  .chip[aria-pressed=false] { opacity:.45; text-decoration:line-through; }
+  #cpuctl input { width:150px; vertical-align:middle; }
+  #cpuval { display:inline-block; min-width:9ch; }
+
+  #crumbs { grid-column:1; padding:8px 20px 6px; display:flex; align-items:center; gap:14px; min-width:0; }
+  #crumbtxt { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  #crumbtxt button { border:0; background:none; color:var(--link); cursor:pointer; padding:0; }
+  #crumbtxt button:hover { text-decoration:underline; }
+  #viewsw button { padding:5px 14px; font-weight:600; }
+  #tools { margin-left:auto; display:flex; gap:8px; flex:none; }
+  #tools > button { border:1px solid var(--line); background:var(--surf); border-radius:999px; padding:3px 12px; cursor:pointer; color:var(--ink2); }
+  #tools > button:hover { color:var(--ink); border-color:var(--ink2); }
+  #tourbtn { padding:3px 12px 3px 4px !important; display:flex; gap:6px; align-items:center; }
+  #tourbtn b { display:inline-grid; place-items:center; width:20px; height:20px; border-radius:50%; background:var(--ink); color:var(--onink); font-size:12px; }
+  #crumbs { grid-row:3; } #wrap { grid-row:4; }
+  body.wide #wrap { grid-column:1/3; margin-right:20px; } body.wide #crumbs { grid-column:1/3; } body.wide aside, body.wide #controls { display:none; }
+  #crumbs { flex-wrap:wrap; } #rbanner { flex:1 1 100%; order:3; background:var(--warnbg); border:1px solid var(--warnline); border-radius:6px; padding:3px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  #rbanner button { margin-right:8px; }
+  .specs { margin:0 0 10px; } .specs summary { cursor:pointer; color:var(--ink2); }
+  #fchart { position:static; display:block; width:100%; height:190px; cursor:crosshair; border-radius:4px; }
+  .fhead { display:flex; flex-wrap:wrap; gap:6px 18px; align-items:baseline; margin-bottom:6px; }
+  .fgrid { display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:16px; margin-top:10px; }
+  .fgrid h3 { font-size:14px; margin:4px 0 4px; font-weight:600; }
+  .fgrid table { margin-bottom:8px; } .fgrid td.up { color:var(--up); font-weight:600; } .fgrid td.down { color:var(--down); }
+  .moments li, .marks li { cursor:pointer; padding:3px 4px; border-bottom:1px solid var(--line); list-style:none; }
+  .moments, .marks { padding:0; margin:0 0 10px; } .moments li:hover, .marks li:hover { background:var(--soft); }
+  .warn { background:var(--warnbg); border-left:3px solid #e9a21d; padding:4px 8px; margin:4px 0 8px; }
+  #mainview { position:absolute; inset:0; overflow:auto; background:var(--surf); border:1px solid var(--line); border-radius:4px; padding:14px 18px; }
+  .verdict { border-left:4px solid var(--ink); background:var(--soft); padding:8px 12px; margin-bottom:12px; max-width:110ch; }
+  .verdict.gpu { border-color:var(--gpu); } .verdict.thread, .verdict.pool { border-color:#c0392b; } .verdict.full { border-color:#e9a21d; }
+  .verdict h2 { font-size:16px; margin:0 0 3px; font-weight:600; } .verdict p { margin:0; }
+  .tlegend { display:flex; flex-wrap:wrap; gap:4px 14px; margin:0 0 6px; color:var(--ink2); font-size:12px; }
+  .thead, .trow > summary, .trow.gpu > div { display:grid; grid-template-columns:minmax(150px,24%) minmax(160px,1fr) 7ch 9ch; gap:12px; align-items:center; }
+  .thead { color:var(--ink2); font-size:12px; padding:0 0 3px 2ch; border-bottom:1px solid var(--line); }
+  .thead span:nth-child(n+3) { text-align:right; }
+  .trow { border-bottom:1px solid var(--line); }
+  .trow > summary { cursor:pointer; list-style:none; padding:5px 0; }
+  .trow > summary::before { content:"\25B8"; color:var(--ink2); position:absolute; margin-left:-2ch; }
+  .trow[open] > summary::before { content:"\25BE"; }
+  .trow > summary, .trow.gpu > div { padding-left:2ch; position:relative; }
+  .trow.gpu > div { padding-top:5px; padding-bottom:5px; }
+  .trow.lim { background:var(--lim); } .trow.near { background:var(--near); }
+  .tname { overflow-wrap:anywhere; }
+  .tbusy, .tms { text-align:right; font-variant-numeric:tabular-nums; }
+  .tbar { position:relative; display:flex; height:16px; background:var(--track); border-radius:3px; overflow:hidden; }
+  .tbar i { height:100%; } .tbar i + i { box-shadow:inset 1px 0 0 var(--surf); }
+  .tbar .sat { position:absolute; left:90%; top:-2px; bottom:-2px; width:7px;
+    background:repeating-linear-gradient(to bottom, var(--ink) 0 4px, var(--surf) 4px 7px) 0 0 / 2px 100% no-repeat; }
+  [data-tip] { cursor:help; } summary[data-tip], .trow summary [data-tip] { cursor:pointer; }
+  .badge { display:inline-block; margin-left:6px; padding:0 6px; border-radius:3px; background:#c0392b; color:#fff; font-size:11.5px; }
+  .badge.near { background:#e9a21d; color:#18222c; }
+  .tag { display:inline-block; margin-left:6px; padding:0 5px; border:1px solid var(--line); border-radius:3px; color:var(--ink2); font-size:11.5px; }
+  .tdet { display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:4px 20px; padding:4px 0 10px 2ch; }
+  .tdet h4 { margin:4px 0 2px; font-size:12.5px; font-weight:600; color:var(--ink2); }
+  .tdet .fnl { margin-left:0; }
+  #tourov { position:fixed; inset:0; z-index:10; }
+  #tourhole { position:fixed; border-radius:6px; box-shadow:0 0 0 4000px rgba(24,34,44,.55); outline:2px solid #fff; pointer-events:none; }
+  #tourcard { position:fixed; width:min(360px, calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto; background:var(--surf); border:1px solid var(--line); border-radius:8px; padding:14px 16px 12px;
+              box-shadow:0 8px 28px rgba(0,0,0,.25); }
+  #tourcard h2 { margin:0 0 4px; font-size:16px; font-weight:600; } #tourcard p { margin:0 0 10px; }
+  #tourcard .tnav { position:sticky; bottom:-12px; background:var(--surf); padding:6px 0 12px; display:flex; gap:8px; align-items:center; } #tourcard .tnav span { flex:1; color:var(--ink2); font-size:12px; }
+  #tourcard button { border:1px solid var(--line); background:var(--surf); border-radius:6px; padding:4px 12px; cursor:pointer; }
+  #tourcard button.primary { background:var(--ink); color:var(--onink); border-color:var(--ink); }
+  #showing { color:var(--ink2); margin-left:10px; }
+  #wrap { grid-column:1; position:relative; margin:0 0 14px 20px; min-height:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; background:var(--surf); border:1px solid var(--line); border-radius:4px; cursor:pointer; }
+
+  aside { grid-column:2; grid-row:3/5; display:flex; flex-direction:column; min-height:0; margin:8px 20px 14px 14px; }
+  #sel { background:var(--surf); border:1px solid var(--line); border-radius:6px; padding:10px 12px; margin-bottom:10px; max-height:45vh; overflow:auto; }
+  #sel h2 { font-size:15px; margin:0 0 2px; font-weight:600; word-break:break-all; }
+  #sel .name { word-break:break-word; margin-bottom:6px; }
+  dl.kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; margin:0; }
+  dl.kv dt { color:var(--ink2); } dl.kv dd { margin:0; font-variant-numeric:tabular-nums; }
+  .tabs { display:flex; flex-wrap:wrap; gap:2px; }
+  .panel details { border-top:1px solid var(--line); padding:3px 0; }
+  .panel details details { border:0; margin-left:16px; padding:1px 0; }
+  .panel summary { cursor:pointer; display:flex; gap:8px; align-items:baseline; list-style:none; }
+  .panel summary::before { content:"\25B8"; color:var(--ink2); width:1ch; } .panel details[open] > summary::before { content:"\25BE"; }
+  .panel summary .nm { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .panel summary .v { min-width:7ch; text-align:right; }
+  .lbar { display:flex; gap:2px; height:12px; margin:3px 0 4px 2ch; }
+  .fnl { margin:2px 0 4px 3ch; padding:0; list-style:none; } .fnl li { display:flex; gap:8px; } .fnl li span:first-child { flex:1; overflow-wrap:anywhere; }
+  .fnl li.click { cursor:pointer; color:var(--link); }
+  .tabs button { border:1px solid var(--line); border-bottom:0; background:var(--soft); padding:5px 9px; white-space:nowrap; border-radius:6px 6px 0 0; cursor:pointer; }
+  .tabs button[aria-selected=true] { background:var(--surf); font-weight:600; }
+  .panel { background:var(--surf); border:1px solid var(--line); border-radius:0 6px 6px 6px; padding:8px 12px; overflow:auto; flex:1; min-height:0; }
+  .panel h3 { font-size:13.5px; margin:12px 0 4px; font-weight:600; } .panel h3:first-child { margin-top:2px; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric:tabular-nums; }
+  td, th { padding:3px 4px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; vertical-align:top; }
+  td:first-child, th:first-child { text-align:left; white-space:normal; overflow-wrap:anywhere; }
+  th { color:var(--ink2); font-weight:normal; font-size:12px; }
+  tr.click { cursor:pointer; } tr.click:hover { background:var(--soft); } tr.off { opacity:.35; }
+  .ol { display:inline-block; width:22px; height:12px; margin-right:6px; vertical-align:-2px; background:var(--free); border-radius:2px; }
+  .risk { display:inline-block; min-width:30px; padding:0 5px; border-radius:3px; text-align:center; color:#fff; }
+  .risk.l0 { background:#fbd9c1; color:#18222c; } .risk.l1 { background:#f4a06e; color:#18222c; }
+  .risk.l2 { background:#b9501f; } .risk.l3 { background:#9e3210; }
+  #tip { position:fixed; pointer-events:none; background:var(--tipbg); color:var(--tipink); padding:8px 10px; border-radius:6px;
+         max-width:420px; font-size:12.5px; display:none; z-index:5; }
+  #tip h2 { font-size:13.5px; margin:0 0 2px; } #tip .name { margin-bottom:4px; }
+  #tip dl.kv dt, #tip .muted, #tip .note { color:var(--tipink2); }
+  .note { color:var(--ink2); font-size:12.5px; }
+  @media (max-width: 900px) {
+    body { grid-template-columns:1fr; grid-template-rows:auto auto auto 70vh auto; height:auto; overflow:auto; }
+    #hero { grid-template-columns:1fr; } #crumbs { flex-wrap:wrap; } .fgrid { grid-template-columns:1fr; } aside { grid-column:1; grid-row:auto; margin:0 12px 12px; } #wrap { margin:0 12px 12px; }
+  }
+</style>
+</head>
+<body>
+<section id="hero">
+  <div>
+    <h1>Native rewrites in Longshot</h1>
+    <p id="demo" hidden><b>Synthetic demo data:</b> every function, name and number below is made up.</p>
+    <p>Every lifted game function as a box, sized by its CPU work or its code. Outlines show what is rewritten or in a pull request; everything else is still open.</p>
+  </div>
+  <div class="bars" id="bars"></div>
+</section>
+
+<section id="controls" aria-label="View and filters">
+  <div class="ctl mapctl" title="What the colour of each box shows"><span id="lc">Box colour</span>
+    <div class="seg-btns" role="group" aria-labelledby="lc" id="colour">
+      <button data-v="kind" aria-pressed="true">What it does</button><button data-v="risk" aria-pressed="false">Rewrite risk</button><button data-v="status" aria-pressed="false">Who has it</button></div></div>
+  <div class="ctl mapctl"><span id="ls">Box size</span>
+    <div><div class="seg-btns" role="group" aria-labelledby="ls" id="metric">
+      <button data-v="cpu" aria-pressed="true" title="CPU work estimated from the committed play profile">CPU (estimate)</button><button data-v="time" aria-pressed="false" hidden title="CPU time measured in the sampled runs">CPU (measured)</button><button data-v="size" aria-pressed="false" title="Bytes of lifted code">Code size</button></div>
+      <select id="thrpick" hidden aria-label="Measured on which thread" title="Measured on all threads or one"></select></div></div>
+  <div class="ctl mapctl" title="How boxes nest: the first level is the outer box"><label for="group">Group boxes by</label><select id="group"></select></div>
+  <div class="ctl mapctl" title="Click to hide or show functions by who has them"><span id="lst">Show</span>
+    <div class="chips" role="group" aria-labelledby="lst" id="status">
+      <button class="chip" data-v="1" aria-pressed="true">Rewritten</button><button class="chip" data-v="2" aria-pressed="true">In a PR</button><button class="chip" data-v="3" aria-pressed="true">Claimed</button><button class="chip" data-v="0" aria-pressed="true">Open</button></div></div>
+  <div class="ctl mapctl" id="cpuctl" title="Leave out functions with little CPU work"><label for="cpu">Hide small functions</label>
+    <div><input type="range" id="cpu" min="0" max="6" step="1" value="0"> <span id="cpuval" class="num"></span></div></div>
+  <div class="ctl mapctl" title="How hard a native rewrite would be to get exactly right"><label for="riskf">Rewrite risk</label>
+    <select id="riskf"><option value="3">any</option><option value="0">low only</option><option value="1">low or medium</option><option value="2">high only</option></select></div>
+  <div class="ctl mapctl" title="Only the functions one developer has"><label for="dev">Developer</label><select id="dev"><option value="">anyone</option></select></div>
+  <div class="ctl mapctl" title="An address, part of a name or library, a pull request (#3317) or a developer"><label for="q">Find</label><input type="search" id="q" placeholder="f_81b47080, hknp, #3317, a dev"></div>
+  <div class="ctl mapctl"><span>&nbsp;</span><label title="Fade every function nobody has yet, so the native work stands out"><input type="checkbox" id="fade"> Fade functions nobody has</label></div>
+</section>
+
+<div id="crumbs"><div class="seg-btns" role="group" aria-label="View" id="viewsw" hidden>
+  <button data-v="map" aria-pressed="true" title="Every game function as a box">All functions</button><button data-v="overhead" aria-pressed="false" title="Where the measured time goes, and which threads have no time left">Overhead</button><button data-v="frames" aria-pressed="false" title="Each frame's time, and what ran in the slow ones">Frames</button></div><div id="crumbtxt"></div><div id="rbanner" hidden></div><div id="tools"><button id="exportbtn" type="button" hidden title="Save the measured time by thread and layer, this PC's specs and your marked regions as one file to send: game code as one row, no game functions">Export report</button><button id="importbtn" type="button" title="Open a report someone exported on their PC">Import report</button><input type="file" id="importfile" accept=".json,application/json" hidden><button id="themebtn" type="button" title="Switch between a light and a dark page">Dark</button><button id="tourbtn" type="button" title="A short guided tour of this page"><b>?</b>Tour</button></div></div>
+<div id="wrap"><canvas id="cv" aria-label="Treemap of the game's functions"></canvas><div id="mainview" hidden></div></div>
+
+<aside>
+  <div id="sel"><span class="muted">Point at a box to see what it is. Click a function to keep it here; click a group to zoom in; right-click or Esc goes back up.</span></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-t="legend">Key</button><button role="tab" aria-selected="false" data-t="next">Next targets</button><button role="tab" aria-selected="false" data-t="prs">Pull requests</button><button role="tab" aria-selected="false" data-t="data" title="Where the data comes from and what the map can't see">About</button>
+  </div>
+  <div class="panel" id="panel"></div>
+</aside>
+<div id="tip" role="tooltip"></div>
+<div id="tourov" hidden><div id="tourhole"></div><div id="tourcard" role="dialog" aria-modal="true" aria-labelledby="tourh"></div></div>
+
+<script src="map.data.js"></script>
+<script>
+"use strict";
+const FORGE = "https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/";
+// Kinds: eight categorical hues in fixed order, the minor kinds in greys (the key and the tooltip name them).
+const KCOL = {"rendering":"#257de0","animation":"#f47230","physics/collision":"#00b894","AI/actors":"#f2a600",
+  "effects/particles":"#ee7fac","gameplay":"#008a17","audio":"#6a4ce2","UI/text":"#ec4647","OS/system":"#a8a8a8",
+  "maths":"#8a8a8a","network/online":"#6f6f6f","video/movie":"#c4c4c4","input":"#575757","unknown":"var(--unknown)"};
+const ST = ["Open", "Rewritten", "In a PR", "Claimed"], SCODE = {done:1, pr:2, claimed:3};
+const SCOL = ["var(--free)", "#2e9e44", "#e9a21d", "#7a6ad8"];
+const OUT = {1:["var(--o1)",[]], 2:["var(--o2)",[6,3]], 3:["var(--o3)",[3,3]]};
+// A colour on a canvas: "var(--x)" is the theme's value (looked up once a theme).
+let THC = {};
+const cssv = c => c.startsWith("var(") ? (THC[c] ??= getComputedStyle(document.documentElement).getPropertyValue(c.slice(4, -1)).trim()) : c;
+// Rewrite risk: one hue, light to dark. Levels: low < 25, medium < 50, high from 50.
+const RBIN = [[0,"0–24 low","#fbd9c1"],[25,"25–49 medium","#f4a06e"],[50,"50–74 high","#b9501f"],[75,"75–100 very high","#9e3210"]];
+const rbin = r => r >= 75 ? 3 : r >= 50 ? 2 : r >= 25 ? 1 : 0;
+const rlevel = r => r < 25 ? 0 : r < 50 ? 1 : 2;
+const RLEVEL = ["low", "medium", "high"];
+const CPU_STEPS = [[-1,""],[0,""],[1e-5,"0.001 %"],[1e-4,"0.01 %"],[5e-4,"0.05 %"],[1e-3,"0.1 %"],[5e-3,"0.5 %"]];
+// Layers of measured time: fixed hues in a fixed order
+const LAYER_ORDER = ["game", "render", "os", "runtime", "driver", "system", "crt", "tooling", "external", "unclassified"];
+const LCOL = {game:"#257de0", render:"#f47230", os:"#6a4ce2", runtime:"#00b894", driver:"#ec4647", system:"#f2a600",
+  crt:"#ee7fac", tooling:"#8a8a8a", external:"#b8b8b8", unclassified:"#575757"};
+const LNAME = {game:"Game code", render:"NVN \u2192 Vulkan", os:"Horizon OS (HLE)", runtime:"Lifted-code runtime", driver:"GPU driver",
+  system:"System libraries", crt:"C runtime", tooling:"Profilers", external:"Other modules", unclassified:"Unclassified"};
+const $ = id => document.getElementById(id);
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+const pressed = id => $(id).querySelector("[aria-pressed=true]").dataset.v;
+
+function start(M) {
+  const N = M.addr.length, size = M.size, cpu = M.cpu, kind = M.kind, lib = M.lib, mod = M.module, unit = M.unit, risk = M.risk;
+  if (M.meta.demo) $("demo").hidden = false;
+  const st = new Uint8Array(N), devOf = new Array(N).fill(""), prOf = new Int32Array(N);
+  for (const [i, s] of Object.entries(M.status)) { st[i] = SCODE[s.status] || 0; devOf[i] = s.dev || ""; prOf[i] = s.pr || 0; }
+  let cpuTot = 0, sizeTot = 0; for (let i = 0; i < N; i++) { cpuTot += cpu[i]; sizeTot += size[i]; }
+  let S = M.samples, OWN = M.samples, thr = -1;   // thr: the thread "Measured time" sizes by, -1 all threads
+  const tfn = new Float64Array(N);
+  const setThread = t => { thr = t; tfn.fill(0); for (const [i, v] of Object.entries(t < 0 ? S.fn : S.threads[t].fns)) tfn[i] = v; };
+  const samplesReady = () => { setThread(-1);
+    if (S.imported && metric() === "time") for (const o of $("metric").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === "cpu");
+    for (const e of document.querySelectorAll('[data-v="time"], #viewsw, #exportbtn')) e.hidden = false;
+    $("exportbtn").hidden = !!S.imported;   // (someone else's report: its file is there to send on)
+    if (S.imported) document.querySelector('[data-v="time"]').hidden = $("thrpick").hidden = true;   // (a report has no game functions to size the map by)
+    $("thrpick").innerHTML = `<option value="-1">on all threads</option>` + S.threads.map((t, j) => `<option value="${j}">on ${esc(t.name)}</option>`).join(""); };
+  if (S) samplesReady();
+  let mode = "map";   // the main area: all functions (the map), overhead, or frames
+  const msF = p => S && S.fps ? (p * 10 / S.fps).toFixed(2) + " ms" : "";
+  const fmtCore = p => p >= 10 ? p.toFixed(1) + " %" : p >= 0.01 ? p.toFixed(2) + " %" : "<0.01 %";
+  const nameOf = i => M.name[i] || "", kname = k => M.kinds[k], fname = i => "f_" + M.addr[i];
+  function fmtPct(p) { return p === 0 ? "0 %" : p < 0.01 ? "<0.01 %" : p < 10 ? p.toFixed(2) + " %" : p.toFixed(1) + " %"; }
+  function fmtB(b) { return b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : b >= 1e3 ? (b / 1e3).toFixed(1) + " KB" : b + " B"; }
+  const pctC = x => fmtPct(100 * x / cpuTot), pctS = x => fmtPct(100 * x / sizeTot);
+  const metric = () => pressed("metric"), colour = () => pressed("colour");
+  const weight = i => metric() === "cpu" ? cpu[i] : metric() === "time" ? tfn[i] : size[i];
+  const fmtW = w => metric() === "cpu" ? pctC(w) + " of CPU" : metric() === "time" ? fmtCore(w) + " of a core" : fmtB(w);
+
+  // ---- hero: share of CPU work and of code, by status ----
+  (function hero() {
+    const c = [0, 0, 0, 0], s = [0, 0, 0, 0];
+    for (let i = 0; i < N; i++) { c[st[i]] += cpu[i]; s[st[i]] += size[i]; }
+    const order = [1, 2, 3, 0];
+    const bar = (lab, v, tot) => `<div class="bar"><span>${lab}</span><div class="track">` +
+      order.map(k => `<div class="seg" style="flex:${v[k] / tot} 0 0;background:${SCOL[k]}" title="${ST[k]}: ${fmtPct(100 * v[k] / tot)}"></div>`).join("") + `</div></div>`;
+    $("bars").innerHTML = bar("Share of CPU work", c, cpuTot) + bar("Share of code", s, sizeTot) +
+      `<div class="seglab">` + order.map(k => `<span><i class="key" style="background:${SCOL[k]}"></i>${ST[k]} <b class="num">${fmtPct(100 * c[k] / cpuTot)}</b> <span class="muted num">of CPU, ${fmtPct(100 * s[k] / sizeTot)} of code</span></span>`).join("") + `</div>`;
+  })();
+
+  const GROUPS = {
+    "Module, library, what it does": [i => M.modules[mod[i]], i => M.libs[lib[i]], i => kname(kind[i])],
+    "What it does, library": [i => kname(kind[i]), i => M.libs[lib[i]]],
+    "Who has it, developer, what it does": [i => ST[st[i]], i => devOf[i] || "nobody", i => kname(kind[i])],
+    "Rewrite risk, what it does": [i => "Risk " + RLEVEL[rlevel(risk[i])], i => kname(kind[i])],
+    "Module, what it does": [i => M.modules[mod[i]], i => kname(kind[i])],
+    "Module, lift unit": [i => M.modules[mod[i]], i => M.units[unit[i]]],
+    "Module, address (1 MB blocks)": [i => M.modules[mod[i]], i => "0x" + M.addr[i].slice(0, 3) + "00000"],
+  };
+  for (const g in GROUPS) $("group").add(new Option(g, g));
+  for (const d of [...new Set(devOf.filter(d => d))].sort()) $("dev").add(new Option(d, d));
+  $("dev").add(new Option("nobody", "-"));
+
+  const hiddenKinds = new Set();
+  let levels, root, view, pinned = null, focus = -1, rects = [];
+
+  function filtered() {
+    const sts = new Set([...$("status").querySelectorAll("[aria-pressed=true]")].map(e => +e.dataset.v));
+    const dev = $("dev").value, q = $("q").value.trim().toLowerCase(), rf = +$("riskf").value;
+    const [thr] = CPU_STEPS[+$("cpu").value], cmin = thr * cpuTot;
+    let qa = null, qpr = 0;
+    if (/^#\d+$/.test(q)) qpr = +q.slice(1); else if (/^(f_|0x)?[0-9a-f]{3,8}$/.test(q)) qa = q.replace(/^(f_|0x)/, "");
+    const out = [];
+    for (let i = 0; i < N; i++) {
+      if (!sts.has(st[i]) || hiddenKinds.has(kind[i]) || weight(i) <= 0) continue;
+      if (thr >= 0 && cpu[i] <= cmin) continue;
+      if (rf < 3 && (rf === 2 ? rlevel(risk[i]) !== 2 : rlevel(risk[i]) > rf)) continue;
+      if (dev && (dev === "-" ? devOf[i] : devOf[i] !== dev)) continue;
+      if (q && !(qpr ? prOf[i] === qpr : (qa && M.addr[i].startsWith(qa)) || nameOf(i).toLowerCase().includes(q) ||
+                 devOf[i].toLowerCase() === q || M.libs[lib[i]].toLowerCase().includes(q))) continue;
+      out.push(i);
+    }
+    return out;
+  }
+  function mk(label, items, depth, parent, agg) {
+    let w = 0, best = 0, rw = 0; const kw = {}, sw = [0, 0, 0, 0];
+    for (const i of items) { const x = weight(i); w += x; kw[kind[i]] = (kw[kind[i]] || 0) + x; rw += x * risk[i]; sw[st[i]] += x;
+      if (st[i] && (best === 0 || st[i] < best)) best = st[i]; }
+    let dk = 0, dw = -1; for (const k in kw) if (kw[k] > dw) { dw = kw[k]; dk = +k; }
+    return {label, items, depth, parent, w, kind: dk, risk: w ? rw / w : 0, sw, best, agg};
+  }
+  function children(n) {
+    if (n.kids) return n.kids;
+    if (n.depth >= levels.length) return n.kids = n.items.map(i => ({leaf: i, w: weight(i), parent: n})).sort((a, b) => b.w - a.w);
+    const f = levels[n.depth], g = new Map();
+    for (const i of n.items) { const k = f(i); let a = g.get(k); if (!a) g.set(k, a = []); a.push(i); }
+    if (g.size === 1 && n.agg) { n.depth++; return children(n); }
+    return n.kids = [...g].map(([k, a]) => mk(k, a, n.depth + 1, n)).sort((a, b) => b.w - a.w);
+  }
+  function rebuild(keepPath) {
+    const path = []; for (let n = view; n && n.parent; n = n.parent) path.unshift(n.label);
+    levels = GROUPS[$("group").value];
+    root = mk("Whole game", filtered(), 0, null); view = root;
+    if (keepPath) for (const l of path) { const c = children(view).find(c => c.leaf === undefined && c.label === l); if (!c) break; view = c; }
+    draw(); panel();
+  }
+  function locate(i) {  // zoom to the smallest group holding function i and mark it
+    if (mode !== "map") setMode("map");
+    if (metric() === "time" && !tfn[i]) {   // (not measured on the thread the map is sized by: all threads, else CPU work)
+      setThread(-1);
+      if (!tfn[i]) for (const o of $("metric").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === "cpu");
+      rebuild(false);
+    }
+    if (weight(i) <= 0) {   // (sized by something this function has none of: code size, which every function has)
+      for (const o of $("metric").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === "size");
+      rebuild(false);
+    }
+    $("thrpick").value = thr; $("thrpick").hidden = metric() !== "time";
+    if (!root.items.includes(i)) { $("q").value = fname(i); rebuild(false); }
+    if (!root.items.includes(i)) { $("cpu").value = 0; cpuLabel(); rebuild(false); }   // (hidden by the CPU filter)
+    if (!root.items.includes(i)) {   // (hidden by who has it, its kind, its developer or its risk: those filters off)
+      for (const b of $("status").querySelectorAll("button")) b.setAttribute("aria-pressed", "true");
+      hiddenKinds.clear(); $("dev").value = ""; $("riskf").value = "3"; rebuild(false);
+    }
+    focus = i; view = root;
+    for (;;) { const c = children(view).find(c => c.leaf === undefined && c.items.includes(i)); if (!c) break; view = c; }
+    pinned = {leaf: i}; showSel(pinned, true); draw();
+  }
+
+  // ---- squarified treemap ----
+  function squarify(items, x, y, w, h, total) {
+    const out = []; let i = 0; const scale = (w * h) / (total || 1);
+    while (i < items.length) {
+      const short = Math.min(w, h); let row = [], rs = 0, worst = Infinity;
+      while (i < items.length) {
+        const a = items[i].w * scale, s = rs + a, mx = row.length ? row[0].w * scale : a;
+        const nw = Math.max(short * short * mx / (s * s), (s * s) / (short * short * a));
+        if (row.length && nw > worst) break;
+        row.push(items[i]); rs = s; worst = nw; i++;
+      }
+      const thick = rs / short; let off = 0;
+      for (const it of row) { const len = it.w * scale / thick; out.push(w >= h ? [it, x, y + off, thick, len] : [it, x + off, y, len, thick]); off += len; }
+      if (w >= h) { x += thick; w -= thick; } else { y += thick; h -= thick; }
+    }
+    return out;
+  }
+  const cv = $("cv"), ctx = cv.getContext("2d");
+  let budget;
+  function draw() {
+    crumbs();   // (first: a breadcrumb that wraps changes the canvas's size)
+    const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+    cv.width = r.width * dpr; cv.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = cssv("var(--soft)"); ctx.fillRect(0, 0, r.width, r.height); rects = []; budget = 40000;   // (what every box is drawn over)
+    if (!view.items.length) { ctx.fillStyle = cssv("var(--ink2)"); ctx.font = "14px Bahnschrift, system-ui";
+      ctx.fillText(metric() === "time" && thr >= 0 && !Object.keys(S.threads[thr].fns).length ? `${S.threads[thr].name} runs no game code: open the Overhead tab to see its time.`
+        : "No function matches these filters. Turn a filter off or clear the search.", 20, 32); return; }
+    layout(view, 1, 1, r.width - 2, r.height - 2);
+  }
+  function layout(n, x, y, w, h) {
+    const kids = children(n), pxPer = (w * h) / (n.w || 1), keep = [], rest = [];
+    for (const c of kids) {
+      const marked = c.leaf !== undefined ? st[c.leaf] || c.leaf === focus : c.best || (focus >= 0 && c.items.includes(focus));
+      ((c.w * pxPer >= 6 || marked) && keep.length < 6000 ? keep : rest).push(c);
+    }
+    if (!keep.length) keep.push(rest.shift());
+    if (rest.length > 1) keep.push(mk(`${rest.length.toLocaleString()} smaller`, rest.flatMap(c => c.leaf !== undefined ? [c.leaf] : c.items), n.depth, n, true));
+    else keep.push(...rest);
+    keep.sort((a, b) => b.w - a.w);
+    for (const [c, cx, cy, cw, ch] of squarify(keep, x, y, w, h, n.w)) box(c, cx, cy, cw, ch);
+  }
+  function fillOf(c) {
+    const m = colour();
+    if (c.leaf !== undefined) { const i = c.leaf;
+      return m === "risk" ? RBIN[rbin(risk[i])][2] : m === "status" ? SCOL[st[i]] : KCOL[kname(kind[i])]; }
+    if (m === "risk") return RBIN[rbin(c.risk)][2];
+    if (m === "status") { let k = 0; for (let s = 1; s < 4; s++) if (c.sw[s] > c.sw[k]) k = s; return SCOL[k]; }
+    return KCOL[kname(c.kind)];
+  }
+  // (the theme's neutral fills, var(...), take the theme's ink)
+  const textOn = col => col.startsWith("var(") ? cssv("var(--ink)") : DARK_TEXT.has(col) ? "#18222c" : "#fff";
+  // (a fill as it shows: drawn at alpha a over its group's --soft; the text colour of the two with more contrast on it)
+  const rgb = c => { const h = cssv(c); return h.length === 7 && h[0] === "#" ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)) : null; };
+  const lumOf = v => v.map(x => (x /= 255) <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4).reduce((s, x, i) => s + x * [.2126, .7152, .0722][i], 0);
+  const shown = (col, a) => THC["sh" + col + a] ??= (() => { const f = rgb(col), b = rgb("var(--soft)"); return f && b ? "#" + f.map((v, i) => Math.round(v * a + b[i] * (1 - a)).toString(16).padStart(2, "0")).join("") : ""; })() || null;
+  const inkOn = (col, a) => THC["ink" + col + a] ??= (() => { const s = shown(col, a); if (!s) return textOn(col); const L = lumOf(rgb(s));
+    return (L + .05) / (lumOf([0x18, 0x22, 0x2c]) + .05) >= 1.05 / (L + .05) ? "#18222c" : "#fff"; })();   // (per theme: THC)
+  const DARK_TEXT = new Set(["#f2a600","#e6e6e6","#c4c4c4","#a8a8a8","#fbd9c1","#f4a06e","#d9dee3","#e9a21d","#ee7fac","#00b894"]);
+  function outline(code, x, y, w, h, lw) {
+    const [col, full] = OUT[code];
+    const dash = w < 12 || h < 12 ? full.map(d => d / 2) : full;   // (a tiny box's loop is shorter than one whole dash)
+    ctx.setLineDash([]); ctx.strokeStyle = cssv("var(--halo)"); ctx.lineWidth = lw + 2; ctx.strokeRect(x + lw / 2, y + lw / 2, w - lw, h - lw);
+    ctx.setLineDash(dash); ctx.strokeStyle = cssv(col); ctx.lineWidth = lw; ctx.strokeRect(x + lw / 2, y + lw / 2, w - lw, h - lw);
+    ctx.setLineDash([]);
+  }
+  function label(t, x, y, w, h, color, bold, halo) {
+    if (w < 30 || h < 13) return;
+    ctx.fillStyle = color; ctx.font = `${bold ? 600 : 400} 11.5px Bahnschrift, "Segoe UI", system-ui, sans-serif`;
+    let s = t; if (ctx.measureText(s).width > w - 6) { while (s.length > 1 && ctx.measureText(s + "…").width > w - 6) s = s.slice(0, -1); s += "…"; }
+    if (halo) { ctx.strokeStyle = halo; ctx.lineWidth = 3; ctx.lineJoin = "round"; ctx.strokeText(s, x + 4, y + 12); }
+    ctx.fillText(s, x + 4, y + 12);
+  }
+  function box(c, x, y, w, h) {
+    if (w < 0.5 || h < 0.5) return;
+    budget--;
+    const dim = $("fade").checked;
+    if (c.leaf !== undefined) {
+      const i = c.leaf, col = fillOf(c);
+      ctx.globalAlpha = dim && !st[i] ? 0.28 : 1; ctx.fillStyle = cssv(col); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
+      if (w > 3 && h > 3) { ctx.strokeStyle = cssv("var(--surf)"); ctx.lineWidth = 0.6; ctx.strokeRect(x, y, w, h); }
+      if (st[i]) outline(st[i], x, y, Math.max(w, 3), Math.max(h, 3), w > 10 && h > 10 ? 3.5 : 2);
+      if (i === focus) { ctx.strokeStyle = cssv("var(--ink)"); ctx.lineWidth = 4; ctx.strokeRect(x + 2, y + 2, Math.max(w - 4, 4), Math.max(h - 4, 4)); }
+      if (w >= 30 && h >= 13) label(nameOf(i) || fname(i), x, y, w, h, inkOn(col, dim && !st[i] ? 0.28 : 1));
+      rects.push([x, y, w, h, c]); return;
+    }
+    if (!c.agg && w >= 70 && h >= 40 && budget > 0) {
+      ctx.fillStyle = cssv("var(--soft)"); ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = cssv("var(--grpline)"); ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
+      label(`${c.label}   ${fmtW(c.w)}`, x, y, w, 15, cssv("var(--ink)"), true);
+      rects.push([x, y, w, 16, c]);
+      layout(c, x + 2, y + 16, w - 4, h - 18);
+    } else {
+      const col = fillOf(c);
+      const a = dim && !c.best ? 0.28 : 0.8, ink = inkOn(col, a);
+      ctx.globalAlpha = a; ctx.fillStyle = cssv(col); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1;
+      if (c.agg && w > 6 && h > 6) { ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.strokeStyle = ink; ctx.globalAlpha = 0.55; ctx.lineWidth = 1;
+        for (let d = -h; d < w; d += 6) { ctx.beginPath(); ctx.moveTo(x + d, y + h); ctx.lineTo(x + d + h, y); ctx.stroke(); } ctx.restore(); }
+      ctx.strokeStyle = cssv("var(--surf)"); ctx.lineWidth = 1; ctx.strokeRect(x, y, w, h);
+      if (c.best === 1 || c.best === 2) outline(c.best, x, y, w, h, 1.75);
+      label(c.label, x, y, w, h, ink, false, c.agg ? shown(col, a) : null);
+      rects.push([x, y, w, h, c]);
+    }
+  }
+  function crumbs() {
+    const path = []; for (let n = view; n; n = n.parent) path.unshift(n);
+    const el = $("crumbtxt"); el.innerHTML = "";
+    path.forEach((n, k) => {
+      if (k) el.append(" › ");
+      if (k < path.length - 1) { const b = document.createElement("button"); b.textContent = n.label; b.onclick = () => { view = n; draw(); }; el.append(b); }
+      else { const s = document.createElement("b"); s.textContent = n.label; el.append(s); }
+    });
+    const sp = document.createElement("span"); sp.id = "showing"; sp.className = "num";
+    let c = 0, s = 0; for (const i of view.items) { c += cpu[i]; s += size[i]; }
+    let t = 0; if (metric() === "time") for (const i of view.items) t += tfn[i];
+    sp.textContent = `${view.items.length.toLocaleString()} functions, ${pctC(c)} of CPU work, ${fmtB(s)} of code` +
+      (metric() === "time" ? `, measured ${fmtCore(t)} of a core${thr >= 0 ? " on " + S.threads[thr].name : ""}` : "");
+    el.append(sp);
+  }
+
+  // ---- details ----
+  function kv(rows) { return `<dl class="kv">${rows.filter(r => r).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`; }
+  function riskBadge(r) { return `<span class="risk l${rbin(r)}">${r}</span> ${RLEVEL[rlevel(r)]}`; }
+  function why(i) {
+    const n = Math.max(size[i] / 4, 1), f = k => M["f_" + k][i], out = [];
+    out.push(`${(size[i] / 4).toLocaleString()} instructions`);
+    if (f("fp")) out.push(`${Math.round(100 * f("fp") / n)} % float or vector`);
+    if (f("fpctl")) out.push("touches FPCR/FPSR");
+    if (f("sync")) out.push(`${f("sync")} atomic or barrier instructions`);
+    if (f("icall")) out.push(`${f("icall")} indirect calls`);
+    if (f("calls")) out.push(`calls out ${f("calls")} times`);
+    if (f("svc")) out.push("makes system calls");
+    return out.join(", ");
+  }
+  function info(c, full) {
+    if (c.leaf === undefined) {
+      return `<h2>${esc(c.label)}</h2>` + kv([["Functions", c.items.length.toLocaleString()], ["Weight", fmtW(c.w)],
+        ["Mostly", kname(c.kind)], ["Mean risk", riskBadge(Math.round(c.risk))],
+        ["Rewritten", fmtW(c.sw[1])], ["In PRs", fmtW(c.sw[2])], ["Claimed", fmtW(c.sw[3])]]) +
+        (full ? "" : `<div class="note">Click to zoom in.</div>`);
+    }
+    const i = c.leaf, s = M.status[i] || {};
+    const ks = ["no evidence", "from its own name or strings", "guessed from its neighbours or library"][M.ksrc[i]];
+    return `<h2>${fname(i)}</h2>${nameOf(i) ? `<div class="name">${esc(nameOf(i))}</div>` : ""}` + kv([
+      ["Status", `<b>${ST[st[i]]}</b>${s.status === "target" ? ", listed as a next target" : ""}${s.dev ? " by " + esc(s.dev) : ""}${s.pr ? ` in <a href="${FORGE}${esc(s.pr)}" target="_blank" rel="noopener">#${esc(s.pr)}</a>` : ""}`],
+      s.switch && ["Switch", esc(s.switch)], s.note && ["Note", esc(s.note)],
+      ["CPU work", pctC(cpu[i]) + ' <span class="muted">(profile estimate)</span>'],
+      S && !S.imported && ["Measured", fmtCore(+(S.fn[i] || 0)) + " of a core, all threads" + (S.fps && S.fn[i] ? ` <span class="muted">(${msF(S.fn[i])} a frame)</span>` : "") +
+        (thr >= 0 ? `<br>${fmtCore(tfn[i])} on ${esc(S.threads[thr].name)}` : "")],
+      ["Code", fmtB(size[i])],
+      ["Does", `${kname(kind[i])} <span class="muted">(${ks})</span>`],
+      ["Rewrite risk", riskBadge(risk[i])], ["Why", why(i)],
+      ["Called from", M.f_callers[i] === 1 ? "1 place" : `${M.f_callers[i].toLocaleString()} places`],
+      ["Where", `${M.modules[mod[i]]}, ${esc(M.libs[lib[i]])}`],
+      full && ["Lift unit", esc(M.units[unit[i]])], full && s.src && ["Source", esc(s.src)]]);
+  }
+  function showSel(c, full) { $("sel").innerHTML = info(c, full) + (full && c.leaf !== undefined ? `<div class="note" style="margin-top:6px">Kept here. Click another function to change it.</div>` : ""); }
+  function hit(ev) {
+    const r = cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+    for (let k = rects.length - 1; k >= 0; k--) { const [rx, ry, rw, rh, c] = rects[k];
+      if (x >= rx && x < rx + Math.max(rw, 3) && y >= ry && y < ry + Math.max(rh, 3)) return c; }
+    return null;
+  }
+  const tip = $("tip");
+  cv.onmousemove = ev => {
+    const c = hit(ev); if (!c) { tip.style.display = "none"; return; }
+    tip.innerHTML = info(c, false); tip.style.display = "block";
+    tip.style.left = Math.min(ev.clientX + 16, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.min(ev.clientY + 16, innerHeight - tip.offsetHeight - 8) + "px";
+    if (!pinned) showSel(c, false);
+  };
+  cv.onmouseleave = () => tip.style.display = "none";
+  $("mainview").addEventListener("mousemove", ev => {
+    if (ev.target.id === "fchart") return;   // (the frame chart's own tooltip)
+    const h = ev.target.closest("[data-tip]"); if (!h) { tip.style.display = "none"; return; }
+    tip.innerHTML = h.dataset.tip; tip.style.display = "block";
+    tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = Math.min(ev.clientY + 16, innerHeight - tip.offsetHeight - 8) + "px";
+  });
+  $("mainview").addEventListener("mouseleave", () => { tip.style.display = "none"; });
+  cv.onclick = ev => {
+    const c = hit(ev); if (!c) return;
+    if (c.leaf !== undefined) { pinned = c; showSel(c, true); return; }
+    view = c; draw();
+  };
+  const up = () => { if (view.parent) { view = view.parent; draw(); } };
+  cv.oncontextmenu = ev => { ev.preventDefault(); up(); };
+  addEventListener("keydown", ev => { if (ev.key === "Escape" && !["INPUT", "SELECT"].includes(document.activeElement.tagName)) up(); });
+  addEventListener("resize", () => { if (mode === "map") draw(); else if (mode === "frames" && S && S.frames && S.frames.length) fchart(); });
+
+  // ---- side panel tabs ----
+  let tab = "legend";
+  for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => {
+    tab = b.dataset.t; for (const o of document.querySelectorAll(".tabs button")) o.setAttribute("aria-selected", o === b); panel(); };
+  function panel() { ({legend, next, prs, data})[tab](); }
+  const fnList = rows => `<ul class="fnl">` + rows.map(([k, v, i]) => `<li${i >= 0 ? ` class="click" data-i="${i}" tabindex="0" role="button"` : ""}><span>${esc(k)}` +
+    `${i >= 0 && nameOf(i) ? ` <span class="muted">${esc(nameOf(i).slice(0, 50))}</span>` : ""}</span><span class="num">${fmtCore(v)}</span></li>`).join("") + `</ul>`;
+  const lbar = lay => `<div class="lbar">` + LAYER_ORDER.filter(l => lay[l]).map(l =>
+    `<div class="seg" style="flex:${lay[l]} 0 0;background:${LCOL[l]}" title="${LNAME[l]}: ${fmtCore(lay[l])} of a core"></div>`).join("") + `</div>`;
+  const wire = (root = $("panel")) => { for (const li of root.querySelectorAll("li[data-i]")) {
+    li.onclick = () => locate(+li.dataset.i);
+    li.onkeydown = ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); locate(+li.dataset.i); } }; } };
+  const srcNote = () => `Measured: ${S.runs.length} sampled run${S.runs.length > 1 ? "s" : ""} (${esc(S.runs.join(", "))})` +
+    `${S.fps ? `, ${S.fps} fps` : ""}. Percentages are of one CPU core${S.fps ? "; ms is that share of a frame" : ""}. Time a thread spends waiting in the system is left out.`;
+  function layersHtml() {   // where the CPU time goes, layer by layer, then category
+    const lay = {}, cats = {};
+    for (const [c, l, v, top] of S.cats) { lay[l] = (lay[l] || 0) + v; (cats[l] || (cats[l] = [])).push([c, v, top]); }
+    const tot = Object.values(lay).reduce((a, b) => a + b, 0), game = lay.game || 0;
+    return `<h3 style="font-size:16px;margin-top:22px">Where the CPU time goes, layer by layer</h3>` +
+      `<p>Game code <b class="num">${fmtCore(game)}</b> of a core; everything around it <b class="num">${fmtCore(tot - game)}</b>` +
+      ` (${tot ? Math.round(100 * (tot - game) / tot) : 0} % of all measured time).</p>` + lbar(lay) +
+      LAYER_ORDER.filter(l => lay[l]).map(l => `<details${l === "render" ? " open" : ""}><summary><i class="key" style="background:${LCOL[l]}"></i>` +
+        `<span class="nm"><b>${LNAME[l]}</b></span><span class="v num">${fmtCore(lay[l])}</span><span class="v num muted">${msF(lay[l])}</span></summary>` +
+        `<p class="note" style="margin:0 0 2px 3ch">${esc(S.layers[l] || "")}</p>` +
+        cats[l].map(([c, v, top]) => `<details><summary><span class="nm">${esc(c)}</span><span class="v num">${fmtCore(v)}</span><span class="v num muted">${msF(v)}</span></summary>${fnList(top)}</details>`).join("") +
+        `</details>`).join("") +
+      `<p class="note">Each sample is charged to the function it was in (the leaf). ` +
+      (S.imported ? `Game code is one row in a report: its functions stay on the PC that made it.</p>` : `A game function in a list opens on the map; "Box size: CPU (measured)" on All functions sizes the map by this.</p>`);
+  }
+  const pickThread = j => { setThread(j); for (const o of $("metric").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === "time");
+    $("thrpick").value = j; $("thrpick").hidden = false; if (mode !== "map") setMode("map"); else rebuild(false); if (pinned) showSel(pinned, true); };
+  const LHINT = {game: "The lifted game code itself: what native rewrites replace.",
+    render: "The host's NVN bridge and the renderer that replays the game's NVN calls on Vulkan.",
+    os: "The emulated Horizon OS: threads, locks, events, memory and services.",
+    runtime: "Helpers lifted code calls: memory access, float and atomic helpers.",
+    driver: "The GPU vendor's Vulkan driver, on the CPU.", system: "The operating system's own libraries.",
+    crt: "The C runtime: memcpy, malloc and the like.", tooling: "The profiler's own cost.",
+    external: "Other modules loaded in the process.", unclassified: "Our code that the categories don't place yet."};
+  const dt = h => ` data-tip="${h.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`;   // (a hint: HTML, shown by the page's tooltip)
+  function threadView() {   // which thread limits the frame: each thread's time, running (by layer) or waiting
+    const L = S.limit || {}, frame = S.fps ? 1000 / S.fps : null, lim = t => t.name === L.thread;
+    const occ = t => Math.min(100, t.cpu / Math.max(t.w || t.n || 1, 1));   // (on the CPU over the whole window; a pool's per thread)
+    const keep = S.threads.filter(t => occ(t) >= 1 || lim(t)), quiet = S.threads.filter(t => !keep.includes(t));
+    const SAT = dt("<b>90 %</b><br>A thread past this line has no time left. If the frame waits for it, as it does for a frame-path thread, its own work likely sets the frame time.");
+    const bar = (t, w) => { const tot = Object.values(t.lay).reduce((a, b) => a + b, 0) || 1, wt = (t.waits || [])[0];
+      return `<span class="tbar" role="img" aria-label="running ${occ(t).toFixed(1)} %"` + dt(`<b>${esc(t.name)}</b><br>Running ${occ(t).toFixed(1)} % of the window` +
+          `${t.pool ? " (per thread, on average)" : ""}. The grey rest it waits or sleeps, or it wasn't running yet or any more.` +
+          (wt ? `<br>Waits most in ${esc(wt[0])} (${wt[1]} % of its time).` : "")) + ">" +
+        LAYER_ORDER.filter(l => t.lay[l]).map(l => { const v = occ(t) * t.lay[l] / tot, ms = msF(t.cpu * t.lay[l] / tot);
+          return `<i style="width:${v}%;background:${LCOL[l]}"` + dt(`<b>${LNAME[l]}</b> in ${esc(t.name)}<br>${v.toFixed(1)} % of its time${ms ? `, ${ms} a frame` : ""}.<br><span class="muted">${LHINT[l] || ""}</span>`) + `></i>`; }).join("") +
+        `<b class="sat"${SAT}></b></span>`; };
+    const badge = t => !lim(t) ? "" : L.kind === "none"
+      ? `<span class="badge near"${dt("No thread is saturated, and this one is on the CPU the most. The samples don't show what paces the frame: see where the frame-path threads wait.")}>busiest</span>` : L.kind === "full"
+      ? `<span class="badge near"${dt("It is on the CPU 90 % of the time or more. It can limit the frame only if the frame waits for its work, which the samples don't show.")}>no time left</span>`
+      : `<span class="badge"${dt("Every frame passes through it and it is on the CPU 90 % of the time or more: its own work likely sets the frame time, unless a frame rate cap does.")}>likely limit</span>`;
+    const list = rows => rows.length ? `<ul class="fnl">${rows.map(([k, v]) => `<li><span>${esc(k)}</span><span class="num">${v.toFixed(1)} %</span></li>`).join("")}</ul>` : `<p class="note">no wait sampled</p>`;
+    const row = t => { const j = S.threads.indexOf(t);
+      return `<details class="trow${lim(t) ? (L.kind === "thread" ? " lim" : " near") : ""}"><summary><span class="tname"><b${dt("Click the row: what it runs, its busiest functions and where it waits.")}>${esc(t.name)}</b>${badge(t)}` +
+        `${t.serial ? `<span class="tag"${dt("The game's main or presentation thread: every frame passes through it, so its time adds to the frame's.")}>frame path</span>` : ""}` +
+        `${t.pool ? `<span class="tag"${dt(`${t.n} threads of one pool, added up. Its running share is their average, its CPU a frame their sum.`)}>pool of ${t.n}</span>` : ""}</span>` +
+        bar(t) + `<span class="tbusy"${dt("The share of the measured window it was on the CPU" + (t.pool ? ", per thread on average." : "."))}>${occ(t).toFixed(1)} %</span>` +
+        `<span class="tms"${dt((msF(1) ? "Its CPU time in one frame" : "Its share of one CPU core (these runs give no frame rate, so no ms a frame)") + (t.pool ? ", its threads added up." : "."))}>${msF(t.cpu) || fmtCore(t.cpu)}</span></summary>` +
+        `<div class="tdet"><div><h4>What it runs</h4><ul class="fnl">${LAYER_ORDER.filter(l => t.lay[l]).map(l => `<li><span><i class="key" style="background:${LCOL[l]}"></i>${LNAME[l]}</span><span class="num">${fmtCore(t.lay[l])}</span></li>`).join("")}</ul></div>` +
+        `<div><h4>Busiest functions</h4>${fnList(t.top.map(([k, c, v, i]) => [k, v, i]))}</div>` +
+        `<div><h4${dt("Where it was blocked, off the CPU, from the samples' blocking calls: the share of its time in each, with the function that waited.")}>Waits most in <span class="muted">(share of its time)</span></h4>${list((t.waits || []).slice(0, 4))}` +
+        `${Object.keys(t.fns).length ? `<button data-j="${j}">Show its game functions on the map</button>` : ""}</div></div></details>`; };
+    const gshare = S.gpu_share ?? (S.gpu_ms && frame ? S.gpu_ms / frame : 0);
+    const gtip = !(S.gpu_ms && gshare) ? "" : dt(`<b>GPU</b><br>${S.gpu_ms.toFixed(2)} ms of GPU work a frame, from the runs' logs: ${Math.round(100 * gshare)} % of a${frame ? ` ${frame.toFixed(1)} ms` : ""} frame. Over 80 %, the GPU likely limits the frame, unless a frame rate cap does.`);
+    const gpu = S.gpu_ms && gshare ? `<div class="trow gpu"><div><span class="tname"><b>GPU</b> <span class="muted">its time a frame</span>` +
+      `${L.kind === "gpu" ? `<span class="badge"${dt("The GPU is busy over 80 % of a frame: likely the limit, unless a frame rate cap is.")}>likely limit</span>` : ""}</span><span class="tbar"${gtip}><i style="width:${Math.min(100, 100 * gshare)}%;background:var(--gpu)"></i><b class="sat" style="left:80%"${dt("<b>80 %</b><br>Past this the GPU likely limits the frame, unless a frame rate cap does.")}></b></span>` +
+      `<span class="tbusy"${gtip}>${Math.round(100 * gshare)} %</span><span class="tms"${gtip}>${S.gpu_ms.toFixed(2)} ms</span></div></div>` : "";
+    const title = {gpu: "The GPU likely limits the frame", thread: `${esc(L.thread)} likely limits the frame`, full: `${esc(L.thread)} has no time left`,
+      none: "No limit found in these samples"}[L.kind] || "What limits the frame";
+    $("mainview").innerHTML = specsHtml() + `<div class="verdict ${L.kind || ""}"><h2>${title}</h2><p>${esc(L.text || "")}</p></div>` +
+      `<p class="note">${srcNote()}${frame ? ` A frame takes ${frame.toFixed(1)} ms.` : ""} A bar is one thread's time: coloured while it runs, light grey while it waits. ` +
+      `Past the dashed line (90 %) a thread has no time left; it likely limits the frame rate if the frame waits for it.</p>` +
+      `<div class="tlegend">${LAYER_ORDER.filter(l => S.threads.some(t => t.lay[l])).map(l => `<span${dt(`<b>${LNAME[l]}</b><br>${LHINT[l] || ""}`)}><i class="key" style="background:${LCOL[l]}"></i>${LNAME[l]}</span>`).join("")}` +
+      `<span${dt("Time off the CPU: blocked on a lock, an event or the GPU, asleep, or before the thread started or after it ended.")}><i class="key" style="background:var(--track);outline:1px solid var(--line)"></i>Waiting, or not running yet or any more</span></div>` +
+      `<div class="thead"><span${dt("Each thread seen in the samples. Threads running under 1 % are folded at the bottom.")}>thread</span>` +
+      `<span${dt("One bar a thread over the measured window: coloured while it runs, by layer; grey while it doesn't. Point at a part for its share.")}>its time: running, then waiting</span>` +
+      `<span${dt("The share of the window it was on the CPU.")}>running</span><span${dt(msF(1) ? "Its CPU time in one frame." : "Its share of one CPU core: these runs give no frame rate, so no ms a frame.")}>${msF(1) ? "CPU a frame" : "share of a core"}</span></div>` +
+      gpu + keep.map(row).join("") +
+      (quiet.length ? `<details class="trow"><summary><span class="tname muted">${quiet.length} quiet threads, running under 1 % of the time</span></summary><div>${quiet.map(row).join("")}</div></details>` : "") +
+      `<div class="panel" style="border:0;padding:0;overflow:visible">${layersHtml()}</div>`;
+    for (const b of $("mainview").querySelectorAll("button[data-j]")) b.onclick = () => pickThread(+b.dataset.j);
+    wire($("mainview"));
+  }
+  function specsHtml() {   // the PC and settings the runs were on
+    const sp = S.specs || {}, row = (k, v) => v ? `<dt>${k}</dt><dd>${esc(v)}</dd>` : "";
+    const head = [sp.cpu, sp.gpu, sp.ram_mb && Math.round(sp.ram_mb / 1024) + " GB RAM", sp.os].filter(x => x).map(esc).join(", ");
+    return head ? `<details class="specs"><summary>Measured on ${S.imported ? "their PC" : "this PC"}: ${head}</summary><dl class="kv">` +
+      row("CPU", sp.cpu) + row("cores", sp.cores) + row("GPU", sp.gpu) + row("driver", sp.driver) + row("RAM", sp.ram_mb && sp.ram_mb + " MB") + row("OS", sp.os) +
+      row("Longshot", sp.version) + row("switches", sp.switches) + row("menu", sp.menu) + row("as the run logged it", sp.options) + `</dl></details>` : "";
+  }
+
+  // ---- Frames: each run's frame times; a selection of frames and what ran in it ----
+  let fr = 0, fsel = null, typ = null, drag = null;   // the run shown, the selection [from, to] or "slow", the run's totals
+  let marks = [], ownMarks = [];   // regions marked with a note: {run, ri (its index), from, to, note}; this PC's, kept over an import
+  const SLOW = 1.5;   // a frame this many times the median is slow
+  const fstat = F => { const v = [...F.ms].sort((a, b) => a - b), h = v.length >> 1;
+    return {med: v.length % 2 ? v[h] : (v[h - 1] + v[h]) / 2, p99: v[Math.min(v.length - 1, Math.floor(0.99 * v.length))], worst: v[v.length - 1]}; };
+  const selKs = F => { if (!fsel) return []; if (fsel === "slow") { const m = fstat(F).med; return F.ms.map((x, k) => x > SLOW * m ? k : -1).filter(k => k >= 0); }
+    const out = []; for (let k = Math.max(0, fsel[0]); k <= Math.min(F.ms.length - 1, fsel[1]); k++) out.push(k); return out; };
+  function sumOver(F, ks) {   // the frames' sampling instants, time, and samples on the CPU by thread, layer and function
+    let inst = 0, ms = 0; const thr = F.threads.map(() => 0), lay = {}, fn = new Map();
+    for (const k of ks) { inst += F.inst[k]; ms += F.ms[k];
+      F.threads.forEach((t, j) => thr[j] += t[2][k]);
+      for (const l in F.lay) lay[l] = (lay[l] || 0) + F.lay[l][k];
+      for (const [ki, c] of F.fns[k]) fn.set(ki, (fn.get(ki) || 0) + c); }
+    return {n: ks.length, inst, ms, thr, lay, fn, per: c => inst ? c / inst * ms / ks.length : 0};   // per: samples to CPU ms a frame
+  }
+  function fchart() {
+    const F = S.frames[fr], c = $("fchart"), r = c.getBoundingClientRect(), dpr = devicePixelRatio || 1, g = c.getContext("2d");
+    c.width = r.width * dpr; c.height = r.height * dpr; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, r.width, r.height);
+    const st = fstat(F), top = Math.max(st.p99 * 1.6, st.med * 2.2), T = F.end[F.end.length - 1] || 1, L = 44, W = r.width - L - 8, H = r.height - 20;
+    const X = t => L + W * t / T, Y = v => 6 + (H - 6) * (1 - Math.min(v, top) / top), ks = new Set(selKs(F));
+    g.fillStyle = cssv("var(--chart)"); g.fillRect(L, 6, W, H - 6);
+    for (let k = 0; k < F.ms.length; k++) {
+      const x0 = X(F.end[k] - F.ms[k]), x1 = X(F.end[k]), y = Y(F.ms[k]);
+      g.fillStyle = ks.has(k) ? "#257de0" : F.ms[k] > SLOW * st.med ? "#d9602e" : cssv("var(--bar)");
+      g.fillRect(x0, y, Math.max(x1 - x0 - 0.3, 0.8), H - y);
+      if (F.ms[k] > top) { g.beginPath(); g.moveTo(x0 - 3, 9); g.lineTo(x0 + 3, 9); g.lineTo(x0, 3); g.fill(); }
+    }
+    g.font = "11px Bahnschrift, system-ui"; g.textBaseline = "middle";
+    for (const [v, lab, dash, al] of [[st.med, `median ${st.med.toFixed(1)} ms`, [], "left"], [st.p99, `p99 ${st.p99.toFixed(1)} ms`, [4, 3], "right"]]) {
+      g.setLineDash(dash); g.strokeStyle = cssv("var(--ink)"); g.lineWidth = 1; g.beginPath(); g.moveTo(L, Y(v)); g.lineTo(L + W, Y(v)); g.stroke(); g.setLineDash([]);
+      const tx = al === "left" ? L + 4 : L + W - 4, tw = g.measureText(lab).width;
+      g.fillStyle = cssv("var(--chart)"); g.fillRect(al === "left" ? tx - 2 : tx - tw - 2, Y(v) - 18, tw + 4, 13);
+      g.fillStyle = cssv("var(--ink)"); g.textAlign = al; g.fillText(lab, tx, Y(v) - 7);
+    }
+    g.fillStyle = cssv("var(--ink2)"); g.textAlign = "right"; g.fillText(`${top.toFixed(0)} ms`, L - 4, 8); g.fillText("0", L - 4, H);
+    g.textAlign = "center"; g.textBaseline = "top";
+    const mag = 10 ** Math.floor(Math.log10(T / 5)), step = Math.max(1000, [1, 2, 5, 10].map(x => x * mag).find(x => T / x <= 8));
+    for (let t = 0, j = 0; t <= T && j < 30; t += step, j++) g.fillText(`${t / 1000} s`, X(t), H + 4);
+    if (drag && drag[0] !== drag[1]) { const a = Math.min(...drag), b = Math.max(...drag); g.fillStyle = "rgba(37,125,224,.18)";
+      g.fillRect(X(F.end[a] - F.ms[a]), 6, X(F.end[b]) - X(F.end[a] - F.ms[a]), H - 6); }
+  }
+  function frameAt(F, ev) {
+    const r = $("fchart").getBoundingClientRect(), T = F.end[F.end.length - 1] || 1, t = (ev.clientX - r.left - 44) / (r.width - 52) * T;
+    let lo = 0, hi = F.end.length - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (F.end[m] < t) lo = m + 1; else hi = m; }
+    return t < F.end[lo] - F.ms[lo] - 0.01 ? -1 : lo;   // (-1: in a pause of the sampler, where no frame was kept)
+  }
+  function moments(F) {   // the slowest moments: slow frames, neighbours merged, slowest first
+    const m = fstat(F).med, out = [];
+    F.ms.forEach((x, k) => { if (x <= SLOW * m) return; const last = out[out.length - 1];
+      const joined = j => Math.abs(F.end[j] - F.ms[j] - F.end[j - 1]) < 0.05;   // (frame j starts where j - 1 ended: no pause)
+      if (last && k - last.to <= 2 && [...Array(k - last.to).keys()].every(d => joined(last.to + 1 + d))) { last.to = k; last.worst = Math.max(last.worst, x); } else out.push({from: k, to: k, worst: x}); });
+    return out.sort((a, b) => b.worst - a.worst);
+  }
+  function frameView() {
+    if (!S.frames || !S.frames.length) { $("mainview").innerHTML = specsHtml() + `<p>These runs have no per-frame data. They need the run's presents.csv (the present trace, HOS_PRESENT_TRACE) and the sampler's clock in its sample file (a "# t0_ns" line) over the same stretch of play: a profiling-mode run folder has both. Run update_map.py --samples on one.</p>`; return; }
+    fr = Math.min(fr, S.frames.length - 1);
+    const F = S.frames[fr], st = fstat(F), mo = moments(F), nslow = F.ms.filter(x => x > SLOW * st.med).length;
+    typ = sumOver(F, F.ms.map((_, k) => k));
+    $("mainview").innerHTML = specsHtml() +
+      `<div class="fhead"><label>Run <select id="frun">${S.frames.map((f, j) => `<option value="${j}">${esc(f.run)}</option>`).join("")}</select></label>` +
+      `<span class="num">${F.ms.length.toLocaleString()} frames over ${(F.end[F.end.length - 1] / 1000).toFixed(1)} s: median <b>${st.med.toFixed(2)} ms</b>, p99 <b>${st.p99.toFixed(2)} ms</b>, worst <b>${st.worst.toFixed(2)} ms</b>; ${nslow} slow (over ${SLOW}× the median)</span></div>` +
+      `<canvas id="fchart" aria-label="Frame times of the run; drag to select frames"></canvas>` +
+      `<p class="note">One bar a frame, as wide as it took: orange ones are slow. Click a frame to select it with the two before it (a late frame often starts there), or drag across a stretch.</p>` +
+      `<div class="fgrid"><div id="fsel"></div><div><h3>Slowest moments</h3>` +
+      (mo.length ? `<ul class="moments">${mo.slice(0, 10).map(o => `<li data-a="${o.from}" data-b="${o.to}"><b class="num">${o.worst.toFixed(1)} ms</b> at ${(F.end[o.from] / 1000).toFixed(2)} s` +
+        `<span class="muted"> frame${o.to > o.from ? `s ${o.from + 1}–${o.to + 1}` : " " + (o.from + 1)}</span></li>`).join("")}</ul>` +
+        `<button id="fslow">Pool all ${nslow} slow frames</button>` : `<p class="note">No frame took over ${SLOW}× the median.</p>`) +
+      `<h3 style="margin-top:14px">Marked regions</h3><div id="fmarks"></div></div></div>`;
+    $("frun").value = fr; $("frun").onchange = () => { fr = +$("frun").value; fsel = null; frameView(); };
+    for (const li of $("mainview").querySelectorAll(".moments li")) li.onclick = () => { fsel = [Math.max(0, +li.dataset.a - 2), +li.dataset.b]; fselShow(); };
+    if ($("fslow")) $("fslow").onclick = () => { fsel = "slow"; fselShow(); };
+    const c = $("fchart");
+    c.onmousedown = ev => { const k = frameAt(F, ev); drag = k < 0 ? null : [k, k]; };
+    c.onmousemove = ev => { const k = frameAt(F, ev);
+      if (k < 0) { tip.innerHTML = "A pause of the sampler: no frames kept here"; tip.style.display = "block";
+        tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = ev.clientY + 14 + "px"; return; }
+      if (drag) { drag[1] = k; fchart(); }
+      tip.innerHTML = `<b>Frame ${k + 1}</b>: ${F.ms[k].toFixed(2)} ms, at ${(F.end[k] / 1000).toFixed(2)} s<br>` +
+        (F.inst[k] ? `${F.inst[k]} sampling instant${F.inst[k] > 1 ? "s" : ""} in it` : "no samples in it: shorter than the sampling interval");
+      tip.style.display = "block"; tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = ev.clientY + 14 + "px"; };
+    c.onmouseleave = () => { tip.style.display = "none"; };
+    c.onmouseup = ev => { if (!drag) return; const a = Math.min(...drag), b = Math.max(...drag); drag = null;
+      fsel = a === b ? [Math.max(0, a - 2), a] : [a, b]; fselShow(); };
+    fselShow();
+  }
+  addEventListener("mouseup", ev => { if (drag && ev.target !== $("fchart")) { drag = null; if (mode === "frames") fchart(); } });
+  function fselShow() {
+    const F = S.frames[fr]; fchart(); marksShow();
+    const ks = selKs(F);
+    if (!ks.length) { $("fsel").innerHTML = `<h3>Nothing selected</h3><p>Pick a slow moment on the right, drag across the chart, or pool all the slow frames to see what ran in them, thread by thread, against a typical frame.</p>`; return; }
+    const sel = sumOver(F, ks), st = fstat(F), few = sel.inst < 50;
+    const markUi = S.imported ? "" : `<p><input id="fnote" type="text" placeholder="What happens here (it goes into the export: no game text)" style="width:70%" maxlength="300"> <button id="fmark">Mark this region</button></p>`;
+    const wireMark = () => { if (!S.imported) $("fmark").onclick = () => { const a = ks[0], b = ks[ks.length - 1];
+      marks.push({run: F.run, ri: F.ri ?? fr, from: fsel === "slow" ? -1 : a, to: fsel === "slow" ? -1 : b, note: $("fnote").value.trim()}); marksShow(); }; };
+    if (!sel.inst) { $("fsel").innerHTML = `<h3>No samples here</h3><p>The sampler saw no instant in ${ks.length === 1 ? "this frame" : "these frames"}: they are shorter than its interval. Select a longer stretch, or pool all the slow frames.</p>` + markUi; wireMark(); return; }
+    const d = (a, b) => { const x = a - b; return Math.abs(x) < 0.05 ? `<td class="muted">0</td>` : `<td class="${x > 0 ? "up" : "down"}">${x > 0 ? "+" : ""}${x.toFixed(2)}</td>`; };
+    const what = fsel === "slow" ? `all ${ks.length} slow frames, pooled` : ks.length === 1 ? `frame ${ks[0] + 1}` : `frames ${ks[0] + 1}–${ks[ks.length - 1] + 1}, ${(F.end[ks[0]] / 1000 - F.ms[ks[0]] / 1000).toFixed(2)}–${(F.end[ks[ks.length - 1]] / 1000).toFixed(2)} s`;
+    const share = (x, j) => x.inst ? 100 * x.thr[j] / (x.inst * F.threads[j][1]) : 0;   // (running: share of the time, per thread of a pool)
+    const thr = F.threads.map((t, j) => [t, sel.per(sel.thr[j]), typ.per(typ.thr[j]), share(sel, j), share(typ, j)]).sort((a, b) => (b[3] - b[4]) - (a[3] - a[4]));
+    const dp = (a, b) => { const x = a - b; return Math.abs(x) < 1 ? `<td class="muted">0</td>` : `<td class="${x > 0 ? "up" : "down"}">${x > 0 ? "+" : ""}${x.toFixed(0)}</td>`; };
+    const fns = [...sel.fn].map(([ki, c]) => [ki, sel.per(c), typ.per(typ.fn.get(ki) || 0)]).sort((a, b) => (b[1] - b[2]) - (a[1] - a[2])).slice(0, 12);
+    const lays = LAYER_ORDER.filter(l => sel.lay[l] || typ.lay[l]).map(l => [l, sel.per(sel.lay[l] || 0), typ.per(typ.lay[l] || 0)]);
+    $("fsel").innerHTML = `<h3>Selected: ${what}</h3>` +
+      `<p class="num">A frame here took <b>${(sel.ms / sel.n).toFixed(2)} ms</b> on average, against ${(typ.ms / typ.n).toFixed(2)} ms over the whole run (median ${st.med.toFixed(2)}). ${sel.inst} sampling instant${sel.inst === 1 ? "" : "s"} in it.</p>` +
+      (few ? `<p class="warn">Few samples (${sel.inst}): the numbers below are rough. Select a longer stretch, or pool all the slow frames.</p>` : "") +
+      `<table><tr><th>thread, most grown first</th><th>running here</th><th>whole run</th><th>points more</th><th>CPU ms a frame here</th><th>whole run</th></tr>` +
+      thr.map(([t, a, b, x, y]) => `<tr><td>${esc(t[0])}${t[1] > 1 ? ` <span class="muted">pool of ${t[1]}</span>` : ""}${x >= 90 ? ` <span class="badge">no time left</span>` : ""}</td>` +
+        `<td>${x.toFixed(0)} %</td><td>${y.toFixed(0)} %</td>${dp(x, y)}<td>${a.toFixed(2)}</td><td>${b.toFixed(2)}</td></tr>`).join("") + `</table>` +
+      `<table><tr><th>layer: CPU ms a frame</th><th>here</th><th>whole run</th><th>more here</th></tr>` +
+      lays.map(([l, a, b]) => `<tr><td><i class="key" style="background:${LCOL[l]}"></i>${LNAME[l]}</td><td>${a.toFixed(2)}</td><td>${b.toFixed(2)}</td>${d(a, b)}</tr>`).join("") + `</table>` +
+      `<table><tr><th>function: CPU ms a frame, most grown first</th><th>here</th><th>whole run</th><th>more here</th></tr>` +
+      fns.map(([ki, a, b]) => { const [k, i] = F.keys[ki];
+        return `<tr${i >= 0 ? ` class="click" data-i="${i}" title="Open it on the map"` : ""}><td>${esc(k)}${i >= 0 && nameOf(i) ? ` <span class="muted">${esc(nameOf(i).slice(0, 50))}</span>` : ""}${b < 0.005 ? ` <span class="tag">not in a typical frame</span>` : ""}</td><td>${a.toFixed(2)}</td><td>${b.toFixed(2)}</td>${d(a, b)}</tr>`; }).join("") + `</table>` +
+      `<p class="note">CPU time a frame, from the samples on the CPU; waits are left out. Running is the share of the time a thread is on the CPU (a pool's: per thread): a longer frame gives every thread more ms, so a thread whose share grew is the first place to look. A pool's ms add its threads up.</p>` + markUi;
+    for (const tr of $("fsel").querySelectorAll("tr[data-i]")) tr.onclick = () => locate(+tr.dataset.i);
+    wireMark();
+  }
+  function marksShow() {
+    const el = $("fmarks"); if (!el) return;
+    el.innerHTML = marks.length ? `<ul class="marks">${marks.map((m, j) => `<li data-j="${j}"><b>${esc(m.run)}</b> ${m.from < 0 ? "all slow frames" : `frames ${m.from + 1}–${m.to + 1}`}` +
+      `${m.note ? `<br>${esc(m.note)}` : ""}${S.imported ? "" : ` <button data-x="${j}" title="Remove this mark">×</button>`}</li>`).join("")}</ul>` :
+      `<p class="note">${S.imported ? "None in this report." : "None yet. Select frames, say what happens there, and mark them: marks go into the exported report."}</p>`;
+    for (const li of el.querySelectorAll("li")) li.onclick = ev => { const m = marks[+li.dataset.j];
+      if (ev.target.dataset.x !== undefined) { marks.splice(+ev.target.dataset.x, 1); marksShow(); return; }
+      let j = S.frames.findIndex((f, i) => (f.ri ?? i) === m.ri && f.run === m.run); if (j < 0 && S.frames.filter(f => f.run === m.run).length === 1) j = S.frames.findIndex(f => f.run === m.run); if (j < 0) return;
+      if (j !== fr) { fr = j; fsel = m.from < 0 ? "slow" : [m.from, m.to]; frameView(); } else { fsel = m.from < 0 ? "slow" : [m.from, m.to]; fselShow(); } };
+  }
+
+  // ---- export and import: one file to send, with the PC's specs; all game code as one row (update_map.py, shareable) ----
+  function exportReport() {
+    const D = M.report;
+    const R = {format: "longshot-perf-report", version: 2, made: new Date().toISOString(),
+      marks: marks.map(m => { const ri = S.frames ? S.frames.findIndex((f, i) => (f.ri ?? i) === m.ri && f.run === m.run) : -1;
+        return {...m, note: pub(m.note), ri, run: ri < 0 ? "" : D.frames[ri].run}; }), samples: D};
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(R)], {type: "application/json"}));
+    a.download = `longshot-report-${R.made.slice(0, 10)}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  // a note without the game's functions and addresses in it (update_map.py's pub)
+  const pub = s => s.replace(/(?:f_[0-9a-f]{8,16}|0x[0-9a-f]{4,16})\w*(?:\.\w+)*/gi, "game code").replace(/_[0-9a-f]{8,16}(?![0-9a-z])/gi, "")
+    .replace(/(?<![0-9a-z])(?:0{8})?8[0-9a-f]{7}(?![0-9a-z])/gi, "game code");
+  function importReport(R) {   // a file from someone else: every number made a number, every text escaped where shown
+    if (!R || R.format !== "longshot-perf-report" || !R.samples) throw new Error("this is not a Longshot report");
+    if (R.version !== 2) throw new Error("another version of the map made this report: export it again with this one");
+    const D = R.samples;
+    const n = v => typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && Number.isFinite(+v) ? +v : 0;
+    const str = v => ["string", "number", "boolean"].includes(typeof v) ? String(v) : "";
+    const arr = v => Array.isArray(v) ? v.filter(x => x != null) : [];   // (a null entry dropped: a run with one has arrays too short, and is left out)
+    const lay = o => Object.fromEntries(Object.entries(o || {}).filter(([l]) => LAYER_ORDER.includes(l)).map(([l, v]) => [l, n(v)]));
+    const layA = o => Object.fromEntries(Object.entries(o || {}).filter(([l]) => LAYER_ORDER.includes(l)).map(([l, v]) => [l, Array.isArray(v) ? v.map(n) : []]));
+    const kinds = ["gpu", "thread", "full", "none"];
+    const X = {imported: true, runs: arr(D.runs).map(str), fps: n(D.fps) || null, instants: n(D.instants), gpu_ms: n(D.gpu_ms) || null,
+      gpu_share: D.gpu_share == null ? null : n(D.gpu_share),
+      layers: Object.fromEntries(Object.entries(D.layers || {}).filter(([k]) => LAYER_ORDER.includes(k)).map(([k, v]) => [k, str(v)])),
+      limit: D.limit && kinds.includes(D.limit.kind) ? {kind: D.limit.kind, thread: D.limit.thread == null ? null : str(D.limit.thread), text: str(D.limit.text)} : null,
+      cats: arr(D.cats).map(([c, l, v, top]) => [str(c), LAYER_ORDER.includes(l) ? l : "unclassified", n(v), arr(top).map(([k, x]) => [str(k), n(x), -1])]),
+      fn: {},   // (no game functions in a report)
+      threads: arr(D.threads).map(t => ({name: str(t.name), pool: !!t.pool, n: n(t.n) || 1, w: n(t.w) || n(t.n) || 1, serial: !!t.serial, cpu: n(t.cpu), busy: n(t.busy), lay: lay(t.lay),
+        top: arr(t.top).map(([k, c, v]) => [str(k), str(c), n(v), -1]), waits: arr(t.waits).map(([w, v]) => [str(w), n(v)]), fns: {}})),
+      frames: (Array.isArray(D.frames) ? D.frames : []).map((F, ri) => F && typeof F === "object" && ({ri, run: str(F.run), end: arr(F.end).map(n), ms: arr(F.ms).map(n), inst: arr(F.inst).map(n),
+        threads: arr(F.threads).map(([t, m, c]) => [str(t), n(m) || 1, arr(c).map(n)]), lay: layA(F.lay),
+        keys: (Array.isArray(F.keys) ? F.keys : []).map(x => [Array.isArray(x) ? str(x[0]) : "", -1]),   // (by position: never shifted)
+        fns: arr(F.fns).map(f => arr(f).map(([k, c]) => [n(k), n(c)]))})).filter(F => F),
+      specs: Object.fromEntries(Object.entries(D.specs || {}).map(([k, v]) => [k, str(v)]))};
+    X.frames = X.frames.filter(F => { const k = F.ms.length;   // (a run whose arrays don't all have a value a frame is left out)
+      return k && [F.end, F.inst, F.fns, ...F.threads.map(t => t[2]), ...Object.values(F.lay)].every(a => a.length === k) &&
+        F.fns.every(f => f.every(([j]) => j >= 0 && j < F.keys.length && Number.isInteger(j))) &&
+        F.end.every((e, j) => e >= 0 && e < 864e5 && (!j || e >= F.end[j - 1])) && F.ms.every((x, j) => x > 0 && x <= F.end[j] + 0.01 && (!j || F.end[j] - x >= F.end[j - 1] - 0.025)); });   // (end and ms are each rounded to 0.01 ms: up to 0.02 ms, and float error)
+    const m2 = arr(R.marks).filter(m => m && typeof m === "object").map(m => ({run: str(m.run), ri: Math.trunc(n(m.ri)), from: Math.trunc(n(m.from)), to: Math.trunc(n(m.to)), note: str(m.note)}));
+    if (S === OWN) ownMarks = marks;
+    S = X; marks = m2;
+    fr = 0; fsel = null; samplesReady();
+    const sp = X.specs;
+    $("rbanner").innerHTML = (OWN ? `<button id="ownbtn">Back to this PC's runs</button> ` : "") +
+      `Their report: ${esc([sp.cpu, sp.gpu, sp.os].filter(x => x).join(", ") || "no specs")}, made ${esc(str(R.made).slice(0, 10))}.`;
+    if (pinned) showSel(pinned, true);
+    $("rbanner").hidden = false;
+    if ($("ownbtn")) $("ownbtn").onclick = () => { S = OWN; marks = ownMarks; fr = 0; fsel = null; samplesReady(); $("rbanner").hidden = true;
+      if (pinned) showSel(pinned, true); setMode(mode); };
+    setMode(mode === "map" ? "overhead" : mode);
+  }
+  $("exportbtn").onclick = exportReport;
+  $("importbtn").onclick = () => $("importfile").click();
+  $("importfile").onchange = () => { const f = $("importfile").files[0]; if (!f) return;
+    f.text().then(t => importReport(JSON.parse(t))).catch(e => alert("Couldn't import " + f.name + ": " + e.message)).finally(() => { $("importfile").value = ""; }); };
+  function outlineKey() {
+    return `<h3>Outlines</h3><table>` +
+      `<tr><td><span class="ol" style="outline:3.5px solid ${OUT[1][0]}"></span>Rewritten on main</td></tr>` +
+      `<tr><td><span class="ol" style="outline:3.5px dashed ${OUT[2][0]}"></span>In an open pull request</td></tr>` +
+      `<tr><td><span class="ol" style="outline:3px dotted ${OUT[3][0]}"></span>Claimed in claims.json</td></tr>` +
+      `<tr><td><span class="ol"></span>Open: nobody has it</td></tr></table>` +
+      `<p class="note">A collapsed group with a thin outline holds rewritten or PR work. Striped boxes are many small functions folded together; click one to open it.</p>`;
+  }
+  function legend() {
+    const m = colour(); let h = "";
+    if (m === "kind") {
+      const kk = M.kinds.map(() => [0, 0, 0, 0]);
+      for (let i = 0; i < N; i++) { const r = kk[kind[i]]; r[0]++; r[1] += size[i]; r[2] += cpu[i]; if (st[i] === 1 || st[i] === 2) r[3] += cpu[i]; }
+      h = `<h3>Fill: what the function does</h3><p class="note">Click a row to hide or show that kind.</p><table><tr><th></th><th>CPU</th><th>code</th><th>native or in PR</th></tr>` +
+        M.kinds.map((k, j) => `<tr class="click${hiddenKinds.has(j) ? " off" : ""}" data-k="${j}"><td><i class="key" style="background:${KCOL[k]}"></i>${k}</td>` +
+          `<td>${pctC(kk[j][2])}</td><td>${pctS(kk[j][1])}</td><td>${kk[j][2] ? fmtPct(100 * kk[j][3] / kk[j][2]) : "-"}</td></tr>`).join("") + `</table>` +
+        `<p class="note">"Native or in PR" is the share of that kind's CPU work. Kinds are guessed for most of the game code; the tooltip says how.</p>`;
+    } else if (m === "risk") {
+      const b = RBIN.map(() => [0, 0, 0]);
+      for (let i = 0; i < N; i++) { const r = b[rbin(risk[i])]; r[0]++; r[1] += cpu[i]; if (!st[i]) r[2] += cpu[i]; }
+      h = `<h3>Fill: how risky a native rewrite is</h3><table><tr><th>score</th><th>functions</th><th>CPU</th><th>open CPU</th></tr>` +
+        RBIN.map((r, j) => `<tr><td><i class="key" style="background:${r[2]}"></i>${r[1]}</td><td>${b[j][0].toLocaleString()}</td><td>${pctC(b[j][1])}</td><td>${pctC(b[j][2])}</td></tr>`).join("") + `</table>` +
+        `<p class="note">A rough score from the function's own instructions: its size, its share of float and vector work (results must match bit for bit), FPCR/FPSR use, atomics and barriers, indirect calls, calls out and system calls. It knows nothing of what callers expect or of memory layout: read the code before trusting it.</p>`;
+    } else {
+      h = `<h3>Fill: who has it</h3><table>` + [1, 2, 3, 0].map(k => `<tr><td><i class="key" style="background:${SCOL[k]}"></i>${ST[k]}</td></tr>`).join("") + `</table>`;
+    }
+    const dev = {};
+    for (let i = 0; i < N; i++) if (st[i]) { const k = `${devOf[i] || "?"}|${st[i]}`; const d = dev[k] || (dev[k] = [0, 0, 0]); d[0]++; d[1] += size[i]; d[2] += cpu[i]; }
+    h += `<h3>By developer</h3><p class="note">Click a row to show only their functions.</p><table><tr><th></th><th>functions</th><th>CPU</th><th>code</th></tr>` +
+      Object.keys(dev).sort((a, b) => dev[b][2] - dev[a][2]).map(k => { const [d, s] = k.split("|");
+        return `<tr class="click" data-dev="${esc(d)}"><td>${esc(d)} <span class="muted">${ST[s].toLowerCase()}</span></td><td>${dev[k][0]}</td><td>${pctC(dev[k][2])}</td><td>${fmtB(dev[k][1])}</td></tr>`; }).join("") +
+      `</table><p class="note">"HLE" and "main" are the host's own answers to SDK functions.</p>`;
+    $("panel").innerHTML = h + outlineKey();
+    for (const tr of $("panel").querySelectorAll("tr[data-k]")) tr.onclick = () => { const j = +tr.dataset.k; hiddenKinds.has(j) ? hiddenKinds.delete(j) : hiddenKinds.add(j); rebuild(false); };
+    for (const tr of $("panel").querySelectorAll("tr[data-dev]")) tr.onclick = () => { $("dev").value = tr.dataset.dev; rebuild(false); };
+  }
+  let nextRisk = 1;
+  function next() {
+    const list = [];
+    for (let i = 0; i < N; i++) if (!st[i] && cpu[i] > 0 && rlevel(risk[i]) <= nextRisk) list.push(i);
+    list.sort((a, b) => cpu[b] - cpu[a]);
+    const top = list.slice(0, 40); let sum = 0; for (const i of top) sum += cpu[i];
+    $("panel").innerHTML = `<h3>Busiest functions nobody has</h3><p class="note">Ranked by CPU work. Click one to find it on the map.</p>
+      <label>Rewrite risk up to <select id="nr"><option value="0">low</option><option value="1">medium</option><option value="2">high</option></select></label>
+      <table><tr><th>function</th><th>CPU</th><th>code</th><th>risk</th></tr>` +
+      top.map(i => `<tr class="click" data-i="${i}"><td><i class="key" style="background:${KCOL[kname(kind[i])]}" title="${kname(kind[i])}"></i>${fname(i)}` +
+        `${(M.status[i] || {}).status === "target" ? ' <span class="muted">listed</span>' : ""}` +
+        `<br><span class="muted">${nameOf(i) ? esc(nameOf(i).slice(0, 70)) : `${kname(kind[i])}, ${esc(M.libs[lib[i]])}`}</span></td>` +
+        `<td>${pctC(cpu[i])}</td><td>${fmtB(size[i])}</td><td><span class="risk l${rbin(risk[i])}">${risk[i]}</span></td></tr>`).join("") +
+      `</table><p class="note">These ${top.length} together: ${pctC(sum)} of CPU work, an estimate from the committed play profile.</p>`;
+    $("nr").value = nextRisk; $("nr").onchange = () => { nextRisk = +$("nr").value; next(); };
+    for (const tr of $("panel").querySelectorAll("tr[data-i]")) tr.onclick = () => locate(+tr.dataset.i);
+  }
+  function prs() {
+    const cnt = {}; for (let i = 0; i < N; i++) if (st[i] === 2) { const c = cnt[prOf[i]] || (cnt[prOf[i]] = [0, 0, 0]); c[0]++; c[1] += size[i]; c[2] += cpu[i]; }
+    const z = [0, 0, 0];
+    if (!M.prs.length) { $("panel").innerHTML = `<h3>Open pull requests with native rewrites</h3><p>None in this map: ` +
+      (M.meta.forge === "not read (the last read's pull requests)" ? "the forge wasn't read this time (<code>--no-forge</code>, or it couldn't be reached: see About), and the pull requests read last time into this output folder have none open with native rewrites." :
+       M.meta.forge.startsWith("not read") ? "the forge wasn't read (<code>--no-forge</code>, or it couldn't be reached: see About) and none were read before into this output folder. Run <code>update_map.py</code> again with the forge reachable." :
+       "no open pull request with native rewrites was found.") + `</p>`; return; }
+    $("panel").innerHTML = `<h3>Open pull requests with native rewrites</h3><p class="note">Click a row to show only its functions; the number opens the PR.</p>
+      <table><tr><th>pull request</th><th>functions</th><th>CPU</th></tr>` +
+      [...M.prs].sort((a, b) => (cnt[b.n] || z)[2] - (cnt[a.n] || z)[2]).map(p => { const c = cnt[p.n] || z;
+        return `<tr class="click" data-q="#${p.n}"><td><a href="${FORGE}${p.n}" target="_blank" rel="noopener">#${p.n}</a> ${esc(p.author)}${p.state === "wip" ? ' <span class="muted">draft</span>' : ""}` +
+          `<br><span class="muted">${esc(p.title.replace(/^WIP: /, ""))}</span></td><td>${c[0]}</td><td>${pctC(c[2])}</td></tr>`; }).join("") +
+      `</table><p class="note">A PR stacked on others shows only the functions it adds itself.</p>`;
+    for (const tr of $("panel").querySelectorAll("tr[data-q]")) tr.onclick = ev => { if (ev.target.tagName === "A") return; $("q").value = tr.dataset.q; rebuild(false); };
+  }
+  function data() {
+    $("panel").innerHTML = `<h3>Where this comes from</h3><p class="note">Made ${esc(M.meta.made)} from base build ${esc(M.meta.base)} and Longshot main ${esc(M.meta.main)}: ` +
+      `${M.meta.functions.toLocaleString()} lifted functions. CPU work: ${esc(M.meta.profile)}. Pull requests: forge ${esc(M.meta.forge)}. ` +
+      `claims.json entries applied: ${M.meta.claims}. To refresh, run scripts/function_map/update_map.py and reload this page; REPORT.md beside this page is the same as text, and the README beside the script says more.</p>` +
+      `<h3>What the map can't see</h3><ul class="note">${M.meta.gaps.map(g => `<li>${esc(g)}</li>`).join("")}</ul>` +
+      `<p class="note">Local only: names, addresses and sizes come from the game. Don't share this page or a picture of it.</p>`;
+  }
+
+  // ---- controls ----
+  function segGroup(id, onchange) {
+    for (const b of $(id).querySelectorAll("button")) b.onclick = () => {
+      if (id === "status") b.setAttribute("aria-pressed", b.getAttribute("aria-pressed") !== "true");
+      else for (const o of $(id).querySelectorAll("button")) o.setAttribute("aria-pressed", o === b);
+      onchange();
+    };
+  }
+  segGroup("colour", () => { draw(); if (tab === "legend") panel(); });
+  segGroup("metric", () => { $("thrpick").hidden = metric() !== "time"; rebuild(true); });
+  $("thrpick").onchange = () => pickThread(+$("thrpick").value);
+  function setMode(m) {   // the main area: all functions (the map), overhead or frames; the map's controls only on the map
+    if (m !== "map" && !S) m = "map";
+    mode = m; document.body.classList.toggle("wide", m !== "map");
+    for (const o of $("viewsw").querySelectorAll("button")) o.setAttribute("aria-pressed", o.dataset.v === m);
+    for (const e of document.querySelectorAll(".mapctl")) e.hidden = m !== "map";
+    cv.hidden = m !== "map"; $("mainview").hidden = m === "map"; $("crumbtxt").hidden = m !== "map";
+    tip.style.display = "none";
+    if (m === "map") rebuild(true); else if (m === "overhead") threadView(); else frameView();
+  }
+  for (const b of $("viewsw").querySelectorAll("button")) b.onclick = () => setMode(b.dataset.v);
+
+  // ---- the tour: one element at a time, with a short note ----
+  const TOUR = [
+    ["#bars", "How much is native", "These bars show how much of the game's CPU work and code is rewritten natively (green), in a pull request (amber), claimed (purple) or still open (grey)."],
+    ["#wrap", "Every box is a game function", "A box's size is its CPU work, its colour what it does. Bold outlines mark functions that are rewritten or in a pull request. Click a group to zoom in; right-click or Esc goes back up.", "map"],
+    ["#controls", "Change what you see", "Pick what colour and size mean, how boxes are grouped, and filter by status, size, risk or developer. Point at a control for a hint. Find takes an address, a name, a pull request (#3317) or a developer."],
+    ["#sel", "Details", "Point at a box and its details show here: status, CPU, rewrite risk and why. Click a function to keep it."],
+    [".tabs", "Lists", "Next targets: the busiest functions nobody has yet. Pull requests: open native work, by PR. Key: what the colours and outlines mean."],
+    ["#viewsw", "Three views", "All functions is this map. Overhead and Frames come from sampled runs of the game.", "map", 1],
+    ["#wrap", "Overhead: where the time goes", "Each bar is one thread's time: coloured while it runs, grey while it waits. A thread past the dashed line has no time left; the box at the top says what the samples show about the limit. Below: the time by layer, from the game's code to the GPU driver.", "overhead", 1],
+    ["#wrap", "Frames: why a frame was slow", "One bar a frame. Click a slow (orange) frame, drag across a stretch, or pool all the slow frames: the tables say which thread, layer and function took longer than in a typical frame. Mark a region and say what happens there.", "frames", 1],
+    ["#tools", "Share a report", "Export report saves the measured time by thread and layer, the PC's specs and your marks as one file. All game code is one row in it: the game's functions stay on this PC. Ask someone on other hardware for theirs and open it with Import report.", null, 1],
+    ["#tourbtn", "That's it", "Take the tour again any time from this button."]];
+  let tourAt = -1, tourFrom = "map";
+  function tourShow() {
+    const steps = TOUR.filter(t => S || !t[4]), [sel, h, text, m] = steps[tourAt];
+    if (m && m !== mode) setMode(m);
+    document.querySelector(sel).scrollIntoView({block: "nearest"});
+    const r = document.querySelector(sel).getBoundingClientRect(), hole = $("tourhole"), card = $("tourcard");
+    Object.assign(hole.style, {left: r.left - 4 + "px", top: r.top - 4 + "px", width: r.width + 8 + "px", height: r.height + 8 + "px"});
+    card.innerHTML = `<h2 id="tourh">${h}</h2><p>${text}</p><div class="tnav"><span>${tourAt + 1} of ${steps.length}</span>` +
+      `${tourAt ? `<button type="button" id="tback">Back</button>` : ""}<button type="button" class="primary" id="tnext">${tourAt + 1 < steps.length ? "Next" : "Done"}</button></div>`;
+    const cw = card.offsetWidth, ch = card.offsetHeight, below = r.bottom + 12 + ch < innerHeight;
+    card.style.left = Math.max(12, Math.min(r.left, innerWidth - cw - 12)) + "px";
+    card.style.top = Math.max(12, Math.min(innerHeight - ch - 12, below ? r.bottom + 12 : r.height > innerHeight / 2 ? r.top + 16 : r.top - ch - 12)) + "px";
+    $("tnext").onclick = () => tourAt + 1 < steps.length ? (tourAt++, tourShow()) : tourEnd();
+    if ($("tback")) $("tback").onclick = () => { tourAt--; tourShow(); };
+    $("tnext").focus({preventScroll: true}); card.scrollTop = 0;
+  }
+  function tourEnd() { $("tourov").hidden = true; tourAt = -1; if (mode !== tourFrom) setMode(tourFrom); $("tourbtn").focus(); }
+  const themeLabel = () => { $("themebtn").textContent = document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"; };
+  themeLabel();
+  $("themebtn").onclick = () => {
+    const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = t; THC = {}; themeLabel();
+    try { localStorage.setItem("fmap-theme", t); } catch (e) {}
+    if (mode === "map") draw(); else if (mode === "frames" && S && S.frames && S.frames.length) fchart();
+  };
+  $("tourbtn").onclick = () => { tourFrom = mode; tourAt = 0; $("tourov").hidden = false; tourShow(); };
+  $("tourov").onclick = ev => { if (ev.target === $("tourov")) tourEnd(); };
+  addEventListener("keydown", ev => { if (tourAt >= 0 && ev.key === "Escape") { ev.stopImmediatePropagation(); tourEnd(); } }, true);
+  addEventListener("resize", () => { if (tourAt >= 0) tourShow(); });
+  segGroup("status", () => rebuild(false));
+  const cpuLabel = () => { const v = +$("cpu").value; $("cpuval").textContent = v === 0 ? "nothing hidden" : v === 1 ? "no CPU work" : CPU_STEPS[v][1] + " of CPU"; };
+  let ct; $("cpu").oninput = () => { cpuLabel(); clearTimeout(ct); ct = setTimeout(() => rebuild(false), 120); };
+  for (const id of ["group", "dev", "riskf"]) $(id).onchange = () => rebuild(false);
+  $("fade").onchange = () => draw();
+  let qt; $("q").oninput = () => { clearTimeout(qt); qt = setTimeout(() => rebuild(false), 250); };
+  cpuLabel(); view = null; rebuild(false);
+}
+
+if (window.MAP) start(window.MAP);
+else fetch("map.json").then(r => r.json()).then(start).catch(() => {
+  document.body.innerHTML = "<p style='padding:24px;max-width:60ch'>The map has no data yet. Run update_map.py in this folder; it writes map.data.js next to this page. Then reload.</p>";
+});
+</script>
+</body>
+</html>

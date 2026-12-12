@@ -6,6 +6,7 @@ import csv, json, os, re, shutil
 from profiling import samples, symbols
 
 GPU_LINE = re.compile(r"vk: ([^;]+?, Vulkan \d+\.\d+, driver \w+); mesh shaders")   # (the device the renderer chose)
+VERSION_LINE = re.compile(r"longshot (v\S|\S+ \(source )")   # (the build the log names: a tag, a nightly, a commit)
 VCORE_WAIT = re.compile(r"(\d+) vcore_wait ([\d.]+) ms from (\d+): (.*)")   # (events.txt, host/hos_thread.c vc_long_wait)
 
 
@@ -43,7 +44,8 @@ def num(row, k, default=0.0):
 
 def build_of(lines):
     """(version, GPU) a game log's lines name; None for each it does not"""
-    ver = next((l.split("longshot ", 1)[1].strip() for l in lines if "longshot v" in l), None)
+    # (a tagged build's version, v4.1.0-103-g<commit>, or an untagged one's commit alone: a Steam Deck's own build)
+    ver = next((l.split("longshot ", 1)[1].strip() for l in lines if VERSION_LINE.search(l)), None)
     gpu = next((m.group(1) for l in lines for m in [GPU_LINE.search(l)] if m), None)
     return ver, gpu
 

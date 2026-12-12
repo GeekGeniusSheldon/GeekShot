@@ -92,7 +92,7 @@ class Report(unittest.TestCase):
             def of(self, frame):
                 return "imp_" + (A if frame.endswith("2000") else B), "nn_os_sync.o", "longshot.exe", "os/sync"
 
-            def blocked(self, _):
+            def blocked(self, _, named=()):
                 return False
 
         costs = rep.hle_sampled_costs(str(t), Names(), measured)

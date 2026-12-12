@@ -13,7 +13,7 @@ BUILD = os.path.join(ROOT, "build-windows" if os.name == "nt" else "build-linux"
 
 # The modules whose frames are Longshot's own code (the game and the runtime, the renderer): Windows, then Linux
 # (longshot-game: build_core::game_layout::program_name; longshot: an older build's, in its captures)
-GAME_MODS = ("longshot-game.exe", "longshot-game", "longshot.exe", "longshot")
+GAME_MODS = ("longshot-game.exe", "longshot-game", "longshot.exe", "longshot", "game.so")
 VK_MODS = ("longshot_vk.dll", "longshot_vk.so")
 RUN_MODS = GAME_MODS + VK_MODS
 # (a frame of ours, named: by a module, or by the renderer's name without its extension, as Linux samples name it)
@@ -32,6 +32,9 @@ WAIT_FRAMES = ("SleepConditionVariableSRW", "WaitForSingleObject", "hos_cv_sleep
                "hos_posix_wait_atomic32")
 
 MAP_LINE = re.compile(r"^\s*([0-9a-f]{4}):[0-9a-f]+\s+(\S+)\s+([0-9a-f]{16})\s+(?:f\s+)?(?:i\s+)?(\S*)", re.I)
+# (ld.lld's ELF map, a Linux build's -Wl,-Map: VMA LMA Size Align, then an output section, an input "file:(section)" 8 spaces
+# in, or a symbol 16 spaces in)
+ELF_LINE = re.compile(r"^\s*([0-9a-f]+)\s+[0-9a-f]+\s+[0-9a-f]+\s+\d+ ( *)(\S.*?)\s*$")
 
 
 def read_map(path):
@@ -39,6 +42,9 @@ def read_map(path):
     linker map; the object file without its folder"""
     base, rows = None, []
     with open(path, encoding="utf-8", errors="replace") as f:
+        if f.readline().split()[:2] == ["VMA", "LMA"]:
+            return read_elf_map(f, os.path.basename(os.fsdecode(path)).removesuffix(".map"))
+        f.seek(0)
         for line in f:
             if base is None and "Preferred load address is" in line:
                 base = int(line.split()[-1], 16)
@@ -49,9 +55,35 @@ def read_map(path):
     return base, rows
 
 
+def read_elf_map(f, module):
+    """read_map for an ld.lld ELF map, its header line read (module: its name, for the rows of sections other than .text).
+    An executable not position-independent whose first section is a page past a segment of headers alone is read a page
+    off: the map has no program headers (Longshot's Linux builds are PIE). The load base is the first section's page (0 for a PIE: a
+    sample's offset from the object's load base is then its map address); the section is the output section (.text for
+    code); an LTO unit's object, <module>.lto.<name>.o, is named <name>.o as the build's objects are"""
+    base, rows, out, obj = None, [], "", ""
+    for line in f:
+        m = ELF_LINE.match(line)
+        if not m:
+            continue
+        a, depth, text = int(m.group(1), 16), len(m.group(2)), m.group(3)
+        if base is None:   # (the image's base: 0 for a PIE, whose first section can be a page past a segment of headers
+            base = 0 if a < 0x10000 else a & ~0xfff   # alone; an executable's first row's page, its first segment's)
+        if depth == 0:
+            out = text
+            if not text.startswith(".text"):   # (by module: two modules' .plt are two places)
+                rows.append((a, "[%s %s]" % (module, text), "", ".text"))
+        elif depth == 8:
+            obj = re.sub(r"^.*\.lto\.", "", re.sub(r"^.*[\\/]", "", text.rsplit(":(", 1)[0]))
+        elif out.startswith(".text"):
+            rows.append((a, text, obj, ".text"))
+    rows.sort()
+    return base, rows
+
+
 def load_map(path, base):
     """(offsets from base, names demangled) of a linker map's code (section 0001)"""
-    syms = [(a - base, s) for a, s, _, sec in read_map(path)[1] if sec == "0001"]
+    syms = [(a - base, s) for a, s, _, sec in read_map(path)[1] if sec in ("0001", ".text")]
     return [a for a, _ in syms], demangle_all([n for _, n in syms])
 
 

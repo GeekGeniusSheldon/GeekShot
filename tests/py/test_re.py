@@ -1,5 +1,6 @@
 # scripts/re.py on fake windows (no game, no builder).
 from tests.py.support import ROOT, load
+import hashlib
 import json
 import os
 import sys
@@ -91,6 +92,65 @@ class Index(unittest.TestCase):
         self.assertEqual(rc, 0)
         d = json.loads(out.text)
         self.assertEqual((d["function"], d["calls"][0]["target"]), ("nnMain", "f_80002000"))
+
+    def test_an_index_names_the_image_it_is_of(self):
+        # (the SHA-256 of image.json and image.bin, when re.py had the facts made from them: given facts may be another image's)
+        # (in a folder whose name a URI would cut short)
+        with tempfile.TemporaryDirectory(prefix="re-image #2 100%25-") as t, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": t}):
+            meta = '{"modules": [{"name": "main", "build_id": "0badf00d"}]}'
+            (Path(t) / "image.json").write_bytes(meta.encode())
+            (Path(t) / "image.bin").write_bytes(b"abc")
+
+            def facts(cmd, **_):
+                write_facts(cmd[-1])
+                return mock.Mock(returncode=0)
+
+            seen = []
+            for how in (["--builder", __file__], ["--facts", self.tmp.name]):
+                with mock.patch.object(sys, "stdout", new=Capture()) as out, mock.patch.object(re_tools.subprocess, "run", facts):
+                    self.assertEqual(re_tools.main(["index", "--image", t, *how, "--json"]), 0)
+                ix = re_tools.Index(json.loads(out.text)["index"])
+                ix.db.close()
+                seen.append((ix.meta["build"], ix.meta.get("image_sha256")))
+            # (a build that replaces the image meanwhile: no index of the one under the other's name)
+            def rebuilt(cmd, **_):
+                (Path(t) / "image.bin").write_bytes(b"abd")
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(re_tools.subprocess, "run", rebuilt), mock.patch.object(sys, "stderr", new=Capture()) as err:
+                self.assertEqual(re_tools.main(["index", "--image", t, "--builder", __file__]), 1)
+            self.assertIn("image changed", err.text)
+        self.assertEqual(seen, [("0badf00d", hashlib.sha256(meta.encode() + b"abc").hexdigest()), ("0badf00d", None)])
+
+    def test_two_images_of_a_build_indexed_at_once(self):
+        # (each index has its own image's facts: the second image is indexed whole between the first's facts and their loading)
+        with tempfile.TemporaryDirectory(prefix="re-image-") as t, mock.patch.dict(os.environ, {"XDG_CACHE_HOME": t}):
+            images = [Path(t) / "one", Path(t) / "two"]
+            for i, image in enumerate(images):
+                image.mkdir()
+                (image / "image.json").write_text('{"modules": [{"name": "main", "build_id": "0badf00d"}]}', encoding="utf-8")
+                (image / "image.bin").write_bytes(bytes([i]))
+            seen = []
+
+            def index(image):
+                with mock.patch.object(sys, "stdout", new=Capture()) as out:
+                    self.assertEqual(re_tools.main(["index", "--image", str(image), "--builder", __file__, "--json"]), 0)
+                ix = re_tools.Index(json.loads(out.text)["index"])
+                seen.append((ix.meta["image_sha256"], ix.q("SELECT runs FROM functions")[0][0]))
+                ix.db.close()
+
+            def facts(cmd, **_):
+                which = images.index(Path(cmd[4]))
+                write_facts(cmd[-1])
+                (Path(cmd[-1]) / "functions.tsv").write_text(f"{MAIN:x}\t4\t0\tmain\timage {which}\n", encoding="utf-8")
+                if which == 0:
+                    index(images[1])
+                return mock.Mock(returncode=0)
+
+            with mock.patch.object(re_tools.subprocess, "run", facts):
+                index(images[0])
+            self.assertEqual(seen, [(re_tools.image_digest(images[1]), "image 1"), (re_tools.image_digest(images[0]), "image 0")])
+            self.assertEqual([p.name for p in (Path(t) / "longshot-dev/re/0badf00d").iterdir()], ["index.sqlite"])
 
 class Capture:
     def __init__(self):

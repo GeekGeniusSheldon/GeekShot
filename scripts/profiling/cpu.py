@@ -29,13 +29,16 @@ run folder (Sampled, measured, machine, log_stats; the HLE counters, hle_*), and
 import bisect, collections, csv, glob, json, math, os, re, statistics, subprocess, sys
 
 from profiling import cpu_categories as cats, samples, symbols
-from profiling.folder import build_of, read_csv, read_json, read_text
+from profiling.folder import build_of, read_json, read_text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASES = {".exe": 0x140000000, ".dll": 0x180000000}
 LIFTED = "lifted game code"   # (all lifted functions as one row: per-function game rows are game-derived and stay local)
 OURS = ("game/", "runtime/", "os/", "render/", "tooling/", "unclassified")
 OUR_MODULES = symbols.RUN_MODS
+# (the words in a function's name that say it wakes another thread, or waits: Names.blocked on Linux)
+WAKES = re.compile(r"wake|notify|unpark|signal|broadcast")
+WAITS = re.compile(r"wait|sleep|(?<!un)park|(?:^|[_:])(?:rw|wr|rd)?lock")
 SERIAL = ("sead::MainThread", "Presentation_Thread")
 
 
@@ -71,6 +74,19 @@ def base_name(sym):
     return sym
 
 
+def load_nm(path):
+    """A Linux system library's exports from `nm -D --defined-only <library>` saved beside the maps (<library>.nm): offsets
+    from the load address, names without their symbol version"""
+    rows = set()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            p = line.split()
+            if len(p) == 3 and p[1] in "TtWwi":
+                rows.add((int(p[0], 16), p[2].split("@")[0]))
+    rows = sorted(rows)
+    return [r[0] for r in rows], [(r[1], os.path.basename(path)[:-3]) for r in rows]
+
+
 def load_exports(readobj, dll):
     """A system DLL's exports by RVA (llvm-readobj --coff-exports); ([], []) when they cannot be read"""
     path = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", dll)
@@ -94,11 +110,19 @@ class Names:
     def __init__(self, maps_dir, readobj=None, game_detail=False):
         self.game_detail = game_detail   # (False: every lifted function is one row, LIFTED; no guest address is printed)
         self.syms = {}
-        for mod, mp in (("longshot-game.exe", "longshot-game.map"), ("longshot.exe", "longshot.map"),
-                        ("longshot_vk.dll", "longshot_vk.map")):
+        # (a Linux build's ELF maps, by their header, name its modules: without .exe, and longshot_vk.so. The game's module is
+        # longshot in a Steam Deck's samples (the name it runs under), longshot-game.map its map)
+        for win, lin, mp in (("longshot-game.exe", ("longshot-game", "longshot"), "longshot-game.map"), ("longshot.exe", ("longshot",), "longshot.map"),
+                             ("longshot_vk.dll", (), "longshot_vk.map"), (None, ("longshot_vk.so",), "longshot_vk.so.map"),
+                             (None, ("game.so",), "game.so.map")):   # (the lifted game linked apart: RX_GAME_MODULE)
             p = os.path.join(maps_dir, mp)
             if os.path.exists(p):
-                self.syms[mod] = load_map(p)
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    mods = lin if f.readline().split()[:2] == ["VMA", "LMA"] else (win,) if win else ()
+                if mods:
+                    s = load_map(p)
+                    for mod in mods:
+                        self.syms[mod] = s
         self.readobj = readobj
         self.maps_dir = maps_dir
         self.cache = {}
@@ -117,11 +141,14 @@ class Names:
         r = self.cache.get(frame)
         if r is None:
             mod, _, off = frame.rpartition("+")
-            if mod in ("longshot-game", "longshot", "longshot_vk.so"):   # (a Linux capture: its ELF maps are not read, so do not mislabel it)
-                raise SystemExit("a Linux capture (%s): `perf.py cpu` reads Windows captures with lld-link maps only" % mod)
+            if mod in ("longshot-game", "longshot", "longshot_vk.so", "game.so") and mod not in self.syms:   # (not mislabelled as a module)
+                need = {"longshot_vk.so": "longshot_vk.so.map", "game.so": "game.so.map"}.get(mod, "longshot-game.map")
+                raise SystemExit("a Linux capture has frames in %s, and --maps has no %s of a Linux build: give it that build's own "
+                                 "maps (longshot-game.map, longshot_vk.so.map, and game.so.map when the game is linked apart)" % (mod, need))
             if mod not in self.syms and self.system.search(mod):
-                local = os.path.join(self.maps_dir, mod + ".map")
-                self.syms[mod] = load_map(local) if os.path.exists(local) else load_exports(self.readobj, mod)
+                local, nm = (os.path.join(self.maps_dir, mod + x) for x in (".map", ".nm"))
+                self.syms[mod] = (load_map(local) if os.path.exists(local) else load_nm(nm) if os.path.exists(nm)
+                                  else load_exports(self.readobj, mod))
                 self.system_named |= bool(self.syms[mod][0])
             sym, obj = (symbols.nearest(self.syms[mod], off) if mod in self.syms else None) or (mod or frame, mod)
             cat = self.category(mod, obj, sym)
@@ -136,8 +163,29 @@ class Names:
             r = self.cache[frame] = (key, obj, mod, cat, sym)
         return r
 
-    def blocked(self, leaf):
-        return bool(self.block.search(leaf[4])) and bool(self.system.search(leaf[2]))
+    def blocked(self, leaf, named=()):
+        if not self.system.search(leaf[2]):
+            return False
+        if ".so" not in leaf[2]:   # (Windows: by ntdll's exports, unnamed is CPU time)
+            return bool(self.block.search(leaf[4]))
+        # (Linux's glibc, by the frames of ours under it: the first of them whose name says wakes (CPU time: a futex wake) or
+        # waits (a futex wait, a contended lock), a wake's word first in one name; else by glibc's names, and without them a
+        # wait when our first frame is one, as symbols.waiting has it, or when no frame of ours is on the stack at all. An
+        # internal glibc function, a memcpy chosen at load among them, takes the nearest export's name, as ntdll's do: CPU
+        # time unless that is a wait. ioctl is a wait, as DeviceIoControlFile is: a driver's submit in the kernel with it)
+        mine = [n for n in named if n[2] in OUR_MODULES]
+        says = None
+        if leaf[4] in ("syscall", leaf[2]):   # (the futex syscall, or glibc unnamed)
+            for n in mine[:3]:
+                b = symbols.bare(n[4]).lower()
+                says = "wake" if WAKES.search(b) else "wait" if WAITS.search(b) else None
+                if says:
+                    break
+        if says:
+            return says == "wait"
+        if leaf[4] == leaf[2]:
+            return symbols.bare(mine[0][4]).endswith(symbols.WAIT_FRAMES) if mine else True
+        return bool(self.block.search(leaf[4]))
 
 
 GUEST = {"starts": [], "rows": []}
@@ -154,11 +202,13 @@ def load_guest(rows):
 
 
 def guest_row(sym):
-    """the guest map's row of a lifted function f_<guest address>: None when not lifted or no map, () when unmapped"""
-    m = re.match(r"^f_([0-9a-fA-F]{8,16})$", sym)
+    """the guest map's row of a lifted function f_<guest address> (or a body or part of it: its wrapped body f_1<entry>,
+    __s<n>, .p<n>, .cold.<n>): None when not lifted or no map, () when unmapped"""
+    m = re.match(r"^f_([0-9a-fA-F]{8,16})(?:__s\d+)?(?:\.\w+)*$", sym)
     if not m or not GUEST["rows"]:
         return None
-    a = int(m.group(1), 16)
+    h = m.group(1)
+    a = int(h[1:] if len(h) == 9 and h[0] == "1" else h, 16)   # (a wrapped body: f_1 before the 8-digit entry)
     i = bisect.bisect_right(GUEST["starts"], a) - 1
     if i >= 0 and a < GUEST["rows"][i][1]:
         return GUEST["rows"][i]
@@ -243,7 +293,7 @@ def analyse(path, names, window=None, cands=()):
             continue
         leaf = named[0]
         c["thread_all"][thread] += 1
-        if names.blocked(leaf):
+        if names.blocked(leaf, named):
             c["blocked_in"][(thread, wait_key(named))] += 1
             continue
         c["thread_cpu"][thread] += 1
@@ -289,18 +339,30 @@ def run_files(folder):
     return found[0] if found else None
 
 
+def presents(folder):
+    """presents.csv's rows as (return_ns, interval_ns or 0 when it isn't a frame's: the first row's, or an odd one), in
+    order; a killed run's last line, cut short, is left out"""
+    text = read_text(os.path.join(folder, "presents.csv"))
+    rows = []
+    for r in csv.DictReader(text[:text.rfind("\n") + 1].splitlines()):
+        e, i = (int(x) if re.fullmatch(r"-?\d+", x or "") else 0 for x in (r.get("return_ns"), r.get("interval_ns")))
+        if e > (rows[-1][0] if rows else 0):
+            rows.append((e, max(i, 0)))
+    return rows
+
+
 def window_of(folder):
     """(fps, cores, the frame times in ms sorted) over load.json's measured window; (None, None, []) without load.json"""
     load = read_json(os.path.join(folder, "load.json"))
     if load is None:
         return None, None, []
-    w, rows = load.get("window_present_s"), read_csv(os.path.join(folder, "presents.csv"))
+    w, rows = load.get("window_present_s"), presents(folder)
     fps, times = None, []
     if w and rows:
-        t0 = int(rows[0]["return_ns"]) - int(rows[0]["interval_ns"])
-        inside = [r for r in rows if w[0] <= (int(r["return_ns"]) - t0) / 1e9 <= w[1]]
+        t0 = rows[0][0] - rows[0][1]
+        inside = [i for k, (e, i) in enumerate(rows) if (k or i) and w[0] <= (e - t0) / 1e9 <= w[1]]
         fps = len(inside) / (w[1] - w[0]) if w[1] > w[0] else None
-        times = sorted(int(r["interval_ns"]) / 1e6 for r in inside)
+        times = sorted(i / 1e6 for i in inside if i)
     return fps, load.get("window_cores"), times
 
 
@@ -362,19 +424,41 @@ def measured(folder):
     return out
 
 
+RENDERING = ("RX_VK_FRAMEGEN", "RX_VK_DLSS", "RX_VK_FSR", "LONGSHOT_SET", "HOS_HANDHELD")   # (the switches a report names)
+PATH_SWITCH = re.compile(r"_(DIR|CSV|FILE|PATH)$")   # (one that takes a file or a folder)
+PATH = re.compile(r"\S[\\/]|[\\/]\S|\.(dll|so|csv)\b", re.I)   # (a slash in a word: a path, full or relative; or a library or table by name; a status line that names one is lost too)
+
+# (the mods whose settings for the run a report names, the picture's and the threads', and the values it shows: a toggle, a
+# choice, a slider or a size. Another mod's, and a text, can say anything)
+SET_SHOWN = re.compile(r"system/(crt|detail|fog|fov|gameplay|graphics|grass|hdr|host-settings|memory-settings|renderer-settings|"
+                       r"shadows|thread-settings|upscaling-settings|widescreen):[\w.:-]+", re.A)
+SET_VALUE = re.compile(r"-?\d+(\.\d+)?|\d+x\d+", re.A)
+
+
+def shown_value(k, v):
+    """A switch's value as a report has it: without what names a file or folder, or is free text ("": nothing left to show)"""
+    if k != "LONGSHOT_SET":
+        return "" if PATH_SWITCH.search(k) or PATH.search(v) else v
+    got = {}   # (read as the game does, game/crates/api/src/settings/run_entries.rs: the last of a setting's entries holds)
+    for e in re.split(r"(?<!\\),", v):
+        target, _, value = e.partition("=")
+        mod, _, key = target.partition(":")
+        got[f"{mod.strip()}:{key.strip()}"] = value.strip()
+    return ",".join(f"{s}={x}" for s, x in got.items() if SET_SHOWN.fullmatch(s) and SET_VALUE.fullmatch(x))
+
+
 def machine(folder):
-    """version, GPU and the run's switches, from game.log and process.json"""
+    """version, GPU and the run's switches, from game.log and process.json; what names a file or folder, or is free text, is left out"""
     info = {}
     log = read_text(os.path.join(folder, "game.log")).splitlines()
     ver, gpu = build_of(log)
     info.update({k: v for k, v in (("version", ver), ("gpu", gpu)) if v})
     process = read_json(os.path.join(folder, "process.json"))
+    env = (process or {}).get("env", {})
     if process is not None:
-        env = process.get("env", {})
         keep = ("HOS_FPS_MAX", "HOS_FPS_LOG", "HOS_WINDOW_SIZE", "HOS_ASPECT", "RX_VK_ASYNC", "RX_VK_PIPE_SKIP", "HOS_INPUT_FRAME_CLOCK")
         info["switches"] = " ".join("%s=%s" % (k, env[k]) for k in keep if k in env)
-        rendering = {k: env[k] for k in env if k.startswith(("RX_VK_FRAMEGEN", "RX_VK_DLSS", "RX_VK_FSR", "LONGSHOT_SET",
-                                                              "HOS_HANDHELD"))}
+        rendering = {k: v for k in env if k.startswith(RENDERING) and (v := shown_value(k, env[k]))}
         if rendering:
             info["switches"] += " " + " ".join("%s=%s" % kv for kv in sorted(rendering.items()))
     ini = read_text(os.path.join(folder, "longshot_options.ini"))   # (a runner may copy the game folder's options into the run)
@@ -383,7 +467,10 @@ def machine(folder):
         info["menu"] = " ".join("%s=%s" % (k, opts[k]) for k in ("quality_preset", "frame_generation", "vsync", "dlss",
                                                                      "resolution", "upscaling", "output_res") if k in opts)
     found = []   # (the effective settings, as the run itself logged them)
+    given = [env[k] for k in env if PATH_SWITCH.search(k) and len(env[k]) > 1]
     for line in log:
+        if PATH.search(line) or any(v in line for v in given):   # (MFG Unlocker's line names its file, NGX's its folder)
+            continue
         for pat in (r"oe: output resolution .*", r"vk: swapchain .*", r"(vk|menu): .*(upscaler|frame generation|DLSS|FSR [34]).*(on|off|chosen|used|runs).*",
                     r"vk: dynamic resolution .*"):
             m = re.search(pat, line)
