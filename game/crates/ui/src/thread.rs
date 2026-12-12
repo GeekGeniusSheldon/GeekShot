@@ -442,6 +442,24 @@ mod tests {
         assert!(take_work(&mut g).1.is_none());
     }
 
+    /// The mouse moved in one present and still in the next, both before the thread takes them: moved, so the focus ring
+    /// goes. Still in both: still.
+    #[test]
+    fn a_mouse_that_moved_in_an_earlier_present_is_not_still() {
+        use crate::input::{Input, flag};
+        let at = |x: f32, flags: u32| Input { pointer: [x, 10.0], flags: flag::POINTER_IN | flags, ..Input::default() };
+        let mut g = Shared::default();
+        hand_in(&mut g, Vec::new(), at(500.0, 0), 1920, 1080);
+        hand_in(&mut g, Vec::new(), at(500.0, flag::POINTER_STILL), 1920, 1080);
+        let (one, ..) = take_work(&mut g).1.expect("one tick");
+        assert!(!one.has(flag::POINTER_STILL), "it moved");
+        assert!(one.has(flag::POINTER_IN));
+        hand_in(&mut g, Vec::new(), at(500.0, flag::POINTER_STILL), 1920, 1080);
+        hand_in(&mut g, Vec::new(), at(800.0, flag::POINTER_STILL), 1920, 1080);
+        let (one, ..) = take_work(&mut g).1.expect("one tick");
+        assert!(one.has(flag::POINTER_STILL), "the window moved, the mouse did not");
+    }
+
     /// The menu closed while the thread is behind: the frame's Gone, sent with the present that closes it, is applied
     /// with that present's input (no page hosted), never with the earlier one that still hosts the page (which drew the
     /// page alone, without its card, banner and help).

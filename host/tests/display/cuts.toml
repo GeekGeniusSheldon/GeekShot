@@ -39,6 +39,10 @@ parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* Publish client coord
          {block = "static void menus_mouse("},
          {block = "static void menu_mouse("}]
 
+[[dp_win.mutant]]
+name = "a window resized under a still cursor counted as its move"
+replace = [["screen.x != last_screen.x || screen.y != last_screen.y", "at.x != last_screen.x || at.y != last_screen.y"], ["last_screen = screen, moves++", "last_screen = at, moves++"]]
+
 [dp_sdl]
 source = "host/posix/display_sdl.c"
 parts = [{between = ["/* (longshot, MkwVkHost.ui_hits", "/* SDL's window/mouse queries"]},

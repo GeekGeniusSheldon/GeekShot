@@ -220,6 +220,10 @@ static void pointer_publish_to(HWND w, POINT at, uint32_t pressed, uint32_t rele
     const int over = valid && WindowFromPoint(screen) == w;
     MkwVkPointer sample = {0};
     sample.x = at.x, sample.y = at.y, sample.width = rc.right, sample.height = rc.bottom;
+    static POINT last_screen;
+    static uint32_t moves;
+    if (valid && (!moves || screen.x != last_screen.x || screen.y != last_screen.y)) last_screen = screen, moves++;
+    sample.moves = moves;
     sample.held = ((GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? HOS_MOUSE_LEFT : 0) |
                   ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? HOS_MOUSE_RIGHT : 0) |
                   ((GetAsyncKeyState(VK_MBUTTON) & 0x8000) ? HOS_MOUSE_MIDDLE : 0) |

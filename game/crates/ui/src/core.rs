@@ -3686,10 +3686,12 @@ impl Core {
         let compact = if self.reorder_takes_compact(inp) { None } else { self.toggle_compact(inp) };
         let inp = compact.as_ref().unwrap_or(inp);
         //  The tick a page is hosted, the pointer's place is no move (the host may move or show it as the menu opens).
+        //  Nor is a place changed under a still mouse: the window moved or resized (the Fullscreen row, by the keys).
         // A controller can open the page before the host reports the cursor's initial position.
         let first_cursor = inp.has(flag::PAD) && self.hosted.is_some() && !self.last.has(flag::POINTER_IN);
         let moved = !std::mem::take(&mut self.hosted_now)
             && !first_cursor
+            && !inp.has(flag::POINTER_STILL)
             && (inp.pointer[0] - self.last.pointer[0]).abs() + (inp.pointer[1] - self.last.pointer[1]).abs() > 3.0;
         let ring = if inp.nav != 0 || !inp.keys.is_empty() {
             true

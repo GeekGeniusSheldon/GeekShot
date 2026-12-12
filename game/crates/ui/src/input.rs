@@ -50,6 +50,9 @@ pub mod flag {
     pub const POPOUTS: u32 = 256;
     /// (version 16) [`super::InputC::wheel_at`] is where the wheel turned (else at the pointer).
     pub const WHEEL_AT: u32 = 512;
+    /// The mouse did not move (over the window or not, [`POINTER_IN`]): a new [`super::Input::pointer`] is the window's
+    /// doing (moved, resized, made fullscreen).
+    pub const POINTER_STILL: u32 = 1024;
 }
 
 /// A window the host shows popped out, in a window of the system's own, this present.
@@ -515,13 +518,17 @@ impl Input {
 
     /// This present's input over `earlier`, a present the UI did not take yet: what happened in that one (its presses,
     /// its moves, its keys and text, its wheel, its time) is kept in this one, never lost because the UI's thread was
-    /// behind; the state (the pointer, the buttons held, the flags, the host) is this one's. What went to another place
-    /// than this one's does not reach this one's: keys, text and navigation typed while another system window had the
-    /// focus (`focus_in`: a popped-out window's, or the game's) are parked by that focus (given back when a later merged
-    /// present has it again: the focus away and back while the UI was behind loses nothing), and presses and the wheel
-    /// over another pointer target (`pointer_in`) are left out (its releases are kept, so a press held ends). So an Esc
-    /// pressed in a popped-out window as its mod brings it back is never a Back in the game's picture.
+    /// behind; the state (the pointer, the buttons held, the flags, the host) is this one's, the mouse still
+    /// ([`flag::POINTER_STILL`]) only when it was in both. What went to another place than this one's does not reach this
+    /// one's: keys, text and navigation typed while another system window had the focus (`focus_in`: a popped-out window's,
+    /// or the game's) are parked by that focus (given back when a later merged present has it again: the focus away and
+    /// back while the UI was behind loses nothing), and presses and the wheel over another pointer target (`pointer_in`)
+    /// are left out (its releases are kept, so a press held ends). So an Esc pressed in a popped-out window as its mod
+    /// brings it back is never a Back in the game's picture.
     pub fn absorb(&mut self, earlier: Input) {
+        if !earlier.has(flag::POINTER_STILL) {
+            self.flags &= !flag::POINTER_STILL;
+        }
         // (this present's own press: typing before it is taken before it, `early`; and the earlier present's own press,
         //  carried into this one: its own typing came after it and stays after it)
         let pressed_here = self.pressed;

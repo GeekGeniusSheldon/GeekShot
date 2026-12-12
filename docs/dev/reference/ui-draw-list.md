@@ -270,6 +270,8 @@ texture changes the renderer took), `now_ns`, the pop-out windows, `wheel_at` (w
 wheel turned, which it scrolls wherever the pointer went since) and `serial` (the present's number, rising: the
 output's `seen` names the newest one it answers).
 
+- `MKW_UI_IN_POINTER_STILL`: the mouse did not move since the last present (`MkwVkPointer.moves`). A new `pointer` is then
+  the window's doing (moved, resized, made fullscreen), and the keys' focus ring stays.
 - `repeat_keys` and `nrepeat_keys` carry the focused pop-out's navigation repeats. The UI applies them after
   pointer dispatch, so a click that starts a Keybind listening leaves it waiting for a fresh press.
 - **The renderer says nothing of the Insert menu.** Whether it is open, what it hosts and its size are the game's: it

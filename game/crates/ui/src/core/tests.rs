@@ -3172,6 +3172,37 @@ fn a_page_opened_by_a_key_or_a_button_shows_its_focus_though_the_pointer_jumped_
     assert!(u.core.pointer_mode());
 }
 
+/// The Fullscreen row pressed with Enter: the window grows under a still mouse, whose place in it changes. The focused row
+/// keeps its ring; the mouse moved by the player after hides it.
+#[test]
+fn a_window_resized_under_a_still_mouse_keeps_the_keys_focus_ring() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["style", 1, {"size": {"height": 60}}],
+        ["create", 2, "Pressable", {"onPress": true, "style": 1, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let host = Some(Host { rect: [100.0, 100.0, 900.0, 700.0], mod_id: "test".into(), surface: 1, ..Host::default() });
+    let menu = |pointer, flags, nav| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN | flags,
+        pointer,
+        nav,
+        host: host.clone(),
+        ..Input::default()
+    };
+    u.tick(&menu([700.0, 500.0], 0, 0));
+    u.tick(&menu([700.0, 500.0], flag::POINTER_STILL, navb::CONFIRM));
+    assert!(!u.core.pointer_mode(), "Enter: the keys' look");
+    u.tick(&menu([960.0, 640.0], flag::POINTER_STILL, 0));
+    assert!(!u.core.pointer_mode(), "the window moved, the mouse did not: the ring stays");
+    // (a window that leaves fullscreen and no longer covers the mouse: no place in it, the mouse still)
+    let out = Input { flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_STILL, ..menu([0.0, 0.0], 0, 0) };
+    u.tick(&out);
+    assert!(!u.core.pointer_mode(), "the mouse out of the window: the ring stays");
+    u.tick(&menu([960.0, 640.0], flag::POINTER_STILL, 0));
+    assert!(!u.core.pointer_mode(), "and back under it");
+    u.tick(&menu([960.0, 700.0], 0, 0));
+    assert!(u.core.pointer_mode(), "the mouse moved: the pointer's look");
+}
+
 /// The window's key as the host has it (`PopoutAsk::key`, `Popout::key`).
 const POPPED: u64 = 1 << 32 | 1;
 

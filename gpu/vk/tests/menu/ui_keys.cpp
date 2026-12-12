@@ -8,6 +8,7 @@
 enum { VK_UP = 0x26, VK_DOWN = 0x28, VK_LEFT = 0x25, VK_RIGHT = 0x27, VK_RETURN = 0x0D, VK_ESCAPE = 0x1B, VK_PRIOR = 0x21, VK_NEXT = 0x22, VK_DELETE = 0x2E };
 enum { MKW_UI_NAV_UP = 1, MKW_UI_NAV_DOWN = 2, MKW_UI_NAV_LEFT = 4, MKW_UI_NAV_RIGHT = 8, MKW_UI_NAV_CONFIRM = 16, MKW_UI_NAV_BACK = 32,
        MKW_UI_NAV_TAB_PREV = 64, MKW_UI_NAV_TAB_NEXT = 128, MKW_UI_NAV_RESET = 256 };
+enum : uint32_t { MKW_UI_IN_POINTER_IN = 2, MKW_UI_IN_POINTER_STILL = 1024 };
 struct MkwUiInput { uint32_t nav; };
 static int queue[256];   // (the window's latched presses)
 static int take(int vk) { const int g = queue[vk]; return queue[vk] = 0, g; }
@@ -66,4 +67,22 @@ TEST_CASE("a delayed first cursor sample after a controller reopen is not a move
   menu_pointer_moved(true, 0, 0);
   CHECK_FALSE(menu_pointer_moved(false, 500, 200));
   CHECK(menu_pointer_moved(false, 500, 212));
+}
+
+TEST_CASE("the mouse is still while the host's count of its moves stays the same") {
+  CHECK_FALSE(pointer_still(7));   // (the first read)
+  CHECK(pointer_still(7));
+  CHECK_FALSE(pointer_still(8));
+  CHECK(pointer_still(8));
+  CHECK_FALSE(pointer_still(0));   // (a host that does not count them: never said to be still)
+  CHECK_FALSE(pointer_still(0));
+}
+
+TEST_CASE("a mouse left out of the window that leaves fullscreen is still, until it moves") {
+  const uint32_t in = MKW_UI_IN_POINTER_IN, still = MKW_UI_IN_POINTER_STILL;
+  CHECK(pointer_flags(true, 20) == in);
+  CHECK(pointer_flags(true, 20) == (in | still));
+  CHECK(pointer_flags(false, 20) == still);   // (the window no longer covers it)
+  CHECK(pointer_flags(true, 20) == (in | still));
+  CHECK(pointer_flags(false, 21) == 0);   // (moved out by the player)
 }

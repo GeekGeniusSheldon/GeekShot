@@ -49,6 +49,7 @@
 #define MKW_UI_IN_TAKEN 128u     /* taken holds the serial of the last frame whose texture changes the renderer took */
 #define MKW_UI_IN_POPOUTS 256u   /* the host can pop a window out into a system window of its own: each window's title bar
                                     has a pop-out box (MkwUiOutput.popouts, MkwUiInput.popouts) */
+#define MKW_UI_IN_POINTER_STILL 1024u   /* the mouse did not move: a new pointer place is the window's (moved, resized) */
 #define MKW_UI_IN_WHEEL_AT 512u  /* (version 16) wheel_at is where the wheel turned (else at the pointer) */
 /* a root group's kind */
 #define MKW_UI_ROOT_SCREEN 0u    /* over the picture: a HUD root, a window */
