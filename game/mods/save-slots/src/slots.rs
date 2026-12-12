@@ -1484,7 +1484,10 @@ mod tests {
         for file in ["progress.sav", "caption.sav"] {
             std::fs::write(other.join(file), "x").unwrap();
         }
-        std::fs::File::open(other.join("progress.sav"))
+        // (written through a handle that may write: Windows sets no time through a read-only one)
+        std::fs::File::options()
+            .write(true)
+            .open(other.join("progress.sav"))
             .unwrap()
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
             .unwrap();

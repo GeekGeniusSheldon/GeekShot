@@ -1478,8 +1478,11 @@ fn game_channel(
             return Err("LONGSHOT_MODPACK must be a pack of LONGSHOT_PROFILE".into());
         }
         if pack_saves.is_none() {
-            *pack_saves =
-                Some(build_core::lock::SaveLock::take(&active).map_err(|e| e.to_string())?.ok_or("pack saves in use")?);
+            *pack_saves = Some(
+                build_core::lock::SaveLock::take_existing(&active)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("pack saves in use")?,
+            );
             build_driver::modhook::packs::resolve(&profile, name).map_err(|e| e.to_string())?;
         }
         cmd.env("LONGSHOT_MODPACK", &active);

@@ -564,5 +564,7 @@ fn removed_packs_cannot_be_recreated_by_stale_edits() {
     drop(held);
     run(&b, &["modpack", "remove", "local.temporary", "--yes"]);
     assert!(profile::edit_lock(&dir).is_err());
+    // (a command that found the pack before its removal and takes its saves after: refused, the folder not made again)
+    assert!(disk::saves_lock(&dir).is_err());
     assert!(!dir.exists());
 }

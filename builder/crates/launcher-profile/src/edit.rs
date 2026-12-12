@@ -197,6 +197,10 @@ mod tests {
         let path = dir.join(EDIT_LOCK);
         let waiting = OpenOptions::new().read(true).write(true).open(&path).unwrap();
         assert!(matches!(waiting.try_lock(), Err(TryLockError::WouldBlock)));
+        // (Windows moves no folder with a file open in it, whatever its sharing: there a pack's removal takes the held
+        // lock's name away first, both handles staying open, then moves the folder)
+        #[cfg(windows)]
+        std::fs::remove_file(&path).unwrap();
         std::fs::rename(&dir, root.join("removed")).unwrap();
         drop(removing);
         let replacement = EditGuard::take(&dir, Duration::ZERO).unwrap();

@@ -93,6 +93,9 @@ impl ProfileLock {
 /// file and the same lock (LongshotLauncher's `players::saves::SaveLock`).
 pub const SAVE_FILE: &str = ".longshot-save-transfer.lock";
 
+/// [`SaveLock::take_existing`]'s error code for a folder that is not there.
+pub const SAVE_FOLDER_GONE: &str = "save_folder_gone";
+
 /// How long a play waits for the launcher's save lock: the launcher lets its own go once the builder runs, and an edit
 /// of a save holds it a few milliseconds.
 pub const SAVE_WAIT: Duration = Duration::from_secs(5);
@@ -111,17 +114,30 @@ impl SaveLock {
     /// process holds it. As the launcher: shared with no other handle on Windows, and a lock file that is a link or not
     /// a file refused.
     pub fn take(profile: &Path) -> Result<Option<SaveLock>> {
-        Self::open(profile, false)
+        Self::open(profile, false, true)
+    }
+
+    /// [`SaveLock::take`] of a folder that is there already (a mod pack's, found before): a folder gone since, its
+    /// pack removed, is refused ([`SAVE_FOLDER_GONE`]) and not made again.
+    pub fn take_existing(profile: &Path) -> Result<Option<SaveLock>> {
+        Self::open(profile, false, false)
     }
 
     /// Exclude save writers through a pack folder rename. The caller holds the parent profile lock
     /// until the renamed pack has been removed. Normal play and save edits keep their exclusive handles.
+    /// Windows moves no folder with a file open in it, whatever its sharing: on Windows the caller removes the lock's
+    /// file ([`SAVE_FILE`]) before the move, the handle held and locked, which this handle's sharing allows. From
+    /// that removal on, this lock no longer keeps writers out: a new writer makes a new lock file in the folder and
+    /// takes it. One that still holds it at the move makes the move fail (nothing is removed); one that has let it go
+    /// has written before the removal.
     pub fn take_for_removal(profile: &Path) -> Result<Option<SaveLock>> {
-        Self::open(profile, true)
+        Self::open(profile, true, true)
     }
 
-    fn open(profile: &Path, _moving: bool) -> Result<Option<SaveLock>> {
-        std::fs::create_dir_all(profile).at(profile)?;
+    fn open(profile: &Path, _moving: bool, make: bool) -> Result<Option<SaveLock>> {
+        if make {
+            std::fs::create_dir_all(profile).at(profile)?;
+        }
         let path = profile.join(SAVE_FILE);
         if let Ok(meta) = std::fs::symlink_metadata(&path)
             && (is_link(&meta) || !meta.is_file())
@@ -134,13 +150,17 @@ impl SaveLock {
         {
             use std::os::windows::fs::OpenOptionsExt;
             use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
-            // Allow the directory move only. A game or save editor must still open for read/write.
+            // Allow the lock file's removal only (before the folder's move). A game or save editor must still open for
+            // read/write.
             options.share_mode(if _moving { FILE_SHARE_DELETE } else { 0 });
         }
         let file = match options.open(&path) {
             Ok(file) => file,
             // (Windows: the other holder denies read/write sharing: ERROR_SHARING_VIOLATION)
             Err(e) if cfg!(windows) && e.raw_os_error() == Some(32) => return Ok(None),
+            Err(e) if !make && e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(Error::player(SAVE_FOLDER_GONE, format!("{} is not there (removed?).", profile.display())));
+            }
             Err(e) => return Err(Error::io(&path, e)),
         };
         match file.try_lock() {
@@ -265,17 +285,29 @@ mod tests {
         drop(writer);
         let held = SaveLock::take_for_removal(&pack).unwrap().unwrap();
         assert!(SaveLock::take(&pack).unwrap().is_none());
+        // (Windows moves no folder with a file open in it, whatever its sharing: there the removal takes the held lock's
+        // name away first, which its handle's sharing allows, the handle staying open and locked; then the folder moves)
         #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            use windows_sys::Win32::Storage::FileSystem::DELETE;
-            // The handle must let the filesystem move this entry, even while denying new writers.
-            drop(OpenOptions::new().access_mode(DELETE).open(pack.join(SAVE_FILE)).unwrap());
-        }
+        std::fs::remove_file(pack.join(SAVE_FILE)).unwrap();
         std::fs::rename(&pack, &gone).unwrap();
-        assert!(SaveLock::take(&gone).unwrap().is_none());
+        #[cfg(not(windows))]
+        assert!(SaveLock::take(&gone).unwrap().is_none(), "the lock moved with its folder");
         drop(held);
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_pack_found_before_its_removal_is_not_made_again_for_its_saves() {
+        let d = scratch("existing");
+        let pack = d.join("pack");
+        std::fs::create_dir_all(&pack).unwrap();
+        let held = SaveLock::take_existing(&pack).unwrap().expect("there: taken");
+        assert!(SaveLock::take_existing(&pack).unwrap().is_none(), "held: not taken");
+        drop(held);
+        std::fs::remove_dir_all(&pack).unwrap();
+        assert!(matches!(SaveLock::take_existing(&pack), Err(Error::Player { code: SAVE_FOLDER_GONE, .. })));
+        assert!(!pack.exists(), "the folder not made again");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
