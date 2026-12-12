@@ -648,8 +648,11 @@ file, new flags, new events of an event flow), which the content stage writes as
 conflicts and is logged exactly as that file \
 would be. A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; \
 an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the \
-file's would be. For a patch made from the player's own data (`read` in an earlier session, kept in `storage`) or \
-from the mod's settings."""
+file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the \
+entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope \
+`profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the \
+value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The \
+content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet."""
 params = [
   { name = "def", type = "value", doc = "The patch: `{ target, ops | rows | placements | texts | flags | rails | flow, column?, file?, create?, description? }` (docs/modding/content.md#typed-patches)" },
 ]

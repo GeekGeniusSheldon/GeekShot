@@ -650,7 +650,8 @@ numbered form always works, taken from the player's own game: read the text with
 words changed around its tags) to `text()`, and the same tags are written back.
 
 ```ts
-// (in an earlier session, from the entry: the text with its tags, kept in storage)
+// (from the entry: the text with its tags, from the player's own game. It is the game's text: it reaches the content
+// module through a setting marked restart, and stays on the player's PC: never in a file the mod ships or a commit)
 const line = await read.text("ActorMsg/Npc.msbt", "MyMod_Greeting", { tags: true });   // "Hi {tag:...}there"
 ```
 
@@ -688,8 +689,13 @@ it applies, conflicts and is logged exactly as the file would be. It needs the p
 change the game's data in checked ways"); a content module that only calls `patch` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
 of ops) is refused here with the same reason, and your mod's content is not added; an op that does not apply to the
 player's file (a key or path it lacks, a text with an unknown tag) is left out and named in the log, as the file's is.
-It returns nothing. Use it for patches made at the start, from your settings or from what an earlier session read
-(`read`, kept in `storage`); a patch that never changes is simpler as a file.
+It returns nothing. Use it for patches made at the start, from your settings marked `restart` or your mod's own files
+(a table imported as JSON); a patch that never changes is simpler as a file. What your entry read in an earlier session
+(`read`) reaches the content module only through a setting marked `restart` that the entry set, of scope `profile` or
+`global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a
+`text` setting holds up to the `maxLength` it declares: 256 bytes when it declares none, 4096 at most), as
+[`change`](#changing-the-games-placements) does ([settings in the content module](settings.md#in-the-content-module)):
+the content module cannot import `longshot/storage`, and reading data an earlier session stored is not in the API yet.
 
 ## Sounds: the game's music replaced
 
