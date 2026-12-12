@@ -669,6 +669,19 @@
       /** The pointer moved onto a node's middle (null: off every window); hovered() is the control it hovers, or null. */
       hover: (target) => { call("ui.hover", target === null ? null : uiTarget(target)); },
       hovered: () => call("ui.hovered"),
+      /** The player turns the mouse wheel over target's middle (the pointer moved there now), or where the pointer is
+       *  (null or none: where the last hover, press, click or drag left it, on the picture), by notches (1 when left
+       *  out; down positive, up negative). The UI gets it with the next frame's present, as the game's does, and scrolls
+       *  the Scroll or List under it: a whole number is a mouse's notches, each a fling that glides 100 virtual px; a
+       *  fraction (the fake game's alone: the game's renderer gives whole notches) a touchpad's move, 40 virtual px a
+       *  unit at once, then a glide over the frame's dt; its fraction more than 0.001 in f32, as the UI gets it. Turned
+       *  again before that frame: at another place it throws; at the same place they add up, their sum held to the
+       *  same cutoff. */
+      wheel: (target, notches) => {
+        // (a count left out is one notch; null, a string or a boxed number is no count, which the fake game refuses)
+        const n = notches === undefined ? 1 : typeof notches === "number" ? notches : null;
+        call("ui.wheel", { target: target == null ? null : uiTarget(target), notches: n });
+      },
       /** What the help card beside the menu shows now: the focused control's label and help, or the hovered row's. */
       help: () => call("ui.help"),
       /** The row the focus lights now (the keys' and the pad's mode: a labelled row's whole box), by its id, or null. */

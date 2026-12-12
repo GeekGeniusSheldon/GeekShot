@@ -1450,6 +1450,70 @@ mount(jsx(Window, { title: "Dbg", children: jsx(Text, { children: "inside" }) })
     assert_eq!(status_of(&r, "its key toggles the page").status, Status::Passed, "{r:#?}");
 }
 
+/// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
+/// it, a notch's fling gliding about 100 virtual px; a fraction is a touchpad's move, followed at once; with no target it
+/// turns where the pointer was left, and it says why when the pointer is off the picture or the notches are none.
+#[test]
+fn the_wheel_scrolls_the_scroll_under_the_pointer() {
+    let s = a_mod(
+        "wheel",
+        r#"import { Scroll, Text, Window, mount, styles } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const st = styles({ box: { size: { height: 200 } } });
+const lines = Array.from({ length: 60 }, (_, i) => jsx(Text, { children: `Line ${i}` }, i));
+mount(jsx(Window, { title: "W", children: jsx(Scroll, { style: st.box, children: lines }) }), { open: true });"#,
+        r#"export default {
+  "the wheel": async (game, assert) => {
+    await game.frames(2);
+    const box = game.ui.find({ kind: "Scroll" });
+    const at = () => game.ui.scroll(box).offset;
+    assert.equal(at(), 0, "at the top");
+    // (two notches over a line of it, given with the next frame: a fling, which glides 100 px a notch)
+    game.ui.wheel("Line 1", 1);
+    game.ui.wheel(null, 1);   // (the same place before the frame: they add up)
+    assert.equal(at(), 0, "nothing until the next frame's present");
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 200) < 1, `two notches down: ${at()}`);
+    // (half a unit where the pointer is: a touchpad's move, 20 px at once, then its glide reckoned over the frame's
+    //  dt (1/60 s): half of half its speed, 15 px more)
+    game.ui.wheel(null, 0.5);
+    await game.frames(1);
+    assert.ok(Math.abs(at() - 220) < 1, `a touchpad's half unit, with the frame that takes it: ${at()}`);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 235) < 1, `a touchpad's half unit and its glide: ${at()}`);
+    // (up, the default one notch, over the Scroll itself)
+    game.ui.wheel(box, -1);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 135) < 1, `a notch up: ${at()}`);
+    game.ui.wheel(box, -100);
+    await game.frames(60);
+    assert.equal(at(), 0, "never past the top");
+    // (what it refuses: no notches, not a number, a fraction the UI takes as whole notches, two places in one frame)
+    assert.throws(() => game.ui.wheel(box, 0), /not 0/);
+    assert.throws(() => game.ui.wheel(box, null), /a number/);
+    assert.throws(() => game.ui.wheel(box, 1.0005), /0\.001/);
+    // (more than 0.001 as given, less once in f32, as the UI gets it)
+    assert.throws(() => game.ui.wheel(box, 64.001001), /0\.001/);
+    // (a turn at another place before the frame is refused and moves nothing: the pointer stays where the first
+    //  one turned, and the wheel there adds to it)
+    game.ui.wheel(box, 1);
+    assert.throws(() => game.ui.wheel("Line 1", 1), /another place/);
+    game.ui.wheel(null, 1);
+    await game.frames(60);
+    assert.ok(Math.abs(at() - 200) < 1, `the two turns over the Scroll, the refused one not: ${at()}`);
+    // (the pointer off the picture: moved off it, or a drag that ended there)
+    game.ui.hover(null);
+    assert.throws(() => game.ui.wheel(null), /off the picture/);
+    game.ui.move(game.ui.window("W"), -3000, 0);
+    assert.throws(() => game.ui.wheel(null), /off the picture/);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.window"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the wheel").status, Status::Passed, "{r:#?}");
+}
+
 #[test]
 fn a_test_file_that_does_not_load_is_one_error() {
     let s = a_mod("no-load", "", "export default { oops: () => {} ");
