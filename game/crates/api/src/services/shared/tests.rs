@@ -147,6 +147,17 @@ fn markers_are_a_ring_a_line_and_a_label() {
 }
 
 #[test]
+fn a_markers_label_is_taken_to_its_last_byte_and_refused_past_it() {
+    // (a label cut as a mod cuts one to fit, "…" after its last whole character: 61 bytes then 3)
+    let cut = format!("Coffre : {}…", "é".repeat(26));
+    assert_eq!(cut.len(), MARKER_LABEL_BYTES);
+    let m = marker_of("a/b", 1, &json!({"x": 0, "z": 0, "label": cut})).expect("a label of the most bytes taken");
+    assert_eq!(m.label.as_deref(), Some(cut.as_str()));
+    let over = format!("{cut}x");
+    assert!(marker_of("a/b", 1, &json!({"x": 0, "z": 0, "label": over})).is_none(), "a byte more: no marker at all");
+}
+
+#[test]
 fn the_keybinds_page_lists_every_mods_keys_and_their_clashes() {
     let main = MainThread::for_tests();
     let s = two_mods(&main);

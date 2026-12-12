@@ -160,6 +160,23 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 - **Components**: the actor's pack (`Pack/Actor/<actor>.pack.zs`), the component resolved and made a document.
 - **Placements**: the map's `Dynamic` and `Static` files. A map's answer is made in parts and settles in parts; the
   reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go.
+- **Map frames** (`mapFrame`): the map screen's two lists, `Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml`
+  (each place's maps, `BancName`, and their pictures, `TextureName`) and
+  `Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml` (the top-down capture of each place, entry for entry:
+  `CameraPos` the picture's middle, `Height` what it shows along Z), both served as they are (not compressed), and the
+  picture (`UI/CustomTex/Map/Field/<picture>.bntx.zs`): its size from its BRTI, the part of it the map is drawn on from
+  its pixels (`content::read::drawn_part`, decoded by the renderer's decoder if it takes them at once, else all of it).
+  The picture lies over the world as a top-down view, +Z down it and +X to its right (seen in the game: Castle Town,
+  Kakariko, the Lost Woods, Jabu-Jabu's Belly). A dungeon's capture (`IsDungeon`) names the stem of its
+  pictures (`UI/CustomTex/Map/Dungeon/<stem>_<floor>_Back`, `_Main`, `_State00_Main`, `_Lv1_Main`..., and `<stem>_All`):
+  its floors are those the game serves a picture of, probed from 9F down to B9 (`content::read::dungeon_floors`), and
+  its size and drawn part the whole dungeon's picture's (`<stem>_All`), else its first floor's. Its floors' heights,
+  places and rooms are the dungeons' maps file's, `Banc/BancBasedResource/MapParam.byml.zs` (decompressed at each
+  call: some 116 KiB, under 0.2 ms; `content::read::floor_params`): by map name, `MinFloor` the lowest floor's
+  number (0 is 1F, -1 B1), `Floor` the floors from it up, each with `TransY` (where it starts in height) and the lists
+  of what its map shows on it (`TBox`, `CollectSign`, `Door`..., each item's `InstanceID` a placement's id), and
+  `Room` each room's `Floor` numbers (a placement's room is its `DefaultDungeonRoomIndex`). Its lists place a few
+  chests and Gold Skulltulas (five, in four dungeons) a floor lower than their height, so the lists come first.
 
 The bytes may come from a mod, so nothing in them is trusted: every offset is checked, containers nest to a fixed depth
 and a value's JSON is capped. A file read once (a table, a language's texts) is kept for the session.

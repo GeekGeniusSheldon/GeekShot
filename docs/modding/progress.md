@@ -79,8 +79,13 @@ each entry is `{ key, textKey }`, `key` what a line says and `textKey` the key o
 
 The catalogue's texts are strings by key, read with `text(key)`, in the menu's language unless `{ language }` asks for
 another: a line's name under its `id`, then `<id>.reward`, `<id>.needs` and `<id>.detail` where the line has one, and
-`chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` and `needs.<word>` (each `textKey` of `lists()`). They are in English and French for now; another
-language gets the English text until it has its own. An area's name as the game writes it is
+`chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` and `needs.<word>` (each `textKey` of `lists()`). A
+chest's, a Piece of Heart's, a Heart Container's, a Gold Skulltula's, a Great Fairy's, a magic bean's, a trade's and the
+Skulltula House's rewards' names are short, the thing alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"), for
+a list that shows the kind by its icon or group; where a name shows alone, put its kind's word before it:
+`named.<kind>` (`chest`, `boss` for a Heart Container (a heart line with a `<id>.reward`), `heart`, `fairy`, `bean`,
+`skulltula`, `trade`, and `skulltula_house` for the `quest.*.skulltula_house_*` lines), none for the other kinds. They
+are in English and French for now; another language gets the English text until it has its own. An area's name as the game writes it is
 `content.read.mapName(area)`: prefer it where the game has one.
 
 ## States

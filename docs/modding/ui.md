@@ -55,7 +55,7 @@ and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and i
 |---|---|
 | `Box` | a flex (or grid) container; everything a box looks like is its style |
 | `Text` | text (its children), shaped by the game: complex scripts, bidirectional text, emoji; `maxLines` cuts it with an ellipsis |
-| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`); a built-in icon (`name`) in the text's colour and size, or the game's picture of an item (`item`: `"Item_Bomb"`), `tint` either's |
+| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
 | `Pressable` | what the focus reaches and the player presses (`onPress`), with any children; its states are its styles' |
 | `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange` |
 | `ChoiceBase` | a Choice's behaviour with no look of its own: Left and Right step through `options`, A or a click opens them as a list over everything; a direct Text child with `part: "value"` makes the areas beside it step through options. A Box with `part: "step"` mirrors its horizontal chevron in right-to-left layouts |
@@ -666,7 +666,31 @@ arrows, `check`, `cross`, `plus`, `minus`, `gear`, `star`, `map-pin`, `info`, `w
 `home`, `search`, `person`, `flag`, `sword`, `shield`, `key`, `dot`, `circle`, `square`, and the chevrons
 `chevron-left`, `chevron-right`, `chevron-up`, `chevron-down` (a `Choice`'s arrows are these). `<Icon item>` is **the game's
 own icon of an item** (`item="Item_Bomb"`, as `items.held()` and `content.read` name it), read from the game's files:
-the mod never sees its pixels; tinted only when `tint` is given; it counts among the mod's images.
+the mod never sees its pixels; tinted only when `tint` is given; it counts among the mod's images. `<Icon mapIcon>` is
+**one of the game's map screen's icons** (`mapIcon="MapIconTreasure_00"`: `MapIcon`, then letters, digits and `_`),
+the same way: the game reads its common UI textures for them once a run, at the first one shown (a large file: the
+first icon takes a moment), and keeps the icons alone. Each is cut to its drawn part (the box of its pixels with alpha
+above 32), since the game draws them to different sizes in squares of one size; the Icon's box then shows it whole,
+centred, its longer side the box's, so icons of one box size look alike. `mapIconFrame` names a second icon whose
+drawn part the cut takes in too: give an icon and its taken variant (the same picture with the game's check mark in a
+corner) each other as frame, and both are cut to one box, so the picture stays put when it is taken:
+
+```tsx
+const [icon, other] = opened ? ["MapIconTreasure_01", "MapIconTreasure_00"] : ["MapIconTreasure_00", "MapIconTreasure_01"];
+<Icon mapIcon={icon} mapIconFrame={other} />
+```
+
+`grey` shows a map icon in grey (each pixel's colour its luma, its alpha kept), for a thing not yet within reach; it is
+an image of its own, the same icon's in colour and in grey each counting once among the mod's images. A `tint`
+multiplies either, so `tint="#ffffff99"` fades it too.
+
+`<Image map>` is **the game's map picture of an area** (`map={frame.picture}`, the `picture` that
+[`read.mapFrame()`](content.md#reading-the-games-data) gives, with where the picture lies in the world; a dungeon's
+floor's `back` and `main` too), read from the
+game's files as an item's icon is. The game's pictures are larger than an image may be: the game halves one (each 2
+x 2 pixels averaged) until it fits the caps above, so its pixels' size is not the file's; its proportions stay, and
+`fit` places it in its box as a PNG's. A Canvas's `d.image` takes `"map:" + name` and `"mapIcon:" + name` too
+(`"mapIcon:" + name + "/" + frame` for a `mapIconFrame`, then `"?grey"` for a `grey` one).
 
 ### A live before and after
 

@@ -3,13 +3,14 @@
 //! archive's code, the actors' components, the maps' place folders), with the mods' layers over it as the game serves
 //! them (the content stage's text archives: a mod's own texts read as the game's). What the game's reader decodes from
 //! files is given here as the test wrote it; the answers are made as the game's are (a text plain or with its tags,
-//! an actor's name the label `<actor>_Name` of the same message files, the same errors in the same words).
+//! an actor's name the label `<actor>_Name` of the same message files, the same errors in the same words). It is the
+//! fake game's own pictures too (`ItemIcons`): the map pictures and map icons the test's data names, made up.
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
 use api::error::ErrorClass;
-use api::services::host::{ContentReader, ReadJob};
+use api::services::host::{ContentReader, ItemIcons, ReadJob};
 use serde_json::Value as J;
 
 use super::layered::Layered;
@@ -48,6 +49,10 @@ struct Data {
     components: BTreeMap<String, BTreeMap<String, J>>,
     placements: BTreeMap<String, Vec<J>>,
     maps: BTreeMap<String, String>,
+    /// What `read.mapFrame` answers, by map (`mapFrames`); each frame's `picture` a picture `<Image map>` shows.
+    map_frames: BTreeMap<String, J>,
+    /// The map icons `<Icon mapIcon>` shows (`mapIcons`).
+    map_icons: Vec<String>,
     language: Option<String>,
     /// The content stage's texts (its outputs' `patches/texts-<code>-<n>.json`), over the game's.
     staged: BTreeMap<String, Archive>,
@@ -101,6 +106,12 @@ impl FakeReader {
         }
         if let Some(m) = a.get("maps") {
             d.maps = obj_map(m, |f| f.as_str().map(str::to_owned));
+        }
+        if let Some(m) = a.get("mapFrames") {
+            d.map_frames = obj_map(m, |f| f.is_object().then(|| f.clone()));
+        }
+        if let Some(m) = a.get("mapIcons") {
+            d.map_icons = m.as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_owned)).collect();
         }
         if let Some(l) = a.get("language").and_then(J::as_str) {
             d.language = Some(l.to_owned());
@@ -233,6 +244,59 @@ impl ContentReader for FakeReader {
                     serde_json::to_string(&matched).expect("fixture placements serialize")
                 }))
             }
+            ReadJob::MapFrame { map } => Ok(self.lock().map_frames.get(map).map(|f| {
+                // (as the game answers: an area's floors are none, its picture drawn on whole unless said; a floor's
+                //  height unknown, no places and no rooms unless said)
+                let mut f = f.clone();
+                if let Some(o) = f.as_object_mut() {
+                    let floors = o.entry("floors").or_insert_with(|| J::Array(Vec::new()));
+                    for fl in floors.as_array_mut().into_iter().flatten().filter_map(J::as_object_mut) {
+                        fl.entry("y").or_insert(J::Null);
+                        fl.entry("places").or_insert_with(|| J::Array(Vec::new()));
+                        fl.entry("rooms").or_insert_with(|| J::Array(Vec::new()));
+                    }
+                    o.entry("drawn")
+                        .or_insert_with(|| serde_json::json!({ "left": 0, "top": 0, "right": 1, "bottom": 1 }));
+                }
+                f.to_string()
+            })),
+        }
+    }
+}
+
+/// A made-up picture, one grey, `w` x `h`.
+fn grey(w: u32, h: u32) -> (u32, u32, Vec<u8>) {
+    (w, h, [0x80, 0x80, 0x80, 0xFF].repeat(w as usize * h as usize))
+}
+
+/// The fake game's own pictures, as the test's data has them: no item icons; a map picture for each `mapFrames`
+/// frame's `picture` and its floors' `back` and `main` (one grey, 72 pixels high and as wide as its frame's edges make
+/// it, so a picture shown `contain` lies as the game's would); a map icon of each `mapIcons` name (one grey, 16 x 16).
+impl ItemIcons for FakeReader {
+    fn icon(&self, _item: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        Err("this game has no reader of its item icons".into())
+    }
+
+    fn map_picture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        let d = self.lock();
+        let named = |f: &J| {
+            let floors = f.get("floors").and_then(J::as_array).into_iter().flatten();
+            let mut pictures = floors.flat_map(|fl| [fl.get("back"), fl.get("main")]).chain([f.get("picture")]);
+            pictures.any(|p| p.and_then(J::as_str) == Some(name))
+        };
+        let f = d.map_frames.values().find(|f| named(f)).ok_or("the game has no map picture of that name")?;
+        let n = |k: &str| f.get(k).and_then(J::as_f64).unwrap_or(0.0);
+        let (across, down) = ((n("right") - n("left")).abs(), (n("bottom") - n("top")).abs());
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let w = if down > 0.0 { (72.0 * across / down).round().clamp(1.0, 2048.0) as u32 } else { 72 };
+        Ok(grey(w, 72))
+    }
+
+    fn map_icon(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        if self.lock().map_icons.iter().any(|n| n == name) {
+            Ok(grey(16, 16))
+        } else {
+            Err("the game has no map icon of that name".into())
         }
     }
 }

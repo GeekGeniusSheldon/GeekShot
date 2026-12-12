@@ -46,7 +46,11 @@ rank in the game only. The tests resolve against made-up ids
 ## `strings/<language>.json`
 
 The texts, by key: a line's name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` (each only when it has
-one); `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. English (`en.json`) has every key, French
+one); `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
+Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade and the Skulltula House's rewards are short, the thing
+alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. Where a name
+shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`, `bean`, `skulltula`,
+`trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress window's). English (`en.json`) has every key, French
 (`fr.json`) too; a language without a key falls back to English (`text`). The other languages of the menu are to be
 translated into new files beside these, and listed in `LANGUAGES`.
 

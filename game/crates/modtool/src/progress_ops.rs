@@ -557,9 +557,9 @@ mod tests {
         assert_eq!(lines.len(), CATALOGUE.items.len());
         let cliff = &lines[index(CLIFF)];
         assert_eq!((cliff["id"].as_str(), cliff["state"].as_str()), (Some(CLIFF), Some("done")));
-        assert_eq!(cliff["name"], "Piece of Heart: Cliff Chest", "English by default");
+        assert_eq!(cliff["name"], "Cliff Chest", "English by default");
         let fr = save_progress(s.path(), &read(1, Some("fr"))).unwrap();
-        assert_eq!(fr["lines"][index(CLIFF)]["name"], "Fragment de cœur : le coffre de la falaise");
+        assert_eq!(fr["lines"][index(CLIFF)]["name"], "Le coffre de la falaise");
         assert_eq!(fr["places"]["Story"], "Histoire");
         // the kinds and rewards in their order, named in the language asked
         let keys =

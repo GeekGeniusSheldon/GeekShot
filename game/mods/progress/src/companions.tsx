@@ -18,7 +18,7 @@ import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
 import { catalogueNow, follow, hereNow, load, onChange, placeName, positionsNow, statesNow, textsNow, windowOpen }
   from "./shared";
-import { KIND_ICONS, STORY, marks, nextStep } from "./view";
+import { KIND_ICONS, STORY, fullName, kindOf, marks, nextStep } from "./view";
 import type { Catalogue, State } from "./view";
 
 const CORNER_SECONDS = 8;
@@ -52,6 +52,9 @@ const s = styles({
   pinName: { fontSize: 16, color: "#ffffff", maxSize: { width: 280 } },
 });
 
+/** A short name with its kind's word, where no icon of the game's nor group says it (fullName) */
+export const named = (kind: string, name: string): string => t("{kind}: {name}", { kind, name });
+
 // ---- the corner panel ----
 
 function Corner({ c, states, area }: { c: Catalogue; states: State[]; area: string }): UiNode {
@@ -67,8 +70,8 @@ function Corner({ c, states, area }: { c: Catalogue; states: State[]; area: stri
       </Box>
       {here.slice(0, CORNER_LINES).map((i) => (
         <Box key={i} style={s.line}>
-          <Box style={s.mark}><Icon name={KIND_ICONS[c.lines[i].kind] ?? "dot"} style={s.markIcon} /></Box>
-          <Text style={s.name} maxLines={1}>{tx.name(c.lines[i])}</Text>
+          <Box style={s.mark}><Icon name={KIND_ICONS[kindOf(c, c.lines[i])] ?? "dot"} style={s.markIcon} /></Box>
+          <Text style={s.name} maxLines={1}>{fullName(c, tx, c.lines[i], named)}</Text>
           <Text style={s.need} maxLines={1}>{tx.parts(c.lines[i])[1]}</Text>
         </Box>
       ))}
@@ -168,8 +171,8 @@ function Pin({ c, line }: { c: Catalogue; line: number }): UiNode {
   const l = c.lines[line];
   return (
     <Box style={s.pin}>
-      <Box style={s.pinDot}><Icon name={KIND_ICONS[l.kind] ?? "map-pin"} style={s.pinIcon} /></Box>
-      <Text style={s.pinName} maxLines={1}>{textsNow().name(l)}</Text>
+      <Box style={s.pinDot}><Icon name={KIND_ICONS[kindOf(c, l)] ?? "map-pin"} style={s.pinIcon} /></Box>
+      <Text style={s.pinName} maxLines={1}>{fullName(c, textsNow(), l, named)}</Text>
     </Box>
   );
 }

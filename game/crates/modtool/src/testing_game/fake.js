@@ -1084,6 +1084,7 @@
       get paused() { return call("paused"); },
       get watched() { return call("watched"); },
       get hudHidden() { return call("hudHidden"); },
+      get markers() { return call("markers"); },
       get actionPrompt() { return call("actionPrompt"); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },
       allowHideHud(on = true) { call("allowHideHud", !!on); return self(); },

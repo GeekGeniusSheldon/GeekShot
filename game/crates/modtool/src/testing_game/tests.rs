@@ -2882,6 +2882,81 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A map's frame is the test's `mapFrames` (an area's floors none; a floor's height null, its places and rooms none,
+/// unless the test gives them), and the pictures it, a dungeon's floors and
+/// `mapIcons` name are shown as the game's would be (made up, the map picture of its frame's proportions); a picture or
+/// an icon the test's data has not fails.
+#[test]
+fn a_maps_frame_picture_and_icons_come_from_the_tests_data() {
+    let s = a_mod(
+        "map-frame",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import { Box, Icon, Image, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  const f = await read.mapFrame("Meadow_Child");
+  log.info(`frame ${JSON.stringify(f)} ${JSON.stringify(await read.mapFrame("Nowhere"))}`);
+  const cave = await read.mapFrame("Cave");
+  // (three lines: one would pass a log line's length)
+  const { drawn, floors, ...rest } = cave;
+  log.info(`drawn ${JSON.stringify(drawn)}`);
+  log.info(`floors ${JSON.stringify(floors)}`);
+  log.info(`cave ${JSON.stringify(rest)}`);
+  mount(jsx(Box, { children: [
+    jsx(Image, { map: f.picture, style: { size: { width: 200, height: 100 } } }),
+    jsx(Image, { map: cave.floors[1].back }),
+    jsx(Image, { map: "Other_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_01", mapIconFrame: "MapIconChest_00" }),
+    jsx(Icon, { mapIcon: "MapIconChest_00", grey: true }),
+    jsx(Icon, { mapIcon: "MapIconNone_00" }),
+  ] }), { surface: "hud", region: "top-left" });
+});"#,
+        r#"export default {
+  "frames and pictures": async (game, assert) => {
+    const frame = { location: "Meadow", picture: "Meadow_Child_00", left: -100, right: 100, top: -50, bottom: 50 };
+    const b1 = { name: "B1", back: "Cave_B1_Back", main: "Cave_B1_Main", y: 80, places: ["0000000000000010"], rooms: [2] };
+    const floors = [{ name: "1F", back: "Cave_1F_Back", main: null }, b1];
+    const cave = { location: "Cave", picture: null, left: 0, right: 30, top: 0, bottom: 10, floors,
+      drawn: { left: 0.25, top: 0, right: 0.75, bottom: 1 } };
+    game.contentData({ mapFrames: { Meadow_Child: frame, Cave: cave }, mapIcons: ["MapIconChest_00", "MapIconChest_01"] });
+    game.enterMap("test-field");
+    await game.waitFor(() => game.logs.some((l) => l.text.startsWith("cave ")), 60);
+    await game.frames(3);
+    const line = game.logs.find((l) => l.text.startsWith("frame ")).text;
+    assert.equal(line, `frame ${JSON.stringify({ ...frame, floors: [], drawn: { left: 0, top: 0, right: 1, bottom: 1 } })} null`,
+      "an area's floors: none, its picture drawn on whole");
+    const { drawn, floors: _, ...rest } = cave;
+    assert.equal(game.logs.find((l) => l.text.startsWith("cave ")).text, `cave ${JSON.stringify(rest)}`);
+    assert.equal(game.logs.find((l) => l.text.startsWith("drawn ")).text, `drawn ${JSON.stringify(drawn)}`, "its own drawn part");
+    assert.equal(game.logs.find((l) => l.text.startsWith("floors ")).text,
+      `floors ${JSON.stringify([{ ...floors[0], y: null, places: [], rooms: [] }, b1])}`,
+      "a floor's height, places and rooms: the test's, else none");
+    const map = game.ui.image("map:Meadow_Child_00");
+    assert.deepEqual([map.state, map.width, map.height], ["ready", 144, 72], "72 high, its frame's proportions");
+    const floor = game.ui.image("map:Cave_B1_Back");
+    assert.deepEqual([floor.state, floor.width, floor.height], ["ready", 216, 72], "a floor's picture, its frame's");
+    assert.equal(game.ui.image("map:Other_00").state, "failed");
+    const chest = game.ui.image("mapIcon:MapIconChest_00");
+    assert.deepEqual([chest.state, chest.width, chest.height], ["ready", 16, 16]);
+    assert.equal(game.ui.image("mapIcon:MapIconChest_01/MapIconChest_00").state, "ready", "framed by another icon");
+    assert.equal(game.ui.image("mapIcon:MapIconChest_00?grey").state, "ready", "in grey, an image of its own");
+    const none = game.ui.image("mapIcon:MapIconNone_00");
+    assert.equal(none.state, "failed");
+    assert.match(none.why, /no map icon of that name/);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "frames and pictures");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The two mods of the lib-and-dependent example (each in a folder of its own, beside the other) pass their tests.
 #[test]
 fn the_library_and_its_dependent_pass_their_tests() {

@@ -654,6 +654,11 @@ pub enum ReadJob {
         /// Every one asked for or none ([`content::read::PlacementQuery::whole`]): the Progress catalogue's ranks.
         whole: bool,
     },
+    /// What a map's picture on the map screen shows of the world ([`content::read::map_frame`]).
+    MapFrame {
+        /// The map.
+        map: String,
+    },
 }
 
 /// The bytes of a part of an answer a reader sends in parts, about (a part ends after the member that passes them).
@@ -711,13 +716,23 @@ pub trait InPlace: Send + Sync {
     fn visit(&self, row: usize, visit: &mut super::hooks::HookVisit) -> Option<game_sites::modsite::Answer>;
 }
 
-/// The game's own item icons, for `<Icon item>` (`images.rs`): an item's icon in the pause menu's textures, a mod's
-/// new item's too (the file the game is served), made RGBA8 by the renderer's decoder. Called on the images' thread;
-/// the pixels go to the renderer alone, never to a script.
+/// The game's own UI pictures (`images.rs`): for `<Icon item>` an item's icon in the pause menu's textures, a mod's
+/// new item's too, for `<Image map>` the map screen's picture of an area and for `<Icon mapIcon>` one of the map
+/// screen's icons; each from the files the game is served, made RGBA8 by the renderer's decoder. Called on the images'
+/// thread; the pixels go to the renderer alone, never to a script.
 pub trait ItemIcons: Send + Sync {
     /// The icon of the item `item` (an actor's name, checked by the caller): its width, height and RGBA8 pixels, or
     /// why there is none.
     fn icon(&self, item: &str) -> Result<(u32, u32, Vec<u8>), String>;
+
+    /// The map picture `name` (an area's `UI/CustomTex/Map/Field/<name>.bntx.zs`, else a dungeon's
+    /// `UI/CustomTex/Map/Dungeon/<name>.bntx.zs`, the name checked by the caller): its width, height and RGBA8 pixels
+    /// as decoded, whatever their size (the caller halves a picture larger than an image may be), or why there is none.
+    fn map_picture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
+
+    /// The map screen's icon `name` (a `MapIcon*` texture of the UI layouts' common textures, the name checked by the
+    /// caller): its width, height and RGBA8 pixels, or why there is none.
+    fn map_icon(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String>;
 }
 
 /// What the renderer draws of what mods ask of it. A feature it does not draw is absent (`has()` false, its calls
@@ -807,7 +822,7 @@ pub struct Hosts {
     pub in_place: Option<Arc<dyn InPlace>>,
     /// Where UI goes (none: no UI thread, `longshot/ui` not available).
     pub ui: Option<Arc<dyn super::ui::UiSink>>,
-    /// The game's item icons, for `<Icon item>`.
+    /// The game's item icons, map pictures and map icons, for `<Icon item>`, `<Image map>` and `<Icon mapIcon>`.
     pub icons: Option<Arc<dyn ItemIcons>>,
     /// What the renderer draws of the mods' asks (nothing: [`Drawn::default`]).
     pub drawn: Drawn,

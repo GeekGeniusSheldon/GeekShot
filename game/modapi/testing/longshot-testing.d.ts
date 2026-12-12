@@ -811,6 +811,12 @@ declare module "longshot/testing" {
     /** The mod holds the game still (game.pause), or hides its HUD (hideGameHud). */
     readonly paused: boolean;
     readonly hudHidden: boolean;
+    /** The marks the game's marker reader takes now (longshot/mods' registry `markers`): the running mods' entries on
+     *  the map Link is in or on every map. An entry the reader refuses (a key it does not know, a label past 64 UTF-8
+     *  bytes) is not there, though the registry holds it. The world layer then draws the first 256 of them, each only
+     *  within 150 m of the camera: one here may still not be on screen. */
+    readonly markers: readonly { readonly x: number; readonly y: number; readonly z: number;
+      readonly map: string | null; readonly label: string | null }[];
     /** What the game reads every frame for the running mods now: `flags`, how many flags (flagChanged's and
      *  flagsChanged's, all mods together); `items`, whether it compares the save's places (the items' watch, on while a
      *  running mod listens to items.checked, checksReset or granted, or holds items.grant). What a mod costs the game's
@@ -967,6 +973,18 @@ declare module "longshot/testing" {
         readonly position?: readonly [number, number, number]; readonly links?: readonly string[]; readonly params?: { readonly [key: string]: unknown } }[] };
       /** the Banc/ folder each map's files are in, for read.mapName (a map not given: its placements' folder) */
       maps?: { readonly [map: string]: string };
+      /** what read.mapFrame(map) answers (a map not given answers null); each frame's picture is one `<Image map>`
+       *  shows, made up: one grey, 72 pixels high, as wide as its edges make it */
+      mapFrames?: { readonly [map: string]: { readonly location: string; readonly picture: string | null; readonly left: number;
+        readonly right: number; readonly top: number; readonly bottom: number;
+        /** a dungeon's floors, top to bottom (left out: none, as an area's); their pictures are shown as `picture` is;
+         *  a floor's height, places and rooms left out: null, none, none */
+        readonly floors?: readonly { readonly name: string; readonly back: string | null; readonly main: string | null;
+          readonly y?: number | null; readonly places?: readonly string[]; readonly rooms?: readonly number[] }[];
+        /** the part of its picture the map is drawn on, in fractions of it (left out: all of it) */
+        readonly drawn?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } } };
+      /** the map icons `<Icon mapIcon>` shows (made up: one grey, 16 x 16); another name fails */
+      mapIcons?: readonly string[];
     }): this;
     /** What the game cannot do yet, done as a later game would: game.textShown's filters (showText). */
     allowTextShown(): this;

@@ -76,6 +76,54 @@ fn every_text_of_the_built_in_catalogue_is_written() {
     assert_eq!(text("en", "no.such.key"), None);
 }
 
+/// A heart line has a reward text of its own exactly when it is a Heart Container (its effects give a container): the
+/// Progress mod's rule for its group of bosses, the Pieces of Heart saying what they give by their kind.
+#[test]
+fn a_heart_line_has_a_reward_text_when_it_is_a_heart_container() {
+    let c = shipped();
+    let mut containers = 0;
+    for i in c.items.iter().filter(|i| i.kind == "heart") {
+        let container = i.effects.split(';').any(|op| op.trim().starts_with("container "));
+        containers += usize::from(container);
+        for (n, l) in LANGUAGES.iter().enumerate() {
+            assert_eq!(STRINGS[n].contains_key(&format!("{}.reward", i.id)), container, "{} in {l}", i.id);
+        }
+    }
+    assert_eq!(containers, 8, "a boss's each");
+}
+
+/// The names of the kinds a list says by its icon and group are short ("Cliff Chest", not "Piece of Heart: Cliff
+/// Chest"), and each such kind has its word (`named.<kind>`) for where a name shows alone: a name never starts with it,
+/// so the word and the name never say it twice. The Skulltula House's rewards (quests) alike.
+#[test]
+fn the_short_names_never_repeat_their_kinds_word() {
+    let c = shipped();
+    let (en, fr) = (&STRINGS[0], &STRINGS[1]);
+    for i in &c.items {
+        let house = i.kind == "quest" && i.id.split('.').nth(2).is_some_and(|n| n.starts_with("skulltula_house"));
+        let named = if house {
+            "skulltula_house"
+        } else if en.contains_key(&format!("{}.reward", i.id)) && i.kind == "heart" {
+            "boss"
+        } else {
+            &i.kind
+        };
+        let Some(word_en) = en.get(&format!("named.{named}")) else { continue };
+        for (strings, word, l) in [(en, word_en, "en"), (fr, &fr[&format!("named.{named}")], "fr")] {
+            let name = strings[&i.id].to_lowercase();
+            assert!(!name.starts_with(&word.to_lowercase()), "{} in {l}: {name:?} says its kind ({word})", i.id);
+            assert!(
+                !name.is_empty() && strings[&i.id].chars().next().is_some_and(|ch| !ch.is_lowercase()),
+                "{} in {l}: a capital",
+                i.id
+            );
+        }
+    }
+    for k in ["chest", "boss", "heart", "fairy", "bean", "skulltula", "skulltula_house", "trade"] {
+        assert!(en.contains_key(&format!("named.{k}")) && fr.contains_key(&format!("named.{k}")), "named.{k}");
+    }
+}
+
 /// The kinds, rewards and areas are API too, in the order the Progress lists show them (the launcher's page takes it
 /// from the game), with the names it showed.
 #[test]
@@ -296,7 +344,9 @@ fn a_line_with_one_reference_of_two_missing_is_never_done() {
 #[test]
 fn each_piece_of_heart_line_gives_one_piece() {
     let c = shipped();
-    let pieces: Vec<&Item> = c.items.iter().filter(|i| i.name("en").starts_with("Piece of Heart")).collect();
+    // (a heart line with no reward text of its own: a Heart Container has one)
+    let pieces: Vec<&Item> =
+        c.items.iter().filter(|i| i.kind == "heart" && !STRINGS[0].contains_key(&format!("{}.reward", i.id))).collect();
     assert!(pieces.len() >= 36);
     for i in pieces {
         let n = i.effects.split(';').filter(|o| o.trim().starts_with("piece ")).count();

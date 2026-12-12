@@ -813,6 +813,17 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             "items": game_core::items::watching(),
         })),
         "hudHidden" => Ok(json!(!g.world.hud_shown())),
+        // (the markers the game's own reader takes, before the world layer's count and distance; one refused: not there)
+        "markers" => {
+            let s = services.ok_or("markers: no game")?;
+            let map = s.game_state_now().map;
+            Ok(J::Array(
+                s.markers(map.as_deref())
+                    .into_iter()
+                    .map(|m| json!({ "x": m.at[0], "y": m.at[1], "z": m.at[2], "map": m.map, "label": m.label }))
+                    .collect(),
+            ))
+        }
         "actionPrompt" => Ok(game_core::action_prompt::shown()
             .map_or(J::Null, |(button, command)| json!({ "button": button, "command": command }))),
         // (the Insert menu: the renderer's declarations and the Mods tab a test gives, testing_game::menu)

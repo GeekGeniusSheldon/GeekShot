@@ -123,36 +123,178 @@ fn icon_file(item: &str) -> String {
 /// How long an item's icon waits for the renderer's decoder (the images' thread, never the game's).
 const ICON_DECODER_WAIT: Duration = Duration::from_secs(30);
 
-/// The game's item icons for `<Icon item>` (`api::services::host::ItemIcons`): the file the game is served for the
-/// item's icon, its first plain 2D texture's level 0 made RGBA8 by the renderer's decoder. Nothing of it is kept or
-/// written: the pixels go to the mods' UI snapshot, which only the renderer reads.
+/// A texture's level 0 (`data` its bytes) made RGBA8 by the renderer's decoder, waited for up to
+/// [`ICON_DECODER_WAIT`]; `what` names it in an error ("its icon").
+fn decode_waiting(t: &content::textures::Brti, data: &[u8], what: &str) -> Result<(u32, u32, Vec<u8>), String> {
+    let since = Instant::now();
+    loop {
+        match host_sys::textures::decode(t.format, t.width, t.height, t.gobs, data) {
+            host_sys::textures::Decoded::Done(rgba) => return Ok((t.width, t.height, rgba)),
+            host_sys::textures::Decoded::NotTaken => {
+                return Err(format!("{what}'s format {:#x} is not one the decoder takes", t.format));
+            }
+            host_sys::textures::Decoded::Bad => return Err(format!("{what}'s data is shorter than its size")),
+            host_sys::textures::Decoded::Never => return Err("the renderer did not load: no decoder".into()),
+            host_sys::textures::Decoded::Later if since.elapsed() >= ICON_DECODER_WAIT => {
+                return Err("the renderer's decoder did not start in time".into());
+            }
+            host_sys::textures::Decoded::Later => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// The first plain 2D texture of a texture file `b`.
+fn plain_2d(b: &[u8]) -> Option<content::textures::Brti> {
+    content::textures::brtis(b, b.len() as u64)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|t| t.kind == content::textures::Kind::Plain2d)
+}
+
+/// The served file `rel`'s first plain 2D texture made RGBA8 ([`decode_waiting`]); `none` the error when the game
+/// serves no such file, `what` what it is ("its icon").
+fn first_picture(rel: &str, none: &str, what: &str) -> Result<(u32, u32, Vec<u8>), String> {
+    let b = HostGame::new().read_served(rel).ok_or_else(|| none.to_owned())?;
+    let t = plain_2d(&b).ok_or_else(|| format!("{what} file holds no picture Longshot reads"))?;
+    let data = t.bytes(&b).ok_or_else(|| format!("{what} file is cut short"))?;
+    decode_waiting(&t, data, what)
+}
+
+/// The largest side of a map picture decoded (the images' thread halves it to the mods' caps after): a mod's layer may
+/// serve one of any size.
+const MAP_PICTURE_SIDE: u32 = api::services::images::IMAGE_SIDE * 4;
+
+/// A map picture file `b`'s first plain 2D texture, and its pixels RGBA8 if the renderer's decoder takes them now
+/// (none past [`MAP_PICTURE_SIDE`], cut short, or the decoder not started: the content reader does not wait for it).
+pub(crate) fn map_picture_now(b: &[u8]) -> Option<(content::textures::Brti, Option<Vec<u8>>)> {
+    let t = plain_2d(b)?;
+    let px =
+        (t.width <= MAP_PICTURE_SIDE && t.height <= MAP_PICTURE_SIDE).then(|| t.bytes(b)).flatten().and_then(|data| {
+            match host_sys::textures::decode(t.format, t.width, t.height, t.gobs, data) {
+                host_sys::textures::Decoded::Done(rgba) => Some(rgba),
+                _ => None,
+            }
+        });
+    Some((t, px))
+}
+
+/// The folder of the UI layouts' archives, where the common textures are (`Common.Product.<n>.<platform>.bntx.zs`).
+const LAYOUT_DIR: &str = "UI/Layout2Archive";
+/// What a map icon's texture is named from (`MapIconTreasure_00`).
+const MAP_ICON_STEM: &str = "MapIcon";
+
+/// The map screen's icons, as read from the layouts' common textures at the first ask: each `MapIcon*` texture's
+/// BRTI and its data (copied out of the file, which is let go: it holds all the UI's common textures), and those
+/// decoded so far. `Err`: why there are none, for the run.
+struct MapIconSet {
+    raw: HashMap<String, (content::textures::Brti, Vec<u8>)>,
+    decoded: HashMap<String, (u32, u32, Vec<u8>)>,
+    /// The bytes of `decoded`'s pixels.
+    decoded_bytes: usize,
+}
+
+/// The largest side of a map icon decoded: the mods' UI shows no image over it, so a larger one is never decoded.
+const MAP_ICON_SIDE: u32 = api::services::images::IMAGE_SIDE;
+/// The most bytes of decoded map icons kept; an icon decoded past it is made again at each ask.
+const MAP_ICONS_DECODED_BYTES: usize = api::services::images::IMAGES_BYTES;
+
+impl MapIconSet {
+    /// The icon `name` decoded by `decode` (its texture and data), kept while the budget allows.
+    fn icon(
+        &mut self,
+        name: &str,
+        decode: impl FnOnce(&content::textures::Brti, &[u8]) -> Result<(u32, u32, Vec<u8>), String>,
+    ) -> Result<(u32, u32, Vec<u8>), String> {
+        if let Some((w, h, px)) = self.decoded.get(name) {
+            return Ok((*w, *h, px.clone()));
+        }
+        let (t, data) = self.raw.get(name).ok_or_else(|| "the game has no map icon of that name".to_owned())?;
+        if t.width > MAP_ICON_SIDE || t.height > MAP_ICON_SIDE {
+            return Err(format!("its icon is {} x {} pixels: larger than the mods' UI shows", t.width, t.height));
+        }
+        let (w, h, px) = decode(t, data)?;
+        if self.decoded_bytes + px.len() <= MAP_ICONS_DECODED_BYTES {
+            self.decoded_bytes += px.len();
+            self.decoded.insert(name.to_owned(), (w, h, px.clone()));
+        }
+        Ok((w, h, px))
+    }
+}
+
+static MAP_ICONS: Mutex<Option<Result<MapIconSet, String>>> = Mutex::new(None);
+
+/// The layouts' common textures' file: the highest version of `Common.Product.<n>...bntx.zs` the RomFS has.
+fn layout_common_file() -> Option<String> {
+    let entries = host_sys::romfs::list(LAYOUT_DIR)?;
+    let names: Vec<String> = entries
+        .into_iter()
+        .filter(|e| !e.is_dir && content::textures::strip_ci(&e.name, ".bntx.zs").is_some())
+        .map(|e| format!("{LAYOUT_DIR}/{}", e.name))
+        .collect();
+    crate::reader::file_of(&names, "Common").map(str::to_owned)
+}
+
+/// The map icons read once: the common textures' file read whole and decompressed, its `MapIcon*` textures' data
+/// copied out, the rest let go. Logged with its time.
+fn read_map_icons() -> Result<MapIconSet, String> {
+    let t0 = Instant::now();
+    let rel = layout_common_file().ok_or("the game has no common layout textures (UI/Layout2Archive/Common...)")?;
+    let b = HostGame::new().read_served(&rel).ok_or_else(|| format!("{rel}: it cannot be read or decompressed"))?;
+    let read_ms = t0.elapsed().as_secs_f64() * 1e3;
+    let mut raw = HashMap::new();
+    for t in content::textures::brtis(&b, b.len() as u64).unwrap_or_default() {
+        if t.kind == content::textures::Kind::Plain2d
+            && t.name.starts_with(MAP_ICON_STEM)
+            && let Some(data) = t.bytes(&b)
+        {
+            let data = data.to_vec();
+            raw.insert(t.name.clone(), (t, data));
+        }
+    }
+    let kept: usize = raw.values().map(|(_, d)| d.len()).sum();
+    host_sys::log::info(&format!(
+        "mods: map icons: {rel} read ({} MiB, {read_ms:.0} ms), {} icons kept ({} KiB) in {:.0} ms",
+        b.len() >> 20,
+        raw.len(),
+        kept >> 10,
+        t0.elapsed().as_secs_f64() * 1e3
+    ));
+    Ok(MapIconSet { raw, decoded: HashMap::new(), decoded_bytes: 0 })
+}
+
+/// The game's item icons for `<Icon item>`, its map pictures for `<Image map>` and its map icons for `<Icon mapIcon>`
+/// (`api::services::host::ItemIcons`): the file the game is served for the item's icon or the area's picture, its
+/// first plain 2D texture's level 0 made RGBA8 by the renderer's decoder, or a `MapIcon*` texture of the layouts'
+/// common textures (read once a run, [`read_map_icons`]). Only the map icons are kept (their data, and each one
+/// decoded); nothing is written: the pixels go to the mods' UI snapshot, which only the renderer reads.
 pub struct ItemIcons;
 
 impl api::services::host::ItemIcons for ItemIcons {
     fn icon(&self, item: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        first_picture(&icon_file(item), "the game has no icon of that name", "its icon")
+    }
+
+    fn map_picture(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
         let game = HostGame::new();
-        let b = game.read_served(&icon_file(item)).ok_or_else(|| "the game has no icon of that name".to_owned())?;
-        let t = content::textures::brtis(&b, b.len() as u64)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|t| t.kind == content::textures::Kind::Plain2d)
-            .ok_or_else(|| "its icon file holds no picture Longshot reads".to_owned())?;
-        let data = t.bytes(&b).ok_or_else(|| "its icon file is cut short".to_owned())?;
-        let since = Instant::now();
-        loop {
-            match host_sys::textures::decode(t.format, t.width, t.height, t.gobs, data) {
-                host_sys::textures::Decoded::Done(rgba) => return Ok((t.width, t.height, rgba)),
-                host_sys::textures::Decoded::NotTaken => {
-                    return Err(format!("its icon's format {:#x} is not one the decoder takes", t.format));
-                }
-                host_sys::textures::Decoded::Bad => return Err("its icon's data is shorter than its size".into()),
-                host_sys::textures::Decoded::Never => return Err("the renderer did not load: no decoder".into()),
-                host_sys::textures::Decoded::Later if since.elapsed() >= ICON_DECODER_WAIT => {
-                    return Err("the renderer's decoder did not start in time".into());
-                }
-                host_sys::textures::Decoded::Later => std::thread::sleep(Duration::from_millis(100)),
-            }
+        let b = content::read::map_picture_files(name)
+            .iter()
+            .find_map(|rel| game.read_served(rel))
+            .ok_or_else(|| "the game has no map picture of that name".to_owned())?;
+        let t = plain_2d(&b).ok_or_else(|| "its picture's file holds no picture Longshot reads".to_owned())?;
+        if t.width > MAP_PICTURE_SIDE || t.height > MAP_PICTURE_SIDE {
+            return Err(format!("its picture is {} x {} pixels: larger than Longshot reads", t.width, t.height));
         }
+        let data = t.bytes(&b).ok_or_else(|| "its picture's file is cut short".to_owned())?;
+        decode_waiting(&t, data, "its picture")
+    }
+
+    fn map_icon(&self, name: &str) -> Result<(u32, u32, Vec<u8>), String> {
+        let mut icons = MAP_ICONS.lock().unwrap_or_else(PoisonError::into_inner);
+        let set = match icons.get_or_insert_with(read_map_icons) {
+            Ok(set) => set,
+            Err(why) => return Err(why.clone()),
+        };
+        set.icon(name, |t, data| decode_waiting(t, data, "its icon"))
     }
 }
 
@@ -401,6 +543,54 @@ mod tests {
             mod_id: "a/pack".into(),
             stamp: (10, stamp),
         }
+    }
+
+    fn icon_set(sides: &[(&str, u32)]) -> MapIconSet {
+        let raw = sides
+            .iter()
+            .map(|&(name, side)| {
+                let t = content::textures::Brti {
+                    name: name.into(),
+                    format: 0,
+                    width: side,
+                    height: side,
+                    levels: 1,
+                    kind: content::textures::Kind::Plain2d,
+                    data: 0,
+                    size: 0,
+                    gobs: 0,
+                };
+                (name.to_owned(), (t, Vec::new()))
+            })
+            .collect();
+        MapIconSet { raw, decoded: HashMap::new(), decoded_bytes: 0 }
+    }
+
+    #[test]
+    fn a_map_icon_over_the_uis_side_is_refused_before_it_is_decoded() {
+        let mut set = icon_set(&[("MapIconBig", MAP_ICON_SIDE + 1), ("MapIconOk", 8)]);
+        let decode =
+            |t: &content::textures::Brti, _: &[u8]| Ok((t.width, t.height, vec![0; (t.width * t.height * 4) as usize]));
+        let never = |_: &content::textures::Brti, _: &[u8]| -> Result<_, String> { panic!("decoded") };
+        assert!(set.icon("MapIconBig", never).unwrap_err().contains("larger"));
+        assert!(set.decoded.is_empty() && set.decoded_bytes == 0);
+        assert_eq!(set.icon("MapIconOk", decode).unwrap().0, 8);
+        assert_eq!(set.decoded_bytes, 8 * 8 * 4);
+        assert!(set.icon("MapIconOk", never).is_ok(), "the second ask is the kept one");
+    }
+
+    #[test]
+    fn the_decoded_map_icons_stay_within_their_budget() {
+        let side = 1024; // 4 MiB each
+        let names: Vec<String> = (0..6).map(|i| format!("MapIcon{i}")).collect();
+        let mut set = icon_set(&names.iter().map(|n| (n.as_str(), side)).collect::<Vec<_>>());
+        let decode =
+            |t: &content::textures::Brti, _: &[u8]| Ok((t.width, t.height, vec![0; (t.width * t.height * 4) as usize]));
+        for n in &names {
+            assert!(set.icon(n, decode).is_ok(), "an icon past the budget is still answered");
+        }
+        assert!(set.decoded_bytes <= MAP_ICONS_DECODED_BYTES);
+        assert_eq!(set.decoded.len(), MAP_ICONS_DECODED_BYTES / (1024 * 1024 * 4));
     }
 
     #[test]
