@@ -35,10 +35,37 @@ Not pouch contents:
 
 ## Checks
 
-A checked place (a chest opened, a heart taken) is a `Bool64bitKey` flag named by the placement's id. The game's setter
+A checked place (a heart taken, a collectible) is a `Bool64bitKey` flag named by the placement's id. The game's setter
 was not found, so each poll compares the container with its copy from the last: a flag gone from 0 to 1 is a check. A
 save loaded puts the flags back as that save had them: a lasting flag going from 1 to 0, or the container replaced,
-says so, and the next poll starts again from the save's flags. The watch runs when a mod subscribes to
+says so, and the next poll starts again from the save's flags. The game's `save.load` says so too: the first poll that
+reads the container after it takes the flags anew and tells `items.checksReset`, the poll that saw the load or, when
+the container could not be read then, a later one (it may come back at the same address with the same ids).
+
+A **chest** is not: its opening never changes its `Bool64bitKey` entry (the save has one for it, at 0). The game keeps
+it in a Bool of its own, `IsTreasureBoxOpen.<the placement's id, in decimal>` (`flags::chest_flag`; Wollie of a
+randomizer team named it on #3645, and checked it on 105 chests): 0 until it is opened, then 1, in every save for every
+chest. Which places are chests is read from the game: each `Bool64bitKey` entry whose id names such a Bool. That list
+is made at each load of the container (a save's load, the container replaced or rewritten in place) and again when the
+Bool table grows or its header is not read (each chest keeping its last value then: one whose Bool is not found is not
+read until it is found again, and compared then; one first read open with no load, its opening not seen, tells
+`items.checksReset`), and each poll reads one byte for each chest; one gone from 0
+to 1 is a check, with the map and the entry's `resets`. A chest whose Bool and `Bool64bitKey` entry both went up is
+told once, and the bulk limit (64) holds for the container's checks and the chests' together. Chests are compared only
+while Link plays or is in an event (`state::in_play`). A save loaded from the title writes its Bools after `save.load`,
+before Link's update first runs, and a map's load may write them: from a load
+until Link plays again, and while a map loads, their values are taken as they are, so a save loaded with a chest open
+reports no check, and a value that changed then is told with `items.checksReset` (a tracker that read its places at the
+load's reset reads them again). The watch turned on while Link plays is no load: its first poll, a game update later,
+compares against the values taken then, so a chest opened in that update is told (turned on while he does not play, the
+values that come are a load's). While Link reads as stopped otherwise (the pause menu, his update not seen for 250 ms),
+nothing is read: a chest opened then is told once he plays. A chest the game resets gone back to 0 is only noted; a
+lasting one back to 0 is a load's, as a lasting `Bool64bitKey` flag back to 0 is (a save loaded from the pause menu
+reaches neither `save.load` nor the container, and its chest Bools change after its map's load, while Link plays):
+that poll tells `items.checksReset` and no check. A save loaded from the pause menu that only opens chests the session
+had shut (a later save) cannot be told from openings: each is told as a check, as its `Bool64bitKey` flags are.
+`flags.placement` and `flags.placements` read a chest by that Bool too (`GameData::placement`): when it is read, it is
+the answer whatever the chest's `Bool64bitKey` entry says. The watch runs when a mod subscribes to
 `items.checked`, `items.checksReset`, or `items.granted`, or a running mod can grant items. A mod that only calls
 `items.held` reads the inventory on demand. A tracker can read an initial placement snapshot, apply checked events
 between snapshots, and refresh after `items.checksReset`.
@@ -298,8 +325,10 @@ nearest whole one (halves up), at least 0. An amount of 0 or less (spending) is 
 
 These cases still need in-game verification:
 
-- A chest opened fires one check with its map and id, and its item one `granted` with the right reason; a pot fires a
-  check with `resets: true`; a save loaded reports no old checks.
+- A chest's item fires one `granted` with the right reason; a pot fires a check with `resets: true`. (A chest opened
+  firing one check with its map and id, a save loaded from the title reporting no old chest, one loaded from the pause
+  menu with fewer chests open telling a reset and no check, and a game over's Try Again (which saves and reloads the
+  map, the flags kept) telling nothing, were seen in game runs.)
 - Loading a pre-grant save within the same session gives the grant again, and loading a save made after the grant
   leaves it saved. Slot deletion, starting a new game in a used slot, and copying a save also need a game run.
 - Grant queues stay separate on Linux and Steam Deck, with and without confinement, and when the Longshot Launcher

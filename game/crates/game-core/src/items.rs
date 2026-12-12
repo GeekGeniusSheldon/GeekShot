@@ -10,9 +10,15 @@
 //!   each add is recorded here and handed over at the next [`poll`];
 //! - songs are not pouch contents: the game keeps them as `IsGet.<actor>` Bool flags, read here at each poll
 //!   ([`crate::songs`] says which songs there are);
-//! - a checked place (a chest opened, a heart taken) is a Bool64bitKey flag named by the placement's 64-bit id. The
+//! - a checked place (a heart taken, a collectible) is a Bool64bitKey flag named by the placement's 64-bit id. The
 //!   game's setter was not found, so the container is compared with its copy from the last poll: each flag that went
 //!   from 0 to 1 is a check;
+//! - a chest opened is not: the game keeps it in a Bool of its own, `IsTreasureBoxOpen.<its id, in decimal>`
+//!   ([`flags::chest_flag`]), and its Bool64bitKey entry stays 0. The places that have such a Bool are the chests:
+//!   each one's Bool is read at each poll, and one gone from 0 to 1 while Link plays or is in an event is a check
+//!   ([`crate::state::in_play`]). A save's load writes them after save.load, before Link plays again, and a map's
+//!   load may: their values are taken as they are then, a reset told when one changed. While Link reads as stopped
+//!   otherwise (the pause menu, a long frame) nothing is read, and an opening then is told once he plays;
 //! - a save loaded puts the flags back as that save had them: a lasting flag (one the game never resets by itself)
 //!   going from 1 to 0, or the container itself replaced, says so ([`Sink::reloaded`]).
 //!
@@ -185,7 +191,7 @@ pub trait Sink {
 /// What this build provides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Features {
-    /// Checks: the Bool64bitKey container (the game's flags).
+    /// Checks: the Bool64bitKey container and the chests' Bools (the game's flags).
     pub checked: bool,
     /// Items reaching the inventory: the pouch's add is in this build.
     pub granted: bool,
@@ -664,11 +670,191 @@ impl Scan {
     }
 }
 
+// ---- the chests: each its own Bool, IsTreasureBoxOpen.<id> ----
+
+/// One of the game's chests: its placement's id, its Bool's value byte (guest address; `None` while the Bool
+/// container does not name it: not read then), whether its Bool64bitKey entry resets, and its value at the last pass.
+#[derive(Debug, Clone, Copy)]
+struct Chest {
+    id: u64,
+    at: Option<u64>,
+    resets: bool,
+    was: bool,
+}
+
+/// What a chests' list was made from: the Bool64bitKey container (its entries' address and size) and the Bool
+/// container's header. Another of either (a save loaded, a table grown) makes the list anew.
+type ChestsFrom = (u64, usize, Option<flags::FlagTable>);
+
+/// The game's chests: a chest's opening sets its own Bool ([`flags::chest_flag`]), never its Bool64bitKey entry, so
+/// the container's compare ([`Scan`]) does not see it. Which places are chests is read from the game itself: each
+/// Bool64bitKey entry (the save's places) whose id names such a Bool, once for each container and at each load (a
+/// millisecond or so), then one byte read for each chest a pass.
+#[derive(Debug, Default)]
+struct Chests {
+    from: Option<ChestsFrom>,
+    list: Vec<Chest>,
+    /// A load was seen (a save's, the container replaced, a bulk change, the watch turned on while Link does not
+    /// play) and Link has not played since: the chests' Bools the game writes meanwhile are the load's, taken as they
+    /// are ([`Chests::take`]).
+    settling: bool,
+}
+
+impl Chests {
+    const fn new() -> Self {
+        Self { from: None, list: Vec::new(), settling: false }
+    }
+
+    /// A chest's Bool now (its low bit), `None` when unreadable, or not named by the Bool container now.
+    fn read(at: Option<u64>) -> Option<bool> {
+        mem::read::<u8>(at?, 0).map(|v| v & 1 != 0)
+    }
+
+    /// The list for the containers now, from the Bool64bitKey entries `now` (at `entries`). `load`: made anew (the
+    /// container rewritten, even in place, or a save's load), each value read as it is, and the load's values taken
+    /// until Link plays ([`settling`](Self::settling)). Else made anew only when the containers are not the ones it
+    /// was made from (a Bool table grown, or not read), each chest keeping its last value, so an opening in that frame
+    /// is still compared. A chest whose Bool is not found then (the Bool container's header not read for a poll) stays
+    /// in the list with its last value and no address: not read, and compared once its Bool is found again.
+    ///
+    /// Whether a chest with no last value was read open outside a load (the Bool table was not read at the load, or
+    /// the Bool is new): its opening was not seen, so a tracker reads its places again.
+    fn follow(&mut self, mgr: GameData, entries: u64, now: &[u8], load: bool) -> bool {
+        let from = (entries, now.len(), mgr.table(FlagKind::Bool));
+        if load {
+            self.settling = true;
+        } else if self.from == Some(from) {
+            return false;
+        }
+        let t0 = host_sys::time::now_ns();
+        let kept: std::collections::HashMap<u64, bool> =
+            if load { Default::default() } else { self.list.iter().map(|c| (c.id, c.was)).collect() };
+        self.list.clear();
+        let mut adopted = false;
+        let stride = flag_layout::BOOL64_STRIDE as usize;
+        let value = FlagKind::Bool.container().value;
+        for e in now.chunks_exact(stride) {
+            let mut id = [0u8; 8];
+            id.copy_from_slice(&e[..8]);
+            let id = u64::from_le_bytes(id);
+            if id == 0 {
+                continue;
+            }
+            let at = mgr.entry(FlagKind::Bool, flags::chest_flag(id)).map(|entry| entry + value);
+            let was = match (kept.get(&id), at) {
+                (Some(&was), _) => was,
+                (None, Some(_)) => {
+                    let open = Self::read(at) == Some(true);
+                    adopted |= open && !load;
+                    open
+                }
+                // (no chest: the place has no such Bool)
+                (None, None) => continue,
+            };
+            self.list.push(Chest { id, at, resets: e[layout::BOOL64_RESETS] != 0, was });
+        }
+        self.from = Some(from);
+        // (at a load: what the list costs to make, and the per-poll reads it brings)
+        host_sys::log::info(&format!(
+            "items: {} chests watched, of {} places ({:.1} ms)",
+            self.list.iter().filter(|c| c.at.is_some()).count(),
+            now.len() / stride,
+            (host_sys::time::now_ns() - t0) as f64 / 1e6
+        ));
+        adopted
+    }
+
+    /// The list for a watch turned on now: each value read as it is. Turned on while Link plays, no load's values are
+    /// on their way, so the first poll, a game update later, compares against these: a chest opened in that update is
+    /// told. Turned on while he does not play (a save loading), the values that come are the load's
+    /// ([`settling`](Self::settling)).
+    fn begin(&mut self, mgr: GameData, entries: u64, now: &[u8]) {
+        self.follow(mgr, entries, now, true);
+        self.settling = !crate::state::in_play(mgr);
+    }
+
+    /// Each value read as it is now, nothing reported: whether one changed (a tracker reads its places again then).
+    fn take(&mut self) -> bool {
+        let mut changed = false;
+        for c in &mut self.list {
+            if let Some(v) = Self::read(c.at) {
+                changed |= c.was != v;
+                c.was = v;
+            }
+        }
+        changed
+    }
+
+    /// Each chest whose Bool went from 0 to 1 since the last pass to `checked`, with `map`; a chest the game resets
+    /// that went back to 0 is only noted. A save's, not the player's (none reported, and `false`): more than
+    /// [`layout::SCAN_MAX`] at once, or a lasting chest back to 0 (only a load does that, as the scan takes a lasting
+    /// flag back to 0: a save loaded from the pause menu reaches neither save.load nor the container).
+    fn compare(&mut self, map: &str, checked: &mut dyn FnMut(Check)) -> bool {
+        let mut ups = Vec::new();
+        let mut load = false;
+        for (i, c) in self.list.iter_mut().enumerate() {
+            let Some(is) = Self::read(c.at) else { continue };
+            if is && !c.was {
+                ups.push(i);
+            }
+            load |= c.was && !is && !c.resets;
+            c.was = is;
+        }
+        if load || ups.len() > layout::SCAN_MAX as usize {
+            return false;
+        }
+        for i in ups {
+            let c = self.list[i];
+            checked(Check { map: map.to_owned(), id: c.id, resets: c.resets });
+        }
+        true
+    }
+
+    /// The chests' pass of a poll whose container was compared (no load): while Link plays or is in an event, each
+    /// opening to `checked`; while a load settles or a map loads, the values taken as they are; while Link reads as
+    /// stopped otherwise (the pause menu, a long frame), nothing read: an opening then is compared once he plays.
+    fn pass(&mut self, mgr: GameData, map: &str, checked: &mut dyn FnMut(Check)) -> Passed {
+        let play = crate::state::in_play(mgr);
+        if self.settling || (!play && crate::state::loading(mgr) == Some(true)) {
+            if play {
+                self.settling = false;
+            }
+            return if self.take() { Passed::Taken } else { Passed::Quiet };
+        }
+        if !play {
+            return Passed::Quiet;
+        }
+        if self.compare(map, checked) {
+            return Passed::Quiet;
+        }
+        self.settling = true;
+        Passed::Bulk
+    }
+
+    fn drop_list(&mut self) {
+        self.from = None;
+        self.list = Vec::new();
+        self.settling = false;
+    }
+}
+
+/// What a [`Chests::pass`] did beside its checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Passed {
+    /// Nothing more.
+    Quiet,
+    /// A load's values taken, one changed: a reset, for a tracker to read them.
+    Taken,
+    /// A save's (past the bulk limit, or a lasting chest back to 0): a reset, no check told.
+    Bulk,
+}
+
 // ---- the poll (the acquire phase) ----
 
 /// The poll's own state (the main thread's).
 struct PollState {
     scan: Scan,
+    chests: Chests,
     buf: Vec<u8>,
     /// Each song's flag at the last poll, `None` not known yet.
     song_was: [Option<bool>; crate::layout::songs::SONGS_MAX],
@@ -683,6 +869,10 @@ struct PollState {
     /// The watch was turned on with a save's places there: their copy was taken then, without a poll, so the next
     /// poll tells `checks_reset` (the checks made while it was off were never compared).
     armed: bool,
+    /// A save's load (save.load) was seen and the places have not been read since: the poll that reads them takes
+    /// them anew and tells `checks_reset`, the one that saw the load or a later one (the container not there, or not
+    /// readable, while the game makes it anew).
+    load_unread: bool,
 }
 
 impl PollState {
@@ -699,6 +889,7 @@ impl PollState {
     const fn new() -> Self {
         Self {
             scan: Scan::new(),
+            chests: Chests::new(),
             buf: Vec::new(),
             song_was: [None; crate::layout::songs::SONGS_MAX],
             song_tag: [0; crate::layout::songs::SONGS_MAX],
@@ -707,6 +898,7 @@ impl PollState {
             load_active: false,
             saves_seen: 0,
             armed: false,
+            load_unread: false,
         }
     }
 }
@@ -738,6 +930,7 @@ pub fn watch(main: &MainThread, on: bool) {
     if on {
         p.loads_seen = LOADS.load(Ordering::Acquire);
         p.load_active = false;
+        p.load_unread = false;
         p.saves_seen = SAVES.load(Ordering::Acquire);
         p.song_was = [None; crate::layout::songs::SONGS_MAX];
         p.song_tag = [0; crate::layout::songs::SONGS_MAX];
@@ -746,6 +939,7 @@ pub fn watch(main: &MainThread, on: bool) {
             let p = &mut *p;
             if let Some(entries) = bool64_now(mgr, &mut p.buf) {
                 p.scan.pass(entries, &p.buf, "", &mut |_| {});
+                p.chests.begin(mgr, entries, &p.buf);
                 p.armed = true;
             }
             for (known, &hash) in p.song_was.iter_mut().zip(&songs().flags) {
@@ -762,7 +956,9 @@ pub fn watch(main: &MainThread, on: bool) {
     }
     if !on {
         p.scan.drop_copy();
+        p.chests.drop_list();
         p.armed = false;
+        p.load_unread = false;
         p.buf = Vec::new();
         let mut recorded = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
         recorded.grants.clear();
@@ -847,18 +1043,39 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
         out.saved = true;
     }
 
-    // the checks: with no save loaded (no container) the copy stays as it was, so the next save's is a reload
+    // the checks: with no save loaded (no container) the copy stays as it was, so the next save's is a reload; a
+    // save.load seen meanwhile is kept for the poll that reads the places, which may be where the last ones were
+    p.load_unread |= reloaded;
     let map = mgr.and_then(crate::state::map).unwrap_or_default();
-    if let Some(entries) = mgr.and_then(|m| bool64_now(m, &mut p.buf)) {
-        if reloaded {
-            // (save.load said so: the copy taken anew, nothing reported)
+    if let Some((m, entries)) = mgr.and_then(|m| bool64_now(m, &mut p.buf).map(|e| (m, e))) {
+        if std::mem::take(&mut p.load_unread) {
+            // (save.load said so: the copy taken anew, nothing reported; the chests' list made anew too)
             p.scan.drop_copy();
             p.scan.pass(entries, &p.buf, &map, &mut |_| {});
+            p.chests.follow(m, entries, &p.buf, true);
             out.checks_reset = true;
         } else {
             let outcome = p.scan.pass(entries, &p.buf, &map, &mut |c| out.checks.push(c));
             out.checks_reset = outcome != ScanOutcome::Compared;
             reloaded = outcome == ScanOutcome::Reloaded;
+            // the chests: their list made anew at the container's load (even rewritten in place), compared where the
+            // container was ([`Chests::pass`]); one the container told too is told once. A chest first read open with
+            // no load is a reset too
+            out.checks_reset |= p.chests.follow(m, entries, &p.buf, outcome != ScanOutcome::Compared);
+            if outcome == ScanOutcome::Compared {
+                let told = &mut out.checks;
+                let passed = p.chests.pass(m, &map, &mut |c| {
+                    if !told.iter().any(|o| o.id == c.id) {
+                        told.push(c);
+                    }
+                });
+                out.checks_reset |= passed != Passed::Quiet;
+                // (the bulk limit holds for the poll's checks together: past it, or the chests a save's, none told)
+                if passed == Passed::Bulk || out.checks.len() > layout::SCAN_MAX as usize {
+                    out.checks.clear();
+                    out.checks_reset = true;
+                }
+            }
         }
     }
     // (a copy taken when the watch was turned on is a new baseline as a first pass's is: told the same way)
@@ -1402,6 +1619,10 @@ mod tests {
     use host_sys::call::CallResult;
     use host_sys::fake;
 
+    /// Held by each test that turns the watch on or reads its epoch: the watch's epoch, the loads seen, the grants
+    /// recorded and the poll's copy are the process's, so two such tests side by side would see each other's.
+    static WATCHING: Mutex<()> = Mutex::new(());
+
     /// F7: a small key's give adds to the count ever got, as the game's own; the undo of a give takes from it what it
     /// takes, and the undo of a take (a key counted when got) adds none to it.
     #[test]
@@ -1444,6 +1665,7 @@ mod tests {
     /// pass's baseline is told, for the tracker to read its places again.
     #[test]
     fn a_watch_turned_on_again_tells_its_new_baseline() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
         const HOLDER: u64 = 0x8e00_0000;
         const MGR: u64 = 0x8e10_0000;
         const ENTRIES: u64 = 0x8e20_0000;
@@ -1477,6 +1699,398 @@ mod tests {
         assert_eq!(polled(), (1, vec![]), "checked while the watch was off: a reset, the tracker reads its places");
         assert_eq!(polled(), (0, vec![]), "told once");
         watch(&main, false);
+    }
+
+    /// A fake save for the chests' tests: the Bool64bitKey entries (`ids`, each at 0) and the Bool container (one
+    /// Bool for each hash of `bools`, each at 0, in a table of `size` slots), Link in play (his update just run). The
+    /// ids are made up.
+    struct FakeSave {
+        bools: Vec<u32>,
+        size: u32,
+    }
+
+    impl FakeSave {
+        const HOLDER: u64 = 0x8e00_0000;
+        const MGR: u64 = 0x8e10_0000;
+        const ENTRIES: u64 = 0x8e20_0000;
+        const BOOLS: u64 = 0x8e30_0000;
+        const TABLE: u64 = 0x8e40_0000;
+
+        fn new(ids: &[u64], bools: &[u32], size: u32) -> Self {
+            fake::reset();
+            locations::reset();
+            for at in [Self::HOLDER, Self::MGR, Self::ENTRIES, Self::BOOLS, Self::TABLE] {
+                fake::map(at, 0x1000);
+            }
+            fake::write_u64(Self::HOLDER, Self::HOLDER + 0x100);
+            fake::write_u64(Self::HOLDER + 0x100, Self::MGR);
+            locations::set(Location::flags_manager, Self::HOLDER);
+            fake::write_u32(Self::MGR + flag_layout::BOOL64_AT, ids.len() as u32);
+            fake::write_u64(Self::MGR + flag_layout::BOOL64_AT + 8, Self::ENTRIES);
+            for (i, &id) in (0u64..).zip(ids) {
+                fake::write_u64(Self::ENTRIES + i * flag_layout::BOOL64_STRIDE, id);
+            }
+            let c = flag_layout::BOOL;
+            fake::write_u64(Self::MGR + c.at + 16, Self::BOOLS);
+            fake::write_u64(Self::MGR + c.at + 24, Self::TABLE);
+            fake::write_u32(Self::MGR + c.at + 36, size);
+            let mut save = Self { bools: Vec::new(), size };
+            for &h in bools {
+                save.add_bool(h);
+            }
+            // (Link in play: his update just ran)
+            fake::set_now(1_000_000_000);
+            crate::player::seen(1);
+            save
+        }
+
+        /// One Bool more, at 0: the container's count grows (its header with it).
+        fn add_bool(&mut self, h: u32) {
+            let i = self.bools.len() as u32;
+            let mut s = h % self.size;
+            while fake::read(Self::TABLE + u64::from(s) * 8, 4) != [0; 4] {
+                s = (s + 1) % self.size;
+            }
+            fake::write_u32(Self::TABLE + u64::from(s) * 8, h);
+            fake::write_u32(Self::TABLE + u64::from(s) * 8 + 4, i);
+            self.bools.push(h);
+            fake::write_u32(Self::MGR + flag_layout::BOOL.at + 8, i + 1);
+        }
+
+        /// The Bool of that hash set to `v`.
+        fn set_bool(&self, h: u32, v: u8) {
+            let c = flag_layout::BOOL;
+            let i = self.bools.iter().position(|&b| b == h).expect("a Bool of the save") as u64;
+            fake::write(Self::BOOLS + i * c.stride + c.value, &[v]);
+        }
+
+        /// The Bool64bitKey entry `i`'s id, its value at 0.
+        fn set_id(i: u64, id: u64) {
+            fake::write_u64(Self::ENTRIES + i * flag_layout::BOOL64_STRIDE, id);
+            fake::write(Self::ENTRIES + i * flag_layout::BOOL64_STRIDE + flag_layout::BOOL64_VALUE, &[0]);
+        }
+
+        /// The Bool64bitKey entry `i`'s value.
+        fn set_entry(i: u64, v: u8) {
+            fake::write(Self::ENTRIES + i * flag_layout::BOOL64_STRIDE + flag_layout::BOOL64_VALUE, &[v]);
+        }
+    }
+
+    /// A chest's Bool's hash: `IsTreasureBoxOpen.<id, in decimal>`.
+    fn chest(id: u64) -> u32 {
+        flags::hash(format!("IsTreasureBoxOpen.{id}").as_bytes())
+    }
+
+    /// One poll: the resets and the checks' ids it told.
+    fn polled(main: &MainThread) -> (u32, Vec<u64>) {
+        let mut t = Told::default();
+        poll(main, &mut t);
+        (t.resets, t.checks)
+    }
+
+    /// Whether the chest reads as done (`flags.placement`).
+    fn done(id: u64) -> Option<bool> {
+        GameData::current()?.placement(id, &mut flags::Bool64Cursor::default())
+    }
+
+    /// A game chest keeps its opened state in a Bool flag of its own, `IsTreasureBoxOpen.<its placement id, in
+    /// decimal>`, not in its Bool64bitKey entry (which the save has for it, and which stays 0): a chest opened in play
+    /// is a check, one a save loaded has open is not, nor one the game's flags take while a map loads. The values a
+    /// load or a map's load brings after the reset are told by another reset, for a tracker to read them. The ids are
+    /// made up.
+    #[test]
+    fn a_chest_opened_is_a_check_and_one_a_load_gives_is_not() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const CHEST_C: u64 = 0x1357_9bdf_0246_8ace;
+        const HEART: u64 = 0x2468_ace0_1357_9bdf;
+        let loading = crate::layout::state::FLAG_LOADING_BANC;
+        let save = FakeSave::new(
+            &[CHEST_A, CHEST_B, CHEST_C, HEART],
+            &[chest(CHEST_A), chest(CHEST_B), chest(CHEST_C), loading],
+            16,
+        );
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "chest A opened in play: its Bool 0 to 1 is a check");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+
+        // a save loaded (the game's save.load reached) that has chest B open: no check. The game writes the save's
+        // Bools in the frames after save.load, before Link's update runs again (from the title, or the pause menu):
+        // a reset once they are there, for a tracker to read chest B open
+        LOADS.fetch_add(1, Ordering::Release);
+        assert_eq!(polled(&main), (1, vec![]), "a save's load: the places taken anew, nothing told");
+        assert_eq!(done(CHEST_B), Some(false), "chest B not written yet");
+        fake::advance(1_000_000_000);
+        save.set_bool(chest(CHEST_B), 1);
+        assert_eq!(polled(&main), (1, vec![]), "a save's chest written before Link plays again: a reset, no check");
+        assert_eq!(done(CHEST_B), Some(true), "what a tracker reads at that reset");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+        crate::player::seen(1);
+        assert_eq!(polled(&main), (0, vec![]), "Link in play again: still nothing");
+
+        // the game's flags taken while a map loads (its loading flag set): no check either, a reset for each change
+        save.set_bool(loading, 1);
+        save.set_bool(chest(CHEST_A), 0);
+        assert_eq!(polled(&main), (1, vec![]), "chest A shut while the map loads");
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (1, vec![]), "set while the map loads: a save's, not an opening");
+        save.set_bool(loading, 0);
+        assert_eq!(polled(&main), (0, vec![]), "the load over: nothing");
+
+        // chest C's Bool and its Bool64bitKey entry both set in one frame: one check
+        save.set_bool(chest(CHEST_C), 1);
+        FakeSave::set_entry(2, 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_C]), "told once");
+        watch(&main, false);
+    }
+
+    /// A chest opened while the host reads Link as stopped (his update not seen for a while, no event, no map
+    /// loading: a long frame, or the pause menu's own read) is held, not taken as it is: it is told once he plays
+    /// again. Only a load (a save's, a map's) takes the values as they are. The ids are made up.
+    #[test]
+    fn a_chest_opened_while_link_reads_stopped_is_told_when_he_plays() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        let save = FakeSave::new(&[CHEST_A], &[chest(CHEST_A)], 16);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+        fake::advance(1_000_000_000);
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![]), "Link read as stopped: held");
+        crate::player::seen(1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "he plays again: the check told");
+        watch(&main, false);
+    }
+
+    /// The watch is turned on at a frame's end and first polled a game update later. Turned on while Link plays, no
+    /// load's values are on their way: a chest opened in that update is a check, as a Bool64bitKey flag set then is,
+    /// beside the reset that tells the new baseline. Turned on while he does not play (a save loading), the values
+    /// that come are still the load's: a reset, no check. The ids are made up.
+    #[test]
+    fn a_chest_opened_before_the_watchs_first_poll_is_told() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const HEART: u64 = 0x2468_ace0_1357_9bdf;
+        let save = FakeSave::new(&[CHEST_A, CHEST_B, HEART], &[chest(CHEST_A), chest(CHEST_B)], 16);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        save.set_bool(chest(CHEST_A), 1);
+        FakeSave::set_entry(2, 1);
+        assert_eq!(polled(&main), (1, vec![HEART, CHEST_A]), "both since the watch went on, in play: both told");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+        watch(&main, false);
+
+        // (Link's update not seen for a while: a save loading)
+        fake::advance(1_000_000_000);
+        watch(&main, true);
+        save.set_bool(chest(CHEST_B), 1);
+        assert_eq!(polled(&main), (1, vec![]), "turned on in a load: chest B is the load's, a reset and no check");
+        crate::player::seen(1);
+        assert_eq!(polled(&main), (0, vec![]), "Link in play: nothing more");
+        watch(&main, false);
+    }
+
+    /// A save loaded from the pause menu reaches neither save.load nor the container (seen in the game: the save's
+    /// chest Bools change after its map's load, while Link plays): a lasting chest back to 0 is a load's, as a lasting
+    /// Bool64bitKey flag back to 0 is the scan's. That poll tells a reset and no check (a chest the loaded save has
+    /// open is not an opening); a chest the game resets by itself back to 0 is only noted. The ids are made up.
+    #[test]
+    fn a_lasting_chest_back_to_0_is_a_load_a_reset_and_no_check() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const SHOP: u64 = 0x1357_9bdf_0246_8ace;
+        let save = FakeSave::new(&[CHEST_A, CHEST_B, SHOP], &[chest(CHEST_A), chest(CHEST_B), chest(SHOP)], 16);
+        // (the shop's chest: its Bool64bitKey entry resets)
+        fake::write(FakeSave::ENTRIES + 2 * flag_layout::BOOL64_STRIDE + layout::BOOL64_RESETS as u64, &[1]);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+        save.set_bool(chest(CHEST_A), 1);
+        save.set_bool(chest(SHOP), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A, SHOP]), "both opened in play");
+        save.set_bool(chest(SHOP), 0);
+        assert_eq!(polled(&main), (0, vec![]), "the shop's chest shut by the game: only noted");
+
+        // (a save loaded from the pause menu, in play: chest A shut in it, chest B open)
+        save.set_bool(chest(CHEST_A), 0);
+        save.set_bool(chest(CHEST_B), 1);
+        assert_eq!(polled(&main), (1, vec![]), "a lasting chest back to 0: a load's, a reset and no check");
+        assert_eq!((done(CHEST_A), done(CHEST_B)), (Some(false), Some(true)), "what a tracker reads then");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "chest A opened again: told");
+        watch(&main, false);
+    }
+
+    /// A save's load seen (save.load) in a poll that cannot read the places (the container's count at 0 while the
+    /// game makes it anew) is still that save's load at the next poll that reads them, though they are at the same
+    /// address with the same ids: the places taken anew and a reset told, and what the save has done (a heart, an open
+    /// chest) is no check. The ids are made up.
+    #[test]
+    fn a_load_seen_while_the_places_are_not_read_is_told_once_they_are() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const HEART: u64 = 0x2468_ace0_1357_9bdf;
+        let save = FakeSave::new(&[CHEST_A, CHEST_B, HEART], &[chest(CHEST_A), chest(CHEST_B)], 16);
+        let count = |n: u32| fake::write_u32(FakeSave::MGR + flag_layout::BOOL64_AT, n);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "chest A opened in play");
+
+        // (a save loaded that has the heart and chest B too: its load seen while the places are not read)
+        count(0);
+        LOADS.fetch_add(1, Ordering::Release);
+        assert_eq!(polled(&main), (0, vec![]), "the load seen, no place read: nothing to tell yet");
+        FakeSave::set_entry(2, 1);
+        save.set_bool(chest(CHEST_B), 1);
+        count(3);
+        assert_eq!(polled(&main), (1, vec![]), "the places read again: the load's reset, no check");
+        assert_eq!((done(CHEST_B), done(HEART)), (Some(true), Some(true)), "what a tracker reads at that reset");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+        watch(&main, false);
+    }
+
+    /// A chest the game shuts again by itself (its Bool64bitKey entry resets: a minigame's) is a check at each
+    /// opening, with `resets` as its entry says; a lasting chest's check says `resets: false`. The ids are made up.
+    #[test]
+    fn a_chest_the_game_resets_is_told_at_each_opening_with_its_entrys_resets() {
+        /// The checks a poll told: each id and its `resets`.
+        #[derive(Default)]
+        struct Kinds(Vec<(u64, bool)>);
+        impl Sink for Kinds {
+            fn checked(&mut self, check: &Check) {
+                self.0.push((check.id, check.resets));
+            }
+        }
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const SHOP: u64 = 0x1357_9bdf_0246_8ace;
+        let save = FakeSave::new(&[CHEST_A, SHOP], &[chest(CHEST_A), chest(SHOP)], 16);
+        fake::write(FakeSave::ENTRIES + flag_layout::BOOL64_STRIDE + layout::BOOL64_RESETS as u64, &[1]);
+        let main = MainThread::for_tests();
+        let told = || {
+            let mut k = Kinds::default();
+            poll(&main, &mut k);
+            k.0
+        };
+        watch(&main, true);
+        assert_eq!(told(), vec![], "the places taken as the watch went on");
+        save.set_bool(chest(CHEST_A), 1);
+        save.set_bool(chest(SHOP), 1);
+        assert_eq!(told(), vec![(CHEST_A, false), (SHOP, true)], "each with its entry's resets");
+        for _ in 0..3 {
+            save.set_bool(chest(SHOP), 0);
+            assert_eq!(told(), vec![], "shut again by the game: nothing told");
+            save.set_bool(chest(SHOP), 1);
+            assert_eq!(told(), vec![(SHOP, true)], "opened again: one check");
+            assert_eq!(told(), vec![], "told once");
+        }
+        watch(&main, false);
+    }
+
+    /// The chests' list follows the save's places: a container rewritten in place (same address, same count, other
+    /// ids: the scan's reload) makes the list anew, so a chest of the new places is watched; and a Bool table grown in
+    /// play keeps each chest's last value, so a chest opened in that frame is still told. The ids are made up.
+    #[test]
+    fn the_chests_list_follows_a_rewritten_container_and_a_grown_table() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_C: u64 = 0x1357_9bdf_0246_8ace;
+        const CHEST_D: u64 = 0x5a5a_0f0f_3c3c_9696;
+        const OTHER: u32 = 0x1234_5678;
+        let mut save = FakeSave::new(&[CHEST_A, CHEST_C], &[chest(CHEST_A), chest(CHEST_C), chest(CHEST_D)], 16);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+
+        // (the Bool table grows by one Bool as chest A opens)
+        save.add_bool(OTHER);
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "the table grown: chest A's opening still told");
+
+        // (the container rewritten in place: chest D where chest C was)
+        FakeSave::set_id(1, CHEST_D);
+        assert_eq!(polled(&main), (1, vec![]), "another id in a place: a reload");
+        assert_eq!(polled(&main), (0, vec![]), "Link in play: nothing");
+        save.set_bool(chest(CHEST_D), 1);
+        assert_eq!(polled(&main), (0, vec![CHEST_D]), "chest D opened: watched");
+        watch(&main, false);
+    }
+
+    /// The Bool container's header not read for a poll (here its table's size at 0) while the Bool64bitKey container
+    /// still compares: the chests keep their last values and are not read from their old addresses, so a chest opened
+    /// meanwhile is told once the table is read again. A save's load in such a gap knows no chest at its reset: the
+    /// chests it has open are told by another reset once they are read. The ids are made up.
+    #[test]
+    fn a_chest_opened_while_the_bool_table_is_not_read_is_told_once_it_is() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
+        let save = FakeSave::new(&[CHEST_A, CHEST_B], &[chest(CHEST_A), chest(CHEST_B)], 16);
+        let size = |n: u32| fake::write_u32(FakeSave::MGR + flag_layout::BOOL.at + 36, n);
+        let main = MainThread::for_tests();
+        watch(&main, true);
+        assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+
+        size(0);
+        assert_eq!(polled(&main), (0, vec![]), "the Bool table not read: nothing told");
+        save.set_bool(chest(CHEST_A), 1);
+        assert_eq!(polled(&main), (0, vec![]), "nor read from the old addresses");
+        size(16);
+        assert_eq!(polled(&main), (0, vec![CHEST_A]), "the table read again: chest A's opening told");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+
+        // (a save's load while the table is not read: chest A shut in it, chest B open)
+        size(0);
+        LOADS.fetch_add(1, Ordering::Release);
+        assert_eq!(polled(&main), (1, vec![]), "a save's load: its reset, no chest read");
+        save.set_bool(chest(CHEST_A), 0);
+        save.set_bool(chest(CHEST_B), 1);
+        size(16);
+        assert_eq!(polled(&main), (1, vec![]), "the table read again, chest B open: a reset, no check");
+        assert_eq!((done(CHEST_A), done(CHEST_B)), (Some(false), Some(true)), "what a tracker reads at that reset");
+        assert_eq!(polled(&main), (0, vec![]), "told once");
+        watch(&main, false);
+    }
+
+    /// The bulk limit ([`layout::SCAN_MAX`]) holds for a poll's checks all together, the chests' and the container's:
+    /// past it, no check is told, only the reset (as `checksReset` says). The ids are made up.
+    #[test]
+    fn the_bulk_limit_holds_for_the_chests_and_the_container_together() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let max = layout::SCAN_MAX as usize;
+        let chests: Vec<u64> = (0..=max as u64).map(|i| 0x7000_0000_0000_0000 + i).collect();
+        let others: Vec<u64> = (0..max as u64).map(|i| 0x6000_0000_0000_0000 + i).collect();
+        let ids: Vec<u64> = chests.iter().chain(&others).copied().collect();
+        let bools: Vec<u32> = chests.iter().map(|&id| chest(id)).collect();
+        let main = MainThread::for_tests();
+        // (half the limit and more of each, past it together; every chest, past it alone, and one other place)
+        for (opened, taken, what) in [
+            (max / 2 + 8, max / 2 + 8, "past the limit together: the reset alone"),
+            (max + 1, 1, "the chests past the limit: no check of the other place either"),
+        ] {
+            let save = FakeSave::new(&ids, &bools, 256);
+            watch(&main, true);
+            assert_eq!(polled(&main), (1, vec![]), "the places taken as the watch went on");
+            for &id in &chests[..opened] {
+                save.set_bool(chest(id), 1);
+            }
+            for i in 0..taken {
+                FakeSave::set_entry((chests.len() + i) as u64, 1);
+            }
+            assert_eq!(polled(&main), (1, vec![]), "{what}");
+            watch(&main, false);
+        }
     }
 
     #[test]
@@ -1568,6 +2182,7 @@ mod tests {
 
     #[test]
     fn a_give_or_take_inside_the_pouchs_own_add_is_not_now() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
         // (Q5: a mod's listener of items.pouchAdd calling items.remove or items.give: the game's add would run inside
         // itself and the outer add's tag be lost; it is refused before the game is called)
         let main = MainThread::for_tests();
@@ -1585,6 +2200,7 @@ mod tests {
 
     #[test]
     fn an_add_is_matched_to_its_return_on_its_thread() {
+        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
         let mut raw = guest::Ctx::zeroed();
         let mut g = GuestCtx::new(&mut raw);
         ADDS.with_borrow_mut(|a| (a.tag, a.giving) = (7, true));

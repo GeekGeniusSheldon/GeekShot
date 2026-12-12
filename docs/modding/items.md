@@ -29,7 +29,8 @@ another player arrives without a check. Keep them apart. What a chest itself hol
 Both need `items.read`, and fire after `update` at the frame's serial point, once for each check and each item, in the
 order the game made them. The game adds items on its own threads; they are told at the next frame.
 While a mod listens to `checked`, `checksReset` or `granted`, or a running mod holds `items.grant`, the game compares
-the save's whole list of places every frame: listen only while the mod needs the events.
+the save's whole list of places, and each chest's own switch, every frame: listen only while the mod needs the
+events.
 
 When the game takes the save's places anew (a save loaded, the list replaced, the watch on again after no mod kept it on), no `checked` is told for them:
 `checksReset` (`{ frame }`) says so, and a tracker reads its places again (`flags.placements`). Each `granted` says
@@ -52,7 +53,16 @@ chest is which) are not in the API yet; a tracker keeps its own table from id to
 
 - **Checks**: anything whose done state the save keeps by its placement: chests, heart containers, pieces of heart and
   other collectibles. Places the game sets back by itself (pots, grass, some enemies) come with `resets: true`: they are
-  no lasting check, and most mods skip them. A save loaded does not report the places that save already had done.
+  no lasting check, and most mods skip them. A chest is told by its own switch, which its opening sets
+  (`IsTreasureBoxOpen.<its id, in decimal>`: [flag names](flag-names.md#chests-and-gold-skulltulas)).
+- **A save loaded** tells `checksReset`, and no check for the places that save already had done, with one exception.
+  From the title, the game writes the save's chests a little after the load's `checksReset`: another `checksReset` is
+  told then, for a tracker to read its places again (a map's load that sets a chest is told the same way). A save
+  loaded from the pause menu shows no load to the game's watch, only what it changes. When it puts back a lasting
+  check the session had made (a chest with `resets: false` shut again, or such a place undone), `checksReset` is told
+  and no check; a chest the game sets back by itself (`resets: true`) shutting says nothing. The exception: when it
+  only has more places done than the session (a later save), nothing is put back, and each of those places is told as
+  a check, as if Link had just made it (past 64 in one frame, `checksReset` instead).
 - **Items**: everything that goes into Link's pouch (items, ammunition, masks, pieces of heart, Gold Skulltula tokens)
   and songs (`reason: "learned"`).
 - **Not items here**: rupees, hearts and heart containers (`player.state()` has them).

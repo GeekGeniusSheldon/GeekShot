@@ -695,7 +695,8 @@ impl GameFlagsApi for Services {
             Some(i) => p.cursors.remove(i).1,
             None => game_core::flags::Bool64Cursor::default(),
         };
-        let done = data.bool64(key, &mut cursor);
+        // (a chest by its own Bool, IsTreasureBoxOpen.<id>; another placement by its Bool64bitKey flag)
+        let done = data.placement(key, &mut cursor);
         if p.cursors.len() >= PLACEMENT_CURSORS {
             p.cursors.remove(0);
         }
@@ -729,7 +730,7 @@ impl GameFlagsApi for Services {
             keys.push(key);
         }
         let done = game_core::flags::GameData::current()
-            .and_then(|d| d.bool64_many(&keys))
+            .map(|d| d.placements(&keys))
             .unwrap_or_else(|| vec![None; keys.len()]);
         let values = done.into_iter().map(|d| d.map_or(serde_json::Value::Null, serde_json::Value::Bool)).collect();
         Json::tree(serde_json::Value::Array(values))
@@ -1026,5 +1027,104 @@ mod tests {
         let loaded = game_core::watch::MapEvent::Loaded { map: "Woods".into(), from };
         services.map_event(&main, &mut Deaf, loaded, 2);
         assert!(layers.opened(&content::layers::key("Tex/Kept_Across_Maps.bntx.zs")));
+    }
+
+    /// A fake game's flags: the Bool64bitKey entries (`list`: each id and its value; `None` the list absent) and the
+    /// chests' `IsTreasureBoxOpen.<id>` Bools (each chest's id and its value).
+    fn fake_flags(list: Option<&[(u64, u8)]>, chests: &[(u64, u8)]) {
+        use game_core::layout::flags as layout;
+        use game_core::locations::{Location, fake as places};
+        use host_sys::fake;
+        const HOLDER: u64 = 0x8000_0000;
+        const MGR: u64 = 0x8001_0000;
+        const ENTRIES: u64 = 0x8002_0000;
+        const BOOLS: u64 = 0x8003_0000;
+        const TABLE: u64 = 0x8004_0000;
+        fake::reset();
+        places::reset();
+        for at in [HOLDER, MGR, ENTRIES, BOOLS, TABLE] {
+            fake::map(at, 0x1000);
+        }
+        fake::write_u64(HOLDER, HOLDER + 0x100);
+        fake::write_u64(HOLDER + 0x100, MGR);
+        places::set(Location::flags_manager, HOLDER);
+        if let Some(list) = list {
+            for (i, &(id, v)) in (0u64..).zip(list) {
+                fake::write_u64(ENTRIES + i * layout::BOOL64_STRIDE, id);
+                fake::write(ENTRIES + i * layout::BOOL64_STRIDE + layout::BOOL64_VALUE, &[v]);
+            }
+            fake::write_u32(MGR + layout::BOOL64_AT, list.len() as u32);
+            fake::write_u64(MGR + layout::BOOL64_AT + 8, ENTRIES);
+        }
+        let c = layout::BOOL;
+        let hash = |id: u64| flag_hash(&format!("IsTreasureBoxOpen.{id}"));
+        fake::write_u32(MGR + c.at + 8, chests.len() as u32);
+        fake::write_u64(MGR + c.at + 16, BOOLS);
+        fake::write_u64(MGR + c.at + 24, TABLE);
+        fake::write_u32(MGR + c.at + 36, 64);
+        for (i, &(id, v)) in (0u32..).zip(chests) {
+            let mut s = hash(id) % 64;
+            while fake::read(TABLE + u64::from(s) * 8, 4) != [0; 4] {
+                s = (s + 1) % 64;
+            }
+            fake::write_u32(TABLE + u64::from(s) * 8, hash(id));
+            fake::write_u32(TABLE + u64::from(s) * 8 + 4, i);
+            fake::write(BOOLS + u64::from(i) * c.stride + c.value, &[v]);
+        }
+    }
+
+    /// `flags.placement` of each id, then `flags.placements` of them all.
+    fn placements_read(ids: &[u64]) -> (Vec<Option<bool>>, serde_json::Value) {
+        let main = MainThread::for_tests();
+        let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
+        let services = Services::for_tests(disk as std::sync::Arc<dyn crate::disk::Disk>);
+        let me = ModId::new("features/flags");
+        let mut host = Unasked;
+        let mut cx = CallCx::on_main(&main, &me, &mut host);
+        let one = ids
+            .iter()
+            .map(|id| GameFlagsApi::placement(&services, &mut cx, &format!("{id:016x}")).expect("an id"))
+            .collect();
+        let list = Json::tree(serde_json::Value::Array(
+            ids.iter().map(|id| serde_json::Value::String(format!("{id:016x}"))).collect(),
+        ))
+        .expect("a list");
+        let many = GameFlagsApi::placements(&services, &mut cx, &list).and_then(|j| j.to_value()).expect("read");
+        (one, many)
+    }
+
+    /// A game chest opened is a placement done: the game keeps it in the Bool `IsTreasureBoxOpen.<its id, in decimal>`,
+    /// and its Bool64bitKey entry stays 0. `flags.placement` and `flags.placements` read that Bool for it; a placement
+    /// with no such Bool (a heart) still reads its Bool64bitKey flag. The ids are made up.
+    #[test]
+    fn a_chest_opened_reads_as_its_placement_done() {
+        const CHEST: u64 = 0x0a1b_2c3d_4e5f_6071;
+        const SHUT: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const HEART: u64 = 0x2468_ace0_1357_9bdf;
+        fake_flags(Some(&[(CHEST, 0), (SHUT, 0), (HEART, 1)]), &[(CHEST, 1), (SHUT, 0)]);
+        let (one, many) = placements_read(&[CHEST, SHUT, HEART]);
+        assert_eq!(one, [Some(true), Some(false), Some(true)], "the opened chest done, the shut one not");
+        assert_eq!(many, serde_json::json!([true, false, true]), "in one pass, the same");
+    }
+
+    /// A chest's own Bool, when the game has it, is what says whether it is open: a Bool64bitKey entry set beside a
+    /// shut chest's Bool does not make it done. And `flags.placements` reads the chests' Bools when the Bool64bitKey
+    /// list is not there, as `flags.placement` does: the two answer the same. The ids are made up.
+    #[test]
+    fn a_chests_own_bool_answers_for_it_in_both_reads() {
+        const SHUT: u64 = 0xf7e6_d5c4_b3a2_9180;
+        const OPEN: u64 = 0x1357_9bdf_0246_8ace;
+        const HEART: u64 = 0x2468_ace0_1357_9bdf;
+        // (the shut chest's Bool64bitKey entry at 1, its Bool at 0)
+        fake_flags(Some(&[(SHUT, 1), (OPEN, 0), (HEART, 1)]), &[(SHUT, 0), (OPEN, 1)]);
+        let (one, many) = placements_read(&[SHUT, OPEN, HEART]);
+        assert_eq!(one, [Some(false), Some(true), Some(true)], "the shut chest by its Bool");
+        assert_eq!(many, serde_json::json!([false, true, true]), "in one pass, the same");
+
+        // (no Bool64bitKey list: the chests by their Bools still, the heart not known)
+        fake_flags(None, &[(SHUT, 0), (OPEN, 1)]);
+        let (one, many) = placements_read(&[SHUT, OPEN, HEART]);
+        assert_eq!(one, [Some(false), Some(true), None], "one by one");
+        assert_eq!(many, serde_json::json!([false, true, null]), "in one pass, the same");
     }
 }

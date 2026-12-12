@@ -157,6 +157,18 @@ pub fn event_running() -> bool {
     event() == Some(true)
 }
 
+/// Whether Link is playing or in an event now ([`Mode::Play`] or [`Mode::Movie`], the map not read): what changes in the
+/// save then is mostly the player's doing: a save loaded from the title writes its flags before Link's update first
+/// runs, and a map's load while it loads (one loaded from the pause menu writes them in play, after its map's load).
+#[must_use]
+pub fn in_play(mgr: GameData) -> bool {
+    let since = crate::player::seen_ns().map(|seen| host_sys::time::now_ns() - seen);
+    matches!(
+        mode_of(true, since, loading(mgr) == Some(true), event() == Some(true), crate::video::movie_playing()),
+        Mode::Play | Mode::Movie
+    )
+}
+
 /// The mode by the host's rules, in this order: the title (no map, Link never updated or not for [`IN_MAP_NS`]), a
 /// load, an event, play (Link updated within [`PLAYER_PRESENT_NS`]), a movie, else paused.
 fn mode_of(has_map: bool, since_seen: Option<i64>, loading: bool, event: bool, movie: bool) -> Mode {
