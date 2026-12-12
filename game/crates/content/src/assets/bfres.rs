@@ -7,7 +7,8 @@
 //! its bytes and a NUL, 2-aligned) and relocation table (`_RLT`: sections of pointers, each pointer a u64 offset from the
 //! file's start until the game relocates it); one model (FMDL: its name, skeleton, materials); a material (FMAT, 0xB0
 //! bytes each) names its textures by an array of string pointers (+0x20, the count at +0xA2); a skeleton (FSKL) its
-//! bones (0x58 bytes each, the name first; the count at +0x38).
+//! bones (0x58 bytes each, the name first; the count at +0x38); its shapes (FSHP, 0x60 bytes each, the array at the
+//! model's +0x28 and the count at +0x6A) each a material's part of the mesh ([`Shape`] says where each field is).
 //!
 //! A rename changes no structure: the new names are strings added to the pool (in the room the file has between its
 //! pool and its GPU buffers, the pool's section grown over them; or, where there is none, after everything, before the
@@ -126,6 +127,13 @@ pub enum BfresError {
     /// The file's name pointer is not relocated.
     #[error("the file's name is not a pointer the file relocates")]
     FileNameNotRelocated,
+    /// The shapes, their meshes or their bone lists are past the file's end, or a shape names a material or bone the
+    /// model has not.
+    #[error("a BFRES whose shapes are past its end")]
+    ShapesPastEnd,
+    /// The shapes' levels of detail and bone lists are more than [`MAX_LISTED`] entries together.
+    #[error("a BFRES whose shapes are too many to list")]
+    ShapesTooMany,
 }
 
 impl BfresError {
@@ -159,6 +167,8 @@ impl BfresError {
             BfresError::TooManyPointers => "bfres.too_many_pointers",
             BfresError::TextureNotRelocated => "bfres.texture_not_relocated",
             BfresError::FileNameNotRelocated => "bfres.file_name_not_relocated",
+            BfresError::ShapesPastEnd => "bfres.shapes_past_end",
+            BfresError::ShapesTooMany => "bfres.shapes_too_many",
         }
     }
 }
@@ -412,6 +422,103 @@ pub fn skeleton(b: &[u8]) -> Result<Vec<Bone>, BfresError> {
             scale: [fl(0x30), fl(0x34), fl(0x38)],
             rotation,
             translation: [fl(0x4C), fl(0x50), fl(0x54)],
+        });
+    }
+    Ok(out)
+}
+
+/// A shape of the model (FSHP, 0x60 bytes each): the part of the mesh one material draws, at every level of detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shape {
+    /// Its name (+0x08; the game's are `<mesh>__<material>`).
+    pub name: String,
+    /// Its material's index (+0x52) in [`materials`]' order.
+    pub material: usize,
+    /// The bone it hangs on (+0x54), an index of the skeleton: the one whose visibility shows it.
+    pub bone: usize,
+    /// Its vertices (its vertex buffer's count, FVTX +0x50).
+    pub vertices: u32,
+    /// The most bones one vertex is weighted to (+0x5a; 0: rigid on [`Shape::bone`]).
+    pub skin: u8,
+    /// Each level of detail's index count, the most detailed first (the meshes at +0x18, 0x38 bytes each, the count
+    /// at +0x2c; how many at +0x5b).
+    pub lods: Vec<u32>,
+    /// The bones its vertices are weighted to (+0x20, u16 skeleton indices; how many at +0x58).
+    pub skinned: Vec<usize>,
+}
+
+const SHAPE_SIZE: u64 = 0x60;
+const MESH_SIZE: u64 = 0x38;
+const MAX_SHAPES: usize = 4096;
+/// The shapes' levels of detail and weighted bones listed, all the shapes' together, at most (a model's are a few
+/// thousand: a file whose lists are longer is refused before they are read).
+pub const MAX_LISTED: usize = 1 << 18;
+
+/// Each material's name (FMAT +0x08), in the model's order: the order a shape's [`Shape::material`] counts in.
+pub fn materials(b: &[u8]) -> Result<Vec<String>, BfresError> {
+    let f = Fres::open(b)?;
+    (0..f.nmat)
+        .map(|i| {
+            let s = f.str_at(r64(b, f.mats + FMAT_SIZE * i as u64 + 8)).ok_or(BfresError::MaterialsPastEnd)?;
+            Ok(crate::bin::lossy(s))
+        })
+        .collect()
+}
+
+/// The model's shapes, in its order (`mod shapes`' reading). Each index a shape names (its material, its bone, the
+/// bones it is weighted to) is checked against the model's; a shape weighted to more bones than the model has, or
+/// lists longer than [`MAX_LISTED`] all together, are refused before they are read.
+pub fn shapes(b: &[u8]) -> Result<Vec<Shape>, BfresError> {
+    shapes_within(b, MAX_LISTED)
+}
+
+/// [`shapes`] with `limit` the entries listed at most.
+fn shapes_within(b: &[u8], limit: usize) -> Result<Vec<Shape>, BfresError> {
+    let f = Fres::open(b)?;
+    let (at, n) = (r64(b, f.fmdl + 0x28), r16(b, f.fmdl + 0x6A) as usize);
+    if n > MAX_SHAPES || (n > 0 && !f.fits(at, SHAPE_SIZE * n as u64)) {
+        return Err(BfresError::ShapesPastEnd);
+    }
+    let mut out = Vec::with_capacity(n);
+    let mut listed = 0usize;
+    for i in 0..n {
+        let p = at + SHAPE_SIZE * i as u64;
+        if &b[p as usize..p as usize + 4] != b"FSHP" {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        let name = f.str_at(r64(b, p + 8)).ok_or(BfresError::ShapesPastEnd)?;
+        let (material, bone) = (r16(b, p + 0x52) as usize, r16(b, p + 0x54) as usize);
+        if material >= f.nmat || bone >= f.nbones {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        let vtx = r64(b, p + 0x10);
+        if !f.fits(vtx, 0x58) || &b[vtx as usize..vtx as usize + 4] != b"FVTX" {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        let (nskin, skin, nmesh) = (r16(b, p + 0x58) as usize, b[p as usize + 0x5A], u64::from(b[p as usize + 0x5B]));
+        let (meshes, skin_at) = (r64(b, p + 0x18), r64(b, p + 0x20));
+        if nskin > f.nbones {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        listed = listed.saturating_add(nskin).saturating_add(nmesh as usize);
+        if listed > limit {
+            return Err(BfresError::ShapesTooMany);
+        }
+        if (nmesh > 0 && !f.fits(meshes, MESH_SIZE * nmesh)) || (nskin > 0 && !f.fits(skin_at, 2 * nskin as u64)) {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        let skinned = (0..nskin).map(|k| r16(b, skin_at + 2 * k as u64) as usize).collect::<Vec<_>>();
+        if skinned.iter().any(|&k| k >= f.nbones) {
+            return Err(BfresError::ShapesPastEnd);
+        }
+        out.push(Shape {
+            name: crate::bin::lossy(name),
+            material,
+            bone,
+            vertices: r32(b, vtx + 0x50),
+            skin,
+            lods: (0..nmesh).map(|j| r32(b, meshes + MESH_SIZE * j + 0x2C)).collect(),
+            skinned,
         });
     }
     Ok(out)
@@ -699,6 +806,77 @@ pub mod make {
         put_u32(&mut b, 0x1C, n as u32);
         b
     }
+
+    /// A made-up shape for [`with_shapes`].
+    #[derive(Debug, Clone, Copy)]
+    pub struct MadeShape<'a> {
+        /// Its name.
+        pub name: &'a str,
+        /// Its material's index (the model of [`bfres`] has one).
+        pub material: u16,
+        /// The bone it hangs on.
+        pub bone: u16,
+        /// Its vertices.
+        pub vertices: u32,
+        /// The most bones a vertex is weighted to.
+        pub skin: u8,
+        /// Each level of detail's index count.
+        pub lods: &'a [u32],
+        /// The bones it is weighted to.
+        pub skinned: &'a [u16],
+    }
+
+    /// The model `b` (from [`bfres`]) with its one material named `material` and these shapes, put after everything
+    /// (the readers read them where the model points).
+    #[must_use]
+    pub fn with_shapes(mut b: Vec<u8>, material: &str, shapes: &[MadeShape<'_>]) -> Vec<u8> {
+        let add = |b: &mut Vec<u8>, bytes: &[u8]| -> u64 {
+            while !b.len().is_multiple_of(8) {
+                b.push(0);
+            }
+            let at = b.len();
+            b.extend_from_slice(bytes);
+            at as u64
+        };
+        let name = |s: &str| [&(s.len() as u16).to_le_bytes()[..], s.as_bytes(), &[0]].concat();
+        let fmdl = 0x100usize;
+        let mat_name = add(&mut b, &name(material));
+        put_u64(&mut b, 0x1C0 + 8, mat_name);
+        let mut records = Vec::new();
+        for s in shapes {
+            let n = add(&mut b, &name(s.name));
+            let mut fvtx = vec![0u8; 0x58];
+            fvtx[..4].copy_from_slice(b"FVTX");
+            put_u32(&mut fvtx, 0x50, s.vertices);
+            let vtx = add(&mut b, &fvtx);
+            let mut meshes = vec![0u8; 0x38 * s.lods.len()];
+            for (j, &count) in s.lods.iter().enumerate() {
+                put_u32(&mut meshes, 0x38 * j + 0x24, 3);
+                put_u32(&mut meshes, 0x38 * j + 0x28, 1);
+                put_u32(&mut meshes, 0x38 * j + 0x2C, count);
+            }
+            let mesh_at = add(&mut b, &meshes);
+            let skin_at = add(&mut b, &s.skinned.iter().flat_map(|k| k.to_le_bytes()).collect::<Vec<_>>());
+            let mut r = vec![0u8; 0x60];
+            r[..4].copy_from_slice(b"FSHP");
+            put_u64(&mut r, 0x08, n);
+            put_u64(&mut r, 0x10, vtx);
+            put_u64(&mut r, 0x18, mesh_at);
+            put_u64(&mut r, 0x20, skin_at);
+            put_u16(&mut r, 0x52, s.material);
+            put_u16(&mut r, 0x54, s.bone);
+            put_u16(&mut r, 0x58, s.skinned.len() as u16);
+            r[0x5A] = s.skin;
+            r[0x5B] = s.lods.len() as u8;
+            records.extend_from_slice(&r);
+        }
+        let at = add(&mut b, &records);
+        put_u64(&mut b, fmdl + 0x28, at);
+        put_u16(&mut b, fmdl + 0x6A, shapes.len() as u16);
+        let n = b.len();
+        put_u32(&mut b, 0x1C, n as u32);
+        b
+    }
 }
 
 #[cfg(test)]
@@ -723,6 +901,45 @@ mod tests {
         assert_eq!(s[1].rotation, Rotation::Euler([0.0, 0.5, 0.0]));
         assert_eq!(s[1].translation, [0.0, 2.0, 0.0]);
         assert!(skeleton(b"not a model").is_err());
+    }
+
+    #[test]
+    fn reads_the_shapes() {
+        use super::make::{MadeShape, with_shapes};
+        let base = bfres("Body", "Proj.Body", &["Tex_A"], &["Root", "Head"], 0);
+        assert_eq!(shapes(&base).unwrap(), []);
+        let hair = MadeShape {
+            name: "Hair__Mt_Hair",
+            material: 0,
+            bone: 0,
+            vertices: 300,
+            skin: 4,
+            lods: &[900, 450, 120],
+            skinned: &[1],
+        };
+        let b = with_shapes(base.clone(), "Mt_Hair", &[hair]);
+        assert_eq!(materials(&b).unwrap(), ["Mt_Hair"]);
+        let s = shapes(&b).unwrap();
+        assert_eq!(s.len(), 1);
+        assert_eq!((s[0].name.as_str(), s[0].material, s[0].bone, s[0].vertices), ("Hair__Mt_Hair", 0, 0, 300));
+        assert_eq!((s[0].skin, s[0].lods.as_slice(), s[0].skinned.as_slice()), (4, &[900, 450, 120][..], &[1][..]));
+        // (a material, a bone or a weighted bone the model has not: refused)
+        for bad in
+            [MadeShape { material: 1, ..hair }, MadeShape { bone: 2, ..hair }, MadeShape { skinned: &[0, 7], ..hair }]
+        {
+            assert_eq!(shapes(&with_shapes(base.clone(), "Mt_Hair", &[bad])), Err(BfresError::ShapesPastEnd));
+        }
+        // (weighted to more bones than the model has, the same ones again: refused before the list is read)
+        let repeated = MadeShape { skinned: &[1, 1, 1], ..hair };
+        assert_eq!(shapes(&with_shapes(base.clone(), "Mt_Hair", &[repeated])), Err(BfresError::ShapesPastEnd));
+        // (more entries listed, all the shapes together, than the limit)
+        let many = with_shapes(base.clone(), "Mt_Hair", &[hair, hair, hair]);
+        assert_eq!(shapes_within(&many, 12).map(|s| s.len()), Ok(3), "4 entries a shape");
+        assert_eq!(shapes_within(&many, 11), Err(BfresError::ShapesTooMany));
+        // (a count past the file)
+        let mut past = b.clone();
+        crate::bin::put_u16(&mut past, 0x100 + 0x6A, 9);
+        assert_eq!(shapes(&past), Err(BfresError::ShapesPastEnd));
     }
 
     #[test]

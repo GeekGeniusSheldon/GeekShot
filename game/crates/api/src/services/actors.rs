@@ -23,7 +23,7 @@ use crate::bindings::{
     ActorDamage, ActorEvent, ActorGuard, ActorInfo, ActorLiftEvent, ActorQuery, ActorSpawn, ActorsApi, AnimPlayOptions,
     AnimRateOptions, AnimSlots, AnimationRule, AnimationSlot, AnswerFilter, AttachMode, AttachOptions, BehaviourQuery,
     BonePose, BoneState, DamageSourceKind, DamageType, DespawnOptions, DropKind, EventId, GameMode, GuardReaction,
-    HandleType, LiftState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
+    HandleType, LiftState, MaterialState, Permission, PlayerAttention, PositionOptions, Rotation, Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -231,6 +231,7 @@ pub(crate) struct ActorsService {
     told_despawn: bool,
     pub(crate) posings: Vec<super::poses::Posing>,
     pub(crate) holdings: Vec<super::poses::Holding>,
+    pub(crate) hidings: Vec<super::materials::Hiding>,
     pub(crate) anims: super::animations::Anims,
     /// Link's speed rate held (`player.setSpeedRate`): one mod's at once.
     speed_hold: Option<SpeedHold>,
@@ -577,7 +578,7 @@ impl Services {
             let s = self.actors.get_mut();
             read |= s.spawned.iter().any(|x| x.owner.is_some() && x.key.is_none() && !x.removing);
             read |= !s.attachments.is_empty() || !s.hooks.is_empty();
-            read |= !s.posings.is_empty() || !s.holdings.is_empty();
+            read |= !s.posings.is_empty() || !s.holdings.is_empty() || !s.hidings.is_empty();
             read |= !s.anims.is_empty();
         }
         let f = game_core::actors::features();
@@ -617,6 +618,7 @@ impl Services {
                     EventId::ActorsRemoved => {
                         self.attach_actor_gone(main, handle_of(&a), false);
                         self.poses_actor_gone(main, handle_of(&a));
+                        self.materials_actor_gone(main, handle_of(&a));
                         self.anims_actor_gone(main, handle_of(&a));
                     }
                     EventId::ActorsDied => self.attach_actor_gone(main, handle_of(&a), true),
@@ -1592,6 +1594,20 @@ impl ActorsApi for Services {
 
     fn freeze(&self, cx: &mut CallCx<'_>, actor: Handle, frozen: bool) -> ApiResult<bool> {
         self.pose_freeze(cx, actor, frozen)
+    }
+
+    fn materials(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<MaterialState>>> {
+        self.materials_read(cx, actor)
+    }
+
+    fn set_material_visible(
+        &self,
+        cx: &mut CallCx<'_>,
+        actor: Handle,
+        material: &str,
+        visible: bool,
+    ) -> ApiResult<bool> {
+        self.material_set_visible(cx, actor, material, visible)
     }
 
     fn anim_slots(&self, _cx: &mut CallCx<'_>) -> ApiResult<AnimSlots> {

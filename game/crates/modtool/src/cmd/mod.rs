@@ -17,6 +17,7 @@ pub(crate) mod run;
 pub(crate) mod schema;
 pub(crate) mod serve;
 pub(crate) mod shaders;
+pub(crate) mod shapes;
 pub(crate) mod show;
 pub(crate) mod sites;
 pub(crate) mod skeleton;

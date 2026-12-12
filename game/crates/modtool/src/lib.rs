@@ -95,6 +95,9 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         extracted-assets/ (your game's files: never shipped)
     skeleton --model <ModelProjectName>.<FmdbName> [--out FILE.skeleton.gltf]
                                         a model's skeleton from your own game, to animate against (never ship it)
+    shapes --model <ModelProjectName>.<FmdbName>
+                                        a model's shapes and materials from your own game: the parts a mod can
+                                        hide (keep the list on this PC)
     sites port [folder] --to IMAGE [--from IMAGE] [--write] [--json]
                                         a mod's own sites (sites.toml) found in another game build, --write
                                         adding each one's builds entry (IMAGE: what a lift made of it)
@@ -195,6 +198,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "shaders" => cmd::shaders::run(rest, cx, out),
         "anim" => cmd::anim::run(rest, cx, out),
         "skeleton" => cmd::skeleton::run(rest, cx, out),
+        "shapes" => cmd::shapes::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),
         "asset" => cmd::asset::run(rest, cx, out),

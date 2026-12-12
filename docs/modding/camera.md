@@ -149,9 +149,10 @@ The anchor is placed by the game's own model bind at its update, so the view is 
 anchor with no collision of its own that matters (`actors.attach` says why a breakable one may break).
 
 Not in this version (spec 9.10): a rig's own `bone` (a bone's place read where the game builds the view, with no
-frame of delay) and hiding a part of Link's model. Each needs something of the game Longshot cannot reach yet; the
-anchor above stands in for the first, and an eye inside the head with `near` about 0.2 keeps the inside of it from
-being drawn for the second.
+frame of delay). It needs something of the game Longshot cannot reach yet; the anchor above stands in for it. For an
+eye inside Link's head, `actors.setMaterialVisible` hides his hair and face (their materials: [hiding a part of a
+model](actors.md#hiding-a-part-of-a-model)), very likely in every view, his shadow too; `near` about 0.2 keeps what
+is left of the head from being drawn.
 
 ## Tiled photos
 

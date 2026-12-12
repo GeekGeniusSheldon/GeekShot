@@ -351,6 +351,7 @@ impl Session {
         game_core::pause::fake_reset(&main);
         game_core::attach::fake_reset(&main);
         game_core::pose::fake_reset(&main);
+        game_core::materials::fake_reset(&main);
         game_core::anim::fake_reset(&main);
         let grants = default_grants(&manifest);
         let manifest_for_systems = Arc::clone(&manifest);

@@ -112,6 +112,8 @@ impl Services {
             self.items.get_mut().undone(&back);
         }
         game_sites::cost::end("services.journal", t);
+        // (the hidden materials: what the mods' code and the undos asked this frame)
+        game_sites::cost_step!("services.materials", self.materials_frame_step(main));
         // (the frame's end)
         game_sites::cost_step!("services.rules", self.rules_step(main));
         game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));

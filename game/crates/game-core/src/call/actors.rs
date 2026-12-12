@@ -53,6 +53,14 @@ pub fn body_set_transform(caller: &mut impl Caller, body: u64, arg: u64) -> Resu
     Ok(())
 }
 
+/// A model unit's material shown or hidden by the unit's own method (its virtual +0x1c8): the material's bit set, and
+/// the unit's change callback told when it changed (crate::materials, from the actor's own update).
+pub fn material_set_visible(caller: &mut impl Caller, unit: u64, index: u16, shown: bool) -> Result<(), GameCallError> {
+    let f = func(Location::actors_materialSetVisible)?;
+    caller.call(f, &[unit, u64::from(index), u64::from(shown)])?;
+    Ok(())
+}
+
 /// An internal hit registered with the life component's internal damage calculator (`calculator`, 0, `record`): the
 /// life apply later in the actor's update makes the subtraction and the game's death processing.
 pub fn register_damage(caller: &mut impl Caller, calculator: u64, record: u64) -> Result<(), GameCallError> {

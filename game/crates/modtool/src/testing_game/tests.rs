@@ -321,6 +321,128 @@ export default {
 
 /// `player.setSpeedRate` through the script API: held in play only, 0.25 to 4, one mod's at once (the other's call
 /// is ArgumentError naming the holder), changed by its holder, let go by `clearSpeedRate` and by the holder's stop.
+/// `actors.materials` and `actors.setMaterialVisible` through the script API: the fake game's models (three materials
+/// each, `MATERIALS`) read, one hidden at the actor's next update and held, shown again, and given back when the mod
+/// that hid it stops.
+#[test]
+fn a_material_is_hidden_at_the_actors_update_and_shown_again() {
+    let s = Scratch::new("materials");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/materials", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.write", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import actors from "longshot/actors";
+const shown = (a) => Object.fromEntries((actors.materials(a) ?? []).map((m) => [m.name, m.visible]));
+export default {
+  "hidden, held and shown again": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(1);
+    const k = actors.list({ file: "Npc_Kokiri_Boy" })[0].actor;
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: true, Mt_Face: true });
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", false), true);
+    assert.equal(shown(k).Mt_Hair, true, "made at the actor's next update, not at the call");
+    await game.frames(2);
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true });
+    assert.equal(actors.setMaterialVisible(k, "Mt_None", false), false, "no such material");
+    assert.throws(() => actors.setMaterialVisible(k, "a b", false), /printable ASCII/);
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), true);
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, true, "shown again, as the game had it");
+    assert.equal(actors.setMaterialVisible(k, "Mt_Hair", true), false, "not hidden by this mod");
+  },
+  "Link's too; outside play, false": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    const link = actors.list({ type: "Player", limit: 1 })[0]?.actor;
+    assert.ok(link, "Link listed");
+    assert.equal(actors.setMaterialVisible(link, "Mt_Face", false), true);
+    await game.frames(2);
+    assert.equal(shown(link).Mt_Face, false);
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(actors.setMaterialVisible(link, "Mt_Body", false), false, "on the title");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "hidden, held and shown again").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "Link's too; outside play, false").status, Status::Passed, "{r:#?}");
+}
+
+/// Hidden materials with mods beside the tested one: a hide asked in the together step (another mod's event) is made at
+/// the same frame's actor update, as one asked at `update` is; two mods hide the same material of a live actor, which
+/// stays hidden when one stops and is given back when the last stops.
+#[test]
+fn a_material_hidden_by_two_mods_is_given_back_when_the_last_stops() {
+    let s = Scratch::new("materials-owners");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "M", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.write", "state.read"] }}"#
+        ))
+    };
+    // (the tested mod: Mt_Face hidden when the stand-in's event is heard, in the together step)
+    s.write("t/mod.toml", manifest("local/t"));
+    s.write(
+        "t/src/main.js",
+        r#"import actors from "longshot/actors";
+import log from "longshot/log";
+import { event } from "longshot/mods";
+event("local/fake:hide").on(() => {
+  const k = actors.list({ file: "Npc_Kokiri_Boy" })[0]?.actor;
+  log.info(`hide ${k !== undefined && actors.setMaterialVisible(k, "Mt_Face", false)}`);
+});"#,
+    );
+    // (two mods beside it: each hides Mt_Hair at its update, once the Kokiri is there)
+    let hider = r#"import actors from "longshot/actors";
+import { update } from "longshot/game";
+let done = false;
+update.on(() => {
+  const k = done ? undefined : actors.list({ file: "Npc_Kokiri_Boy" })[0]?.actor;
+  if (k !== undefined)
+    done = actors.setMaterialVisible(k, "Mt_Hair", false);
+});"#;
+    for id in ["a", "b"] {
+        s.write(&format!("{id}/mod.toml"), manifest(&format!("local/{id}")));
+        s.write(&format!("{id}/src/main.js"), hider);
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"import actors from "longshot/actors";
+const shown = (a) => Object.fromEntries((actors.materials(a) ?? []).map((m) => [m.name, m.visible]));
+export default {
+  "two owners, and a hide from the together step": async (game, assert) => {
+    const fake = game.fakeMod("local/fake", {});
+    const a = game.addMod("../a");
+    const b = game.addMod("../b");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("kokiri", { type: "NpcCommon", file: "Npc_Kokiri_Boy", position: { x: 2, y: 0, z: 0 } });
+    await game.frames(3);
+    const k = actors.list({ file: "Npc_Kokiri_Boy" })[0].actor;
+    assert.deepEqual(shown(k), { Mt_Body: true, Mt_Hair: false, Mt_Face: true }, "hidden by both");
+    a.stop();
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, false, "still hidden: the other mod holds it");
+    b.stop();
+    await game.frames(2);
+    assert.equal(shown(k).Mt_Hair, true, "given back when the last owner stops, the actor live");
+    fake.emit("hide", {});
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["hide true"]);
+    assert.equal(shown(k).Mt_Face, false, "asked in the together step: made at the same frame's update");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 #[test]
 fn links_speed_rate_is_held_by_one_mod_until_it_clears_or_stops() {
     let s = Scratch::new("speed-rate");

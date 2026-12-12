@@ -125,6 +125,22 @@ const CASES: &[Case] = &[
         answers: None,
     },
     Case {
+        rule: Rule::ActorMaterials,
+        value: "actors.materials",
+        args: &["x0:ptr:actor"],
+        function: "hos_actor_materials",
+        passes: &["x0"],
+        answers: None,
+    },
+    Case {
+        rule: Rule::MaterialSet,
+        value: "actors.materials",
+        args: &["x0:ptr:unit", "w1:u32:index", "w2:u32:shown"],
+        function: "hos_material_set",
+        passes: &["x0", "w1", "w2"],
+        answers: Some(2),
+    },
+    Case {
         rule: Rule::ActorHold,
         value: "actors.holds",
         args: &["x19:ptr:actor"],

@@ -927,6 +927,15 @@ fields = [
 ]
 
 [[record]]
+name = "MaterialState"
+since = "0.1"
+doc = "One material of an actor's model as `materials` reads it."
+fields = [
+  { name = "name", type = "string", doc = "Its name in the game's model." },
+  { name = "visible", type = "bool", doc = "Shown now, by the game and the mods together." },
+]
+
+[[record]]
 name = "BoneState"
 since = "0.1"
 doc = """One bone of an actor's model as `pose` reads it: its name, where it is in the skeleton, and its local \

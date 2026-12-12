@@ -134,6 +134,8 @@ locations! {
     anim_graphParts = "anim.graphParts",
     /// GameActor's vtable: an actor is a GameActor when its first word is this.
     actors_vtable = "actors.vtable",
+    /// A model unit's material visibility setter (its virtual +0x1c8): the unit, the material's index, shown.
+    actors_materialSetVisible = "actors.materialSetVisible",
     /// The character controller's position change.
     actors_cctChangePosition = "actors.cctChangePosition",
     /// The actor's own position set (SeqOneShotSetPlayerPos's), direct with flag 0.

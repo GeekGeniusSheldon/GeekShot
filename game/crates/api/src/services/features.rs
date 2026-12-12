@@ -146,6 +146,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
             &["actors.pose", "actors.poseInline", "actors.poseLoop", "actors.poseCall", "actors.poseCallOther"]
         }
         "actors.freeze" => &["actors.hold"],
+        "actors.setMaterialVisible" => &["actors.material"],
         // (Link's speed rate scales the speeds the game sets on his controller at these sites, as Movement speed does:
         //  all four are needed, `named_with` checks that; any one here only lets that check run)
         "player.setSpeedRate" | "player.clearSpeedRate" => &SPEED_SITES,
@@ -313,6 +314,9 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
             game_core::attach::features() && actors_have(Actors::LIST)
         }
         "actors.answer" => game_core::queries::features() != 0 && actors_have(Actors::LIST),
+        "actors.materials" | "actors.setMaterialVisible" => {
+            game_core::materials::features() && actors_have(Actors::LIST)
+        }
         "actors.pose" | "actors.poseBone" | "actors.setPose" | "actors.clearPose" => {
             game_core::pose::features().pose && actors_have(Actors::LIST)
         }

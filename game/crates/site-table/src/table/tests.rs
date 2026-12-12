@@ -386,6 +386,8 @@ fn the_rules_over_a_table_read_with_their_arguments() {
         ("actor_writes", "actors.writes", r#"["x0:ptr:actor"]"#),
         ("actor_binds", "actors.binds", r#"["x0:ptr:actor"]"#),
         ("actor_hold", "actors.holds", r#"["x19:ptr:actor"]"#),
+        ("actor_materials", "actors.materials", r#"["x0:ptr:actor"]"#),
+        ("material_set", "actors.materials", r#"["x0:ptr:unit", "w1:u32:index", "w2:u32:shown"]"#),
         ("skeleton_pose", "actors.poses", r#"["x0:ptr:skeleton"]"#),
         ("actor_animate", "actors.animOps", r#"["x0:ptr:actor"]"#),
         ("anim_advance", "actors.animRates", r#"["x0:ptr:controller"]"#),

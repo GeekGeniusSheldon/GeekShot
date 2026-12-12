@@ -9,7 +9,8 @@
 # actors.bind; game_core::attach, api::services::actors); answer() fills the tables the sites actors.query.* read where a
 # behaviour tree's query stores its answer (game_core::queries). Posing (pose, poseBone, setPose, clearPose) writes the bones'
 # local transforms as a skeleton is about to make its matrices (the site actors.pose), freeze sets the flag that skips
-# an actor's update (the site actors.hold): game_core::pose.
+# an actor's update (the site actors.hold): game_core::pose. setMaterialVisible hides a material of the actor's model
+# through its units' own setter, at the actor's update (the site actors.material): game_core::materials.
 
 [namespace]
 name = "actors"
@@ -356,6 +357,48 @@ params = [
   { name = "frozen", type = "bool", doc = "True to hold it, false to let it go." },
 ]
 returns = { type = "bool", doc = "True when it is held (or let go) from its next frame; false when it cannot be now." }
+throws = ["ArgumentError", "LimitError"]
+
+[[function]]
+name = "materials"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+method = true
+doc = """The materials of the actor's model, each once in the model's order, and whether each is shown now (by the game \
+and the mods together; a material in several units of the model is shown when any of them shows it). A model is drawn one shape a material, so a material is the part `setMaterialVisible` hides; \
+`Longshot.exe mod shapes` lists a model's shapes and their materials from the game's files. The names are the game's \
+own (Link's hair is one material): the docs list none. Null for an actor gone, one with no model, or a build that \
+cannot read them. **Preview**: docs/dev/reference/actors.md#hiding-a-part-of-a-model."""
+params = [{ name = "actor", type = "Actor", doc = "The actor, Link too." }]
+returns = { type = "list<MaterialState>?", doc = "Its materials, or null." }
+
+[[function]]
+name = "setMaterialVisible"
+since = "0.1"
+permission = "actors.write"
+contexts = ["mod"]
+method = true
+doc = """Hides one material of the actor's model, or shows it again: from the actor's next frame, every shape drawn \
+with that material is left out through the game's own switch, the one its gear uses to hide the parts it covers. \
+The switch is the model's, not a view's, so the part is very likely gone from its shadow too. Hidden, it stays hidden \
+until `setMaterialVisible(actor, name, true)`, the actor going, or the mod stopping, even when the game shows it \
+again; shown again, it is as the game last set it, the game's own changes while it was held kept (still hidden where \
+the game hid it, as a tunic does the one it replaces). Several mods may hide the same material: it is shown when none \
+hides it. A part that shares its material with others (a cap drawn with the tunic) \
+cannot be hidden alone. The name is the model's (`materials`, `Longshot.exe mod shapes`); an actor's named groups of \
+materials (`EquipmentUserParam`'s, which its gear hides) are read with `read.component`, by the file name of the \
+actor whose pack holds them. A mod hides at most 64 materials at once (LimitError); all mods together at most 256 \
+(past that, false). A new hide is made in play only: outside play, for an actor gone, or a model with no such \
+material, false. Showing again one the mod hides, or hiding again one it holds, is true outside play too, so a mod \
+can let go in any mode. \
+**Preview**: docs/dev/reference/actors.md#hiding-a-part-of-a-model."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor, Link too." },
+  { name = "material", type = "string", doc = "The material's name, 1 to 63 bytes of printable ASCII (`Mt_Hairs`)." },
+  { name = "visible", type = "bool", doc = "False to hide it, true to show it again." },
+]
+returns = { type = "bool", doc = "True when it is hidden (or shown again) from the actor's next frame, or held already; false when a new hide cannot be made now, or when the mod shows one it did not hide." }
 throws = ["ArgumentError", "LimitError"]
 
 [[constant]]

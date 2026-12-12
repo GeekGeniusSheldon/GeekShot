@@ -246,6 +246,8 @@ save.load	core
 actors.update	core
 actors.write	core
 actors.bind	core
+actors.material	core
+actors.materialSet	core
 actors.animate	core
 actors.animPlay	core
 actors.animAdvance	core

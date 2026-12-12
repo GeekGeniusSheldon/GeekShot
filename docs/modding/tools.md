@@ -330,6 +330,23 @@ must end in `.skeleton.gltf`: the file is made of your game's model, so **never 
 
 Result: `{"file", "bones"}`.
 
+### shapes
+
+```text
+Longshot.exe mod shapes --model <ModelProjectName>.<FmdbName>
+```
+
+A model's shapes and materials from **your own copy of the game**, read as [`skeleton`](#skeleton) reads the model:
+each shape with its material, its vertices, its index count at each level of detail (the most detailed first), the
+bone it hangs on and the bones its vertices are weighted to. A shape is the part of the mesh one material draws, so a
+material's name is what [`actors.setMaterialVisible`](reference.md#actors) hides. Nothing is written; the list names
+your game's parts, so keep it on this PC, as [`data`](#data)'s reference. An actor's named groups of materials (the
+ones its gear hides) are parameters, not in the model: `await read.component(file, "EquipmentUserParam")` reads them,
+`file` the file name of the actor whose pack holds them.
+
+Result: `{"model", "materials": [{"name", "shapes"}], "shapes": [{"name", "material", "bone", "vertices", "skin",
+"lods", "skinned"}]}`.
+
 ### asset
 
 ```text

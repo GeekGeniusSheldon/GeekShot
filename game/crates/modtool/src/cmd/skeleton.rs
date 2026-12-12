@@ -27,21 +27,7 @@ const SUFFIX: &str = ".skeleton.gltf";
 pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
     let a = Args::parse("skeleton", args, &[], &["--model", "--out"])?;
     a.at_most("skeleton", 0)?;
-    let model = a.value("--model").ok_or_else(|| {
-        Error::Usage(
-            "mod skeleton: --model <ModelProjectName>.<FmdbName> (the copied actor's ModelInfo, as \
-             read.component(actor, \"ModelInfo\") gives it)"
-                .into(),
-        )
-    })?;
-    if model.is_empty()
-        || model.starts_with('.')
-        || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
-    {
-        return Err(Error::Usage(format!(
-            "mod skeleton --model {model}: not a model's name (<ModelProjectName>.<FmdbName>)"
-        )));
-    }
+    let model = model_name("skeleton", a.value("--model"))?;
     let target = PathBuf::from(a.value("--out").map_or_else(|| format!("{model}{SUFFIX}"), str::to_owned));
     let name = target.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if !name.ends_with(SUFFIX) || name.len() == SUFFIX.len() {
@@ -50,17 +36,7 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
             target.display()
         )));
     }
-    let rel = format!("Model/{model}.bfres.zs");
-    let romfs = super::data::open_romfs(cx)?;
-    if !romfs.has(&rel) {
-        return Err(Error::Failed(format!(
-            "the game has no {rel} (a model is named \"<ModelProjectName>.<FmdbName>\")"
-        )));
-    }
-    let raw = romfs.read(&rel).map_err(|e| Error::Failed(format!("{rel}: it cannot be read ({e})")))?;
-    let bytes = super::data::decoder(romfs.as_ref())?
-        .unpack(&raw, &rel)
-        .map_err(|e| Error::Failed(format!("{rel}: it does not decompress ({e})")))?;
+    let (rel, bytes) = read_model(cx, model)?;
     let bones = content::assets::bfres::skeleton(&bytes).map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
     let doc = gltf(&bones);
     let text = serde_json::to_string_pretty(&doc).map_err(|e| Error::Failed(e.to_string()))? + "\n";
@@ -72,6 +48,42 @@ pub(crate) fn run(args: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> Resul
     ));
     out.result(json!({"file": target.display().to_string(), "bones": bones.len()}));
     Ok(())
+}
+
+/// The `--model` value checked as a model's name (`<ModelProjectName>.<FmdbName>`): `mod skeleton`'s and `mod shapes`'.
+pub(crate) fn model_name<'a>(command: &str, model: Option<&'a str>) -> Result<&'a str> {
+    let model = model.ok_or_else(|| {
+        Error::Usage(format!(
+            "mod {command}: --model <ModelProjectName>.<FmdbName> (the copied actor's ModelInfo, as \
+             read.component(actor, \"ModelInfo\") gives it)"
+        ))
+    })?;
+    if model.is_empty()
+        || model.starts_with('.')
+        || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    {
+        return Err(Error::Usage(format!(
+            "mod {command} --model {model}: not a model's name (<ModelProjectName>.<FmdbName>)"
+        )));
+    }
+    Ok(model)
+}
+
+/// The model's file read from the player's game where the builder has it, decompressed: its path in the RomFS and
+/// its bytes.
+pub(crate) fn read_model(cx: &BuilderCx<'_>, model: &str) -> Result<(String, Vec<u8>)> {
+    let rel = format!("Model/{model}.bfres.zs");
+    let romfs = super::data::open_romfs(cx)?;
+    if !romfs.has(&rel) {
+        return Err(Error::Failed(format!(
+            "the game has no {rel} (a model is named \"<ModelProjectName>.<FmdbName>\")"
+        )));
+    }
+    let raw = romfs.read(&rel).map_err(|e| Error::Failed(format!("{rel}: it cannot be read ({e})")))?;
+    let bytes = super::data::decoder(romfs.as_ref())?
+        .unpack(&raw, &rel)
+        .map_err(|e| Error::Failed(format!("{rel}: it does not decompress ({e})")))?;
+    Ok((rel, bytes))
 }
 
 /// Euler angles (x, y, z, radians) as a quaternion, `R = Rz Ry Rx` (the old tools' order: UNCONFIRMED as the game's,

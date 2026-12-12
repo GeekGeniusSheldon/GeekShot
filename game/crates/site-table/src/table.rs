@@ -403,6 +403,11 @@ pub enum Rule {
     ActorBinds,
     /// An actor's frame flags just rebuilt, their skip test next: hos_actor_hold(table, actor).
     ActorHold,
+    /// An actor about to be updated: hos_actor_materials(table, actor).
+    ActorMaterials,
+    /// A model unit's material about to be set by its own setter: hos_material_set(table, unit, index, shown), the
+    /// answer the value set.
+    MaterialSet,
     /// A skeleton about to make its world matrices: hos_actor_pose(table, skeleton).
     SkeletonPose,
     /// An actor about to be updated: hos_actor_animate(table, actor).
@@ -431,15 +436,17 @@ pub enum Rule {
 
 impl Rule {
     /// Every rule, by name.
-    pub const ALL: [Rule; 22] = [
+    pub const ALL: [Rule; 24] = [
         Rule::ActorAnimate,
         Rule::ActorBinds,
         Rule::ActorHold,
         Rule::ActorLights,
+        Rule::ActorMaterials,
         Rule::ActorWrites,
         Rule::AnimAdvance,
         Rule::BottleRules,
         Rule::LifeRulesHit,
+        Rule::MaterialSet,
         Rule::MulF32,
         Rule::NoteU64,
         Rule::PriceRules,
@@ -469,6 +476,8 @@ impl Rule {
             Rule::SpawnRulesLife => "spawn_rules_life",
             Rule::ActorBinds => "actor_binds",
             Rule::ActorHold => "actor_hold",
+            Rule::ActorMaterials => "actor_materials",
+            Rule::MaterialSet => "material_set",
             Rule::SkeletonPose => "skeleton_pose",
             Rule::ActorAnimate => "actor_animate",
             Rule::AnimAdvance => "anim_advance",
@@ -506,8 +515,11 @@ impl Rule {
             Rule::ScaleF32 => &[("out", S)],
             Rule::NoteU64 => &[("what", X)],
             Rule::LifeRulesHit => &[("target", X), ("life", X), ("old", W), ("next", W), ("hit", W)],
-            Rule::ActorWrites | Rule::ActorBinds | Rule::ActorHold | Rule::ActorAnimate => &[("actor", X)],
+            Rule::ActorWrites | Rule::ActorBinds | Rule::ActorHold | Rule::ActorAnimate | Rule::ActorMaterials => {
+                &[("actor", X)]
+            }
             Rule::AnimAdvance => &[("controller", X)],
+            Rule::MaterialSet => &[("unit", X), ("index", W), ("shown", W)],
             Rule::SkeletonPose => &[("skeleton", X)],
             Rule::ActorLights => &[("slot", X), ("state", W)],
             Rule::SpawnRulesMax | Rule::SpawnRulesLife => &[("target", X), ("cell", X), ("value", W)],

@@ -129,8 +129,10 @@ screen-space lighting (its light shafts, its bloom) is worked out per tile, so i
 
 - A rig attached to a bone (Link's head for a first-person view): there is no known bone-matrix layout and no site
   after the skeleton update.
-- Hiding Link's head for first person: only the whole model's shown byte is known. A small `near` (about 0.2 m) is the
-  stand-in that keeps the inside of the head out of view.
+- Hiding Link's head for first person while keeping its shadow: `actors.setMaterialVisible` hides his hair and face
+  materials through the game's own switch, which is the model's, not a view's, so very likely its shadow too
+  ([hiding a part of a model](actors.md#hiding-a-part-of-a-model)). A small `near` (about 0.2 m) keeps the inside of the
+  head out of view.
 
 ## Pause and the HUD
 

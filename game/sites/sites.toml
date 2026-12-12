@@ -2755,6 +2755,33 @@ signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
 
+# The mods' hidden materials (docs/dev/reference/actors.md#hiding-a-part-of-a-model): held at the actor's own update, as
+# the game's own setter shows and hides them.
+[[site]]
+name = "actors.material"
+doc = "A GameActor's frame begins (x0 the actor): the materials of its model the mods hide are hidden, and given back"
+shape = "data"
+thread = "worker"
+rule = "actor_materials"
+value = "actors.materials"
+args = ["x0:ptr:actor"]
+signature_offset = 0x24
+signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
+builds.e0f3ccfa = { fn = "f_82c3d740" }
+
+# The game's own changes to a material a mod holds hidden (docs/dev/reference/actors.md#hiding-a-part-of-a-model): seen at
+# the unit's own setter (the location actors.materialSetVisible), and kept from showing it while it is held.
+[[site]]
+name = "actors.materialSet"
+doc = "A model unit's material is about to be shown or hidden by its own setter (x0 the unit, w1 the material's index, w2 shown): the game's own change noted, and a material a mod holds kept hidden"
+shape = "data"
+thread = "worker"
+rule = "material_set"
+value = "actors.materials"
+args = ["x0:ptr:unit", "w1:u32:index", "w2:u32:shown"]
+signature = "f9407409 13057c2a 52800028 1200004d"   # (ldr x9, [x0, #0xe8]; asr w10, w1, #5; mov w8, #1; and w13, w2, #1)
+builds.e0f3ccfa = { fn = "f_835b61f0" }
+
 # The mods' animation plays and variables (docs/dev/reference/actors.md#animations): made at the actor's own update, as
 # its behaviour's own animation nodes ask.
 [[site]]
@@ -3776,6 +3803,9 @@ builds.e0f3ccfa = { data = 0x84c49ed8 }
 name = "actors.vtable"            # (GameActor's class: Link's actor's too)
 builds.e0f3ccfa = { data = 0x84b45e18 }
 [[location]]
+name = "actors.materialSetVisible" # (a model unit's material visibility setter, its virtual +0x1c8: unit, index, shown)
+builds.e0f3ccfa = { fn = "f_835b61f0" }
+[[location]]
 name = "actors.cctChangePosition" # (the character controller's position method)
 builds.e0f3ccfa = { fn = "f_806d2530" }
 [[location]]
@@ -4126,6 +4156,9 @@ symbol = "hos_actor_anim_rates_table"
 [[table]]
 name = "actors.animRules"
 symbol = "hos_actor_anim_rules_table"
+[[table]]
+name = "actors.materials"
+symbol = "hos_actor_materials_table"
 [[table]]
 name = "actors.holds"
 symbol = "hos_actor_holds_table"

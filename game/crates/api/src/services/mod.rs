@@ -66,6 +66,7 @@ pub mod input;
 pub mod inspect;
 pub mod items;
 pub mod longshot;
+pub mod materials;
 pub mod memory;
 pub mod menu_flow;
 pub mod menu_input;

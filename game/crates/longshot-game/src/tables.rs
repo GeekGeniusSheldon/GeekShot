@@ -10,6 +10,7 @@ use core::ffi::c_void;
 use game_core::actors::{LightTable, WriteTable};
 use game_core::anim::{OpTable, RateTable};
 use game_core::attach::BindTable;
+use game_core::materials::MaterialTable;
 use game_core::pose::{HoldTable, PoseTable};
 use game_core::queries::AnswerTable;
 use game_core::rewards::{BottleTable, GiftTable, PriceTable, RewardTable};
@@ -234,6 +235,37 @@ pub unsafe extern "C" fn hos_anim_advance(_c: *mut Ctx, t: *const c_void, contro
     // SAFETY: the site hands the published actors.animRates table.
     if let Some(t) = unsafe { table::<RateTable>(t) } {
         game_core::anim::site_advance(t, controller);
+    }
+}
+
+/// `actors.material`: the materials of this actor's model the mods hide, held hidden or given back, at the entry of its
+/// frame.
+///
+/// # Safety
+///
+/// `t` is null or the [`MaterialTable`] `game-core` published for this site, kept alive while the site can hold it; `c`
+/// is null or the calling site's own live context.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_actor_materials(c: *mut Ctx, t: *const c_void, actor: u64) {
+    // SAFETY: the site hands the published actors.materials table, and its own live context.
+    let (Some(t), Some(mut g)) = (unsafe { table::<MaterialTable>(t) }, unsafe { GuestCtx::from_raw(c) }) else {
+        return;
+    };
+    game_core::materials::site_materials(&mut g, t, actor);
+}
+
+/// `actors.materialSet`: a model unit's material about to be set by its own setter, the game's own change noted; the
+/// value to set (a material a mod holds stays hidden).
+///
+/// # Safety
+///
+/// `t` is null or the [`MaterialTable`] `game-core` published for this site, kept alive while the site can hold it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hos_material_set(_c: *mut Ctx, t: *const c_void, unit: u64, index: u32, shown: u32) -> u32 {
+    // SAFETY: the site hands the published actors.materials table.
+    match unsafe { table::<MaterialTable>(t) } {
+        Some(t) => u32::from(game_core::materials::site_set(t, unit, index, shown & 1 != 0)),
+        None => shown,
     }
 }
 

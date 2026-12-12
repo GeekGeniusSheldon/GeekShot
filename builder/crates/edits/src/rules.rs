@@ -40,6 +40,8 @@ fn template(rule: Rule) -> Template {
         Rule::ActorWrites => ("hos_actor_writes", &[X("actor")], None),
         Rule::ActorBinds => ("hos_actor_binds", &[X("actor")], None),
         Rule::ActorHold => ("hos_actor_hold", &[X("actor")], None),
+        Rule::ActorMaterials => ("hos_actor_materials", &[X("actor")], None),
+        Rule::MaterialSet => ("hos_material_set", &[X("unit"), W("index"), W("shown")], Some("shown")),
         Rule::SkeletonPose => ("hos_actor_pose", &[X("skeleton")], None),
         Rule::ActorAnimate => ("hos_actor_animate", &[X("actor")], None),
         Rule::AnimAdvance => ("hos_anim_advance", &[X("controller")], None),

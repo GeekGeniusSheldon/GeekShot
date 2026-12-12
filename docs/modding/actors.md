@@ -554,6 +554,48 @@ for (const e of list({ typePrefix: "Enemy_", limit: 8 }))
   (drawn in the same place and wing pose a second apart); an actor posed and then held is not run yet; see
   [the reference](../dev/reference/actors.md#holding-an-actor-still) for what is confirmed.
 
+## Hiding a part of a model
+
+`setMaterialVisible(actor, material, false)` (the permission `actors.write`) hides one part of an actor's model:
+from its next frame, every shape drawn with that material is left out. A model is drawn one shape a material, so a
+material is the part the game itself can hide; it is the game's own switch, the one its gear uses to hide what a tunic
+or a pair of boots covers. `setMaterialVisible(actor, material, true)` shows it again. `materials(actor)` (the
+permission `actors.read`) lists the model's materials and whether each is shown now.
+
+```ts
+import { list, materials, setMaterialVisible } from "longshot/actors";
+
+const [link] = list({ type: "Player", limit: 1 });
+console.log(materials(link.actor));                  // [{ name, visible }, ...], the game's own names
+setMaterialVisible(link.actor, "Mt_Hairs", false);   // his hair, from his next frame, until shown again
+```
+
+- **The names are the game's**, so these docs list none: `materials(actor)` reads them in the game, and
+  `Longshot.exe mod shapes --model <ModelProjectName>.<FmdbName>` ([tools](tools.md#shapes)) lists a model's shapes with
+  their materials, vertices and bones from your own game's files. Keep both lists on your PC.
+- **A material, not a body part.** Each shape is everything one material draws, so a part that shares its material
+  with others goes with them: Link's hair and his face are materials of their own, but his cap is drawn with his tunic.
+- **Every view**: the switch is the model's, not a view's, so the part is very likely gone from its shadow and any other
+  view of the model too (not yet seen in a scene with the sun's shadow). A first-person view that keeps the head's
+  shadow needs more than this ([the reference](../dev/reference/actors.md#hiding-a-part-of-a-model)).
+- **Groups**: the game names groups of a model's materials that its gear hides (`EquipmentUserParam`'s groups for
+  Link). `read.component` (`longshot/content`, `content.read`) takes the file name of the actor whose pack holds them,
+  a string, and answers a promise: `const p = await read.component(file, "EquipmentUserParam")`. Hide each material
+  of a group by its name.
+- **Held**: a hidden material stays hidden when the game shows it again (Link changing his gear), until the mod shows
+  it, the actor goes, or the mod stops or reloads. The game's own changes while it is held are kept: shown again, it is
+  as the game last set it, so a material the game hid meanwhile (a tunic put on over the one it replaces) stays hidden.
+  Several mods may hide the same material: it is shown when none hides it. A mod hides at most 64 materials at once
+  (LimitError).
+- `materials(actor)` says a material is shown when any unit of the model that has it shows it.
+- **A sub-model folded into the actor's own model is not listed.** Some models fold their sub-models into one (the
+  Giant's Knife folds its broken blade). A material only in a folded sub-model is not in `materials(actor)`, and
+  `setMaterialVisible` answers false for it, even when `mod shapes --model` on the sub-model names it.
+- A new hide is made in play only: outside play, for an actor gone, or a model with no such material, false. Showing
+  again one the mod hides, or hiding again one it already holds, is true in any mode, so a mod can let go when the game
+  leaves play.
+- **Preview**: see [the reference](../dev/reference/actors.md#hiding-a-part-of-a-model) for what game runs confirm.
+
 ## Animations
 
 An actor's animations play in the **slots** of its animation controller, one layer each: the body's, its face's, its
