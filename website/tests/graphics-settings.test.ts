@@ -95,6 +95,12 @@ test('the fullscreen monitor selector keeps the table\'s choices and default and
   assert.equal(setting.id, 'setting-fullscreen-monitor');
 });
 
+test('the Button mapping card keeps the anchor it had as Controls', () => {
+  const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
+    .find(setting => setting.name === 'Button mapping');
+  assert.equal(setting.id, 'setting-controls-controls');
+});
+
 test('HDR Native condition accepts current prose but remains required', () => {
   for (const wording of ['with HDR set to Native', 'shown only with HDR set to Native']) {
     const text = page.replaceAll('with HDR set to Native)', `${wording})`);

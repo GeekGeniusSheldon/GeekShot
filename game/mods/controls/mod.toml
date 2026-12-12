@@ -17,12 +17,12 @@ options = [
   { label = "Xbox / PC", hint = "A at the bottom (action and talk), B on the right, X on the left, Y at the top." },
   { label = "Swap Face", hint = "A at the bottom, B on the right; X and Y as on the Switch." },
   { label = "Switch 2 Pro", hint = "For a Switch 2 Pro Controller, or any Switch pad: every button its own (the sticks, shoulders, triggers, + and -, the D-pad too, whatever was bound before), and the Switch's button icons." },
-  { label = "Custom", hint = "Bindings of your own, from the Controls page.", hidden = true },
+  { label = "Custom", hint = "Bindings of your own, from the Button mapping page.", hidden = true },
   { label = "Auto", hint = "Follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers." },
 ]
 default = 5
 label = "Layout preset"
-help = "Which face button is which. Rebinding a face button on the Controls page chooses a fixed layout."
+help = "Which face button is which. Rebinding a face button on the Button mapping page chooses a fixed layout."
 store = "options"
 presetExempt = true
 abi = ["host"]
@@ -191,7 +191,7 @@ options = [
   { label = "N64 / GameCube", hint = "A and the right stick play the notes, as A and the C buttons did: A plays the low D, and the stick pushed down plays F, right A, left B and up the high D. While the ocarina is out, the stick plays notes instead of turning the camera, and L, R, Y and X play none." },
 ]
 label = "Ocarina controls"
-help = "Which buttons play the ocarina's notes. The Ocarina note rows of the Controls page still play theirs with either."
+help = "Which buttons play the ocarina's notes. The Ocarina note rows of the Button mapping page still play theirs with either."
 store = "options"
 presetExempt = true
 abi = ["host"]

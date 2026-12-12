@@ -176,11 +176,11 @@ preset.
 | | Microphone gain | 0% to 400%, in steps of 10: the game's own input level, without changing the system's volume | 100% |
 | | Test microphone | Start/stop capture; the Microphone level line under it shows the level while it runs | Stopped |
 | | Microphone level | A live bar, shown while Test microphone runs: the level after the gain | |
-| Controls | Controls | Opens the Controls page | |
+| Controls | Button mapping | Opens the Button mapping page | |
 | | Layout preset | Auto follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers. Nintendo, Xbox / PC, Swap Face and Switch 2 Pro select a fixed layout. A face-button rebind also selects a fixed layout. | Auto |
-| | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Controls page; changes at once where the game allows it, else after a restart) | Auto |
-| | Keyboard | Opens the Keyboard page (on the Controls page): each control's two keys (Confirm, then the key; Delete puts it back), its Reset, its Toggle where it has one, and Reset to defaults | |
-| | Controller | Opens the Controller page (on the Controls page): each control's two gamepad inputs, its Reset, its Toggle where it has one, and Reset to defaults | |
+| | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Button mapping page; changes at once where the game allows it, else after a restart) | Auto |
+| | Keyboard | Opens the Keyboard page (on the Button mapping page): each control's two keys (Confirm, then the key; Delete puts it back), its Reset, its Toggle where it has one, and Reset to defaults | |
+| | Controller | Opens the Controller page (on the Button mapping page): each control's two gamepad inputs, its Reset, its Toggle where it has one, and Reset to defaults | |
 | | Reset to defaults | an action, on the Keyboard and Controller pages: puts every binding back to its default, after asking first | — |
 | | Camera speed | 50% to 400%, in steps of 25 | 100% |
 | | Disable camera centering | Off, On | Off |
@@ -637,16 +637,16 @@ Use a controller, or the keyboard and mouse. On the keyboard, <kbd>W</kbd> <kbd>
 (hold <kbd>Caps Lock</kbd> to walk), the arrow keys (or <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd>) turn the
 camera, and <kbd>E</kbd> is A (it selects **New Game** on the title screen).
 
-The menu's **Controls** tab is in three sections. **General** applies to every way of playing: the **Controls**
-page of bindings, Camera speed, camera centering and Sprint. **Controller** changes a controller only, such as its sticks,
+The menu's **Controls** tab is in three sections. **General** applies to every way of playing: the **Button
+mapping** page, Camera speed, camera centering and Sprint. **Controller** changes a controller only, such as its sticks,
 vibration and Motion. **Keyboard + Mouse** changes those alone, such as Mouse camera and Walk speed, which is how far
 the movement keys tilt the stick while you walk.
 
 **Plus (the game's pause) is <kbd>Tab</kbd>**, and the pad's Start is Plus.
 
-**Toggle HUD** starts unbound. Assign a key or controller input on the **Controls** page to hide or show the gameplay HUD
-during the current session. The dungeon's small-key count follows the minimap's placement and visibility. The full map
-stays available with its own small-key count and the Boss Key icon when owned. While assigned, the shortcut takes priority
+**Toggle HUD** starts unbound. Assign a key or controller input in **Button mapping**, on its **Keyboard** or **Controller**
+page, to hide or show the gameplay HUD during the current session. The dungeon's small-key count follows the minimap's
+placement and visibility. The full map stays available with its own small-key count and the Boss Key icon when owned. While assigned, the shortcut takes priority
 over any gameplay action on the same key or button.
 
 **Save, restart or quit** from the power button at the banner's right end, beside the version: click it, or press
@@ -657,7 +657,7 @@ over any gameplay action on the same key or button.
 
 If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
 
-**Change a binding** on the Controls tab's **Controls** page, then **Keyboard** or **Controller**: each control is a
+**Change a binding** on the Controls tab's **Button mapping** page, then **Keyboard** or **Controller**: each control is a
 row, its name, then its two keys (or its two gamepad inputs), then **Reset**. On the Keyboard page choose a key's box,
 press <kbd>Enter</kbd> (or the bottom face button), then the new key; <kbd>Esc</kbd> cancels, and <kbd>Delete</kbd> on
 a box puts that control's defaults back. On the Controller page each input is a list of the gamepad's inputs. **Reset**
@@ -705,9 +705,9 @@ settings, which can't use it. A controller paired with a console stays the conso
 Windows uses the WinUSB driver for it, the same one Dolphin asks for: in [Zadig](https://zadig.akeo.ie/), choose
 **Options → List All Devices**, pick **WUP-028**, choose **WinUSB** and press **Replace Driver**. Each controller in its
 four ports is a pad of its own; A, B, X and Y are the game's A, B, X and Y, Start is Plus, Z is R, and the L and R
-triggers are ZL and ZR. The controller has no L or Minus button: bind those to another input on the Controls page. A
-wired controller rumbles when the adapter's second (grey) plug is in too. Close Dolphin or any program that reads the
-adapter first: only one program can have it.
+triggers are ZL and ZR. The controller has no L or Minus button: bind those to another input in
+**Button mapping → Controller**. A wired controller rumbles when the adapter's second (grey) plug is in too. Close
+Dolphin or any program that reads the adapter first: only one program can have it.
 
 **NFC tags:** where the game asks for a figure's tag, the menu's **NFC** tab gives it one. The tags are dumps of tags you
 own (`.bin`, or a Flipper Zero's `.nfc`) in `%LOCALAPPDATA%\Longshot\nfc` on Windows or `~/.local/share/longshot/nfc` on

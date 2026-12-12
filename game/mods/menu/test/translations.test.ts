@@ -105,6 +105,17 @@ const COLOUR_VISION = ["Colour vision", "Protan (red-green)", "Deutan (red-green
 const AUTOMATIC_PROMPTS_HINT = "Those of the first controller, from its type and name. XInput alone uses Xbox icons. With no " +
   "controller, it shows the keyboard's.";
 
+/** (Sprint's help, sprint-walk's mod.toml; its Toggle's on the Button mapping page, rows.tsx TOGGLE_HELP) */
+const SPRINT_HELP = "With Sprint On, press Shift or click the left stick while moving: Link runs without rolling, talking or " +
+  "picking things up, until he stops or you press it again. To run only while it is held, turn off Sprint's " +
+  "Toggle in Button mapping > Keyboard or Controller. Turning Sprint on changes your controls: Shift moves " +
+  "from B to Sprint (B goes to V) and the left stick's press from LS to Sprint. Turning it off puts them back. " +
+  "Controls you rebound yourself are left alone; the same pages rebind Sprint.";
+const SPRINT_TOGGLE_HELP = "Toggle for Sprint: On, a press of its key or button starts Sprint and the next ends it; Off, Link sprints " +
+  "only while you hold it. A toggled sprint ends when Link stops, attacks, targets with ZL, uses an item, " +
+  "talks, swims or climbs; a roll keeps it, and opening Insert, pausing or losing focus does not end it. On by " +
+  "default.";
+
 /** Every text of `texts` is in every table, and (when `changed`) translated to another text. */
 function translated(assert: Assert, texts: string[], changed: boolean) {
   for (const [lang, table] of Object.entries(TABLES))
@@ -162,6 +173,20 @@ export default {
       const hint = t["Your own size, from Custom output size below."];
       assert.ok(!hint.includes("Custom output size"), lang);
       assert.ok(hint.includes(t["Custom output size"]), lang);
+    }
+  },
+
+  "Sprint's help names the row and its Toggle as the table does": async (_game: Game, assert: Assert) => {
+    translated(assert, [SPRINT_HELP, SPRINT_TOGGLE_HELP], true);
+    for (const [lang, t] of Object.entries(TABLES)) {
+      // (the label the Button mapping page's checkbox has: rows.tsx)
+      const toggle = `${t["Sprint"]}: ${t["Toggle"]}`;
+      assert.ok(t[SPRINT_HELP].includes(toggle), `${lang}: ${JSON.stringify(toggle)}`);
+      for (const text of [t[SPRINT_HELP], t[SPRINT_TOGGLE_HELP]]) {
+        assert.ok(text.includes(t["Sprint"]), `${lang}: the row's name in ${JSON.stringify(text)}`);
+        if (t["Sprint"] !== "Sprint")
+          assert.ok(!/Sprint(?![a-z])/.test(text), `${lang}: the row's English name is left in ${JSON.stringify(text)}`);
+      }
     }
   },
 

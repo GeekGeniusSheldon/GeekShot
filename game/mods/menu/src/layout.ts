@@ -109,7 +109,7 @@ export const TABS: readonly Panel[] = [
   //  every binding; the keyboard's and the mouse's rows are one section, the menu's keys with them)
   { key: "controls", label: "Controls", entries: [
     { heading: "general", label: "General" },
-    { link: "controls_page", opens: "controls_page", label: "Controls", value: "layout_preset",
+    { link: "controls_page", opens: "controls_page", label: "Button mapping", value: "layout_preset",
       help: "The layout preset, the button prompts, and which gamepad button and which keys press each of the Switch's buttons." },
     { heading: "controller", label: "Controller" },
     { link: "motion", opens: "motion", label: "Motion", order: 100, value: "motion_controls",
@@ -154,8 +154,8 @@ export const PAGES: readonly Panel[] = [
   { key: "ray_tracing_settings", label: "Ray tracing settings", entries: [] },
   { key: "discord_settings", label: "Discord status", entries: [] },
   // (the bindings on two pages of their own, the keyboard's and the controller's (the grid of every input on one line
-  //  did not fit); the Controls page keeps the general rows, and Reset to defaults and the toggles at its end)
-  { key: "controls_page", label: "Controls", entries: [
+  //  did not fit); the Button mapping page keeps the general rows, and Reset to defaults and the toggles at its end)
+  { key: "controls_page", label: "Button mapping", entries: [
     { link: "controls_keys", opens: "controls_keys", label: "Keyboard", after: "button_prompts",
       help: "Which two keys press each of the Switch's buttons, and each control's Toggle." },
     { link: "controls_pad", opens: "controls_pad", label: "Controller", after: "controls_keys",
