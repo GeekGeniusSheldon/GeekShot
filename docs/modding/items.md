@@ -60,6 +60,8 @@ where it has one.
   other collectibles. Places the game sets back by itself (pots, grass, some enemies) come with `resets: true`: they are
   no lasting check, and most mods skip them. A chest is told by its own switch, which its opening sets
   (`IsTreasureBoxOpen.<its id, in decimal>`: [flag names](flag-names.md#chests-and-gold-skulltulas)).
+- **The Treasure Chest Shop**: its chests keep no done state (the game sets the rooms anew each round), so each chest
+  opened is a `checked` of that chest with `resets: true`, at every opening, and `flags.placement` never reads it done.
 - **A save loaded** tells `checksReset`, and no check for the places that save already had done, with one exception.
   From the title, the game writes the save's chests a little after the load's `checksReset`: another `checksReset` is
   told then, for a tracker to read its places again (a map's load that sets a chest is told the same way). A save

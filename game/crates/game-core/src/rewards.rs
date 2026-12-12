@@ -456,11 +456,20 @@ static UNKNOWN_DUNGEON_SAID: core::sync::atomic::AtomicBool = core::sync::atomic
 /// `Obj_TBox_GlassTruth_A_01`, in every map read (a chest's pedestal, `Obj_TBoxPedestal_A_01`, is not one).
 const CHEST_ACTOR: &[u8] = b"Obj_TBox_";
 
+/// The first bytes of the Treasure Chest Shop's chests' actor file's name (`Obj_HrlCity_Shop_TBox_A_01`): not game
+/// chests by [`CHEST_ACTOR`] (they keep no opened state; their item is the shop's game's).
+const SHOP_CHEST_ACTOR: &[u8] = b"Obj_HrlCity_Shop_TBox_";
+
+/// Whether an actor's file's name starts with `prefix` (at most 32 bytes). Bounded reads.
+fn file_starts(actor: u64, prefix: &[u8]) -> bool {
+    let mut name = [0u8; 32];
+    let Some(name) = name.get_mut(..prefix.len()) else { return false };
+    crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| mem::read_bytes(f, 0, name)) && name == prefix
+}
+
 /// Whether an actor is one of the game's chests, by its actor file's name ([`CHEST_ACTOR`]). Bounded reads.
 fn is_chest(actor: u64) -> bool {
-    let mut name = [0u8; CHEST_ACTOR.len()];
-    crate::layout::rules::ACTOR_FILE.read_ptr(actor).is_some_and(|f| mem::read_bytes(f, 0, &mut name))
-        && name == CHEST_ACTOR
+    file_starts(actor, CHEST_ACTOR)
 }
 
 /// Item names the run keeps as texts (one an item: a mod's rewards name a few hundred items at most), each in a slot
@@ -850,6 +859,12 @@ fn starter_key() -> u64 {
 /// dungeon's item ([`LOADED`]) is given (a placement of another actor, rewarded so, gives its own item).
 fn chest_starter_key() -> u64 {
     event_starter().filter(|&a| is_chest(a)).and_then(flags::actor_placement_key).unwrap_or(0)
+}
+
+/// The placement id of the event's starter when it is one of the Treasure Chest Shop's chests ([`SHOP_CHEST_ACTOR`]),
+/// 0 otherwise: the chest an opening of the shop's game names (`items.checked`).
+pub(crate) fn shop_chest_starter_key() -> u64 {
+    event_starter().filter(|&a| file_starts(a, SHOP_CHEST_ACTOR)).and_then(flags::actor_placement_key).unwrap_or(0)
 }
 
 /// The game's add of a dungeon item of `kind` to the dungeon the player is in (x0 that dungeon's part of the scene,
