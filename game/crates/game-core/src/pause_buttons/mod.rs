@@ -14,8 +14,8 @@
 //! other's.
 //! - `pauseButtons.gone`: the screen destroyed: its buttons forgotten.
 //!
-//! The page is made when the game makes its pause screen, so a button added or removed shows from the next time it
-//! does.
+//! The page is made when the game makes its pause screen. A button removed hides at once; one added takes a slot the page
+//! already made and shows at once, and one added to a page with no such slot shows from the next time the game makes it.
 
 pub mod layout;
 
@@ -222,8 +222,17 @@ pub fn labels() -> Vec<String> {
 #[must_use]
 pub fn add(key: u64, label: &str) -> bool {
     let mut s = state();
-    let Some(free) = s.buttons.iter_mut().find(|b| b.is_none()) else { return false };
-    *free = Some(Button { key, label: cut(label), visible: true });
+    let Some(slot) = s.buttons.iter().position(Option::is_none) else { return false };
+    // (a page already made for this slot, with no button behind its key: the new button takes it, so it shows at once)
+    let old = s.page.keys[slot];
+    let reuse =
+        s.page.parts[slot] != 0 && s.page.objects[slot] != 0 && !s.buttons.iter().flatten().any(|b| b.key == old);
+    s.buttons[slot] = Some(Button { key, label: cut(label), visible: true });
+    if reuse {
+        s.page.keys[slot] = key;
+        s.page.relabel = true;
+        draw(&s);
+    }
     true
 }
 

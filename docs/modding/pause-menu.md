@@ -14,7 +14,8 @@ button.pressed.on(() => openMyWindow());
 It needs the permission `ui.pausemenu` ("Can add a button to the game's pause menu").
 
 - **Add it as the mod starts.** The page is made with the buttons there are when the game makes its pause menu. A
-  button added later shows from the next time the game makes it.
+  button added later takes a slot the page already made, if one is free, and shows at once (switching a mod off and on
+  again brings its button back); with no such slot it shows from the next time the game makes it.
 - **Room for two**, all mods together, and one a mod. Past either, `addButton` throws `LimitError`. Longshot's own
   [pause menu button](../../game/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
   switching it off in the Mods tab frees it.
@@ -29,8 +30,7 @@ It needs the permission `ui.pausemenu` ("Can add a button to the game's pause me
   runs in, as the buttons around it are. To change it later, give it its new text with `button.setLabel(...)`: it shows
   from the next time the menu is opened or its cursor moves.
 - **Hiding it** (`button.setVisible(false)`) takes it off the page at once and keeps its place; `true` brings it back.
-- **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page the next time
-  the game makes the menu, and until then choosing it does nothing.
+- **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page at once.
 - `longshot.has("game.pauseMenu")` is false in a game build whose hook sites for it are not placed.
 
 ## How the game side does it
