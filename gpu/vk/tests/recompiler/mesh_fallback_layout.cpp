@@ -158,7 +158,7 @@ std::vector<u32> Emit(const Shape& s, int layout, bool vertex_stage) {
     program.mesh.max_vertices = s.max_vertices;
     program.mesh.max_primitives = s.max_primitives;
     program.mesh.topology = s.topology;
-    program.mesh.payload_words = 4;
+    program.mesh.payload_words = 32;  // One 128-byte line, the minimum in TranslateProgram.
     for (u32 a : s.vertex_lines) program.mesh.vertex_lines.push_back(a);
     for (u32 a : s.primitive_lines) program.mesh.primitive_lines.push_back(a);
     program.blocks.push_back(&block);
@@ -249,8 +249,7 @@ TEST_CASE("every layout's modules validate; aos is the unset layout's, soa and p
         const std::string name = e.path().filename().string();
         CAPTURE(name);
         CHECK(run_command(std::string("\"") + LS_SPIRV_VAL + "\" --target-env spv1.6 \"" + e.path().string() + "\"") == 0);
-        if (name.size() > 11 && name.compare(name.size() - 11, 11, "-vertex.spv") == 0)
-            CHECK(spirv_valid(e.path().string()));
+        CHECK(spirv_valid(e.path().string()));
     }
     CHECK(count > 0);
     for (const char* shape : {"tri-pos-first", "tri-pos-later-prim", "tri-wide", "tri-task", "lines", "points"})
