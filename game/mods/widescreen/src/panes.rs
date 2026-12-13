@@ -304,7 +304,15 @@ impl Ui {
                 mem.mark_rect(pane);
             }
         }
-        let up = if pushed_y != 0.0 { 0.0 } else { n.plany };
+        // (the minimap at the screen's bottom, as across: from its first frame after the map page too, before a
+        // present plans it)
+        let up = if pushed_y != 0.0 {
+            0.0
+        } else if n.live_map_anchor() {
+            -shape.ey
+        } else {
+            n.plany
+        };
         n.movedy = inherited_y + up;
         n.pushedy = pushed_y + up;
         if up != 0.0 {
@@ -659,7 +667,7 @@ mod tests {
     use super::fake::FakeMem;
     use super::*;
     use crate::hud::DEFAULT_PLACEMENT;
-    use crate::ui::TickIn;
+    use crate::ui::{TYPE_NULL, TYPE_PART, TickIn};
 
     const HUD: u64 = 0x1000;
     const ROOT: u64 = 0x1_0000;
@@ -1185,5 +1193,95 @@ mod tests {
         }
         assert_eq!((mem.get(TAB).x, mem.get(SIGN).x), (-690.0, -990.0), "Centred again: as the game draws it");
         assert_eq!(ui.size(HIGHLIGHT).0, None);
+    }
+
+    #[test]
+    fn on_a_narrower_screen_the_minimap_s_icons_move_down_with_its_map_whatever_they_show() {
+        // (Longshot #3817: at 4:3 the map picture was moved down to the screen's bottom and its icons were not, 135
+        // canvas units above it, as their extents up and down fell. The panes the mod knows by name (N_InOut_00,
+        // N_MapIcon_00, Pa_MapIcon_00...) with made-up ones between, at made-up places: the map near the bottom, the
+        // icons in the part Pa_MapIcon_00)
+        const MAP_LAYOUT: u64 = 0x2000;
+        const ICON_LAYOUT: u64 = 0x3000;
+        const X: f32 = 1500.0;
+        let map = |name| ("MapMenu_00", name);
+        let icon = |name| ("Icons", name);
+        // (pane, parent, layout, names, its type, place up, height)
+        type Row = (u64, u64, u64, (&'static str, &'static str), u32, f32, f32);
+        let tree: [Row; 15] = [
+            (0x10, 0, MAP_LAYOUT, map("RootPane"), TYPE_NULL, 0.0, 0.0),
+            (0x20, 0x10, MAP_LAYOUT, map("N_InOut_00"), TYPE_NULL, 0.0, 100.0),
+            (0x30, 0x20, MAP_LAYOUT, map("N_Outer_00"), TYPE_NULL, 0.0, 100.0),
+            (0x40, 0x30, MAP_LAYOUT, map("N_MenuIn_00"), TYPE_NULL, 0.0, 100.0),
+            (0x50, 0x40, MAP_LAYOUT, map("N_InChallenge_00"), TYPE_NULL, 0.0, 100.0),
+            (0x60, 0x50, MAP_LAYOUT, map("N_MapGroup_00"), TYPE_NULL, 0.0, 100.0),
+            // (the map's group centred 700 down, past SIDE_Y: moved down by the plan; the picture taller than SIZE_CAP,
+            // so only its origin counts)
+            (0x70, 0x60, MAP_LAYOUT, map("N_Field_01"), TYPE_NULL, -700.0, 100.0),
+            (0x80, 0x70, MAP_LAYOUT, map("P_Map_00"), 1, -700.0, 1000.0),
+            (0x90, 0x50, MAP_LAYOUT, map("N_IconGroup_00"), TYPE_NULL, 0.0, 100.0),
+            (0xa0, 0x90, MAP_LAYOUT, map("N_MapIcon_00"), TYPE_NULL, -700.0, 100.0),
+            (0xb0, 0xa0, MAP_LAYOUT, map("S_IconClip_00"), TYPE_SCISSOR, -700.0, 4000.0),
+            (0xc0, 0xb0, MAP_LAYOUT, map("Pa_MapIcon_00"), TYPE_PART, -700.0, 800.0),
+            (0xd0, 0xc0, ICON_LAYOUT, icon("P_IconA_00"), 1, -800.0, 80.0),
+            (0xe0, 0xc0, ICON_LAYOUT, icon("P_IconB_00"), 1, -400.0, 80.0),
+            // (an icon the map page placed, hidden on the minimap since)
+            (0xf0, 0xc0, ICON_LAYOUT, icon("P_IconC_00"), 1, -400.0, 80.0),
+        ];
+        const PICTURE: u64 = 0x80;
+        const ANCHOR: u64 = 0x20;
+        const STALE_ICON: u64 = 0xf0;
+        const ICONS: [u64; 3] = [0xd0, 0xe0, STALE_ICON];
+        // (the icons' extents -840..-360: centred 600 down, short of SIDE_Y's 620, so the plan looked into them; then
+        // with the map page's icon at 480 up, across the middle)
+        for stale_icon_y in [-400.0, 480.0] {
+            let mut mem = FakeMem::default();
+            for &(pane, _, layout, names, kind, y, h) in &tree {
+                mem.add(pane, layout, names, [X, y, 100.0, h]);
+                mem.panes.get_mut(&pane).unwrap().flags = (kind << 22) | (4 << 11);
+            }
+            // (one frame of the game making the transforms, root first: each pane's place on the canvas made from its
+            // parent's, with what the mod wrote; how far each pane is from where the game would draw it)
+            let frame = |ui: &mut Ui, mem: &mut FakeMem, mode: MapMode| {
+                let (mut across, mut down) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+                for &(pane, parent, _, _, _, y, _) in &tree {
+                    let y = if pane == STALE_ICON { stale_icon_y } else { y };
+                    let x_from_parent = across.get(&parent).copied().unwrap_or(0.0);
+                    let from_parent = down.get(&parent).copied().unwrap_or(0.0);
+                    mem.set_x(pane, X + x_from_parent);
+                    mem.set_y(pane, y + from_parent);
+                    ui.placed(mem, pane, parent, Scope { map: mode, minimap: IDENTITY });
+                    across.insert(pane, mem.get(pane).x - X);
+                    down.insert(pane, mem.get(pane).y - y);
+                }
+                down
+            };
+            let mut ui = Ui::new();
+            let mut down = Default::default();
+            for _ in 0..3 {
+                tick(&mut ui, &mem, 4.0 / 3.0, 0);
+                down = frame(&mut ui, &mut mem, MapMode::Minimap);
+            }
+            let ey = ui.shape().ey;
+            assert!(ey > 0.0);
+            assert_eq!(down[&PICTURE], -ey, "the map picture down to the screen's bottom");
+            for icon in ICONS {
+                assert_eq!(down[&icon], down[&PICTURE], "icon {icon:#x} drawn on the map (an icon at {stale_icon_y})");
+            }
+            // (the map page, then the minimap's first frame after it, before a present plans it: the reporter saw the
+            // whole minimap up for that frame)
+            for _ in 0..2 {
+                tick(&mut ui, &mem, 4.0 / 3.0, 0);
+                frame(&mut ui, &mut mem, MapMode::Page);
+            }
+            // (the page's own fit scales it about its root: what is checked is that the minimap's move down is not in
+            // it)
+            let anchor = ui.node(ANCHOR).unwrap();
+            assert_eq!((anchor.movedy, anchor.pushedy), (0.0, 0.0), "the map page: no minimap move down");
+            down = frame(&mut ui, &mut mem, MapMode::Minimap);
+            for pane in std::iter::once(PICTURE).chain(ICONS) {
+                assert_eq!(down[&pane], -ey, "{pane:#x} down on the minimap's first frame after the map page");
+            }
+        }
     }
 }

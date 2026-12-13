@@ -159,7 +159,8 @@ impl Node {
         self.kind != TYPE_NULL && self.kind != TYPE_PART
     }
 
-    /// The minimap's panes that move as one across, whatever they show.
+    /// The minimap's panes that move as one, across and up and down, whatever they show (planned by how far its icons
+    /// reached, the map and its icons had been moved apart on a narrower screen: Longshot #3817).
     #[must_use]
     pub fn live_map_anchor(&self) -> bool {
         self.map_mode == MapMode::Minimap && (self.class.minimap_group || self.class.rule == Rule::KeepOrigin)
@@ -850,7 +851,8 @@ impl Ui {
             let c = next;
             next = self.s.next_sibling[c];
             let n = self.nodes[c];
-            if n.class.lkind != LayoutKind::Plain || n.class.rule == Rule::Keep {
+            // (the minimap: moved down as one when it is placed, whatever it shows, Longshot #3817)
+            if n.class.lkind != LayoutKind::Plain || n.class.rule == Rule::Keep || n.live_map_anchor() {
                 continue;
             }
             if n.kind == TYPE_PART && n.oy.abs() < 1.0 {
