@@ -388,6 +388,15 @@ fn apply_place(doc: &mut Document, op: &PatchOp) -> Result<(), Why> {
                 return Err("a placement's hash is not set (add one of the new hash)");
             }
             let a = &mut actors[at];
+            // (the game leaves a placement's Rotate or Scale out at its default: a set of one makes it)
+            if op.parts.len() == 2
+                && FLOAT_ARRAYS.contains(&op.parts[1].as_str())
+                && a.get(&op.parts[1]).is_none()
+                && let Some(d) = a.as_dict_mut()
+            {
+                let zero = if op.parts[1] == "Scale" { 1.0 } else { 0.0 };
+                d.insert(op.parts[1].as_bytes(), Node::Array(vec![Node::Float(zero); 3]));
+            }
             apply_at(a, OpKind::Set, &op.parts[1..], op.raw.as_ref(), op.value_type)?;
             if op.parts.len() == 2 && FLOAT_ARRAYS.contains(&op.parts[1].as_str()) {
                 floats(a, &op.parts[1]);
@@ -981,6 +990,28 @@ mod tests {
         assert_eq!(new.get("SRTHash"), Some(&Node::UInt(7)));
         assert_eq!(new.get("Translate").unwrap().as_array().unwrap()[0], Node::Float(1.0));
         assert_eq!(new.get("Phive").unwrap().get("Placement").unwrap().get("ID"), Some(&Node::UInt64(0x22)));
+    }
+
+    #[test]
+    fn a_placements_missing_scale_or_rotate_is_made_by_a_set() {
+        let actor = dict(vec![("Gyaml", Node::string("Land_A")), ("Hash", Node::UInt64(0x11))]);
+        let mut d = doc(dict(vec![("Actors", Node::Array(vec![actor]))]));
+        let a = run(
+            &mut d,
+            r#"{"target": "Banc/m.bcett.byml", "placements": [
+              {"op": "set", "hash": "0x11", "path": "Scale", "value": [2, 1, 0.5]},
+              {"op": "set", "hash": "0x11", "path": "Rotate", "value": [0, 1.5, 0]},
+              {"op": "set", "hash": "0x11", "path": "Gyaml", "value": "Land_B"},
+              {"op": "set", "hash": "0x11", "path": "Nope", "value": 1}]}"#,
+        );
+        assert_eq!(a.applied, 3);
+        assert_eq!(whys(&a), ["its path is not in the document (add makes a new key)"], "only TRS keys are made");
+        let r = d.root.unwrap();
+        let first = &r.get("Actors").unwrap().as_array().unwrap()[0];
+        let f = |k: &str| first.get(k).unwrap().as_array().unwrap().clone();
+        assert_eq!(f("Scale"), [Node::Float(2.0), Node::Float(1.0), Node::Float(0.5)]);
+        assert_eq!(f("Rotate")[1], Node::Float(1.5));
+        assert_eq!(first.get("Gyaml"), Some(&Node::string("Land_B")));
     }
 
     #[test]

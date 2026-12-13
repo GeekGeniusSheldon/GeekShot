@@ -695,6 +695,12 @@ fn number(x: &Doc<'_>, t: u8, v: u32) -> Option<f64> {
 
 /// A placement's Translate, three finite numbers (ints, uints, floats or doubles), as `[x,y,z]`.
 fn position(x: &Doc<'_>, off: u32) -> Option<String> {
+    triple(x, off, 1.0)
+}
+
+/// Three finite numbers of a placement (its Translate, Rotate or Scale), each times `k`, as `[x,y,z]`. A scaled one (a
+/// Rotate in degrees) is rounded to 1e-4, so a float32 pi reads 180, not 180.000005.
+fn triple(x: &Doc<'_>, off: u32, k: f64) -> Option<String> {
     let off = off as usize;
     if !x.fits(off, 4 + 4 + 12) || x.d[off] != 0xC0 || x.rd(off + 1, 3) != 3 {
         return None;
@@ -703,6 +709,10 @@ fn position(x: &Doc<'_>, off: u32) -> Option<String> {
     for i in 0..3 {
         let t = x.d[off + 4 + i];
         let d = number(x, t, x.rd(off + 8 + 4 * i, 4))?;
+        let d = if k == 1.0 { d } else { (d * k * 1e4).round() / 1e4 + 0.0 };
+        if !d.is_finite() {
+            return None;
+        }
         if i > 0 {
             b.push(',');
         }
@@ -758,10 +768,12 @@ fn placement_links(x: &Doc<'_>, o: &mut Out, actor: u32) {
 /// comma-separated).
 ///
 /// Each is `{"id": 16 lower-case hex digits, "actor", "layer", "file" (when given), "name" (its Name string, when it
-/// has one: a Gossip Stone's is its message's label), "position": [x, y, z], "params": its Dynamic as JSON, {} without
-/// one, "links": linked placement ids when there are any}`. An actor without a Gyaml or a Hash, with a Hash of 0, or with a Translate that is not three finite numbers
-/// is left out (a [`PlacementQuery::whole`] read fails instead); one without a Translate is at [0, 0, 0]. On an error
-/// `json` holds what was made before it.
+/// has one: a Gossip Stone's is its message's label), "position": [x, y, z], "rotation": its Rotate in degrees to 1e-4
+/// ([0, 0, 0] without one, or when it is not three finite numbers), "scale": its Scale ([1, 1, 1] likewise), "params":
+/// its Dynamic as JSON, {} without one, "links": linked placement ids when there are any}`. An actor without a Gyaml or a
+/// Hash, with a Hash of 0, or with a Translate that is not three finite numbers is left out (a
+/// [`PlacementQuery::whole`] read fails instead); one without a Translate is at [0, 0, 0]. On an error `json` holds what
+/// was made before it.
 pub fn placements_part(
     data: &[u8],
     q: &PlacementQuery<'_>,
@@ -839,6 +851,19 @@ pub fn placements_part(
         }
         o.put(",\"position\":");
         o.put(&pos);
+        // (degrees, as place() takes them; the file keeps radians. A missing or broken one is the game's default.)
+        let rot = match x.dict_get(a, b"Rotate") {
+            Some((0xC0, rv)) => triple(&x, rv, 180.0 / std::f64::consts::PI),
+            _ => None,
+        };
+        o.put(",\"rotation\":");
+        o.put(rot.as_deref().unwrap_or("[0,0,0]"));
+        let scale = match x.dict_get(a, b"Scale") {
+            Some((0xC0, sv)) => triple(&x, sv, 1.0),
+            _ => None,
+        };
+        o.put(",\"scale\":");
+        o.put(scale.as_deref().unwrap_or("[1,1,1]"));
         placement_links(&x, &mut o, a);
         o.put(",\"params\":");
         match dynamic {
@@ -2018,11 +2043,13 @@ mod tests {
     fn placements_in_parts() {
         let mut dy = Dict::new();
         dy.insert("Count", Node::Int(3));
-        let actors = vec![
-            placement("Obj_A", 0x11, Some([1.0, 2.5, -3.0]), Some(dy)),
-            placement("Obj_B", 0, None, None),
-            placement("Obj_C", 0x22, None, None),
-        ];
+        let mut a = placement("Obj_A", 0x11, Some([1.0, 2.5, -3.0]), Some(dy));
+        if let Node::Dict(d) = &mut a {
+            let f = |v: [f32; 3]| Node::Array(v.iter().map(|&x| Node::Float(x)).collect());
+            d.insert("Rotate", f([0.0, std::f32::consts::PI, 0.0]));
+            d.insert("Scale", f([2.0, 1.0, 0.5]));
+        }
+        let actors = vec![a, placement("Obj_B", 0, None, None), placement("Obj_C", 0x22, None, None)];
         let mut root = Dict::new();
         root.insert("Actors", Node::Array(actors));
         let data = doc(Node::Dict(root));
@@ -2038,7 +2065,7 @@ mod tests {
         assert_eq!(count, 2);
         assert_eq!(
             json,
-            r#"{"id":"0000000000000011","actor":"Obj_A","layer":"main","file":"Banc/x.bcett.byml.zs","position":[1,2.5,-3],"params":{"Count":3}},{"id":"0000000000000022","actor":"Obj_C","layer":"main","file":"Banc/x.bcett.byml.zs","position":[0,0,0],"params":{}}"#
+            r#"{"id":"0000000000000011","actor":"Obj_A","layer":"main","file":"Banc/x.bcett.byml.zs","position":[1,2.5,-3],"rotation":[0,180,0],"scale":[2,1,0.5],"params":{"Count":3}},{"id":"0000000000000022","actor":"Obj_C","layer":"main","file":"Banc/x.bcett.byml.zs","position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1],"params":{}}"#
         );
         // in parts of one byte: one placement each
         let (mut json, mut count, mut next) = (String::new(), 0, 0);

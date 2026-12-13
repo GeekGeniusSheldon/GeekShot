@@ -227,7 +227,8 @@ lists its placed actors, each named by its 64-bit `Hash`, written as `"0x"` and 
 
 `add` appends the placement with its `Hash` and `Phive`/`Placement`/`ID` set to the hash (a hash the file has already
 does not add), its `Translate`, `Rotate` (radians) and `Scale` numbers as floats and its `SRTHash` as a uint; `set`
-changes a path inside the placement, `remove` takes it out. Choose a hash no other mod will: a content module's
+changes a path inside the placement (a `Translate`, `Rotate` or `Scale` it lacks, left at the game's default, is made
+first), `remove` takes it out. Choose a hash no other mod will: a content module's
 placements get one made of the mod's id.
 
 A `set` with `"rail"` in place of `path` and `value` makes the placement **follow a rail** of the same file (below):
