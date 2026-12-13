@@ -67,7 +67,10 @@ pub(crate) mod value;
 
 pub use apply::apply;
 
+use std::collections::BTreeMap;
+
 use crate::json::Json;
+use value::Value;
 
 /// Bytes of a patch file: it must be shorter than this.
 pub const MAX: usize = 1 << 20;
@@ -397,25 +400,32 @@ const CONFLICT_CHECKS: u64 = 4_000_000;
 /// the same set twice is none. Read from the ops alone, so it needs no document.
 #[must_use]
 pub fn conflicts(uses: &[PatchUse<'_>]) -> Vec<Conflict> {
+    conflicts_up_to(uses, CONFLICT_CHECKS)
+}
+
+/// [`conflicts`], comparing at most `max` ops (a test's own bound).
+#[must_use]
+pub(crate) fn conflicts_up_to(uses: &[PatchUse<'_>], max: u64) -> Vec<Conflict> {
     let mut out: Vec<Conflict> = Vec::new();
     let mut checks = 0u64;
-    for j in 1..uses.len() {
-        for i in 0..j {
+    // (flow patches' new events never conflict: each mod's are its own, named after it; two mods' params ops that
+    // set one param of one event to different values do)
+    flow_conflicts(uses, max, &mut checks, &mut out);
+    // (flow patches left out before the pairs: many mods' flow patches would be pairs visited outside the bound)
+    let others: Vec<usize> = (0..uses.len()).filter(|&k| uses[k].patch.kind != PatchKind::Flow).collect();
+    for (n, &j) in others.iter().enumerate() {
+        for &i in &others[..n] {
             if uses[i].layer == uses[j].layer {
                 continue;
             }
             let (a, b) = (uses[i].patch, uses[j].patch);
-            // (flow patches never conflict: each mod's new events are its own, named after it)
-            if a.kind == PatchKind::Flow
-                || a.kind != b.kind
-                || matches!((&a.file, &b.file), (Some(x), Some(y)) if x != y)
-            {
+            if a.kind != b.kind || matches!((&a.file, &b.file), (Some(x), Some(y)) if x != y) {
                 continue;
             }
             for oa in &a.ops {
                 for ob in &b.ops {
                     checks += 1;
-                    if checks > CONFLICT_CHECKS {
+                    if checks > max {
                         return out;
                     }
                     if !prefix_of(oa, ob) && !prefix_of(ob, oa) {
@@ -443,6 +453,58 @@ pub fn conflicts(uses: &[PatchUse<'_>]) -> Vec<Conflict> {
 /// `a`'s path is `b`'s or one of its parents.
 fn prefix_of(a: &PatchOp, b: &PatchOp) -> bool {
     a.parts.len() <= b.parts.len() && a.parts.iter().zip(&b.parts).all(|(x, y)| x == y)
+}
+
+/// Two mods' params ops that set one param of one event (by its name in the flow) to different values: each a
+/// conflict, its path `<event>/<param>`, between the patches that wrote each mod's last value (a mod's later patch
+/// file, or later op, sets over its earlier one, as the patches apply). Each mod's values are folded once; a compare
+/// counts toward `max` with the other patches'. Only mods that set a param are paired, so each pair visited is a
+/// compare counted.
+fn flow_conflicts(uses: &[PatchUse<'_>], max: u64, checks: &mut u64, out: &mut Vec<Conflict>) {
+    type Last<'a> = BTreeMap<(&'a str, &'a str), (&'a Value, usize)>;
+    let mut by_layer: BTreeMap<i32, Last<'_>> = BTreeMap::new();
+    for (u, used) in uses.iter().enumerate().filter(|(_, x)| x.patch.kind == PatchKind::Flow) {
+        for o in &used.patch.ops {
+            let Some(raw) = o.raw.as_ref().filter(|r| r.get("op").and_then(Value::as_str) == Some("params")) else {
+                continue;
+            };
+            let (Some(event), Some(Value::Obj(set))) = (o.key.as_deref(), raw.get("set")) else { continue };
+            let last = by_layer.entry(used.layer).or_default();
+            for (param, v) in set {
+                last.insert((event, param.as_str()), (v, u));
+            }
+        }
+    }
+    // (a pair's loser and winner are told apart by the uses' order, not the layers')
+    let layers: Vec<Last<'_>> = by_layer.into_values().filter(|m| !m.is_empty()).collect();
+    // (two whole numbers as they are, an int param's; else a number by the f32 it is written as: 2 and 2.0 set a
+    // float param alike)
+    #[allow(clippy::cast_possible_truncation)]
+    let same = |a: &Value, b: &Value| match (a, b) {
+        (Value::Num(x), Value::Num(y)) if x.int.is_some() && y.int.is_some() => {
+            let v = |(neg, mag): (bool, u64)| if neg { -i128::from(mag) } else { i128::from(mag) };
+            x.int.map(v) == y.int.map(v)
+        }
+        (Value::Num(x), Value::Num(y)) => (x.value as f32).to_bits() == (y.value as f32).to_bits(),
+        _ => a == b,
+    };
+    for j in 1..layers.len() {
+        for i in 0..j {
+            for (key, &(v, u)) in &layers[i] {
+                *checks += 1;
+                if *checks > max {
+                    return;
+                }
+                if let Some(&(w, t)) = layers[j].get(key)
+                    && !same(v, w)
+                {
+                    // (one pair of mods names a param once: their maps hold each once)
+                    let (loser, winner) = if u < t { (u, t) } else { (t, u) };
+                    out.push(Conflict { path: format!("{}/{}", key.0, key.1), loser, winner });
+                }
+            }
+        }
+    }
 }
 
 /// An add at an array's end (a keys op whose last part is `-`).

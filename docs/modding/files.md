@@ -332,8 +332,8 @@ rails are one too; two links of one placement to different placements both apply
 
 The game's cutscenes and the scripted moments around them (a song played, a chest opened, a door's question) are **event
 flows** (`Event/EventFlow/<name>.bfevfl.zs`): graphs of events, each an action of an actor, a switch on a query, a fork, a
-call into another flow. A `"flow"` patch adds events to one and routes around the game's, by the flow's own event names,
-so the mod ships no part of the game's file:
+call into another flow. A `"flow"` patch adds events to one and routes around the game's, and gives the game's events
+new values for their params, by the flow's own event names, so the mod ships no part of the game's file:
 
 ```json
 { "target": "Event/EventFlow/Dm_SY_Ocarina.bfevfl.zs",
@@ -358,6 +358,26 @@ so the mod ships no part of the game's file:
   own, by its name,
   or a mod's [content flag](content.md#flags) by its id, as the runtime takes your content: `":Sung"` is your mod's
   own, `"owner/name:Sung"` another mod's. The mod's script sets it, and the flow reads it as it gets there.
+- **`params`** gives an `event` of the flow new values for params it has: an action's, a switch's query's, a subflow's
+  (the values a call of another flow passes). `set` names 1 to 32 of them, as the event names them, each a value of the
+  param's own type: a bool for a bool, a whole number of 32 bits for an int (`3`, not `3.0`), a number a 32-bit float
+  holds for a float (any number in its range; a whole one past 16777216 only when the float holds it exactly, however
+  it is written: `16777217`, `16777217.0` and `1.6777217e7` alike), text for text. A number the file cannot keep as
+  written (a whole one past 64 bits, or past 2^53 where a double skips it, a nonzero one so small it reads as 0)
+  refuses the patch file as it is read. The event's other params stay as they are. An event the flow does not have, a fork or a join (they have no
+  params), a param the event does not have (the log lists the ones it has), a value of another type or one the param
+  cannot hold, or a param that is none of those four (an argument of the flow, wide text, an array, an actor) is
+  refused, the op whole. The event is named by its name in the flow alone (an `id` of this patch that is the same
+  names this patch's own new event, not the flow's). It may be another mod's new event, by its name in the flow
+  (`"owner/name.Tune"`), but not one of this patch's own (an `action` op gives its params itself), and a check an earlier patch's `branch` added
+  keeps its flag: a `GameDataName` or `Index` set on it is refused, since the loop guard below counted on that flag.
+  Two `params` ops of one event both apply, a later one's value of a param over an earlier one's. With made-up names:
+
+  ```json
+  { "op": "params", "event": "Event40", "set": { "ActorName": "Item_Made", "Count": 3 } }
+  ```
+
+  The event is written again pointing at its new values (the game's own stay in the file, unused by it).
 - An event is named by its name in the flow (`"Event171"`) or by an `id` an op before it in the same patch gave. Each op's
   `id` is the mod's own (a letter, then letters and digits, at most 24); its event's name in the flow is the mod's name,
   a `.` and the id, so two mods' ids never meet.
@@ -368,15 +388,18 @@ so the mod ships no part of the game's file:
   that one of the patch's checks read just before (no action between) takes only the case that flag's value takes. A check with too many routes to follow (over 65536 combinations of the
   flags its route reads) is refused too.
 - An op that does not apply (an event the flow does not have, an id used twice, a text param over 65535 bytes, the
-  longest a flow holds, a check that would route to itself) is left out, the rest applied, and the log says why.
+  longest a flow holds, a check that would route to itself, a param the event does not have or of another type, a
+  number its param cannot hold, another patch's check's flag) is left out, the rest applied, and the log says why.
 - A flow patch applies to an event flow alone, by the file's own header: one aimed at another file fails by itself, and
   that file's other patches still apply. A flow whose flowchart or events are not before its relocation table (a
   damaged file, or one in its place) takes no flow patch. The patches of one flow are applied in the order of the mods in the list, each on
-  what the ones before it made. They are never a conflict: each mod's events are its own.
+  what the ones before it made. Their new events are never a conflict: each mod's events are its own. Two mods whose
+  `params` ops set one param of one event to different values are: the log names it, and the later mod's value is used.
+  Each mod's value is the last its patch files and ops set, as they apply.
 
 To see a flow's events and their names, read your own copy of the file with any BFEVFL reader (the
 [evfl](https://github.com/leoetlino/evfl) library prints them). The patched flow is written by Longshot's own writer,
-keeping every byte of the game's file as it is and adding the new events after it
+keeping every byte of the game's file as it is and adding the new events (and an event's new params) after it
 (`game/crates/content/src/evfl.rs` has how).
 
 ## The merged-file cache

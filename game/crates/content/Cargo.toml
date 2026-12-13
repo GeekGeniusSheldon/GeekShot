@@ -14,7 +14,8 @@ mod-manifest.workspace = true
 # (its packages: the archive reader, a crate of its own the builder shares)
 mod-archive.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# (raw_value: a params op's numbers read again as the file wrote them, patch/parse.rs params_numbers)
+serde_json = { workspace = true, features = ["raw_value"] }
 # (the strict JSON reader of every file a mod brings)
 strict-json.workspace = true
 thiserror.workspace = true

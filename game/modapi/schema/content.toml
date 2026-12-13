@@ -347,15 +347,18 @@ export type ContentPatchFlagOp = {
   /** A bool64 flag's (its `name` the key, "0x" and 16 hex digits), and only its: kept in the save. Needs `save.flags`. */
   readonly saved?: true;
 };
-/** An event flow's new event (docs/modding/files.md#event-flows): `id` the mod's own name for it; events named as the
- *  flow names them ("Event171") or by an earlier op's id. */
+/** An event flow's new event, or new values for an event's params (docs/modding/files.md#event-flows): `id` the mod's
+ *  own name for a new event; events named as the flow names them ("Event171") or by an earlier op's id. */
 export type ContentPatchFlowOp =
   /** An action of an actor the flow has, its params, then `next` (none: its branch ends there). */
   | { readonly op: "action"; readonly id: string; readonly actor: string; readonly action: string;
       readonly params?: { readonly [name: string]: boolean | number | string }; readonly next?: string }
   /** A bool flag checked before `before` (what went to it goes to the check): set, on to `then`; clear, to `before`.
    *  The game's flag by its name, or a content flag by its id (`":Sung"`, `"owner/name:Sung"`). */
-  | { readonly op: "branch"; readonly id: string; readonly before: string; readonly flag: string; readonly then: string };
+  | { readonly op: "branch"; readonly id: string; readonly before: string; readonly flag: string; readonly then: string }
+  /** New values for params `event` has (an action's, a switch's query's, a subflow's), each by its name and of the
+   *  param's own type; its other params kept. */
+  | { readonly op: "params"; readonly event: string; readonly set: { readonly [name: string]: boolean | number | string } };
 """
 
 [[function]]

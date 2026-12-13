@@ -4552,7 +4552,7 @@
    }
   },
   {
-   "name": "flow patches from the content module (content.patch): new events in an event flow, and refusals",
+   "name": "flow patches from the content module (content.patch): new events in an event flow, an event's params set, and refusals",
    "mod": "local/patcher",
    "game": {
     "mals": [],
@@ -4584,6 +4584,14 @@
         "before": "Talk",
         "flag": ":Sung",
         "then": "Hum"
+       },
+       {
+        "op": "params",
+        "event": "Give",
+        "set": {
+         "ActorName": "Item_Made",
+         "Count": 3
+        }
        }
       ]
      }
@@ -4703,6 +4711,66 @@
        }
       ]
      }
+    },
+    {
+     "kind": "patch",
+     "def": {
+      "target": "Event/EventFlow/Test.bfevfl.zs",
+      "flow": [
+       {
+        "op": "params",
+        "id": "A",
+        "event": "Give",
+        "set": {
+         "N": 1
+        }
+       }
+      ]
+     }
+    },
+    {
+     "kind": "patch",
+     "def": {
+      "target": "Event/EventFlow/Test.bfevfl.zs",
+      "flow": [
+       {
+        "op": "params",
+        "event": "Give",
+        "set": {}
+       }
+      ]
+     }
+    },
+    {
+     "kind": "patch",
+     "def": {
+      "target": "Event/EventFlow/Test.bfevfl.zs",
+      "flow": [
+       {
+        "op": "params",
+        "set": {
+         "N": 1
+        }
+       }
+      ]
+     }
+    },
+    {
+     "kind": "patch",
+     "def": {
+      "target": "Event/EventFlow/Test.bfevfl.zs",
+      "flow": [
+       {
+        "op": "action",
+        "id": "A",
+        "actor": "Link",
+        "action": "Wait",
+        "set": {
+         "N": 1
+        }
+       }
+      ]
+     }
     }
    ],
    "results": [
@@ -4710,7 +4778,7 @@
      "result": ""
     },
     {
-     "error": "a patch: op 1: a flow op is \"action\" (a new action event) or \"branch\" (a flag checked before an event)"
+     "error": "a patch: op 1: a flow op is \"action\" (a new action event), \"branch\" (a flag checked before an event) or \"params\" (an event's params changed)"
     },
     {
      "error": "a patch: op 1: a flow op's \"id\" is the mod's own name for its event: a letter, then letters and digits, at most 24"
@@ -4731,7 +4799,19 @@
      "error": "a patch: op 1: a branch op names \"before\" and \"then\" (events' names or ids) and its \"flag\" (a bool flag's name)"
     },
     {
-     "error": "a patch: op 1: an op has the key \"to\", which is not one of op, id, actor, action, params, next, before, flag, then"
+     "error": "a patch: op 1: an op has the key \"to\", which is not one of op, id, actor, action, params, next, before, flag, then, event, set"
+    },
+    {
+     "error": "a patch: op 1: a params op has no \"id\""
+    },
+    {
+     "error": "a patch: op 1: a params op's \"set\" is an object of 1 to 32 values"
+    },
+    {
+     "error": "a patch: op 1: a params op names its \"event\", as the flow names it (text)"
+    },
+    {
+     "error": "a patch: op 1: an action op has no \"set\""
     }
    ],
    "outputs": {
@@ -4758,6 +4838,14 @@
        "before": "Talk",
        "flag": ":Sung",
        "then": "Hum"
+      },
+      {
+       "op": "params",
+       "event": "Give",
+       "set": {
+        "ActorName": "Item_Made",
+        "Count": 3
+       }
       }
      ]
     },
@@ -4790,6 +4878,14 @@
           "before": "Talk",
           "flag": ":Sung",
           "then": "Hum"
+         },
+         {
+          "op": "params",
+          "event": "Give",
+          "set": {
+           "ActorName": "Item_Made",
+           "Count": 3
+          }
          }
         ]
        }

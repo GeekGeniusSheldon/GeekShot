@@ -457,20 +457,53 @@ fn flow_name(o: &Value, key: &str) -> bool {
     o.get(key).and_then(Value::as_str).is_some_and(|s| name_ok(s, KEY_MAX))
 }
 
-/// A flow op ([`crate::evfl`]): its keys, and each one's type and text, checked; its id is its path. What the flow has
-/// (its events, actors, actions) is checked as it is applied.
+/// A flow op's params, as an `action` op gives them or a `params` op sets them (`what`: "an action op's params", "a
+/// params op's \"set\""): at most 32, each named, a bool, a number (a whole one fits 32 bits) or text; `least` of them
+/// at least.
+/// (`whole32`: a whole number must fit 32 bits, an action op's, whose number's form gives its param's type; a params
+/// op's takes any number, the event's param saying its type as it is applied)
+fn flow_params(v: &Value, what: &str, least: usize, whole32: bool) -> Result<(), Why> {
+    let size = || {
+        let n = if least == 0 { "at most 32".to_owned() } else { format!("{least} to 32") };
+        format!("{what} is an object of {n} values")
+    };
+    let Value::Obj(m) = v else { return Err(size()) };
+    if m.len() < least || m.len() > 32 {
+        return Err(size());
+    }
+    for (k, v) in m {
+        let fits = match v {
+            Value::Bool(_) | Value::Str(_) => true,
+            Value::Num(n) => !whole32 || n.int.is_none() || (-2_147_483_648.0..=2_147_483_647.0).contains(&n.value),
+            _ => false,
+        };
+        if !name_ok(k, KEY_MAX) || !fits {
+            let number = if whole32 { "a number (a whole one fits 32 bits)" } else { "a number" };
+            return Err(format!("{what} are named, each a bool, {number} or text: \"{}\" is not", cut(k, 60)));
+        }
+    }
+    Ok(())
+}
+
+/// A flow op ([`crate::evfl`]): its keys, and each one's type and text, checked; its id is its path (a params op's:
+/// the event it changes). What the flow has (its events, actors, actions, an event's params) is checked as it is
+/// applied.
 fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
     keys_only(
         o,
-        &["op", "id", "actor", "action", "params", "next", "before", "flag", "then"],
-        "op, id, actor, action, params, next, before, flag, then",
+        &["op", "id", "actor", "action", "params", "next", "before", "flag", "then", "event", "set"],
+        "op, id, actor, action, params, next, before, flag, then, event, set",
     )?;
     let action = match o.get("op").and_then(Value::as_str) {
         Some("action") => true,
         Some("branch") => false,
+        Some("params") => return read_params_op(o),
         _ => {
-            return Err("a flow op is \"action\" (a new action event) or \"branch\" (a flag checked before an event)"
-                .to_owned());
+            return Err(
+                "a flow op is \"action\" (a new action event), \"branch\" (a flag checked before an event) or \
+                        \"params\" (an event's params changed)"
+                    .to_owned(),
+            );
         }
     };
     let id = match o.get("id").and_then(Value::as_str) {
@@ -483,9 +516,9 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
         }
     };
     let (others, kind): (&[&str], &str) = if action {
-        (&["before", "flag", "then"], "n action")
+        (&["before", "flag", "then", "event", "set"], "n action")
     } else {
-        (&["actor", "action", "params", "next"], " branch")
+        (&["actor", "action", "params", "next", "event", "set"], " branch")
     };
     if let Some(other) = others.iter().find(|k| o.get(k).is_some()) {
         return Err(format!("a{kind} op has no \"{other}\""));
@@ -498,26 +531,7 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
             return Err("an action op's \"next\" is an event's name or an id (text)".to_owned());
         }
         if let Some(params) = o.get("params") {
-            let Value::Obj(m) = params else {
-                return Err("an action op's \"params\" is an object of at most 32 values".to_owned());
-            };
-            if m.len() > 32 {
-                return Err("an action op's \"params\" is an object of at most 32 values".to_owned());
-            }
-            for (k, v) in m {
-                let fits = match v {
-                    Value::Bool(_) | Value::Str(_) => true,
-                    Value::Num(n) => n.int.is_none() || (-2_147_483_648.0..=2_147_483_647.0).contains(&n.value),
-                    _ => false,
-                };
-                if !name_ok(k, KEY_MAX) || !fits {
-                    return Err(format!(
-                        "an action op's params are named, each a bool, a number (a whole one fits 32 bits) or text: \
-                         \"{}\" is not",
-                        cut(k, 60)
-                    ));
-                }
-            }
+            flow_params(params, "an action op's params", 0, true)?;
         }
     } else if !flow_name(o, "before") || !flow_name(o, "then") || !flow_name(o, "flag") {
         return Err(
@@ -529,6 +543,99 @@ fn read_flow_op(o: &Value) -> Result<PatchOp, Why> {
     set_value(&mut op, o);
     key_path(&mut op, id, None)?;
     Ok(op)
+}
+
+/// A params op: an event of the flow (an action, a switch, a subflow) by its name, and the values `set` gives some of
+/// its params. It adds no event, so it has no id; its path is the event's name.
+fn read_params_op(o: &Value) -> Result<PatchOp, Why> {
+    if let Some(other) =
+        ["id", "actor", "action", "params", "next", "before", "flag", "then"].iter().find(|k| o.get(k).is_some())
+    {
+        return Err(format!("a params op has no \"{other}\""));
+    }
+    if !flow_name(o, "event") {
+        return Err("a params op names its \"event\", as the flow names it (text)".to_owned());
+    }
+    flow_params(o.get("set").unwrap_or(&Value::Null), "a params op's \"set\"", 1, false)?;
+    let event = o.get("event").and_then(Value::as_str).unwrap_or_default();
+    let mut op = new_op(OpKind::Set);
+    set_value(&mut op, o);
+    key_path(&mut op, event, None)?;
+    Ok(op)
+}
+
+/// Each flow op's problem with a number its params op's `set` has, read again from the text as the file wrote it: a
+/// value keeps only an f64, which loses a whole number past 64 bits (18446744073709551617 reads as 2^64), rounds a
+/// whole number past 2^53 however it is written (9007199254740993.0 reads as 2^53, which a float holds) and makes a
+/// nonzero number under f64's least 0 (1e-400), so a param would get a number its op did not write. `None` for an op
+/// with no such number (any other op, a text this reader cannot follow: the op's own reader says why).
+fn params_numbers(body: &[u8]) -> Vec<Option<Why>> {
+    use serde_json::value::RawValue;
+    type Obj<'a> = std::collections::BTreeMap<String, &'a RawValue>;
+    let Ok(root) = serde_json::from_slice::<Obj<'_>>(body) else { return Vec::new() };
+    let Some(flow) = root.get("flow").and_then(|f| serde_json::from_str::<Vec<&RawValue>>(f.get()).ok()) else {
+        return Vec::new();
+    };
+    let kept = |t: &str| -> Result<(), &'static str> {
+        let digits = t.strip_prefix('-').unwrap_or(t);
+        if !digits.starts_with(|c: char| c.is_ascii_digit()) {
+            return Ok(());
+        }
+        if !t.contains(['.', 'e', 'E']) && t.parse::<i64>().is_err() && t.parse::<u64>().is_err() {
+            return Err("a whole number past 64 bits");
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        if let Some(Some(exact)) = whole_of(digits)
+            && t.parse::<f64>().ok().map(f64::abs).filter(|&v| v < 2f64.powi(128)).map(|v| v as u128) != Some(exact)
+        {
+            return Err("a whole number a double does not hold exactly (past 2^53 it skips some)");
+        }
+        let mantissa = digits.split(['e', 'E']).next().unwrap_or_default();
+        if mantissa.bytes().any(|c| (b'1'..=b'9').contains(&c)) && t.parse::<f64>().is_ok_and(|v| v == 0.0) {
+            return Err("a number so small it reads as 0");
+        }
+        Ok(())
+    };
+    flow.iter()
+        .map(|op| {
+            let o = serde_json::from_str::<Obj<'_>>(op.get()).ok()?;
+            if o.get("op").and_then(|v| serde_json::from_str::<String>(v.get()).ok()).as_deref() != Some("params") {
+                return None;
+            }
+            let set = serde_json::from_str::<Obj<'_>>(o.get("set")?.get()).ok()?;
+            set.iter().find_map(|(k, v)| {
+                kept(v.get()).err().map(|why| format!("a params op's \"set\": \"{}\" is {why}", cut(k, 60)))
+            })
+        })
+        .collect()
+}
+
+/// A number's text (its sign left off) that is whole by its value, as written: its value, `Some(None)` for one past
+/// u128 (past any float's range); `None` for one with a fraction (or an exponent past i64).
+fn whole_of(t: &str) -> Option<Option<u128>> {
+    let (mantissa, exp) = t.split_once(['e', 'E']).unwrap_or((t, "0"));
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let exp: i64 = exp.parse().ok()?;
+    let digits = || int.bytes().chain(frac.bytes());
+    let n = int.len() + frac.len();
+    let zeros = digits().rev().take_while(|&c| c == b'0').count();
+    if zeros == n {
+        return Some(Some(0));
+    }
+    let shift = exp.checked_sub(i64::try_from(frac.len()).ok()?)?.checked_add(i64::try_from(zeros).ok()?)?;
+    if shift < 0 {
+        return None;
+    }
+    let mut v: u128 = 0;
+    for c in digits().take(n - zeros) {
+        let Some(next) = v.checked_mul(10).and_then(|v| v.checked_add(u128::from(c - b'0'))) else { return Some(None) };
+        v = next;
+    }
+    for _ in 0..shift {
+        let Some(next) = v.checked_mul(10) else { return Some(None) };
+        v = next;
+    }
+    Some(Some(v))
 }
 
 /// A texts op.
@@ -816,6 +923,7 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
     if ops.len() > OPS {
         return Err(file(format!("more than {OPS} ops")));
     }
+    let numbers = if kind == PatchKind::Flow { params_numbers(body) } else { Vec::new() };
     let mut out = Vec::with_capacity(ops.len());
     for (i, o) in ops.iter().enumerate() {
         let op = match kind {
@@ -828,6 +936,9 @@ pub(super) fn parse(text: &[u8]) -> Result<Patch, PatchError> {
             PatchKind::Flow => read_flow_op(o),
         }
         .map_err(|why| PatchError::Op { op: i + 1, why })?;
+        if let Some(Some(why)) = numbers.get(i) {
+            return Err(PatchError::Op { op: i + 1, why: why.clone() });
+        }
         out.push(op);
     }
     let column = match column {
@@ -874,6 +985,71 @@ mod tests {
         assert!(p.ops[2].value.is_none());
         assert_eq!(p.ops[3].value_type, Some(kind::FLOAT));
         assert_eq!(p.ops[0].value, Some(Json::Number(12.0)));
+    }
+
+    #[test]
+    fn reads_a_params_op_by_its_event_and_refuses_one_without_its_values() {
+        let p = parse(
+            br#"{"target": "Event/EventFlow/A.bfevfl.zs", "flow": [
+              {"op": "params", "event": "Event171", "set": {"ActorName": "Item_B", "Count": 2, "On": true, "Rate": 0.5}}]}"#,
+        )
+        .unwrap();
+        assert_eq!((p.kind, p.ops[0].op), (PatchKind::Flow, OpKind::Set));
+        assert_eq!((p.ops[0].key.as_deref(), p.ops[0].path.as_str()), (Some("Event171"), "Event171"), "its event");
+        let flow = |op: &str| err(&format!(r#"{{"target": "a", "flow": [{op}]}}"#));
+        for (op, why) in [
+            (r#"{"op": "params", "event": "E", "set": {"N": 1}, "before": "X"}"#, "a params op has no \"before\""),
+            (r#"{"op": "params", "event": 3, "set": {"N": 1}}"#, "a params op names its \"event\""),
+            (r#"{"op": "params", "event": "E", "set": [1]}"#, "a params op's \"set\" is an object of 1 to 32 values"),
+            (r#"{"op": "params", "event": "E", "set": {"N": [1]}}"#, "\"N\" is not"),
+            (r#"{"op": "params", "event": "E", "set": {"N": null}}"#, "\"N\" is not"),
+            (r#"{"op": "params", "event": "E", "set": {"N": [1]}}"#, "each a bool, a number or text"),
+            (
+                r#"{"op": "action", "id": "A", "actor": "X", "action": "Y", "params": {"N": 4294967296}}"#,
+                "a whole one fits 32 bits",
+            ),
+            (
+                r#"{"op": "branch", "id": "A", "before": "T", "flag": "X", "then": "B", "event": "E"}"#,
+                "a branch op has no \"event\"",
+            ),
+        ] {
+            assert!(flow(op).contains(why), "{op}: {}", flow(op));
+        }
+        // (a params op takes any number: the event's param says its type, as the op is applied)
+        let any = r#"{"target": "a", "flow": [{"op": "params", "event": "E", "set": {"N": 4294967296, "M": 1e40}}]}"#;
+        assert!(parse(any.as_bytes()).is_ok());
+        // (a number a value cannot keep as written: a whole one past 64 bits, a nonzero one f64 reads as 0)
+        for (v, why) in [("18446744073709551617", "past 64 bits"), ("1e-400", "reads as 0")] {
+            let text = format!(r#"{{"target": "a", "flow": [{{"op": "params", "event": "E", "set": {{"N": {v}}}}}]}}"#);
+            assert!(
+                parse(text.as_bytes()).is_err_and(|e| e.to_string().contains(why)),
+                "{v}: {:?}",
+                parse(text.as_bytes())
+            );
+        }
+        // (a whole number a double rounds, written any way: past i64's least, or past 2^53 with a fraction or an
+        // exponent, where the double it reads as is one a float holds; and a params op whose "op" is written with an
+        // escape is a params op all the same)
+        for (op, v, why) in [
+            ("params", "-9223372036854775809", "past 64 bits"),
+            ("params", "9007199254740993.0", "a double does not hold exactly"),
+            ("params", "18446744073709551615", "a double does not hold exactly"),
+            ("params", "9.007199254740993e15", "a double does not hold exactly"),
+            ("params", "340282366920938463463374607431768211455.0", "a double does not hold exactly"),
+            ("p\\u0061rams", "18446744073709551617", "past 64 bits"),
+        ] {
+            let text = format!(r#"{{"target": "a", "flow": [{{"op": "{op}", "event": "E", "set": {{"N": {v}}}}}]}}"#);
+            assert!(
+                parse(text.as_bytes()).is_err_and(|e| e.to_string().contains(why)),
+                "{op} {v}: {:?}",
+                parse(text.as_bytes())
+            );
+        }
+        let zeros = r#"{"target": "a", "flow": [{"op": "params", "event": "E", "set": {"N": 0.0, "M": -0e5, "L": -9223372036854775808, "J": 9007199254740992.0, "I": 1e40, "H": 0.1}}]}"#;
+        assert!(parse(zeros.as_bytes()).is_ok(), "{:?}", parse(zeros.as_bytes()));
+        let many: Vec<String> = (0..33).map(|i| format!(r#""P{i}": {i}"#)).collect();
+        let op = format!(r#"{{"op": "params", "event": "E", "set": {{{}}}}}"#, many.join(", "));
+        assert!(flow(&op).contains("1 to 32 values"), "{}", flow(&op));
     }
 
     #[test]
