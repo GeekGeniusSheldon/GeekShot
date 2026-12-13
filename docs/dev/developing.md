@@ -529,7 +529,7 @@ it. A run that ended neither cleanly nor through its crash handler (killed, out 
 | `HOS_INPUT_RECORD=<file>` | Records the input where it reaches the game, frame by frame: an [input recording](reference/input.md#input-recordings) (also the Insert menu's Debug tab, Record input) |
 | `HOS_INPUT_PLAY=<file>` | Plays a recording back in place of the player's devices, the script and the bridge, and logs where the run first leaves it |
 | `HOS_INPUT_SYNC=<n>` | With `HOS_INPUT_PLAY`: Link and the camera put back on the recording at every n-th update (1 by default; 0 never, the exact test) |
-| `HOS_INPUT_SYNC_MAX=<m>` | Past this many metres (1) from the recording the replay has diverged: said once, nothing put back after it |
+| `HOS_INPUT_SYNC_MAX=<m>` | Past this many metres (1) from the recording the replay has diverged: said once, nothing put back after it. Follow: multiplied by the game frames between Link's updates (1 at 60 fps, about 2.8 on a Deck at 22), so a slow PC's own move between pins is not read as a divergence |
 | `HOS_INPUT_SYNC_MIN=<m>` | Verify: Link nearer than this (0.05 m) to the recording is left where he is |
 | `HOS_INPUT_VERIFY=1` | A playback started in a running game is Verify (the game's physics, corrected), not Follow (pinned to the recording by game time) |
 | `HOS_INPUT_ROUTE=1` | With `HOS_INPUT_RECORD`: a [route](reference/input.md#routes), no guest words or addresses; `HOS_INPUT_SAVE` names its save |

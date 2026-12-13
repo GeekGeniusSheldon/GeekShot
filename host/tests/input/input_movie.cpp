@@ -47,7 +47,8 @@ Out run(const Env& env, int frames = 150) {
     static const char* names[] = {"HOS_INPUT_RECORD", "HOS_INPUT_PLAY", "HOS_INPUT_FROM", "DRIFT", "SCRAMBLE", "FAKE_REALTIME",
         "MENUSCREEN", "TWOREADS", "LINKMID", "EXTRA", "VIEWDRIFT", "HOS_INPUT_SYNC", "HOS_INPUT_SYNC_MAX", "INDRIFT", "MENUREFUSE",
         "EXTRAHOOKS", "SKIPHOOKS", "LOAD", "ACTIONAT", "CLOCKSTEP", "FAKEOPT", "FAKEMAP", "RUNREC", "RUNPLAY", "RUNFOLLOW", "RUNSYNC",
-        "NOCLOCK", "FACE", "FACEDRIFT", "HOS_INPUT_VERIFY", "RUNROUTE", "HOS_INPUT_ROUTE", "HOS_INPUT_HERE", "HOS_INPUT_SAVE"};
+        "NOCLOCK", "FACE", "FACEDRIFT", "HOS_INPUT_VERIFY", "RUNROUTE", "HOS_INPUT_ROUTE", "HOS_INPUT_HERE", "HOS_INPUT_SAVE",
+        "BUMP", "RUNRECSTOP", "STICKTO"};
     std::vector<std::unique_ptr<ScopedEnv>> set;
     for (const char* n : names) set.emplace_back(new ScopedEnv(n, env.count(n) ? env.at(n).c_str() : nullptr));
     for (const auto& [n, v] : env) REQUIRE(std::find_if(std::begin(names), std::end(names), [&](const char* x) { return n == x; }) != std::end(names));
@@ -419,6 +420,52 @@ TEST_CASE("run-time starts, recordings above 60 fps, from boot, two reads a fram
             REQUIRE(pins.size() > 40);
             for (size_t i = 33; i < pins.size(); i++) CHECK(pins[i] - pins[i - 1] == gap);   // (past the start's settle)
         }
+    }
+    SUBCASE("Follow's diverge limit scales with the update's game frames: a slow PC keeps its route (issue 3821)") {
+        // (the reported Deck shape: ~22 fps: 2.756 game frames between Link's updates, so his own move past a mark runs
+        //  ~1 m where at 60 fps it is 0.35 - a 1.012 m overshoot gave the benchmark's route up. STICKTO lets the walk
+        //  fill the recording (marks only go in as his pose changes, so a 74-frame tape would run out before Follow's
+        //  30-update settle even checks at that step), and BUMP overshoots him by its metres for one update, as that
+        //  run's did - at update 170, past the slow clock's longer pose phase and the settle, mid-route either way)
+        const std::string slow = tmp / "slow.jsonl";
+        CHECK(run({{"RUNREC", slow}, {"FAKEMAP", "Field"}, {"RUNRECSTOP", "400"}, {"STICKTO", "400"}}, 420)
+                  .k["RECSTART"] == std::map<int, Row>{{25, {"1"}}});
+        // (1.2 m past at a 2.756-frame step: inside 1 m x 2.756: the route is kept, no divergence, clean at the end)
+        Out p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "2.756"}, {"BUMP", "170:1.2"},
+                     {"SCRAMBLE", "1"}}, 300);
+        CHECK((p.log("input: Follow:") && !p.log("the replay diverged") && p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}}));
+        // (3.5 m past at that step: still past 1 m x 2.756: said once, diverged, not clean)
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "2.756"}, {"BUMP", "170:3.5"},
+                 {"SCRAMBLE", "1"}}, 300);
+        CHECK((p.log("past 2.76 m (HOS_INPUT_SYNC_MAX 1.00 m x step 2.76)") && p.k["LAST"] == std::map<int, Row>{{1, {"0", "1"}}}));
+        // (the same 1.2 m at a one-frame step: the old 1 m limit unchanged)
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"BUMP", "170:1.2"}, {"SCRAMBLE", "1"}}, 460);
+        CHECK((p.log("past 1.00 m (HOS_INPUT_SYNC_MAX 1.00 m x step 1.00)") && p.k["LAST"] == std::map<int, Row>{{1, {"0", "1"}}}));
+        // (never tighter than the one-frame limit: at a half-frame step his own move is smaller but the pin's lag
+        //  correction costs as much as it ever did, so 0.8 m is kept where a step-times rule would call it diverged
+        //  at 0.50 m, and 1.2 m still diverges. Each fixture iteration at this step advances the game clock by half
+        //  a frame, so the bump at iteration 170 lands at game frame 85, and the 400-frame tape takes about twice
+        //  the iterations a one-frame step needs)
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "0.5"}, {"BUMP", "170:0.8"},
+                 {"SCRAMBLE", "1"}}, 830);
+        CHECK((p.log("input: Follow:") && !p.log("the replay diverged") && p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}}));
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "0.5"}, {"BUMP", "170:1.2"},
+                 {"SCRAMBLE", "1"}}, 400);
+        CHECK(p.log("past 1.00 m (HOS_INPUT_SYNC_MAX 1.00 m x step 1.00)"));
+        //  (the engine's step cap and the fallback past it. At a capped step the limit is four metres and the pin
+        //  outruns trouble: a scripted 6 m overshoot lands before the check sees it, and what is actually measured is
+        //  the pin's own lag, 0.755 m here - so the route is kept clean, at a rounding-past-four step (4.02) included.
+        //  Past the cap plus slack the scaling stops: at a six-frame step the plain one-metre limit stands, and this
+        //  tape's stride, a full metre plus the 2 m overshoot at loop 40, breaks it: diverged at step 1.00, not 6.00.
+        //  (BUMP counts loop frames: 40 sits past the settle of 30 loops, inside the tape, which ends near loop 62))
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "4.0"}, {"BUMP", "60:3.5"},
+                 {"SCRAMBLE", "1"}}, 300);
+        CHECK((p.log("input: Follow:") && !p.log("the replay diverged") && p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}}));
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "4.02"}, {"SCRAMBLE", "1"}}, 300);
+        CHECK((p.log("input: Follow:") && !p.log("the replay diverged") && p.k["LAST"] == std::map<int, Row>{{1, {"1", "0"}}}));
+        p = run({{"RUNPLAY", slow}, {"FAKEMAP", "Field"}, {"CLOCKSTEP", "6.0"}, {"BUMP", "40:2.0"},
+                 {"SCRAMBLE", "1"}}, 300);
+        CHECK((p.log("past 1.00 m (HOS_INPUT_SYNC_MAX 1.00 m x step 1.00)") && p.k["LAST"] == std::map<int, Row>{{1, {"0", "1"}}}));
     }
     SUBCASE("without the game clock a default play is Verify; Follow asked for ends not clean, saying why") {
         Out p = run({{"RUNPLAY", runtime}, {"SCRAMBLE", "1"}, {"FAKEMAP", "Field"}, {"NOCLOCK", "1"}});

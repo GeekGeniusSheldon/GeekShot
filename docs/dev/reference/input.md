@@ -357,7 +357,9 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
   his controller and its body: left to the controller, a fall's speed grew at every update while he was set back, and
   he slid off a ledge the recording stood on. A mark without `vel` gives the velocity from the positions (worse at
   turns). The camera's yaw and pitch are put back past 0.05 degrees the same way, the rest of its block its own. Past
-  `HOS_INPUT_SYNC_MAX` (1 m) before a pin the replay has diverged (a load the recording does not have): said once,
+  `HOS_INPUT_SYNC_MAX` (1 m, times the update's game frames: a Deck at 22 fps pins again from ~2.8 m out, and its own
+  move between pins is not read as a divergence) before a pin the replay has diverged (a load the recording does not
+  have): said once,
   nothing pinned after it. The end gives the pins' count and Link's largest and mean distance before them. On a 12 s
   route with a drop and a ramp: a mean 4 mm uncapped, 1.8 cm at the 60 cap, the largest at a turn of the stick.
 - **Verify (`HOS_INPUT_SYNC`, on by default).** Where a replay leaves a fingerprint, Link is moved back to the

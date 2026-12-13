@@ -182,6 +182,15 @@ int movie_glue_main(int argc, char **argv) {
     int load_at = -1, load_len = 0;
     if (getenv("LOAD")) sscanf(getenv("LOAD"), "%d:%d", &load_at, &load_len);
     const int action_at = getenv("ACTIONAT") ? atoi(getenv("ACTIONAT")) : -1;
+    /* (BUMP=<frame>:<metres>: a scripted overshoot, that frame's update that many metres past where he stands: as the
+       Deck run's Link 1.012 m from its route for one update (issue 3821). RUNRECSTOP=<frame>: stop the recording there
+       instead of frame 100, for a route long enough to still be playing at a slow update rate) */
+    int bump_at = -1;
+    float bump_m = 0.f;
+    if (getenv("BUMP")) sscanf(getenv("BUMP"), "%d:%f", &bump_at, &bump_m);
+    const int rec_stop = getenv("RUNRECSTOP") ? atoi(getenv("RUNRECSTOP")) : 100;
+    const int stick_to = getenv("STICKTO") ? atoi(getenv("STICKTO")) : 100;   /* (stick up to that frame: a walk that
+        fills a long recording, since marks only go in when his pose changes) */
     float x = 0, land_x = 0;
     int landing = 0;
     /* (CLOCKSTEP=<x>: the game clock goes on by x a frame, as above 60 fps: 0.5 at 120) */
@@ -203,13 +212,13 @@ int movie_glue_main(int argc, char **argv) {
         if (fr == 25 && getenv("RUNPLAY"))
             printf("PLAYSTART %d %d\n", fr, getenv("RUNFOLLOW") ? hos_input_play_follow(getenv("RUNPLAY")) :
                    hos_input_play_start(getenv("RUNPLAY"), getenv("RUNSYNC") ? atoi(getenv("RUNSYNC")) : 1, 1.0f));
-        if (fr == 100 && getenv("RUNREC")) hos_input_record_stop();
+        if (fr == rec_stop && getenv("RUNREC")) hos_input_record_stop();
         MoviePad given;
         const int played = hos_input_movie_begin(&given);
         MoviePad p;
         memset(&p, 0, sizeof p);
         p.bits = scramble ? 0x8000 : fr >= 30 && fr < 40 ? 1 : fr >= 100 ? 2 : 0;
-        p.stick[1] = scramble ? -32767 : fr >= 40 && fr < 100 ? 32767 : fr >= 100 ? 1234 : 0;
+        p.stick[1] = scramble ? -32767 : fr >= 40 && fr < stick_to ? 32767 : fr >= 100 ? 1234 : 0;
         if (!scramble && fr >= 110 && fr < 120) p.flight = 0x10002, p.height = 1;
         if (scramble) p.axes = 0x5555;
         if (played) p = given;   /* (as npad_states: none of the merge) */
@@ -285,6 +294,7 @@ int movie_glue_main(int argc, char **argv) {
             if (landing) x = land_x, landing = 0;   /* (a put lands at his next update, in place of its move: as the game's) */
             else if (p.stick[1] == 32767) x += 0.25f;   /* (he walks while the frame's pad pushes the stick up) */
             if (fr == drift) x += 0.5f;   /* (a bump: he stays half a metre off unless put back) */
+            if (fr == bump_at) x += bump_m;   /* (a scripted overshoot of its metres, for that update) */
             /* (FACE: his facing given, 0; FACEDRIFT=<frame>: from it 0.3 rad off and 1 cm aside, under HOS_INPUT_SYNC_MIN) */
             const int face_drift = getenv("FACEDRIFT") && fr >= atoi(getenv("FACEDRIFT"));
             const float pos[3] = {x + (face_drift ? 0.01f : 0.0f), 2.0f, -3.0f};

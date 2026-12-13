@@ -158,6 +158,8 @@ enum { MOVIE_WANT_DEFAULT, MOVIE_WANT_FOLLOW };   /* (S.want) */
 #define MOVIE_VIEW_MIN 0.05f    /* (degrees: Follow's camera left where it is under it) */
 #define MOVIE_FOLLOW_LAG 2.0    /* (updates: the actor's direct set shows that many on) */
 #define MOVIE_FOLLOW_APART 0.01f   /* (metres: Follow's Link counted as apart past it) */
+#define MOVIE_FOLLOW_FRAMES 4.0    /* (the engine's real-time cap: the most game frames one update's step ever covers) */
+#define MOVIE_FOLLOW_SLACK 0.02    /* (a capped step measures a hair past four: clock rounding, not a stall) */
 
 /* (a replay's settings so far, under movie_lock: movie_options_play) */
 static int32_t movie_opt_v[MOVIE_OPTIONS];
@@ -963,7 +965,10 @@ static void movie_prep_step(void) {
    actor's own direct set (no sweep) shows two updates on, after his own move of the update between, so he is set where the
    recording has him MOVIE_FOLLOW_LAG updates of game time on, less one update of its velocity then, and his velocity is set
    to that (a velocity left to his controller ran away: in the air he fell faster at every update while set back). The
-   distance before each pin is what the end reports */
+   distance before each pin is what the end reports; the HOS_INPUT_SYNC_MAX limit on it is a distance at a one-game-frame
+   step, scaled by the game frames between the updates, never below one frame's and never past four's: a slow PC's own
+   move of those frames between pins is not a divergence, and a faster game keeps the plain limit (issue 3821: the
+   benchmark's route, given up on a Deck at ~25 fps) */
 static int movie_follow(const float pos[3], double now, double prev_update, uint32_t k, uint32_t fr, float to[3],
                         float *to_face, float to_vel[3]) {
     float want[3];
@@ -972,6 +977,18 @@ static int movie_follow(const float pos[3], double now, double prev_update, uint
     const float d = movie_dist(pos, want);
     /* (pinned at every S.sync-th update, as Verify corrects: the bridge's and the menu's interval; past the settle) */
     const int pin = S.checked < MOVIE_SETTLE || S.sync <= 1 || k % (uint32_t)S.sync == 0;
+    /* (the diverge limit scales with the update's game frames: Link's own move between pins covers as many metres as
+       the frames between updates, so a Deck at 22 fps is ~1 m past a mark where at 60 it is 0.35 - the same route, a
+       slower PC, and the one that most needs the measurement (issue 3821). It never tightens below the one-frame
+       limit: at a faster game's step his own move is smaller, but the pin's lag correction costs as much as it ever
+       did. The scaling runs from one frame to the engine's four-frame step cap, slack for clock rounding included;
+       a gap outside that range is no ordinary update - a pause, a resume, a stall between Link's updates - and the
+       plain one-frame limit stands there: a wide tolerance is for the machine playing the route, not for a clock
+       leaping over it) */
+    const double gap = prev_update >= 0 && now > prev_update ? now - prev_update : 1.0;
+    const double cap_step = gap < 1.0 ? 1.0 : (gap <= MOVIE_FOLLOW_FRAMES + MOVIE_FOLLOW_SLACK ?
+                          (gap > MOVIE_FOLLOW_FRAMES ? MOVIE_FOLLOW_FRAMES : gap) : 1.0);
+    const float apart_max = S.sync_max * (float)cap_step;
     if (++S.checked > MOVIE_SETTLE) {
         if (d > MOVIE_FOLLOW_APART) {
             if (!S.drifts)
@@ -983,10 +1000,10 @@ static int movie_follow(const float pos[3], double now, double prev_update, uint
             S.syncs_link++, S.sync_total += d;
             if (d > S.sync_largest) S.sync_largest = d;
         }
-        if (d > S.sync_max) {
-            char why[96];
-            snprintf(why, sizeof why, "Link %.3f m from the recording, past HOS_INPUT_SYNC_MAX (%.2f m)", (double)d,
-                     (double)S.sync_max);
+        if (d > apart_max) {
+            char why[128];
+            snprintf(why, sizeof why, "Link %.3f m from the recording, past %.2f m (HOS_INPUT_SYNC_MAX %.2f m x step %.2f)",
+                     (double)d, (double)apart_max, (double)S.sync_max, cap_step);
             movie_diverge(fr, why);
             return 0;
         }
