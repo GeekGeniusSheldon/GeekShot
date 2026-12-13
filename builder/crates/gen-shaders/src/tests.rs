@@ -149,3 +149,21 @@ fn only_a_glslang_of_the_pinned_version_is_taken() {
     write(root, "tools.lock", "tool glslang 9.9.8 linux-x64 00 1\n");
     assert_eq!(pinned_of(root, named, |_| Some(glslang.clone())), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_new_input_file_in_a_folder_the_compile_globs_makes_the_stamp_stale() {
+    let s = Scratch::new().unwrap();
+    let root = &s.0;
+    let glslang = made_up_tree(root, "9.9.9");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(2));
+    write(root, "game/mods/m/effects/new.glsl", "n");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(3), "a new mod effect is compiled");
+    assert_eq!(fs::read_to_string(at(root, "gen/shaders/mods/m/effects/new.glsl.spv")).unwrap(), "new.glsl\n");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(0), "current again");
+    write(root, "gpu/vk/host_shaders/inc.glsl", "i");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(3), "a new host include is an input");
+    write(root, "third_party/fidelityfx-sdk/include/FidelityFX/gpu/new.h", "h");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(3), "a new FidelityFX header is an input");
+    assert_eq!(make(root, &glslang, &Set::ALL), Ok(0), "current again");
+}

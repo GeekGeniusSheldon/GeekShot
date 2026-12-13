@@ -125,15 +125,50 @@ pub fn check(root: &Path, glslang: &Path, sets: &[Set], spirv_val: Option<&Path>
     Ok(a.outputs.len())
 }
 
-/// Whether `STAMP` names this glslang, inputs that all still have its SHA-256, and outputs that are there.
+/// Whether `STAMP` names this glslang, inputs that all still have its SHA-256, outputs that are there, and every file the
+/// compile globs (a file added since) among the inputs.
 fn current(root: &Path, version: &str) -> bool {
     let Ok(text) = fs::read_to_string(at(root, OUT).join("STAMP")) else { return false };
+    let Ok(globbed) = globbed(root) else { return false };
+    let listed: BTreeSet<&str> = text.lines().filter_map(|l| l.split_once("  ")).map(|(_, rel)| rel).collect();
     text.lines().next().is_some_and(|l| l.strip_prefix("glslang ") == Some(version))
+        && globbed.iter().all(|rel| listed.contains(rel.as_str()))
         && text.lines().skip(1).all(|line| match line.split_once("  ") {
             Some(("out", rel)) => at(root, rel).is_file(),
             Some((digest, rel)) => sha256(&at(root, rel)).is_ok_and(|now| now == digest),
             None => false,
         })
+}
+
+/// The mods' screen effects (`.glsl` files in a folder of `game/mods`), outside dot folders, `node_modules` and `dist`, as
+/// `mod shaders` looks.
+fn mod_effects(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let mods = at(root, "game/mods");
+    let looked = |name: &str| !name.starts_with('.') && name != "node_modules" && name != "dist";
+    let mut found = Vec::new();
+    for file in files_under(&mods, looked)? {
+        if rel_of(&mods, &file)?.contains('/') && file.to_string_lossy().ends_with(".glsl") {
+            found.push(file);
+        }
+    }
+    Ok(found)
+}
+
+/// The host shaders' `.glsl` includes: the `.glsl` files directly in `gpu/vk/host_shaders` (not its subfolders).
+fn host_includes(root: &Path) -> Result<Vec<PathBuf>, String> {
+    let all = files_under(&at(root, "gpu/vk/host_shaders"), |_| false)?;
+    Ok(all.into_iter().filter(|f| f.extension().is_some_and(|e| e == "glsl")).collect())
+}
+
+/// The inputs a full run finds by listing folders, from the root: the mods' effects, the host includes and the FidelityFX
+/// GPU tree.
+fn globbed(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut found = BTreeSet::new();
+    let files = [mod_effects(root)?, host_includes(root)?, files_under(&at(root, FFX_GPU), |_| true)?];
+    for file in files.iter().flatten() {
+        found.insert(rel_of(root, file)?);
+    }
+    Ok(found)
 }
 
 // ---- glslang ----
@@ -366,10 +401,7 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
                     });
                     inputs.extend([comp, notice]);
                 }
-                for file in files_under(&at(root, "gpu/vk/host_shaders"), |_| false)?
-                    .into_iter()
-                    .filter(|f| f.extension().is_some_and(|e| e == "glsl"))
-                {
+                for file in host_includes(root)? {
                     inputs.insert(rel_of(root, &file)?);
                 }
             }
@@ -407,13 +439,8 @@ fn jobs(root: &Path, sets: &[Set], scratch: &Path) -> Result<(Vec<Job>, BTreeSet
             }
             Set::Mods => {
                 let mods = at(root, "game/mods");
-                // (outside dot folders, node_modules and dist, as `mod shaders` looks)
-                let looked = |name: &str| !name.starts_with('.') && name != "node_modules" && name != "dist";
-                for file in files_under(&mods, looked)? {
+                for file in mod_effects(root)? {
                     let in_mods = rel_of(&mods, &file)?;
-                    if !in_mods.ends_with(".glsl") || !in_mods.contains('/') {
-                        continue;
-                    }
                     let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else { continue };
                     jobs.push(Job {
                         set: *set,
