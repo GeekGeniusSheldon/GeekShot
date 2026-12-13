@@ -14,6 +14,10 @@ void renderer_option_set(int id, int value) {
         fps_hold_gap();
         return;
     }
+    if (id == HOS_OPT_GAME_PAUSED) {   // (longshot, issue 3851: the game's own pause up or gone, host/nn_vi.c)
+        memory_game_paused(value != 0);
+        return;
+    }
     // (the mouse's sensitivity is the game's setting, mouse_sensitivity, which the host reads from its snapshot: nothing here)
 }
 

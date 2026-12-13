@@ -213,6 +213,33 @@ parts = [{between = ["std::mutex cpu_words_mu;", "void cut_cpu_words_baseline("]
          {block = "void shadow_written_collected(const uint32_t* pages, int64_t n) {"},
          {block = "void guest_cpu_wrote(uint64_t gpu, uint64_t n) {"}]
 
+# (mirror_pause_idle: the idle mirrors given back, through the game's pause menu, issue 3851)
+[mirror_give_back]
+source = "gpu/vk/vk_memory.cpp"
+parts = [{between = ["constexpr uint64_t kIdleEpochs = 600, kLongIdle = 6000;", "\n"]},
+         {block = "void mirror_epoch_advance() {"}, {block = "void mirrors_give_back(uint64_t want_bytes) {"},
+         {block = "void memory_game_paused(bool paused) {"}]
+
+[[mirror_give_back.mutant]]
+name = "the host's notice stored the wrong way round"
+replace = [["mirror_game_paused.store(paused, std::memory_order_relaxed);", "mirror_game_paused.store(!paused, std::memory_order_relaxed);"]]
+
+[[mirror_give_back.mutant]]
+name = "for room, a mirror goes before it is 600 submissions idle"
+replace = [["p.mstate == Pool::MIRROR_ON && mirror_epoch - p.synced_epoch > kIdleEpochs && p.last_value <= mem_completed", "p.mstate == Pool::MIRROR_ON && p.last_value <= mem_completed"]]
+
+[[mirror_give_back.mutant]]
+name = "the long idle counts every submission, the pause's too"
+replace = [["mirror_idle_epoch - p->synced_idle > kLongIdle", "mirror_epoch - p->synced_epoch > kLongIdle"]]
+
+[[mirror_give_back.mutant]]
+name = "the idle clock goes on while the game's pause is up"
+replace = [["if (!pause_idle || !mirror_game_paused.load(std::memory_order_relaxed)) mirror_idle_epoch++;", "mirror_idle_epoch++;"]]
+
+[[mirror_give_back.mutant]]
+name = "the idle clock stands still with the switch off"
+replace = [["if (!pause_idle || !mirror_game_paused", "if ((pause_idle && false) || !mirror_game_paused"]]
+
 # (test_msync_pass: the mirror syncs' pass, its switch, its chunks and its tables)
 [msync_switch]
 source = "gpu/vk/vk_memory.cpp"

@@ -27,6 +27,7 @@ int64_t hos_thread_cpu_ns() { return clock_ns; }   // (host/hos_thread.c: the ac
 void hos_log(const char*, ...);
 void game_phase_run(GamePhase, uint64_t) {}   // (game/phases.h, through vk_api.h's game/game.h: nothing added here)
 void hos_background_pause_point() {}   // (host/background_pause.c: Pause in background, never held here)
+static void hos_vi_game_pause_notice() {}   // (host/nn_vi.c: the renderer told the game's pause, no renderer here)
 void hos_sleep_ns(int64_t ns) { slept_ns = ns; }
 int hos_ab_value(const char*, int normal);
 void scan_dt(long long) {}

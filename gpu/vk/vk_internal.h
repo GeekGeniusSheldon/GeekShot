@@ -339,6 +339,9 @@ bool desc_span_fast_on();
 /// Around each submission's recording: mirrors wanted since the last one are made (begin), what the GPU wrote into
 /// mirrors goes back to guest memory (end, outside any pass, before the closing barrier)
 void memory_begin_submission();
+/// (issue 3851) The game's own pause (the pause menu, game over) is up or gone: the host's HOS_OPT_GAME_PAUSED notice.
+/// Its submissions are not counted toward an unbound mirror's long idle (vk_memory.cpp mirror_epoch_advance)
+void memory_game_paused(bool paused);
 bool probe_on();                                // (longshot: vk_draw.cpp, RX_VK_PROBE)
 void probe_dump_all(const char* why);
 void probe_log(uint64_t frame);

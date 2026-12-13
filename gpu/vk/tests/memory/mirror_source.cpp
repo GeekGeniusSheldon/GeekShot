@@ -71,3 +71,11 @@ TEST_CASE("a pool the GPU wrote keeps its mirror") {
     for (const char* n : {"p.trims = std::max(p.trims, o->second.trims)", "p.trim_epoch = std::max(p.trim_epoch, o->second.trim_epoch)"})
         CHECK_MESSAGE(src_has(lookup, n), n);
 }
+
+TEST_CASE("every sync of a mirror stamps the long-idle clock too (issue 3851)") {
+    // (a stamp left out: a pool bound every frame keeps its mirror's first stamp, and once unbound goes as long idle
+    // after kIdleEpochs submissions, not kLongIdle's)
+    in_order(src_block(mem(), "void mirror_sync(Pool& p) {"), {"p.synced_epoch = mirror_epoch;", "p.synced_idle = mirror_idle_epoch;"});
+    in_order(src_block(mem(), "bool mirror_make(Pool& pool) {"), {"p->synced_epoch = mirror_epoch;", "p->synced_idle = mirror_idle_epoch;"});
+    CHECK(src_count(mem(), "synced_epoch = mirror_epoch;") == 2);   // (a new stamp of synced_epoch wants synced_idle beside it)
+}

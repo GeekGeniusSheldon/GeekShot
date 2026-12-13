@@ -24,6 +24,8 @@ static volatile LONG nvsync;
 static HANDLE vsync_thread;
 
 static int fps_max(void);   /* (below: HOS_FPS_MAX) */
+static void hos_vi_game_pause_notice(void);   /* (below: the renderer told the game's pause is up or gone) */
+void rx_option_set(int id, int value);         /* (host/rx_backend.c: the renderer's notices) */
 /* (longshot) The ticker's wait. hos_sleep_ns under a millisecond yields in a loop until the time (hos_thread.c), so an
    uncapped ticker (1 ms period) spun a core. This waits on a thread-local high-resolution waitable timer instead, as
    sleep_ns does for the game's own sleeps; the timer cannot be made: hos_sleep_ns. HOS_VSYNC_YIELD=1: hos_sleep_ns
@@ -537,6 +539,7 @@ void hos_vi_native_presented(const int64_t phases[4]) {
     }
     const int64_t now = hos_now_ns();
     const ViPacing pacing = fps_refresh();   /* (this present keeps its own cap and screen state) */
+    hos_vi_game_pause_notice();
     const int cap = pacing.cap, interval = __atomic_load_n(&present_interval, __ATOMIC_RELAXED);
     const int64_t period = present_period(cap, interval, pacing.movie || pacing.title, pacing.menu_mhz, pacing.loading),
                   slack = present_slack(period, pacing.movie);
@@ -610,4 +613,19 @@ void hos_vi_native_presented(const int64_t phases[4]) {
                     (unsigned long long)G64(pacer + 0xe8), G32(pacer + 0x50), G32(pacer + 0x210), *(const uint8_t *)GP(pacer + 0x22c),
                     (unsigned long long)freq);
     }
+}
+/* (longshot, issue 3851) The renderer told when the game's own pause goes up or away (rx_option_set
+   HOS_OPT_GAME_PAUSED): the pause menu or game over, not the title screen, a load or the Insert menu over play. The time it
+   is up is not counted toward an unbound mirror's long-idle give-back; a mirror already past it, and one given back for
+   room, go as before (gpu/vk/vk_memory.cpp mirror_epoch_advance). At each present, after the frame's submissions, from the
+   present's thread alone, so the notices arrive in order; the first present's state is sent, then each change. The
+   renderer counts each submission by the last notice it had when it replays that submission: a frame or two either side
+   of the change, which can only keep a mirror longer than without the notice, never give one back sooner. Read whether
+   or not the run records or plays input (the pacing's menu cap does not apply there) */
+static void hos_vi_game_pause_notice(void) {
+    static int sent = -1;
+    const int paused = game_menu_up() && !game_title_up() && !game_loading();
+    if (paused == sent) return;
+    sent = paused;
+    rx_option_set(HOS_OPT_GAME_PAUSED, paused);
 }

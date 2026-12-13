@@ -102,6 +102,7 @@ struct Pool {
     VkBuffer cached_mirror_buf = VK_NULL_HANDLE;
     uint64_t synced_gen = 0;     // every page stamped up to this generation is in the mirror
     uint64_t synced_epoch = 0;   // the submission that last brought it up to date
+    uint64_t synced_idle = 0;    // (mirror_idle_epoch then: the long-idle give-back's clock, mirrors_give_back)
     uint64_t last_value = 0;     // (the newest submission that bound it: its mirror is in use until that one is done)
     uint64_t direct_write_epoch = 0;   // (the part that last wrote it in guest memory, before it had a mirror)
     uint64_t retired_value = 0;  // (retired: the submission that may still use it)
@@ -5367,6 +5368,7 @@ uint64_t mirror_budget() {
     return b + mirror_heat_extra;
 }
 uint64_t mirror_bytes = 0, mirror_epoch = 0;
+uint64_t mirror_idle_epoch = 0;   // (the submissions made while no pause of the game's is up: mirror_epoch_advance)
 // (longshot, mirrors_by_heat) the mirrors, past mirror_small_pct (70) % of the budget, only for a pool the GPU binds much
 // (mirror_hot_bytes): the rest stays for a hot pool. First come, first served, a hundred small pools bound at the start filled the
 // 512 MB of a 4 GB card, most of them written by the GPU (never given back), and a 132 MB pool the game's indirect dispatches read
@@ -6128,6 +6130,7 @@ void mirror_sync(Pool& p) {
 #endif
     late_fix_emit();   // (the late pages' fix, before this copies out of a capture's buffer)
     p.synced_epoch = mirror_epoch;
+    p.synced_idle = mirror_idle_epoch;
     mirror_synced.push_back(&p);
     std::vector<VkBufferCopy> runs;   // (from guest memory)
     std::map<VkBuffer, std::vector<VkBufferCopy>> cap_runs;   // (from the captures' copies)
@@ -7101,6 +7104,18 @@ BufferRef gpu_buffer_bind_with_span(uint64_t gpu, uint64_t size, ReadSpan* span_
 // fit, or after kLongIdle; and a pool refused for the budget is tried again when it is next bound.
 constexpr uint64_t kIdleEpochs = 600, kLongIdle = 6000;
 uint64_t st_mirror_bytes_freed = 0;
+// (longshot, issue 3851) kLongIdle counts the submissions made while no pause of the game's is up (the pause menu, game
+// over: the host's HOS_OPT_GAME_PAUSED). The pause menu binds none of the world's pools: at 6 submissions a present, 20 s
+// of it gave back 30-57 of their mirrors, made again at their first binding inside the first frame back's recording, and
+// that frame took 44-47 ms against 25 (draws 22 ms against 4.5; RTX 5080). The other give-backs (retired, for room past
+// kIdleEpochs, the imports' valves) count every submission, as before; with no pause up the two clocks go together.
+// RX_VK_MIRROR_PAUSE_IDLE=0: the pause counted, as before
+std::atomic<bool> mirror_game_paused{false};   // (memory_game_paused, from the host's present thread)
+void mirror_epoch_advance() {   // (pools_mu held: memory_begin_submission)
+    static const bool pause_idle = env_on_or("RX_VK_MIRROR_PAUSE_IDLE", 1);
+    mirror_epoch++;
+    if (!pause_idle || !mirror_game_paused.load(std::memory_order_relaxed)) mirror_idle_epoch++;
+}
 // (longshot) A freed mirror's buffer is destroyed only once the GPU is past everything recorded until then. Its pool's
 // last_value counts the draws and dispatches that bound it, not the shaders that reach it through the guest page table:
 // a culling or fog compute pass already running would read a mirror destroyed under it (device lost in 53caac5f and
@@ -7408,8 +7423,9 @@ void mirrors_give_back(uint64_t want_bytes) {   // (pools_mu held)
     static int logged_frees = 0;
     const auto told = [](const Pool& p, const char* why) {
         if (logged_frees++ < 200)
-            logf("vk: mirror of pool %#llx (%llu MB) given back: %s, %llu submissions since its sync%s%s", (unsigned long long)p.lo,
-                 (unsigned long long)((p.hi - p.lo) >> 20), why, (unsigned long long)(mirror_epoch - p.synced_epoch),
+            logf("vk: mirror of pool %#llx (%llu MB) given back: %s, %llu submissions since its sync (%llu on the long-idle clock)%s%s",
+                 (unsigned long long)p.lo, (unsigned long long)((p.hi - p.lo) >> 20), why,
+                 (unsigned long long)(mirror_epoch - p.synced_epoch), (unsigned long long)(mirror_idle_epoch - p.synced_idle),
                  p.gpu_only ? ", GPU-only data" : "", p.gpu_written ? ", GPU-written" : "");
     };
     for (auto& nh : retired_pools) {
@@ -7434,7 +7450,7 @@ void mirrors_give_back(uint64_t want_bytes) {   // (pools_mu held)
         }
     std::sort(idle.begin(), idle.end(), [](const Pool* a, const Pool* b) { return a->synced_epoch < b->synced_epoch; });
     for (Pool* p : idle) {
-        const bool long_idle = mirror_epoch - p->synced_epoch > kLongIdle;
+        const bool long_idle = mirror_idle_epoch - p->synced_idle > kLongIdle;   // (no pause of the game's counted, issue 3851)
         if (long_idle || mirror_bytes + want_bytes > mirror_budget()) told(*p, long_idle ? "idle" : "idle, for room"), mirror_free(*p);
     }
     static int64_t logged_at;
@@ -7884,13 +7900,15 @@ void mirrors_by_heat() {   // (pools_mu held)
         logf("vk: mirrors by heat: room made %lld times, %lld colder mirrors given back", (long long)made_room, (long long)freed);
 }
 
+void memory_game_paused(bool paused) { mirror_game_paused.store(paused, std::memory_order_relaxed); }
+
 void memory_begin_submission() {
     std::lock_guard lk(pools_mu);
     span_memo_flush(true);
     reap_mirrors();
     sparse_reap();   // (longshot, RX_VK_MIRROR_SPARSE: released blocks and freed sparse mirrors the GPU is past)
     retired_imports_give_back();
-    mirror_epoch++;
+    mirror_epoch_advance();
     mirror_upload = true;
     update_bind_stamp_fast();
     mirror_synced.clear();
@@ -8171,6 +8189,7 @@ bool mirror_make(Pool& pool) {
         update_bind_stamp_fast();
         p->synced_gen = gen_now;
         p->synced_epoch = mirror_epoch;
+        p->synced_idle = mirror_idle_epoch;
         mirror_synced.push_back(p);
         mirror_bytes += mirror_size(*p);
         st_mirrors++;

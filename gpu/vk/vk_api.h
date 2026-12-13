@@ -85,8 +85,12 @@ enum { HOS_OPT_DLSS_JITTER_W = 24, HOS_OPT_DLSS_JITTER_H, HOS_OPT_DLSS_JITTER_PH
    answered or set by number, the game owns them): HOS_OPT_BACKGROUND_PAUSED, the game held by Pause in background goes
    on, so the present after it ends no frame (host/background_pause.c, gpu/vk/vk_fps.cpp); HOS_OPT_RESHADE_SPLIT, the ReShade preset's before/after line, the value
    ten-thousandths of the width from the left (0 to 10000; -1 none), for longshot/gfx's gfx.setReShadeSplit
-   (reshade::set_split) */
-enum { HOS_OPT_BACKGROUND_PAUSED = 171, HOS_OPT_RESHADE_SPLIT = 3996 };
+   (reshade::set_split); HOS_OPT_GAME_PAUSED, 1 while the game's own pause is up (the pause menu or game over, not the
+   title, a load or the Insert menu) and 0 when it goes, sent at the present when it changes (host/nn_vi.c
+   hos_vi_game_pause_notice): the time it is up is not counted toward the renderer's long-idle give-back of a
+   mirror (6000 submissions unbound); a mirror already past that when it comes goes as before, and so does one given back
+   for room (issue 3851, gpu/vk/vk_memory.cpp mirror_epoch_advance) */
+enum { HOS_OPT_BACKGROUND_PAUSED = 171, HOS_OPT_GAME_PAUSED = 172, HOS_OPT_RESHADE_SPLIT = 3996 };
 /* (longshot) LsRendererStatus.render_state, the renderer's state now, for longshot/gfx's gfx.renderer(): an HDR10
    swapchain (the Insert menu's HDR presenting), the game's own HDR10 picture presented (Native HDR: present_native_pq),
    the Insert menu open */
@@ -532,7 +536,7 @@ typedef struct MkwVkRenderer {
     void (*nvn_submit_q)(const uint64_t *handles, int n, uint64_t queue);
     /* (longshot) a fence of one queue: the value its own last submission signals (nvnQueueFenceSync) */
     uint64_t (*nvn_fence_q)(uint64_t queue);
-    /* (longshot) the host's notices (HOS_OPT_BACKGROUND_PAUSED, _VIBRATION_STATUS, _OPTIONS_SAVE, _RESHADE_SPLIT) */
+    /* (longshot) the host's notices (HOS_OPT_BACKGROUND_PAUSED, _GAME_PAUSED, _VIBRATION_STATUS, _OPTIONS_SAVE, _RESHADE_SPLIT) */
     void (*option_set)(int id, int value);
     /* (version 14) one coherent camera-jitter sample, without per-axis queries */
     void (*jitter_sample)(MkwVkJitter *out);

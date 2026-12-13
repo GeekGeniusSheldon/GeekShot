@@ -24,6 +24,8 @@ ls_test(mirror_rules SOURCES mirror_rules.cpp WARN)
 ls_test(mirror_cuts SOURCES mirror_cuts.cpp CUTS mirror_budget_rule mirror_trims_settle mirror_bookkeeping INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function WARN)
 ls_test(mirror_source SOURCES mirror_source.cpp)
+ls_test(mirror_pause_idle SOURCES mirror_pause_idle.cpp CUTS mirror_give_back WARN)
+ls_test(mirror_pause_idle_off SOURCES mirror_pause_idle.cpp CUTS mirror_give_back DEFINES MIRROR_PAUSE_IDLE_OFF WARN)
 ls_test(msync_pass SOURCES msync_pass.cpp NO_DOCTEST CUTS msync_switch msync_wbd_split msync_chunk msync_copy msync_pass_add
         msync_blocks INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -O1 -Wno-missing-field-initializers WARN)
 ls_test(gpu_pools_overlap SOURCES gpu_pools_overlap.cpp NO_DOCTEST CUTS memory_guest_pool memory_pools_sync

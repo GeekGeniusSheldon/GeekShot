@@ -58,6 +58,7 @@ static void hos_log(const char*, ...) {}
 static uint64_t hos_ticks(void) { return 0; }
 #include "cut/trace_pacing_type.inc"
 static ViPacing fps_refresh(void) { return {60, 0, 0, 0, 0}; }
+static void hos_vi_game_pause_notice(void) {}   // (the renderer told the game's pause: no renderer here)
 #include "cut/trace_vi.inc"
 #include "cut/trace_present.inc"
 #ifdef _WIN32

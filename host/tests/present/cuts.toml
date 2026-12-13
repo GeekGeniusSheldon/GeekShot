@@ -38,3 +38,20 @@ block = "static void game_quit("
 [trace_stop_win]
 source = "host/windows_stop.c"
 block = "static DWORD WINAPI stop_worker("
+
+# (pause_notice: the renderer told the game's pause, issue 3851)
+[pause_notice]
+source = "host/nn_vi.c"
+block = "static void hos_vi_game_pause_notice(void) {"
+
+[[pause_notice.mutant]]
+name = "the title counted as the game's pause"
+replace = [["game_menu_up() && !game_title_up() && !game_loading()", "game_menu_up() && !game_loading()"]]
+
+[[pause_notice.mutant]]
+name = "a load counted as the game's pause"
+replace = [["game_menu_up() && !game_title_up() && !game_loading()", "game_menu_up() && !game_title_up()"]]
+
+[[pause_notice.mutant]]
+name = "every present sends it, not a change"
+replace = [["if (paused == sent) return;", ""]]

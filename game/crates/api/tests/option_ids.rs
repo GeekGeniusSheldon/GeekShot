@@ -114,7 +114,7 @@ fn hos_opt_ids_are_each_their_own() {
         names.iter().collect::<std::collections::BTreeSet<_>>().len(),
         "repeated option declaration"
     );
-    for name in ["HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_RESHADE_SPLIT"] {
+    for name in ["HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_GAME_PAUSED", "HOS_OPT_RESHADE_SPLIT"] {
         assert!(names.contains(&name), "{name} is not declared in gpu/vk/vk_api.h");
     }
     let mut source = format!("{joined}\nint option_id(int id) {{ switch (id) {{\n");
@@ -146,7 +146,7 @@ fn hos_opt_ids_are_each_their_own() {
     assert!(ok, "the option ids do not compile as one switch: two share a value");
     // (the guard catches a collision with an explicit value and with an implicit one: DLSS's jitter's H and PHASES
     // follow W, 24)
-    for collision in [24, 25, 26, 171] {
+    for collision in [24, 25, 26, 171, 172] {
         let broken = source.replace("HOS_OPT_RESHADE_SPLIT = 3996", &format!("HOS_OPT_RESHADE_SPLIT = {collision}"));
         assert_ne!(broken, source);
         assert_eq!(compile(&broken), Some(false), "missed an id collision at {collision}");
