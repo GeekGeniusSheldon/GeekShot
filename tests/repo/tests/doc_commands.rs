@@ -80,6 +80,7 @@ fn mod_commands() -> Vec<(String, Vec<&'static str>)> {
                 "shapes",
                 "sites",
                 "data",
+                "re",
                 "serve",
                 "source",
                 "show",

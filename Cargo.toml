@@ -18,6 +18,7 @@ members = [
     "builder/crates/cfg",
     "builder/crates/image",
     "builder/crates/sites",
+    "builder/crates/re-index",
     "builder/crates/edits",
     "builder/crates/mir",
     "builder/crates/sem",
@@ -111,6 +112,7 @@ cfg = { path = "builder/crates/cfg" }
 image = { path = "builder/crates/image" }
 site-table = { path = "game/crates/site-table" }
 sites = { path = "builder/crates/sites" }
+re-index = { path = "builder/crates/re-index" }
 edits = { path = "builder/crates/edits" }
 mir = { path = "builder/crates/mir" }
 sem = { path = "builder/crates/sem" }

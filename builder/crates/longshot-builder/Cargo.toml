@@ -30,6 +30,8 @@ lzma-rs.workspace = true
 mir.workspace = true
 passes.workspace = true
 profile.workspace = true
+# (dev facts and dev disasm: the reverse-engineering index's facts, which `mod re` reads too)
+re-index.workspace = true
 release.workspace = true
 serde.workspace = true
 serde_json.workspace = true

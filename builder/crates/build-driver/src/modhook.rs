@@ -273,6 +273,7 @@ pub fn with_modtool<T>(cx: &BuilderCx, f: impl FnOnce(&modtool::BuilderCx<'_>) -
         profile_dir: Some(cx.profile_dir.clone()),
         game_input: cx.game_input.clone(),
         version_dir: Some(cx.version_dir.clone()),
+        builds_dir: Some(crate::play::builds_dir(&cx.version_dir)),
         release: cx.release.clone(),
         cache_dir: cx.cache_dir.clone(),
         output: if cx.output == Output::Json { modtool::OutputMode::Json } else { modtool::OutputMode::Text },

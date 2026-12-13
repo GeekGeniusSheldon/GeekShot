@@ -52,6 +52,9 @@ pub struct BuilderCx<'a> {
     pub game_input: Option<PathBuf>,
     /// The game version's folder (the built game).
     pub version_dir: Option<PathBuf>,
+    /// The version folder's game folders' folder as the builder resolves it (a standalone copy's `LONGSHOT_BUILDS_DIR`;
+    /// build_driver::play::builds_dir); `None`: `<version>/builds`.
+    pub builds_dir: Option<PathBuf>,
     /// The Longshot release this builder carries (`v4.1.0`, `nightly-70-...`; none for a developer's build): what a
     /// release of a mod is judged for when the version folder has no game built yet to say
     /// ([`crate::compat::Here::of`]).

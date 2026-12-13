@@ -104,6 +104,11 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
                                         adding each one's builds entry (IMAGE: what a lift made of it)
     data [--out FILE] [--json] [--lists a,b] [--language L]
                                         the game data reference, from your own game (never share it)
+    re index [--work DIR | --image DIR] the code index of your own game, on this PC (never share it)
+    re fn F | dis F | callers F [--depth N] | callees F [--depth N] | xrefs ADDR | strings TEXT [--regex]
+       | const VALUE | vtable ADDR | vslot F
+                                        reverse engineering over it, for an unsafe mod's hooks and calls
+                                        (mod re help: each one)
 
   The running game (its control bridge; --socket ADDR, default HOS_CONTROL, else mod run's own):
     where | doctor                      the builder's paths, the bridge, the running game; doctor: as checks
@@ -204,6 +209,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "shapes" => cmd::shapes::run(rest, cx, out),
         "sites" => cmd::sites::run(rest, cx, out),
         "data" => cmd::data::run(rest, cx, out),
+        "re" => cmd::re::run(rest, cx, out),
         "asset" => cmd::asset::run(rest, cx, out),
         "serve" => cmd::serve::run(rest, cx, out),
         "source" => cmd::source::run(rest, cx, out),

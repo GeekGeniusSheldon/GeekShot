@@ -63,8 +63,12 @@ impl Places {
         let stamp = profile.as_deref().and_then(|p| code_mods::mods_stamp(p, Some(store.root())));
         let (game_dir, built) = match &cx.version_dir {
             Some(v) => {
-                let want = code_mods::game_folder(v, stamp.as_deref());
-                if want.is_dir() { (want, true) } else { (code_mods::game_folder(v, None), false) }
+                let folder = |stamp: Option<&str>| match &cx.builds_dir {
+                    Some(builds) => builds.join(stamp.unwrap_or(code_mods::DEFAULT_BUILD)),
+                    None => code_mods::game_folder(v, stamp),
+                };
+                let want = folder(stamp.as_deref());
+                if want.is_dir() { (want, true) } else { (folder(None), false) }
             }
             None => (cx.cache_dir.join("no-game-folder"), false),
         };

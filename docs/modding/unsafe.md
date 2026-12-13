@@ -184,6 +184,13 @@ game version and adds each one's entry for it ([tools](tools.md#sites-port)).
 **What a table may hold** is what the repository's tables hold: names, offsets and a few instruction words, most with
 their operands masked. Never more of the game's code than the signature needs, nor any other bytes of your dump.
 
+**Finding the function.** `Longshot.exe mod re` answers from a code index of your own game, made on your PC: which
+functions use a string (`re strings`), who calls a function and what it calls (`re callers`, `re callees`), what
+refers to an address (`re xrefs`), which functions hold a constant (`re const`), a vtable's slots (`re vtable`,
+`re vslot`), and a function's instructions with its targets named (`re dis`), the words a signature is made of
+([tools](tools.md#re), with a worked example). The index and what it prints are your game's: they stay on your PC, and
+only the row's few masked words go into your `sites.toml`.
+
 **The mods' rules**, on top of the format's (the build refuses a table that breaks one, naming the site):
 
 | Rule | Why |
@@ -263,7 +270,8 @@ A mod can call one of the game's own functions, under the permission `hooks.call
 in a `[[function]]` row, found in the player's game the way a site is: where a `builds` entry says, else by its
 signature, exactly once. A function that is not found leaves the whole mod out ("not available for your game version"),
 so a mod never calls an address it guessed. `Longshot.exe mod sites port` finds your functions in a new game version as
-it does your sites, and takes a match only where a function of the game's begins.
+it does your sites, and takes a match only where a function of the game's begins. `Longshot.exe mod re` finds the function to call in the
+first place, and what it calls and uses ([tools](tools.md#re)).
 
 ```toml
 format = 1

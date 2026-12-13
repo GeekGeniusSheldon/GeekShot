@@ -47,6 +47,7 @@ pub fn source_mods_whole(cache: &Path, profile: &Path, log: &mut dyn FnMut(Strin
         profile_dir: Some(profile.to_path_buf()),
         game_input: None,
         version_dir: None,
+        builds_dir: None,
         release: crate::sources::carried_version(),
         cache_dir: cache.to_path_buf(),
         output: modtool::OutputMode::Text,

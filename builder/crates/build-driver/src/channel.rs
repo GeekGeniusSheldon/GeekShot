@@ -1063,6 +1063,7 @@ fn mods_reading<R>(c: &crate::channel::Config, f: impl FnOnce(&modtool::BuilderC
         profile_dir: Some(c.profile.clone()),
         game_input: None,
         version_dir: Some(c.version.clone()).filter(|v| v.is_dir()),
+        builds_dir: Some(crate::play::builds_dir(&c.version)),
         release: crate::sources::carried_version(),
         cache_dir: c.cache.clone(),
         output: modtool::OutputMode::Text,

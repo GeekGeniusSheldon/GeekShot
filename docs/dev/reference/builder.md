@@ -18,6 +18,7 @@ and writes the game folder and its assets.
 | `crates/image` | The image: built from the code modules (laid out where Eden loads them, patched, relocated and bound) as `image.bin` and `image.json`, and read back as the lift lays it out |
 | `crates/cfg` | Discovery: the functions and their control flow, and the plan it gives (`cfg::plan`: the functions, tables, stubs) |
 | `crates/sites` | The [hook sites](hooks.md): the tables read, the signatures resolved, each site placed |
+| `crates/re-index` | The [reverse-engineering](reverse-engineering.md) code index: discovery's facts as files (`dev facts`, `dev disasm`) and the queries over them (`Longshot.exe mod re`) |
 | `crates/edits` | Every change Longshot makes to the game's functions as mid IR edits, in Rust data: each site's form, the supported build's patches (the output size, the gameplay HUD's wrapper), the host's entry hooks of the SDK's functions; per function, with a content key |
 | `crates/mir` | The mid IR: a function's blocks of typed SSA values over the guest state's locations, a verifier, a text dump |
 | `crates/sem` | Each instruction's semantics, from the Arm ARM, as mid IR: every integer, memory, atomic, system, floating-point and Advanced SIMD form the game uses |

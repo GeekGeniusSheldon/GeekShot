@@ -80,6 +80,8 @@ pub(crate) struct FakeBuilder {
     pub(crate) cache: Scratch,
     pub(crate) profile_dir: Option<PathBuf>,
     pub(crate) version_dir: Option<PathBuf>,
+    /// The game folders' folder (`BuilderCx::builds_dir`).
+    pub(crate) builds_dir: Option<PathBuf>,
     /// The release the builder carries (`BuilderCx::release`).
     pub(crate) release: Option<String>,
     pub(crate) output: OutputMode,
@@ -97,6 +99,7 @@ impl FakeBuilder {
             cache: Scratch::new(&format!("{name}-cache")),
             profile_dir: None,
             version_dir: None,
+            builds_dir: None,
             release: None,
             output: OutputMode::Text,
             plays: Rc::default(),
@@ -121,6 +124,7 @@ impl FakeBuilder {
             profile_dir: self.profile_dir.clone(),
             game_input: None,
             version_dir: self.version_dir.clone(),
+            builds_dir: self.builds_dir.clone(),
             release: self.release.clone(),
             cache_dir: self.cache.path().to_path_buf(),
             output: self.output,

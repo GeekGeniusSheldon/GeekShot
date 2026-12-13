@@ -1,0 +1,30 @@
+[package]
+name = "re-index"
+description = "The code index of the player's own game for reverse engineering: the lift's discovery written as facts, and the queries over them (`longshot-builder dev facts`, `Longshot.exe mod re`)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# (the synthetic image and its facts the tests use, for another crate's tests: modtool's `mod re`)
+testkit = []
+
+[dependencies]
+a64.workspace = true
+cfg.workspace = true
+image.workspace = true
+# (`strings --regex`)
+regex.workspace = true
+# (`dis`: the image made of the bytes its digest is checked on)
+serde.workspace = true
+serde_json.workspace = true
+# (the index records the image's SHA-256, which `dis` and scripts/function_map check)
+sha2.workspace = true
+
+[dev-dependencies]
+# (a dependency reaches the host's functions, which a test has not: the stand-in, as the game's own crates' tests take)
+host-sys = { workspace = true, features = ["fake"] }
+
+[lints]
+workspace = true

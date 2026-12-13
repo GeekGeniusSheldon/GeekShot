@@ -13,6 +13,7 @@ pub(crate) mod install;
 pub(crate) mod live;
 pub(crate) mod pack;
 pub(crate) mod permissions;
+pub(crate) mod re;
 pub(crate) mod run;
 pub(crate) mod schema;
 pub(crate) mod serve;

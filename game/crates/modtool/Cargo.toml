@@ -70,6 +70,8 @@ sites.workspace = true
 toml.workspace = true
 # (mod sites port --write: an entry put where the parser says its row is)
 toml_edit.workspace = true
+# (mod re: the code index of the player's own game, made and read as `longshot-builder dev facts` makes it)
+re-index.workspace = true
 
 # (the shot a confined game staged, read through no link: O_NOFOLLOW)
 [target.'cfg(unix)'.dependencies]
@@ -77,6 +79,8 @@ libc.workspace = true
 
 [dev-dependencies]
 content = { workspace = true, features = ["testkit"] }
+# (mod re's tests: the synthetic image and its index)
+re-index = { workspace = true, features = ["testkit"] }
 # (the flag name list against the game's hash and its doc: tests/flag_names.rs)
 regex.workspace = true
 

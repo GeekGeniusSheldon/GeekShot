@@ -45,6 +45,7 @@ are in).
 | [`pack`](#pack) | Its `.lsmod` |
 | [`anim`](#anim) | A glTF's animations as a file the game plays |
 | [`data`](#data) | Your own game's names, on your PC alone |
+| [`re`](#re) | Reverse engineering over your own game's code: its strings, calls, constants and vtables, on your PC alone |
 | [`asset`](#asset) | Changed game files as asset patches, edited from your own game's files |
 | [`source`, `search`, `tags`, `details`, `install`, `update`, `pin`, `beta`, `enable`, `remove`, `installed`, `show`, `add`, `import`, `emulators`, `gc`](#sources-and-the-store) | Mod sources, the store and the profile's mods |
 | [`permissions`](#permissions) | The API's permissions as the game asks for them |
@@ -459,6 +460,94 @@ input's when it is a dump's folder; with the game's own readers. It fetches noth
 (its names and texts). Keep it on this PC: never put it in a mod, a package, a repository, an issue or a chat."*
 **`--out` inside a mod's folder is refused**, and `check` and `pack` refuse a mod folder that holds a file
 with the notice. With `--output json` the result is the document when `--json` is given, else `{"file", "counts"}`.
+
+## re
+
+```text
+Longshot.exe mod re index [--work DIR | --image DIR]
+Longshot.exe mod re fn F | dis F | callers F [--depth N] | callees F [--depth N] | xrefs ADDR
+Longshot.exe mod re strings TEXT [--regex] | const VALUE | vtable ADDR | vslot F
+```
+
+Reverse-engineering tools for an [unsafe mod](unsafe.md)'s author, who needs a function of the game's to hook (a
+[site of their own](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks)) or to call
+([`hooks.call`](unsafe.md#calling-the-games-functions)) that the team has not named. They answer from a **code index
+of your own game**, made on your PC: what the lift's discovery finds in your game's image (its functions, its calls, the
+addresses, strings and constants its instructions make, the function pointers in its data), the facts Longshot's own
+developers use ([reverse engineering](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs/dev/reference/reverse-engineering.md)).
+
+**`re index`** makes it, once for each game build (again after a game update, or a change to the ExeFS mods the build
+takes, which change the code). It reads the image the builder lifted your game from: the work folder, in the builder's
+cache, of the profile's game folder (so build the game once first); `--work DIR` names another work folder,
+`--image DIR` a folder with `image.json` and `image.bin`. Discovery runs on the image alone, as `longshot-builder dev facts` does: an ExeFS patch a player can switch at play time
+has its other function bodies lifted too, and what only those bodies hold (a function, a call) is not in the index. It
+takes about a minute, and writes the index into the
+builder's cache, `<cache>/re/<build>-<generation>` (a few hundred MB; never a mod's folder), where the queries find the one made
+last. It fetches nothing and sends nothing. Result: `{"index", "build", "image", "counts"}`.
+
+| Query | What it prints |
+|---|---|
+| `fn F` | A function: its size in instructions, module, code ranges, how many calls reach it, its calls (a virtual call with its slot), the strings it uses, the vtables it is in |
+| `dis F` | Its instructions, each branch's target named and each address it makes with the string there |
+| `callers F [--depth N]` | Who calls F (`bl` and tail calls), and who calls them, up to N calls away (default 1) |
+| `callees F [--depth N]` | What F calls, the same way, and its virtual calls (`vcall slot N`: their target is not known from the code) |
+| `xrefs ADDR` | Every call to ADDR, every instruction that makes its address, loads or stores it, and every data word that holds it |
+| `strings TEXT [--regex]` | The strings the code makes the address of that hold TEXT (with `--regex`, that match it: Rust's `regex`), at most 500, each with the functions that use it |
+| `const VALUE` | The functions with that constant: a `mov`/`movk` sequence, an immediate (`add`, `cmp`, logical), an `fmov`'s float, or a 4- or 8-byte value the code loads. Decimal or `0x` hex; a negative one is found as 64 and as 32 bits (`mod re const -- -0x10` for a negative hex) |
+| `vtable ADDR` | The function pointers from ADDR on, each with its slot (its byte offset in the table) |
+| `vslot F` | The vtables F is in, at which slot, and how many virtual calls go through that slot |
+
+F is a function's entry: `f_80123450`, `0x80123450`, `80123450`, or an exported symbol's name. An address inside a
+function is refused with the function it is in (`not an entry; it is inside f_...`). Addresses print as hex without
+`0x`, and every row is `key=value` pairs. With `--output json` the result is the answer: the rows as an array of
+objects, `fn` an object, `dis` an array of lines.
+
+**Never share any of it.** The index, and everything a query prints, is made of your own copy of the game: its code's
+addresses, its names and its texts. Keep it on your PC: never put it in a mod, a package, a repository, an issue, a
+pull request or a chat, nor paste it to anyone helping you. What a mod ships is what a [`sites.toml`
+holds](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks): a name, an offset and a few instruction words, most
+with their operands masked. To remove the index, delete the cache's `re/` folder.
+
+### A worked example
+
+Made up here (your game's names, addresses and texts are its own): you want to know when the game shows a pause
+message whose text, in your game's files, is `Paused`.
+
+```console
+$ Longshot.exe mod re index
+indexing .../work/Longshot-1a2b3c4d/image (its discovery: a minute or so)
+index of build 0123456789abcdef... in .../re/0123456789abcdef-18f3c2a1b: 210000 functions, ...
+$ Longshot.exe mod re strings Paused
+addr=81a00040  text="Paused"  functions=[f_80345600]
+$ Longshot.exe mod re callers f_80345600 --depth 2
+depth=1  function=f_80300100  from=f_80345600  pc=80300158  kind=bl
+depth=2  function=f_80200000  from=f_80300100  pc=80200a10  kind=bl
+$ Longshot.exe mod re fn f_80345600
+function: f_80345600
+entry: 80345600
+instructions: 42
+labels: 3
+module: main
+runs: 80345600-803456a8
+callers: 1
+calls:
+  kind=bl target=f_80345900
+  kind=vcall slot=28
+strings:
+  addr=81a00040 text="Paused"
+$ Longshot.exe mod re dis f_80345600
+80345600  a9bf7bfd  stp x29, x30, [sp, #-0x10]!
+80345604  f000b5c0  adrp x0, #23834624
+80345608  91010000  add x0, x0, #64  ; 81a00040 "Paused"
+8034560c  940000bd  bl #756  -> 80345900 <f_80345900>
+...
+```
+
+`f_80345600` makes the string's address and is called from one place, `f_80300100`: the candidate. `dis` shows its
+words for a signature (a few instructions with the branch targets and the `adrp` pages masked: [signatures](../dev/reference/hooks.md#signatures)),
+and its entry is a site's `builds.<your build> = { fn = "f_80345600" }`. A site on it with a listener that logs
+([`listen`](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks)), and one play, confirm it runs when the message
+shows. `mod sites port` finds it again in the next game version.
 
 ## Sources and the store
 

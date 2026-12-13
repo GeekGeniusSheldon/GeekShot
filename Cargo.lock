@@ -3301,6 +3301,7 @@ dependencies = [
  "mir",
  "passes",
  "profile",
+ "re-index",
  "release",
  "ruzstd 0.8.3",
  "serde",
@@ -3612,6 +3613,7 @@ dependencies = [
  "oxc_syntax",
  "profile-mods",
  "progress",
+ "re-index",
  "regex",
  "script",
  "serde",
@@ -5320,6 +5322,20 @@ checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
 dependencies = [
  "crossbeam-deque",
  "crossbeam-utils",
+]
+
+[[package]]
+name = "re-index"
+version = "0.1.0"
+dependencies = [
+ "a64",
+ "cfg",
+ "host-sys",
+ "image 0.1.0",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

@@ -20,6 +20,7 @@
 //!   sources/<hash>/                a release's carried tree, unpacked (crate::sources), its tools linked in
 //!   tools/<name>-<hash>/           each carried tool once, for every release that carries it
 //!   runtimes/                      the upscalers' vendor files, by their SHA-256 (crate::runtimes)
+//!   re/<build>-<n>/                `mod re index`'s code indexes of the player's game (re-index crate), and `current`
 //!   mods/                          the mod store (game/crates/mod-store): sources' mods, fetched again when cleared
 //!     blobs/<h[..2]>/<sha256>        each file once, by its SHA-256 (the blobstore crate)
 //!     versions/<id>/<version>.json   one record per installed version: its files' paths and blobs, source, hash
