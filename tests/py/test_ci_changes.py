@@ -451,15 +451,30 @@ class WorkflowCargoCacheTests(unittest.TestCase):
     def setUp(self):
         self.text = (ROOT / ".forgejo" / "workflows" / "ci.yml").read_text(encoding="utf-8")
 
-    def test_an_entry_per_commit_restored_by_prefix(self):
+    def test_an_entry_per_lock_replaced_by_each_save(self):
+        # (no commit in the key: forgejo-runner's cache server takes a save to a key it has and its gc keeps the newest
+        # of each key, so a runner holds one entry per name, Rust and lock, not one per push to main)
+        self.assertNotRegex(self.text, r"key: cargo-.*github\.sha")
         keys = re.findall(r"key: (cargo-[\w-]+?)-\$\{\{ needs\.plan\.outputs\.rust \}\}-(.*)", self.text)
         self.assertTrue(keys)
         for name, rest in keys:
-            self.assertEqual(rest, "${{ hashFiles('Cargo.lock') }}-${{ github.sha }}", name)
+            self.assertEqual(rest, "${{ hashFiles('Cargo.lock') }}", name)
         for name in {n for n, _ in keys}:
             prefix = "%s-${{ needs.plan.outputs.rust }}-" % name
-            self.assertIn("restore-keys: |\n            %s${{ hashFiles('Cargo.lock') }}-\n            %s\n"
-                          % (prefix, prefix), self.text, name)
+            self.assertIn("restore-keys: |\n            %s\n" % prefix, self.text, name)
+        # (a pull request's own entry, on a runner that had none of main's: per Rust and lock too, and restored after
+        # the shared prefix, main's build first)
+        pr = "cargo-dev-pr${{ github.event.pull_request.number }}-${{ needs.plan.outputs.rust }}-"
+        self.assertIn("key: %s${{ hashFiles('Cargo.lock') }}\n" % pr, self.text)
+        self.assertNotRegex(self.text, r"key: cargo-dev-pr.*github\.sha")
+        shared = "cargo-dev-${{ needs.plan.outputs.rust }}-"
+        self.assertIn("            %s\n            %s\n" % (shared, pr), self.text)
+        self.assertEqual(self.text.count(pr), self.text.count("            %s\n            %s\n" % (shared, pr)) + 1)
+        # (so a save may not wait for a miss: the exact key hits on every run after the first, and the entry would stay
+        # the first one saved. quick's clippy save is left to its own pull request)
+        for st in self.saves(self.text):
+            if "key: cargo-clippy-" not in st and "key: cargo-registry-" not in st:
+                self.assertNotIn("cache-hit", st.split("uses:")[0])
 
     def saves(self, text):
         return [st for st in re.split(r"\n      - ", text) if "cache/save@" in st and "key: cargo-" in st]

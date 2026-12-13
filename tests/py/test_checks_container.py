@@ -81,8 +81,8 @@ class VersionTests(unittest.TestCase):
         lines = re.findall(r"^cargo clippy .*$", rust, re.M)
         self.assertEqual(len(lines), 2)
         quick = re.search(r"(?ms)^  quick:\n(.*?)(?=^  [\w-]+:\n)", CI).group(1)
-        for line in lines:
-            self.assertIn("\n          " + line + "\n", quick)
+        for line in lines:   # (each in a branch of quick's clippy step: the line as mise has it, its failure kept)
+            self.assertIn("\n            " + line + " || failed=1\n", quick)
         self.assertNotIn("cargo clippy", re.search(r"(?ms)^  rust:\n(.*?)(?=^  [\w-]+:\n)", CI).group(1))
 
     def test_ci_pushes_no_image(self):
