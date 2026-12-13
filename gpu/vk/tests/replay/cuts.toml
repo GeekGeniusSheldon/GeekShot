@@ -16,7 +16,7 @@ between = ["std::atomic<int64_t> st_early_splits{0};", "/// The recording's part
 
 [replay_split_parts]
 source = "gpu/vk/vk_replay.cpp"
-parts = [{block = "bool part_ends_before_draw() {"}, {between = ["struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {"]},
+parts = [{block = "int feedback_index(uint64_t part, int parts) {"}, {block = "bool part_ends_before_draw() {"}, {between = ["struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {"]},
          {block = "void maybe_split(VkCommandBuffer& cmd) {"}, {block = "void split_part(VkCommandBuffer& cmd) {"},
          {block = "void early_split(VkCommandBuffer& cmd) {"}]
 strip = ["tracy"]
@@ -24,6 +24,10 @@ strip = ["tracy"]
 [[replay_split_parts.mutant]]
 name = "the writer's part ends at once where parts end only before a plain draw"
 replace = [["if (part_ends_before_draw()) {   // (at the next plain draw: replay())", "if (false) {"]]
+
+[[replay_split_parts.mutant]]
+name = "ignore direct submissions when estimating backlog"
+replace = [["sent = rec::parts_wanted() ? rec_seq_sent.load(std::memory_order_acquire) : rec_seq;", "sent = rec_seq_sent.load(std::memory_order_acquire); (void)rec::parts_wanted(); (void)rec_seq;"]]
 
 [replay_split_loop_before]
 source = "gpu/vk/vk_replay.cpp"

@@ -8,9 +8,45 @@
 using namespace mkwvk::part_adaptive_fast;
 
 TEST_CASE("parse_part_adaptive_mode") {
-    for (const char* v : {(const char*)nullptr, "", "   \t\r\n ", "1", "on", "TRUE", "other"}) CHECK(parse_part_adaptive_mode(v) == 1);
+    for (const char* v : {(const char*)nullptr, "", "   \t\r\n "}) CHECK(parse_part_adaptive_mode(v) == 5);
+    for (const char* v : {"1", "on", "TRUE", "other"}) CHECK(parse_part_adaptive_mode(v) == 1);
     for (const char* v : {"0", "off", "OFF", "Off", "false", "FALSE", "no", "NO", "  0\t", "\n off ", "  False  "}) CHECK(parse_part_adaptive_mode(v) == 0);
     for (const char* v : {"2", "check", "CHECK", "Check", "  2  ", "\tcheck\n"}) CHECK(parse_part_adaptive_mode(v) == 2);
+}
+
+TEST_CASE("feedback samples once per part, grows and shrinks at different depths") {
+    CHECK(parse_part_adaptive_mode("  FEEDBACK ") == 5);
+    CHECK(parse_part_adaptive_mode("5") == 5);
+    PartFeedback f;
+    int reads = 0;
+    uint64_t backlog = 2;
+    auto sample = [&](uint64_t& sent, uint64_t& done) {
+        ++reads;
+        sent = 10 + backlog;
+        done = 10;
+        return true;
+    };
+    CHECK(f.choose(1, 0, sample) == 0);
+    CHECK(f.choose(2, 1, sample) == 1);
+    CHECK(reads == 0);
+    CHECK(f.choose(3, 2, sample) == 1);
+    backlog = 3;
+    CHECK(f.choose(3, 2, sample) == 1);
+    CHECK(reads == 1);
+    CHECK(f.choose(4, 3, sample) == 2);
+    backlog = 4;
+    CHECK(f.choose(5, 4, sample) == 2);
+    backlog = 5;
+    CHECK(f.choose(6, 5, sample) == 3);
+    backlog = 4;
+    CHECK(f.choose(7, 6, sample) == 3);
+    backlog = 2;
+    CHECK(f.choose(8, 7, sample) == 2);
+    CHECK(f.choose(11, 2, sample) == 1);
+    backlog = 5;
+    CHECK(f.choose(14, 2, sample) == 2);
+    CHECK(f.choose(15, 3, [](uint64_t&, uint64_t& done) { done = 1; return true; }) == 1);
+    CHECK(f.choose(16, 4, [](uint64_t&, uint64_t&) { return false; }) == 2);
 }
 
 TEST_CASE("part_threshold: legacy and the adaptive ramp") {
