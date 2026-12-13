@@ -156,8 +156,9 @@ pub struct Release {
     /// installed unless named by its version.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn: bool,
-    /// It replaces game files (it ships whole files in `romfs/`, not only asset patches: `tier::replaces_game_file`):
-    /// shown beside its tier.
+    /// It replaces game files (it ships whole files in `romfs/` or `romfslite/`, not only asset patches:
+    /// `tier::replaces_game_file`): shown beside its tier. A repository's index gives it as it is (`false` when left
+    /// out); a single-mod source's is worked out from its files.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub replaces_game_files: bool,
 }
