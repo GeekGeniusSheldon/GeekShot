@@ -10642,6 +10642,7 @@ struct FallbackBuffers {
     uint64_t records_address = 0, payload_address = 0;
     uint64_t records_bytes = 0, payload_bytes = 0;
     bool warp_counters_cleared = false;   // (mma_layout.h mesh_fallback_shared_warp: its counters past the records, at zero once)
+    bool dropped_cleared = false;   // (emit_spirv.h MESH_FALLBACK_DROPPED_WORD, in the payload: set once, fallback_record)
 };
 // (grown pairs stay: a command buffer recorded before the growth may still read them)
 TLS_OBJECT(fallback_buffers, std::vector<FallbackBuffers>)
@@ -10697,6 +10698,8 @@ struct FallbackSlots {
 TLS_OBJECT(fallback_slot_buffers, FallbackSlots)
 uint32_t fallback_overlap_draws();
 
+/// The task workgroups of a direct draw's batch (draw() splits a longer one): the slots, so that a batch whose every thread
+/// starts a meshlet still fits the map. An indirect draw, which the CPU cannot split, keeps more, MeshFallbackTaskGroups
 uint32_t fallback_task_groups(const Program& p) {
     return Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY / std::max(1u, p.fallback_task_threads);
 }
@@ -10709,7 +10712,6 @@ uint64_t fallback_buffer_address(VkBuffer buffer) {
 
 bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
     if (!p.fallback_vertices_per_workgroup || !p.fallback_record_words) return false;
-    const uint64_t capacity = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
     // (the header, the draw's command, the allocator and the mesh dispatch, and then a fixed area every program takes records
     // from, a primitive's corners at a time: only the primitives the mesh workgroups output, not a slot's worst case each.
     // Slots a primitive could fill were ~650 MB for the floor grass's ~13900 slots; it outputs ~17 MB)
@@ -10726,9 +10728,10 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
     if (records > Shader::Backend::SPIRV::MESH_FALLBACK_RECORDS_LIMIT) return false;
     // (and 4096 bytes past them: RX_VK_FALLBACK_OVERLAP's slices are each a header and the area >> shift, fallback_overlap.h)
     const uint64_t records_alloc = records + 4096;
-    // (the map, a slot a started mesh workgroup, and a payload a task workgroup, its threads' meshlets sharing it)
-    const uint64_t threads = std::max(1u, p.fallback_task_threads);
-    const uint64_t payload = p.fallback_task ? capacity * 4 + (capacity + threads - 1) / threads * (uint64_t)p.fallback_payload_words * 4 : 0;
+    // (the map, a slot a started mesh workgroup, the meshlets left out, and a payload for each task workgroup a draw keeps, its
+    // threads' meshlets sharing it: emit_spirv.h MeshFallbackTaskGroups, more than the slots' 65535 / threads (#3920))
+    const uint64_t payload = p.fallback_task ? Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads,
+                                                                                               p.fallback_payload_words) : 0;
     auto& sets = fallback_buffers();
     for (auto it = sets.rbegin(); it != sets.rend(); ++it) {
         if (it->records && it->records_bytes >= records && !(it->records_address & 15) &&
@@ -10775,7 +10778,8 @@ bool fallback_buffers_of(const Program& p, FallbackBuffers*& out) {
         }
     }
     if (payload) {
-        if (!create_buffer(payload, usage, false, f.payload, f.payload_mem, &mapped)) {
+        // (TRANSFER_SRC: the meshlets left out are copied out of it, fallback_dropped)
+        if (!create_buffer(payload, usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false, f.payload, f.payload_mem, &mapped)) {
             drop_records();
             return false;
         }
@@ -10798,9 +10802,9 @@ bool fallback_slot_buffers_of(const Program& p, FallbackBuffers*& out, uint32_t 
     FallbackBuffers* first = nullptr;
     if (!fallback_buffers_of(p, first)) return false;
     // (the map at its fixed place, a slot a started mesh workgroup, then a payload for each of the kSlotTaskGroups task
-    // workgroups a batched draw may have, fallback_fits_slice: ~0.3 MB, not the full dispatch's ~6.5 MB)
-    const uint64_t cap = Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY;
-    const uint64_t need = p.fallback_task ? cap * 4 + (uint64_t)fallback_overlap::kSlotTaskGroups * p.fallback_payload_words * 4 : 0;
+    // workgroups a batched draw may have, fallback_fits_slice: ~0.3 MB, not the full dispatch's ~17 MB at 25 payload lines)
+    const uint64_t need = p.fallback_task ? ((uint64_t)Shader::Backend::SPIRV::MESH_FALLBACK_PAYLOAD_BASE +
+                                             (uint64_t)fallback_overlap::kSlotTaskGroups * p.fallback_payload_words) * 4 : 0;
     FallbackSlots& slots = fallback_slot_buffers();
     if (slots.slot.size() < slot) slots.slot.resize(slot), slots.used.resize(slot, 0);
     FallbackBuffers& have = slots.slot[slot - 1];
@@ -11084,6 +11088,59 @@ void fallback_warp_counters(VkCommandBuffer cmd, const FallbackBuffers& f) {
     copied = frame, pending = true;
 }
 
+/// (longshot, #3920) The meshlets a task draw started that the fallback left out: past the task workgroups a draw keeps
+/// (MeshFallbackTaskGroups) or past the map's MESH_FALLBACK_CAPACITY (emit_spirv.h MESH_FALLBACK_DROPPED_WORD, counted by the
+/// task stage in the payload buffer). A thread's newest payload holds its whole count (fallback_record carries the count of
+/// the one it outgrew into it). Once in 600 frames, after a task draw, that count is copied out with a barrier to the host's
+/// read; the copy is read once the timeline has passed that recording's value, and logged when the count grew: a blink in
+/// the distance then has its line. Called after the barrier that follows the draw's stages
+void fallback_dropped(VkCommandBuffer cmd) {
+    thread_local VkBuffer copy = VK_NULL_HANDLE;
+    thread_local VmaAllocation copy_mem = nullptr;
+    thread_local uint32_t* word = nullptr;
+    thread_local uint64_t ready_at = 0;   // (the timeline value the copy's recording completes at; 0: none pending)
+    thread_local uint64_t copy_frame = 0, asked_frame = 0;   // (the frame of the last copy, and of the last look at the timeline)
+    thread_local uint32_t told = 0;
+    const uint64_t frame = texture_frame_no();
+    if (ready_at) {
+        // (the timeline is the driver's to answer: asked once a frame, not at every task draw)
+        if (frame == asked_frame) return;
+        asked_frame = frame;
+        if (vk_timeline_completed() < ready_at) return;
+        ready_at = 0;
+        invalidate_mapped(copy_mem, 4);   // (host memory that is cached and not coherent: the GPU's copy)
+        if (*word > told)
+            logf("vk: the mesh fallback left out %u meshlets of task draws so far on a recording thread: more task workgroups "
+                 "in a draw than its payload holds (emit_spirv.h MeshFallbackTaskGroups), or more meshlets started than %u",
+                 *word, Shader::Backend::SPIRV::MESH_FALLBACK_CAPACITY);
+        told = std::max(told, *word);
+        return;
+    }
+    if (frame % 600 != 450 || frame == copy_frame) return;   // (one copy in the frame: it can land within it)
+    // (the newest payload whose count is set: the one the thread's task draws use)
+    const FallbackBuffers* newest = nullptr;
+    for (const FallbackBuffers& f : fallback_buffers())
+        if (f.payload && f.dropped_cleared) newest = &f;
+    if (!newest) return;
+    const uint64_t at = vk_retirement_value();
+    if (!at) return;   // (no timeline: nothing says when the copy has landed)
+    if (!copy) {
+        if (!create_buffer_cached(4, VK_BUFFER_USAGE_TRANSFER_DST_BIT, copy, copy_mem, (void**)&word)) return;
+        // (zero, so that a copy whose recording was never sent reads as nothing left out rather than as what memory held)
+        *word = 0;
+        flush_mapped(copy_mem, 4);
+    }
+    const VkBufferCopy region{(VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4, 0, 4};
+    vkCmdCopyBuffer(cmd, newest->payload, copy, 1, &region);
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT, mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    mb.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT, mb.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.memoryBarrierCount = 1, di.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd, &di);
+    ready_at = at, copy_frame = frame;
+}
+
 /// (longshot) RX_VK_FALLBACK_OVERLAP (fallback_overlap.h): whether the fallback's draws can go in batches at all. Only where
 /// every task and mesh draw takes the fallback (no mesh shaders in use), whatever the switch asks: where some draw natively,
 /// a native draw between two batched ones would go before the batch's. Not with the shared warp's or the attribute pool's
@@ -11314,6 +11371,24 @@ bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
         vkCmdFillBuffer(cmd, f->records, Shader::Backend::SPIRV::MeshFallbackRecordsBytes(), Shader::Backend::SPIRV::WARP_COUNTER_BYTES, 0);
         f->warp_counters_cleared = true;
     }
+    // (the meshlets left out, in the payload past the map: set once, when the buffer is first used; from then on it only grows.
+    // A payload a thread grew to takes the count of the one it outgrew, the newest set before it: a thread's task draws all
+    // take its newest payload from then on (fallback_buffers_of: it is the biggest, and the newest that fits), so the
+    // newest one's count is the thread's whole, and fallback_dropped reads it alone. A copy, as the fills, between this
+    // draw's two full barriers: after the last draw that wrote the one outgrown, and before this draw's task stage)
+    if (f->payload && !f->dropped_cleared) {
+        const VkDeviceSize at = (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD * 4;
+        const FallbackBuffers* outgrown = nullptr;
+        for (const FallbackBuffers& g : fallback_buffers())
+            if (&g != f && g.payload && g.dropped_cleared) outgrown = &g;   // (the newest set before it)
+        if (outgrown) {
+            const VkBufferCopy carry{at, at, 4};
+            vkCmdCopyBuffer(cmd, outgrown->payload, f->payload, 1, &carry);
+        } else {
+            vkCmdFillBuffer(cmd, f->payload, at, 4, 0);
+        }
+        f->dropped_cleared = true;
+    }
     fallback_draw_records = f->records;
     full_barrier(cmd);
     if (!bind_descriptors(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, p)) return false;
@@ -11357,6 +11432,7 @@ bool fallback_record(VkCommandBuffer cmd, Program& p, const DrawArgs& d) {
     }
     full_barrier(cmd);   // (the records and the draw's command, which the draw reads as indirect arguments)
     fallback_warp_counters(cmd, *f);
+    if (p.fallback_task) fallback_dropped(cmd);
     if (rt::on()) rt::scene_fallback_recorded(cmd, p);   // (the ray tracing scene's capture of these records, if asked: outside the pass)
     return true;
 }

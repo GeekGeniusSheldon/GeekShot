@@ -28,10 +28,11 @@ struct BufferRef { VkBuffer buffer = 0; uint64_t offset = 0; explicit operator b
 struct Program { bool fallback_task = false; uint32_t fallback_task_threads = 1; uint64_t key = 0;
     struct Stage { int vk_stage; }; std::vector<Stage> stages{{VK_SHADER_STAGE_COMPUTE_BIT}};
     std::vector<int> fallback_compute{1}; };
-struct FallbackBuffers { VkBuffer records = 3; uint64_t payload_address = 0, records_address = 3, records_bytes = 0;
-    bool warp_counters_cleared = false; };
+struct FallbackBuffers { VkBuffer records = 3, payload = 0; uint64_t payload_address = 0, records_address = 3, records_bytes = 0;
+    bool warp_counters_cleared = false, dropped_cleared = false; };
 namespace Shader::Backend::SPIRV {
 constexpr uint32_t MESH_FALLBACK_CAPACITY = 64, MESH_FALLBACK_DISPATCH_WORD = 5, MESH_FALLBACK_HEADER_WORDS = 8;
+constexpr uint32_t MESH_FALLBACK_DROPPED_WORD = 64;
 constexpr uint64_t MESH_FALLBACK_POOL_OFFSET = 100, MESH_FALLBACK_POOL_BYTES = 100, MESH_FALLBACK_POOL_HEADER_BYTES = 4;
 constexpr uint64_t WARP_COUNTER_BYTES = 4;
 bool MeshFallbackCounters() { return false; }
@@ -58,7 +59,9 @@ struct GprofSpan { GprofSpan(VkCommandBuffer, const char*) {} };
 #define PROF_EXACT() ((void)0)
 void full_barrier(VkCommandBuffer, const char* = nullptr) {}
 void vkCmdPipelineBarrier2(VkCommandBuffer, const VkDependencyInfo*) {}
-void vkCmdFillBuffer(VkCommandBuffer, VkBuffer, uint64_t, uint64_t, uint32_t) {}
+struct Fill { VkBuffer buffer; uint64_t offset, size; uint32_t data; };
+std::vector<Fill> fills;
+void vkCmdFillBuffer(VkCommandBuffer, VkBuffer b, uint64_t off, uint64_t size, uint32_t data) { fills.push_back({b, off, size, data}); }
 std::vector<VkBufferCopy> copies;
 VkBuffer copy_src = 0, copy_dst = 0, dispatch_buf = 0;
 uint64_t dispatch_off = 0;
@@ -72,12 +75,14 @@ struct { Program* prog = nullptr; } descriptors;
 auto& dw() { return descriptors; }
 FallbackBuffers buffers;
 bool fallback_buffers_of(Program&, FallbackBuffers*& f) { f = &buffers; return true; }
+std::vector<FallbackBuffers>& fallback_buffers() { static std::vector<FallbackBuffers> sets; return sets; }   // (the thread's sets before `buffers`)
 bool fallback_pipelines_ready(Program&) { return true; }
 uint64_t fallback_buffer_address(VkBuffer b) { return b; }
 bool gprof_on() { return false; }
 bool bind_descriptors(VkCommandBuffer, int, Program&) { return true; }
 void push_constants(VkCommandBuffer, Program&, void*, uint32_t) {}
 void fallback_warp_counters(VkCommandBuffer, const FallbackBuffers&) {}
+void fallback_dropped(VkCommandBuffer) {}
 namespace rt {   // (vk_rt.h: ray tracing off here)
 bool on() { return false; }
 void scene_fallback_recorded(VkCommandBuffer, const Program&) {}
@@ -100,4 +105,80 @@ TEST_CASE("the fallback copies, publishes and dispatches the converted arguments
     CHECK((mesh_conv_buf == mesh_ring && mesh_conv_off == 48));
     CHECK((fallback_record(cmd, p, d)));
     CHECK((dispatch_buf == mesh_ring && dispatch_off == 48));
+}
+
+// (#3920) The count of meshlets left out, in a task draw's payload: a thread's first payload starts it at 0 when first used;
+// a payload it grew to takes the count of the newest one before it, so the newest holds the thread's whole count (which
+// fallback_dropped reads alone); a payload already in use is left alone
+namespace {
+constexpr uint64_t kDroppedByte = uint64_t{Shader::Backend::SPIRV::MESH_FALLBACK_DROPPED_WORD} * 4;
+bool FilledAtZero(VkBuffer payload) {
+    for (const Fill& f : fills)
+        if (f.buffer == payload && f.offset == kDroppedByte && f.size == 4 && f.data == 0) return true;
+    return false;
+}
+bool FilledAtAll(VkBuffer payload) {
+    for (const Fill& f : fills)
+        if (f.buffer == payload) return true;
+    return false;
+}
+void Draw(bool task) {
+    VkCommandBuffer cmd = reinterpret_cast<VkCommandBuffer>(1);
+    DrawArgs d;
+    Program p;
+    p.fallback_task = task;
+    p.stages = {{VK_SHADER_STAGE_COMPUTE_BIT}, {VK_SHADER_STAGE_COMPUTE_BIT}};
+    p.fallback_compute = {1, 1};
+    descriptors.prog = &p;
+    mesh_conv_buf = mesh_ring, mesh_conv_off = 48;   // (an indirect draw's converted arguments: this case alone, too)
+    fills.clear(), copies.clear(), copy_src = copy_dst = 0;
+    CHECK((fallback_record(cmd, p, d)));
+}
+} // namespace
+
+TEST_CASE("a grown payload carries the count of meshlets left out of the one it outgrew (#3920)") {
+    auto& sets = fallback_buffers();
+    sets.clear();
+    buffers = FallbackBuffers{};
+    buffers.payload = 9;   // (the thread's first payload)
+    Draw(true);
+    CHECK_MESSAGE(FilledAtZero(9), "a thread's first payload does not start its count at 0");
+    CHECK_MESSAGE(copy_src == 0, "a thread's first payload copies a count from nowhere");
+    CHECK(buffers.dropped_cleared);
+
+    Draw(true);   // (in use: left alone, its count growing)
+    CHECK_MESSAGE(!FilledAtZero(9), "a payload's count went back to 0 at a later draw");
+    CHECK(copy_src == 0);
+
+    // (grown twice: two sets before it, the newest of them the one it outgrew; its own count not set yet)
+    sets = {FallbackBuffers{}, FallbackBuffers{}};
+    sets[0].payload = 5, sets[0].dropped_cleared = true;
+    sets[1].payload = 7, sets[1].dropped_cleared = true;
+    buffers = FallbackBuffers{};
+    buffers.payload = 11;
+    Draw(true);
+    CHECK_MESSAGE((copy_src == 7 && copy_dst == 11), "a grown payload does not take the count of the one it outgrew");
+    REQUIRE(copies.size() == 1);
+    CHECK((copies[0].srcOffset == kDroppedByte && copies[0].dstOffset == kDroppedByte && copies[0].size == 4));
+    CHECK_MESSAGE(!FilledAtAll(11), "a grown payload's count starts again at 0");
+    CHECK(buffers.dropped_cleared);
+
+    // (a set whose count was never set is not one outgrown, nor is a set with no payload, a mesh-only program's)
+    sets = {FallbackBuffers{}, FallbackBuffers{}, FallbackBuffers{}};
+    sets[0].payload = 5, sets[0].dropped_cleared = true;
+    sets[1].payload = 7, sets[1].dropped_cleared = false;
+    sets[2].payload = 0, sets[2].dropped_cleared = true;
+    buffers = FallbackBuffers{};
+    buffers.payload = 13;
+    Draw(true);
+    CHECK_MESSAGE((copy_src == 5 && copy_dst == 13), "a grown payload takes the count of a set whose count was never set");
+
+    // (a mesh draw with no payload: nothing)
+    sets.clear();
+    buffers = FallbackBuffers{};
+    Draw(false);
+    CHECK(copy_src == 0);
+    CHECK(!buffers.dropped_cleared);
+    sets.clear();
+    buffers = FallbackBuffers{};
 }

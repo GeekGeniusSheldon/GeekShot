@@ -33,3 +33,10 @@ parts = [
   { block = "uint64_t fallback_buffer_address(" },
   { block = "bool fallback_buffers_of(" },
 ]
+
+[[fallback_capacity_buffers.mutant]]
+name = "the payload holds the slots' task workgroups alone (#3920)"
+replace = [
+  ["? Shader::Backend::SPIRV::MeshFallbackPayloadBytes(p.fallback_task_threads,",
+   "? (uint64_t{Shader::Backend::SPIRV::MESH_FALLBACK_PAYLOAD_BASE} + (65535u + p.fallback_task_threads - 1) / p.fallback_task_threads * p.fallback_payload_words) * 4 + 0 * ("],
+]

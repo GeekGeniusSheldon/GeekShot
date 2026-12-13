@@ -20,6 +20,12 @@ struct VkBufferDeviceAddressInfo { int sType; VkBuffer buffer = 0; };
 struct { int device = 1; } dev;
 namespace Shader::Backend::SPIRV {
 constexpr uint64_t MESH_FALLBACK_CAPACITY = 5, MESH_FALLBACK_HEADER_WORDS = 8, MESH_FALLBACK_RECORD_WORDS = 16;
+// (emit_spirv.h's payload layout, small: the map's 5 words, the meshlets left out, a payload a task workgroup from word 8; a
+// draw keeps the slots' task workgroups, rounded up)
+constexpr uint64_t MESH_FALLBACK_PAYLOAD_BASE = 8;
+constexpr uint64_t MeshFallbackPayloadBytes(uint32_t threads, uint32_t payload_words) {
+    return (MESH_FALLBACK_PAYLOAD_BASE + (MESH_FALLBACK_CAPACITY + threads - 1) / threads * payload_words) * 4;
+}
 // (mma_layout.h mesh_fallback_global_attributes: the records buffer then holds the attribute regions' pool past the records)
 constexpr uint64_t MESH_FALLBACK_POOL_OFFSET = 128, MESH_FALLBACK_POOL_BYTES = 64;
 constexpr uint64_t MESH_FALLBACK_RECORDS_LIMIT = 1024;   // (the largest records buffer made: these all fit)
@@ -118,7 +124,7 @@ static void success_reuse(bool task) {
             "successful allocations were destroyed");
     if (task) {
         require(out->payload_address != 0, "successful payload address missing");
-        require(out->payload_bytes == 44, "expected a slot map and a payload for each task group, including a partial last group");
+        require(out->payload_bytes == 56, "expected a slot map and a payload for each task group, including a partial last group");
     }
     const auto calls = create_calls;
     auto* same = out;
@@ -142,7 +148,7 @@ static void slot_case(const std::string& name) {
         FallbackBuffers* out = nullptr;
         require(fallback_slot_buffers_of(p, out, 1) && out && out->payload, "a slot's payload was not made");
         const VkBuffer records = out->records, small = out->payload;
-        require(out->payload_bytes == 5 * 4 + fallback_overlap::kSlotTaskGroups * 2 * 4,
+        require(out->payload_bytes == (8 + fallback_overlap::kSlotTaskGroups * 2) * 4,
                 "a slot's payload is not the map and kSlotTaskGroups task workgroups' payloads");
         const auto calls = create_calls;
         require(fallback_slot_buffers_of(p, out, 1) && out->payload == small && create_calls == calls, "a slot was made again");
@@ -253,7 +259,7 @@ static void run(const std::string& name) {
         Shader::Backend::SPIRV::mesh_fallback_global_attributes = true;
         require(fallback_buffers_of(p, out) && out && out->records_address, "initialization with the pool failed");
         require(out->records_bytes == 128 + 64 + 16, "the records buffer does not hold the pool, and its counters, past the records");
-        require(out->payload_bytes == 44, "the pool changed the payload buffer");
+        require(out->payload_bytes == 56, "the pool changed the payload buffer");
         require(records_usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "the pool's counters cannot be copied out of the records");
     } else if (name == "warp_counters" || name == "warp_counters_pool") {
         // (the shared warp's counters: right past the records' regular end, with the pool or without, and the buffer a copy's source)
@@ -264,7 +270,7 @@ static void run(const std::string& name) {
                 "the records buffer has no room for the shared warp's counters");
         require(!out->warp_counters_cleared, "a new records buffer's counters count as cleared");
         require(records_usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT, "the counters cannot be copied out of the records");
-        require(out->payload_bytes == 44, "the shared warp changed the payload buffer");
+        require(out->payload_bytes == 56, "the shared warp changed the payload buffer");
     } else if (name == "invalid_program") {
         p.fallback_record_words = 0;
         require(!fallback_buffers_of(p, out), "invalid program was accepted");
@@ -280,16 +286,16 @@ static void run(const std::string& name) {
     } else if (name == "payload_growth_keeps_records") {
         // (the record arena is the same size for every program: a program whose payloads need more takes a bigger payload
         // buffer, and the records it has already)
-        require(fallback_buffers_of(p, out) && out && out->payload_bytes == 44 && create_calls == 2, "first program's pair");
+        require(fallback_buffers_of(p, out) && out && out->payload_bytes == 56 && create_calls == 2, "first program's pair");
         const VkBuffer records = out->records;
         const uint64_t records_address = out->records_address;
         Program bigger;
         bigger.fallback_payload_words = 8;
-        require(fallback_buffers_of(bigger, out) && out && out->payload_bytes == 116, "a bigger payload was not made");
+        require(fallback_buffers_of(bigger, out) && out && out->payload_bytes == 128, "a bigger payload was not made");
         require(out->records == records && out->records_address == records_address && create_calls == 3 && live.size() == 3,
                 "a bigger payload made another record arena");
         const auto calls = create_calls;
-        require(fallback_buffers_of(p, out) && out->payload_bytes == 116 && create_calls == calls, "the smaller program made more");
+        require(fallback_buffers_of(p, out) && out->payload_bytes == 128 && create_calls == calls, "the smaller program made more");
     } else if (name == "shared_records_payload_failure") {
         // (a growth step that shares the record arena and then cannot make its payload: its create fails, and on a retry its
         // address comes back 0. The shared arena must stay, and the set before it still serve. Passes on main trivially, where a

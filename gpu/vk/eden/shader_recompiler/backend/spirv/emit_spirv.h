@@ -53,8 +53,44 @@ constexpr u32 MESH_FALLBACK_PUSH_END = MESH_FALLBACK_PUSH_OFFSET + 32;
 // started it; then each task workgroup's payload. It was 1024, a record block each, and Ocarina's floor grass (433 tasks of
 // 32 slots) lost 13 of 14 meshlets. At 16384, Hyrule Field's far trees (3cb76827/4f0c0b40: 721 tasks of 32) lost the tasks
 // past 512, a different set each frame as the culling's list order changes: they flickered. 65535: Vulkan's least
-// maxComputeWorkGroupCount, which the mesh dispatch can reach; the payload buffer is ~6.5 MB a recording thread at 800 words.
+// maxComputeWorkGroupCount, which the mesh dispatch can reach; the payload buffer was ~6.5 MB a recording thread at 800 words
+// (~17 MB since #3920: MeshFallbackPayloadBytes).
+// (#3920) It bounds the meshlets a draw STARTS (the map, the mesh dispatch), not its task workgroups: from Death Mountain's
+// summit the same far trees draw 2671 to 2896 task workgroups of 32 (indirect: the CPU cannot split them), of which ~2086
+// meshlets start, and the workgroups past 2047 were left out, a different set each frame: MeshFallbackTaskGroups
 constexpr u32 MESH_FALLBACK_CAPACITY = 65535;
+// (longshot, #3920) the payload buffer: the map (a word a started meshlet, MESH_FALLBACK_CAPACITY of them), the meshlets left
+// out (a counter that only grows, zeroed when the buffer is first used and read back by vk_draw.cpp fallback_dropped), then
+// a payload a task workgroup from MESH_FALLBACK_PAYLOAD_BASE (16-byte aligned)
+constexpr u32 MESH_FALLBACK_DROPPED_WORD = MESH_FALLBACK_CAPACITY;
+constexpr u32 MESH_FALLBACK_PAYLOAD_BASE = MESH_FALLBACK_CAPACITY + 5;
+static_assert(MESH_FALLBACK_PAYLOAD_BASE % 4 == 0 && MESH_FALLBACK_PAYLOAD_BASE > MESH_FALLBACK_DROPPED_WORD);
+// (longshot, #3920) the task workgroups a draw keeps: as many as a payload budget a recording thread holds, at most 16384
+// (2 MiB of payloads at one 128-byte line each, 16 MiB at 25 lines: 5242 workgroups), and never fewer than the slots held
+// before (65535 / threads, rounded up), which programs with long payloads keep. Their slots, task workgroup * threads +
+// lane, may pass MESH_FALLBACK_CAPACITY; their started meshlets' map may not
+constexpr u32 MESH_FALLBACK_TASK_GROUPS = 16384;
+constexpr u64 MESH_FALLBACK_PAYLOAD_BUDGET = 16ull << 20;
+/// The task workgroups one fallback draw keeps (the task stage's guard, the host's payload room and its split of a direct
+/// draw): threads, the task workgroup's; payload_words, the program's (translate_program.cpp: both stages read the same
+/// registers)
+[[nodiscard]] constexpr u32 MeshFallbackTaskGroups(u32 threads, u32 payload_words) {
+    const u32 t{threads ? threads : 1U};
+    const u64 w{payload_words ? payload_words : 1U};
+    const u32 slots{(MESH_FALLBACK_CAPACITY + t - 1) / t};
+    const u64 budget{MESH_FALLBACK_PAYLOAD_BUDGET / (w * 4)};
+    const u32 kept{budget < MESH_FALLBACK_TASK_GROUPS ? static_cast<u32>(budget) : MESH_FALLBACK_TASK_GROUPS};
+    return kept > slots ? kept : slots;
+}
+/// The payload buffer one fallback draw of the program needs: the map, the counter and the payloads it keeps
+[[nodiscard]] constexpr u64 MeshFallbackPayloadBytes(u32 threads, u32 payload_words) {
+    return (u64{MESH_FALLBACK_PAYLOAD_BASE} + u64{MeshFallbackTaskGroups(threads, payload_words)} * payload_words) * 4;
+}
+// (the slots, task workgroup * threads + lane, are u32s: 16384 workgroups of up to 63 threads; and the budget's payloads'
+// byte offsets fit BufferWordAt's 32 bits. A draw kept by the slots past the budget, a long payload and few threads, can
+// pass them, as before #3920: its payload buffer, gigabytes, is not made, and the draw is left out)
+static_assert(u64{MESH_FALLBACK_TASK_GROUPS} * 63 < (u64{1} << 32));
+static_assert(u64{MESH_FALLBACK_PAYLOAD_BASE} * 4 + MESH_FALLBACK_PAYLOAD_BUDGET < (u64{1} << 32));
 // (longshot) the records buffer: a VkDrawIndirectCommand the vertex stage's draw reads (its vertex count the records written),
 // the allocator's word, then the records. A mesh workgroup takes records for its primitives' corners only, so a draw covers
 // what was drawn, not every slot's maximum

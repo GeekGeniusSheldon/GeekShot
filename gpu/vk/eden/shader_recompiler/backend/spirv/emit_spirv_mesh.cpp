@@ -67,7 +67,7 @@ Id PayloadWord(EmitContext& ctx, Id index) {
         // being task workgroup * threads + its index in the task)
         const Id task{ctx.OpUDiv(ctx.U32[1], FallbackSlot(ctx), ctx.Const(ctx.runtime_info.mesh_fallback_task_threads))};
         const Id first{ctx.OpIAdd(
-            ctx.U32[1], ctx.Const(MESH_FALLBACK_CAPACITY),
+            ctx.U32[1], ctx.Const(MESH_FALLBACK_PAYLOAD_BASE),
             ctx.OpIMul(ctx.U32[1], task, ctx.Const(ctx.mesh_info.payload_words)))};
         return BufferWordAt(ctx, PushU64(ctx, ctx.mesh_fallback_payload_member_index),
                             ctx.OpIAdd(ctx.U32[1], first,
@@ -406,9 +406,13 @@ void MeshFallbackEpilogue(EmitContext& ctx) {
     const u32 fit{packed ? MeshFallbackFitPacked4(static_cast<u32>(mesh.vertex_lines.size())) : MeshFallbackFit(words)};
     const Id none{ctx.Const(0xFFFFFFFFU)};
     Barrier(ctx);
-    // (with a task program every workgroup dispatched was started by it: the dispatch is the map's, TaskEpilogue)
+    // (with a task program every workgroup dispatched was started by it: the dispatch is the map's, TaskEpilogue, at most
+    // MESH_FALLBACK_CAPACITY workgroups, and their slots may pass it (#3920: a slot is task workgroup * threads + lane, and a
+    // draw keeps MeshFallbackTaskGroups task workgroups). Without one a workgroup's slot is its id, below the slots)
     const Id slot{FallbackSlot(ctx)};
-    const Id in_range{ctx.OpULessThan(ctx.U1, slot, ctx.Const(MESH_FALLBACK_CAPACITY))};
+    const Id in_range{ctx.runtime_info.mesh_fallback_task
+                          ? ctx.true_value
+                          : ctx.OpULessThan(ctx.U1, slot, ctx.Const(MESH_FALLBACK_CAPACITY))};
     Id count{ctx.OpUMin(ctx.U32[1], ctx.OpLoad(ctx.U32[1], ctx.mesh_primitive_count),
                         ctx.Const(mesh.max_primitives))};
     count = ctx.OpSelect(ctx.U32[1], in_range, count, ctx.u32_zero_value);
@@ -546,32 +550,47 @@ void TaskEpilogue(EmitContext& ctx) {
         // (no OpEmitMeshTasksEXT: each thread that started a mesh workgroup takes an index of the mesh dispatch
         // (MESH_FALLBACK_DISPATCH_WORD) and writes its slot, task workgroup * threads + its index, at that index of the
         // payload buffer's map. The mesh dispatch is those indices: no more, whatever the CPU knew of the task count)
-        const Id slot{ctx.OpIAdd(ctx.U32[1],
-                                 ctx.OpIMul(ctx.U32[1], WorkgroupId(ctx), ctx.Const(ctx.mesh_threads)),
-                                 LocalInvocation(ctx))};
+        // (#3920) a draw keeps MeshFallbackTaskGroups task workgroups, its payload room (vk_draw.cpp fallback_buffers_of): an
+        // indirect draw's count the CPU never knows, and the far trees from Death Mountain's summit ask for 2671 to 2896 of 32
+        // threads. Kept by the 65535 slots, 2047 of them, the rest were left out, a different set each frame, and the trees
+        // blinked. The slots past 65535 are kept; the map holds the first MESH_FALLBACK_CAPACITY meshlets started
+        const u32 kept_groups{MeshFallbackTaskGroups(ctx.mesh_threads, ctx.mesh_info.payload_words)};
+        const Id task{WorkgroupId(ctx)};
+        const Id kept{ctx.OpULessThan(ctx.U1, task, ctx.Const(kept_groups))};
+        const Id slot{ctx.OpIAdd(ctx.U32[1], ctx.OpIMul(ctx.U32[1], task, ctx.Const(ctx.mesh_threads)), LocalInvocation(ctx))};
         // (the count is how many meshlets this task workgroup started: the first that many threads, not all of them)
-        const Id started{ctx.OpLogicalAnd(ctx.U1, ctx.OpULessThan(ctx.U1, LocalInvocation(ctx), count),
-                                          ctx.OpULessThan(ctx.U1, slot, ctx.Const(MESH_FALLBACK_CAPACITY)))};
-        If(ctx, started, [&] {
-            const Id index{ctx.OpAtomicIAdd(
-                ctx.U32[1],
-                BufferWord(ctx, ctx.mesh_fallback_records_member_index, ctx.Const(MESH_FALLBACK_DISPATCH_WORD)),
-                ctx.Const(static_cast<u32>(spv::Scope::Device)), ctx.u32_zero_value, ctx.Const(1U))};
-            // (fewer than MESH_FALLBACK_CAPACITY: a started slot is below it)
-            StoreWord(ctx, BufferWordAt(ctx, PushU64(ctx, ctx.mesh_fallback_payload_member_index), index), slot);
+        const Id meshlet{ctx.OpULessThan(ctx.U1, LocalInvocation(ctx), count)};
+        const Id payload_base{PushU64(ctx, ctx.mesh_fallback_payload_member_index)};
+        const auto left_out = [&] {   // (MESH_FALLBACK_DROPPED_WORD: read back by vk_draw.cpp fallback_dropped, and logged)
+            ctx.OpAtomicIAdd(ctx.U32[1], BufferWordAt(ctx, payload_base, ctx.Const(MESH_FALLBACK_DROPPED_WORD)),
+                             ctx.Const(static_cast<u32>(spv::Scope::Device)), ctx.u32_zero_value, ctx.Const(1U));
+        };
+        If(ctx, ctx.OpLogicalAnd(ctx.U1, meshlet, kept), [&] {
+            const Id dispatch{BufferWord(ctx, ctx.mesh_fallback_records_member_index, ctx.Const(MESH_FALLBACK_DISPATCH_WORD))};
+            const Id index{ctx.OpAtomicIAdd(ctx.U32[1], dispatch, ctx.Const(static_cast<u32>(spv::Scope::Device)),
+                                            ctx.u32_zero_value, ctx.Const(1U))};
+            const Id mapped{ctx.OpULessThan(ctx.U1, index, ctx.Const(MESH_FALLBACK_CAPACITY))};
+            If(ctx, mapped, [&] {
+                StoreWord(ctx, BufferWordAt(ctx, payload_base, index), slot);
+            });
+            // (past the map: the dispatch's count, which this add took past it, back to the map's size. Every add that leaves
+            // the count past it is followed by its own UMin, so the mesh dispatch never asks for more than the map holds)
+            If(ctx, ctx.OpLogicalNot(ctx.U1, mapped), [&] {
+                ctx.OpAtomicUMin(ctx.U32[1], dispatch, ctx.Const(static_cast<u32>(spv::Scope::Device)), ctx.u32_zero_value,
+                                 ctx.Const(MESH_FALLBACK_CAPACITY));
+                left_out();
+            });
         });
+        If(ctx, ctx.OpLogicalAnd(ctx.U1, meshlet, ctx.OpLogicalNot(ctx.U1, kept)), left_out);
         // (the payload once a task workgroup, its threads sharing the words, where its mesh workgroups read it (PayloadWord).
         // A copy a slot was 32 times the writes and the memory: 52 MB a draw at 16384 slots)
-        const Id task{WorkgroupId(ctx)};
-        const Id first_slot{ctx.OpIMul(ctx.U32[1], task, ctx.Const(ctx.mesh_threads))};
-        If(ctx, ctx.OpULessThan(ctx.U1, first_slot, ctx.Const(MESH_FALLBACK_CAPACITY)), [&] {
+        If(ctx, kept, [&] {
             const Id first{ctx.OpIAdd(
-                ctx.U32[1], ctx.Const(MESH_FALLBACK_CAPACITY),
+                ctx.U32[1], ctx.Const(MESH_FALLBACK_PAYLOAD_BASE),
                 ctx.OpIMul(ctx.U32[1], task, ctx.Const(ctx.mesh_info.payload_words)))};
             Strided(ctx, ctx.mesh_info.payload_words, ctx.mesh_threads, LocalInvocation(ctx), [&](Id index) {
-                StoreWord(ctx, BufferWordAt(ctx, PushU64(ctx, ctx.mesh_fallback_payload_member_index),
-                                         ctx.OpIAdd(ctx.U32[1], first, index)),
-                            LoadWord(ctx, PayloadWord(ctx, index)));
+                StoreWord(ctx, BufferWordAt(ctx, payload_base, ctx.OpIAdd(ctx.U32[1], first, index)),
+                          LoadWord(ctx, PayloadWord(ctx, index)));
             });
         });
         return;
