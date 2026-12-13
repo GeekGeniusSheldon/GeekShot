@@ -1838,7 +1838,9 @@ fn load_writes(d: &Table, records: &[Record], namespaces: &[Namespace], version:
         if r.contains_key("maxFlag") && !r.contains_key("maxField") {
             return fail(
                 at,
-                format!("a maxFlag comes with its maxField (the flag, and the {WRITES_RECORD} field it is; a flag with no name has the field alone)"),
+                format!(
+                    "a maxFlag comes with its maxField (the flag, and the {WRITES_RECORD} field it is; a flag with no name has the field alone)"
+                ),
             );
         }
         for k in ["field", "maxField"] {

@@ -85,8 +85,22 @@ pub struct Range {
 
 /// The ranges.
 pub const RANGES: [Range; 2] = [
-    Range { flag: LIFE_FLAG, field: "life", min: 0, max: 2_147_483_647, max_flag: Some("PlayerStatus.MaxLife"), max_field: Some("maxLife") },
-    Range { flag: "PlayerStatus.CurrentRupee", field: "rupees", min: 0, max: 1000, max_flag: None, max_field: Some("maxRupees") },
+    Range {
+        flag: LIFE_FLAG,
+        field: "life",
+        min: 0,
+        max: 2_147_483_647,
+        max_flag: Some("PlayerStatus.MaxLife"),
+        max_field: Some("maxLife"),
+    },
+    Range {
+        flag: "PlayerStatus.CurrentRupee",
+        field: "rupees",
+        min: 0,
+        max: 1000,
+        max_flag: None,
+        max_field: Some("maxRupees"),
+    },
 ];
 
 /// What became of one write.
