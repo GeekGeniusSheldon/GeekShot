@@ -21,6 +21,9 @@
 //!   compressed, read at each call) and the size of the map's picture (`UI/CustomTex/Map/Field/<picture>.bntx.zs`);
 //!   a dungeon's floors are the pictures the game serves (`UI/CustomTex/Map/Dungeon/<dungeon>_<floor>_...`), their
 //!   heights, places and rooms the dungeons' maps file's (`content::read::MAP_PARAM_FILE`, read at each call).
+//! - **Map pages**: a page of the maps file (`content::read::MAP_PARAM_FILE`, read at each call), with the map
+//!   screen's place and capture of it and the dungeon its map's game parameters name (`Banc/GameBancParam/`,
+//!   `Scene/Component/DungeonParam/`, not compressed).
 //!
 //! The cache keeps every file read, [`CACHE_BYTES`] at most (the least recently used let go past it); a file that
 //! cannot be read is told once and read as null for the session, as the C did.
@@ -399,6 +402,70 @@ impl RomfsReader {
             .map(Some)
             .ok_or_else(|| host(format!("{rel}: its picture has no pixels")))
     }
+
+    /// A page of the maps file (decompressed at each call, some 120 KiB), with its map screen's place and capture (the
+    /// map screen's two files, as `map_menu` and `map_frame` read them: a place with no capture keeps its place) and
+    /// its dungeon (its map's game parameters, through their `$parent`s, naming a DungeonParam). Null when the RomFS
+    /// serves no such maps file or it has no such page.
+    fn map_param(page: &str) -> Result<Option<String>, Failure> {
+        let host = |m: String| (ErrorClass::Host, m);
+        let rel = content::read::MAP_PARAM_FILE;
+        if !served_exists(rel) {
+            return Ok(None);
+        }
+        let t0 = host_sys::time::now_ns();
+        let data = read_served(rel).ok_or_else(|| host(format!("{rel}: it cannot be read or decompressed")))?;
+        // (no such page: nothing else read)
+        let found = content::read::has_map_page(&data, page).map_err(|e| match e {
+            e @ content::read::ReadError::MapPageTooLong => (ErrorClass::Limit, format!("map page {page}: {e}")),
+            e => host(format!("{rel}: {e}")),
+        })?;
+        if !found {
+            return Ok(None);
+        }
+        let map = page;
+        let read = |rel: &str| read_served_raw(rel).ok_or_else(|| host(format!("{rel}: it cannot be read")));
+        let (menu, capture) = (read(content::read::MAP_MENU_FILE)?, read(content::read::MAP_CAPTURE_FILE)?);
+        let place = content::read::map_menu(&menu, map).map_err(|e| host(format!("map {map}'s place: {e}")))?;
+        let frame =
+            content::read::map_frame(&menu, &capture, map).map_err(|e| host(format!("map {map}'s frame: {e}")))?;
+        // (the map's game parameters, then those it inherits, until one names a DungeonParam)
+        let mut dungeon = None;
+        let mut at = Some(map.to_owned());
+        for _ in 0..4 {
+            let Some(name) = at.take() else { break };
+            let rel = content::read::game_banc_param_file(&name);
+            if !served_exists(&rel) {
+                break;
+            }
+            let (param, parent) =
+                content::read::game_banc_links(&read(&rel)?).map_err(|e| host(format!("{rel}: {e}")))?;
+            if let Some(param) = param {
+                let rel = content::read::dungeon_param_file(&param);
+                if served_exists(&rel) {
+                    let d =
+                        content::read::map_dungeon(&read(&rel)?, &param).map_err(|e| host(format!("{rel}: {e}")))?;
+                    dungeon = Some(d);
+                }
+                break;
+            }
+            at = parent;
+        }
+        let at = content::read::MapPage { menu: place.as_ref(), frame: frame.as_ref(), dungeon: dungeon.as_ref() };
+        let json = content::read::map_param(&data, page, &at).map_err(|e| match e {
+            content::read::ReadError::DocTooLarge { .. } => {
+                (ErrorClass::Limit, format!("map page {page}: it is over {} KiB as JSON", content::read::JSON >> 10))
+            }
+            e @ content::read::ReadError::MapPageTooLong => (ErrorClass::Limit, format!("map page {page}: {e}")),
+            e => host(format!("{rel}: {e}")),
+        })?;
+        host_sys::log::info(&format!(
+            "mods: content.read: map page {page} of {rel}: {} ({:.1} ms)",
+            if json.is_some() { "read" } else { "none" },
+            (host_sys::time::now_ns() - t0) as f64 / 1e6
+        ));
+        Ok(json)
+    }
 }
 
 /// One part sent: `members` (comma-separated) as an array. `false`: its promise is gone, the read stops.
@@ -507,6 +574,7 @@ impl ContentReader for RomfsReader {
                 Self::placements(map, param.as_deref(), actor.as_deref(), *whole)
             }
             ReadJob::MapFrame { map } => Self::map_frame(map),
+            ReadJob::MapParam { page } => Self::map_param(page),
         }
     }
 

@@ -51,6 +51,8 @@ struct Data {
     maps: BTreeMap<String, String>,
     /// What `read.mapFrame` answers, by map (`mapFrames`); each frame's `picture` a picture `<Image map>` shows.
     map_frames: BTreeMap<String, J>,
+    /// What `read.mapParam` answers, by page (`mapParams`): the maps file's pages.
+    map_params: BTreeMap<String, J>,
     /// The map icons `<Icon mapIcon>` shows (`mapIcons`).
     map_icons: Vec<String>,
     language: Option<String>,
@@ -109,6 +111,9 @@ impl FakeReader {
         }
         if let Some(m) = a.get("mapFrames") {
             d.map_frames = obj_map(m, |f| f.is_object().then(|| f.clone()));
+        }
+        if let Some(m) = a.get("mapParams") {
+            d.map_params = obj_map(m, |f| f.is_object().then(|| f.clone()));
         }
         if let Some(m) = a.get("mapIcons") {
             d.map_icons = m.as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_owned)).collect();
@@ -260,6 +265,30 @@ impl ContentReader for FakeReader {
                 }
                 f.to_string()
             })),
+            ReadJob::MapParam { page } => {
+                // (as the game answers: the file it was read from, and no map screen's place, capture or dungeon
+                //  unless said; a page past the game's cap is its LimitError)
+                let Some(json) = self.lock().map_params.get(page).map(|p| {
+                    let mut p = p.clone();
+                    if let Some(o) = p.as_object_mut() {
+                        o.insert("page".into(), J::String(page.clone()));
+                        o.insert("file".into(), J::String(content::read::MAP_PARAM_FILE.into()));
+                        for k in ["menu", "capture", "dungeon"] {
+                            o.entry(k).or_insert(J::Null);
+                        }
+                    }
+                    p.to_string()
+                }) else {
+                    return Ok(None);
+                };
+                if json.len() > content::read::JSON {
+                    return Err((
+                        ErrorClass::Limit,
+                        format!("map page {page}: it is over {} KiB as JSON", content::read::JSON >> 10),
+                    ));
+                }
+                Ok(Some(json))
+            }
         }
     }
 }

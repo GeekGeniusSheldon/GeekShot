@@ -997,6 +997,10 @@ declare module "longshot/testing" {
           readonly y?: number | null; readonly places?: readonly string[]; readonly rooms?: readonly number[] }[];
         /** the part of its picture the map is drawn on, in fractions of it (left out: all of it) */
         readonly drawn?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } } };
+      /** what read.mapParam(page) answers, by page, by the maps file's own keys (`MapMode`, `Facility`, `TBox`, `Floor`,
+       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are, and `menu`,
+       *  `capture` and `dungeon` are null unless given */
+      mapParams?: { readonly [page: string]: { readonly [key: string]: unknown } };
       /** the map icons `<Icon mapIcon>` shows (made up: one grey, 16 x 16); another name fails */
       mapIcons?: readonly string[];
     }): this;

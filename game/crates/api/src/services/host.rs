@@ -659,6 +659,11 @@ pub enum ReadJob {
         /// The map.
         map: String,
     },
+    /// A page of the maps file ([`content::read::map_param`]).
+    MapParam {
+        /// The page (a map's name).
+        page: String,
+    },
 }
 
 /// The bytes of a part of an answer a reader sends in parts, about (a part ends after the member that passes them).
