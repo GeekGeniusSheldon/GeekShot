@@ -5,3 +5,6 @@ ls_test(lost_wait_said SOURCES lost_wait_said.cpp NO_DOCTEST CUTS lost_wait_piec
         FLAGS -Wno-missing-field-initializers WARN)
 # (batch 19-20: a refused C++ allocation waits, then stops the game through the host, issue 1280)
 ls_test(renderer_new_handler SOURCES renderer_new_handler.cpp NO_DOCTEST CUTS rnh_head rnh_body FLAGS -O1 WARN)
+# (issue 3927: a lost device's VK_EXT_device_fault report, said when the driver has vendor binary data or a query fails)
+ls_test(fault_report_said SOURCES fault_report_said.cpp CUTS fault_report NEEDS vulkan_headers
+        FLAGS -Wno-missing-field-initializers WARN)

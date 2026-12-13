@@ -36,3 +36,43 @@ name = "a NewNothrow scope's new waits"
 replace = [
   ["if (t_new_nothrow) throw std::bad_alloc();", ""],
 ]
+
+[fault_report]
+source = "gpu/vk/vk_draw.cpp"
+block = "void device_fault_report() {"
+
+[[fault_report.mutant]]
+name = "a second fault query that answers VK_INCOMPLETE is dropped"
+replace = [
+  ["r != VK_SUCCESS && r != VK_INCOMPLETE", "r != VK_SUCCESS"],
+]
+
+[[fault_report.mutant]]
+name = "the addresses the driver did not write are said"
+replace = [
+  ["addrs.resize(std::min<size_t>(addrs.size(), counts.addressInfoCount));", ""],
+]
+
+[[fault_report.mutant]]
+name = "the vendor entries the driver did not write are said"
+replace = [
+  ["vendor.resize(std::min<size_t>(vendor.size(), counts.vendorInfoCount));", ""],
+]
+
+[[fault_report.mutant]]
+name = "a report answered VK_INCOMPLETE is said as whole"
+replace = [
+  ["const char* part = r != VK_INCOMPLETE ?", "const char* part = true ?"],
+]
+
+[[fault_report.mutant]]
+name = "the fault description is read past its 256 bytes"
+replace = [
+  ["\"vk: device fault: %.*s%s\", (int)sizeof info.description, info.description", "\"vk: device fault: %s%s\", info.description"],
+]
+
+[[fault_report.mutant]]
+name = "the second fault query is given the vendor binary data's size"
+replace = [
+  ["counts.vendorBinarySize = 0;", ""],
+]
