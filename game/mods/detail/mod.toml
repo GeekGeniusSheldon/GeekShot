@@ -8,7 +8,7 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 permissions = ["hooks.unsafe"]
 system = { enabled = "always" }
-sites = ["lod.modelStartCoefDocked", "lod.modelStartCoefHandheld", "foliage.lodDistances", "foliage.undergrowthDistances", "foliage.groundDetail", "bloom.resolutionScale", "volumeFog.resScale"]
+sites = ["lod.modelCoefRead1", "lod.modelCoefRead2", "lod.modelCoefRead3", "lod.modelCoefRead4", "lod.modelCoefRead5", "lod.modelCoefRead6", "lod.modelCoefRead7", "lod.modelCoefRead8", "foliage.lodDistances", "foliage.undergrowthDistances", "foliage.groundDetail", "bloom.resolutionScale", "volumeFog.resScale"]
 
 [[settings]]
 id = "view_distance_preset"

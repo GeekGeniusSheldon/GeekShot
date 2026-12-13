@@ -9,7 +9,9 @@
 # the sound job's module sites (#2983) after sound.jobStep, 2026-12-02; event.skip (Debug > Skip cinematics, #3029) after
 # opening.skipQuery, 2026-12-03; the native mouse's other camera nodes (camera.aim to camera.lockOnPitch) after
 # camera.update, 2026-12-04; the sound stop queue's lock (sound.stopQueueAdd, #3455) after sound.systemUpdate, 2026-12-07; the sound system's held
-# update (sound.systemHeld) after sound.systemUpdate, 2026-12-09; camera.followSpeed (#3618) after navi.turnHeading, 2026-12-08.
+# update (sound.systemHeld) after sound.systemUpdate, 2026-12-09; camera.followSpeed (#3618) after navi.turnHeading, 2026-12-08;
+# the model LOD coefficient's readers (lod.modelCoefRead1-8, #3929) in place of its stores (lod.modelStartCoefDocked and
+# lod.modelStartCoefHandheld), 2026-12-12.
 
 text.letterStep	system/text
 opening.request	core
@@ -184,8 +186,14 @@ shadow.cascadeSize	system/shadows
 shadow.fitBasis	system/shadows
 shadow.fitBox	system/shadows
 shadow.fitSplits	system/shadows
-lod.modelStartCoefDocked	system/detail
-lod.modelStartCoefHandheld	system/detail
+lod.modelCoefRead1	system/detail
+lod.modelCoefRead2	system/detail
+lod.modelCoefRead3	system/detail
+lod.modelCoefRead4	system/detail
+lod.modelCoefRead5	system/detail
+lod.modelCoefRead6	system/detail
+lod.modelCoefRead7	system/detail
+lod.modelCoefRead8	system/detail
 foliage.lodDistances	system/detail
 foliage.undergrowthDistances	system/detail
 foliage.groundDetail	system/detail

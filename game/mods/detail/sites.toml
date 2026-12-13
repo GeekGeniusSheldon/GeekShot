@@ -1,32 +1,135 @@
 format = 1
 
-# Level of detail (mods/detail): the scene's model LOD start coefficient, docked and handheld.
+# Level of detail (mods/detail): the scene's model LOD start coefficient where each model reads it, the eight inlined
+# copies of one calc. e0f3ccfa: f_831f3200 picks the docked (LodStartDistCoefForConsole) or the handheld coefficient by
+# the operation mode and stores it at scene+0xd90; these eight are the only float loads of scene+0xd90. Object detail
+# distance scales the coefficient here, at the read, so that a model with a progressive transition (+0x8b bit 0, which
+# the calc tests next: the trees) keeps the game's own value: scaled, a far pine drew as a bare trunk (#3929). The second
+# of the three in f_8009bb80 finds that function (the first and third are word-for-word the same as it), and the first
+# and third are within it, each checked by its guards where it is.
 [[site]]
-name = "lod.modelStartCoefDocked"
-doc = "The scene's model LOD start coefficient for docked (LodStartDistCoefForConsole) is in s0, before its store at scene+0xd90"
+name = "lod.modelCoefRead1"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s4; x25 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
 at = "after"
 shape = "data"
 thread = "worker"
-args = ["x20:ptr:scene", "s0:f32:coef"]
-# e0f3ccfa: f_831f3200 picks the docked or handheld coefficient by the operation mode and stores it at scene+0xd90; its
-# readers only multiply by it (the LOD level is capped), and it is read again from the param at each call.
-signature_offset = 0x2f8
-signature = "7100051f 54000001/ff00001f f946aa88 f940a900 94000000/fc000000 bd400000 1e2e1001 bd0d9280"
-# (cmp w8, #1; b.ne; ldr x8, [x20, #0xd50]; ldr x0, [x8, #0x150]; bl getter; ldr s0, [x0]; fmov s1, #1.0; str s0, [x20, #0xd90])
-guards = [{ offset = 0x31c, signature = "1400002f" }]   # (b +0x3d8: the docked path's jump to the join)
-builds.e0f3ccfa = { fn = "f_831f3200", offset = 0x30c }  # (after ldr s0, [x0])
+hot = true
+args = ["x25:ptr:model", "s4:f32:coef"]
+guards = [
+    { offset = 0x34a0, signature = "bd4d9284 bd404325 bd4d8e80 39422f28" },   # (ldr s4, [x20, #0xd90]; ldr s5, [x25, #0x40]; ldr s0, [x20, #0xd8c]; ldrb w8, [x25, #0x8b])
+    { offset = 0x34b8, signature = "37000008/fff8001f aa1b03f8" },   # (tbnz w8, #0, *; mov x24, x27)
+]
+builds.e0f3ccfa = { fn = "f_8009bb80", within = "lod.modelCoefRead2", offset = 0x34a0 }
 
 [[site]]
-name = "lod.modelStartCoefHandheld"
-doc = "The scene's model LOD start coefficient for handheld (LodStartDistCoefForHandheld) is in s0, before its store at scene+0xd90"
+name = "lod.modelCoefRead2"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s4; x24 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
 at = "after"
 shape = "data"
 thread = "worker"
-args = ["x20:ptr:scene", "s0:f32:coef"]
-signature_offset = 0x3b8
-signature = "bd404f00 52a88688 b9151288 90000008/9f00001f bd0d9280"   # (ldr s0, [x24, #0x4c]; mov w8, #720.0; str w8, [x20, #0x1510]; adrp; str s0, [x20, #0xd90])
-guards = [{ offset = 0x344, signature = "39417808" }]   # (ldrb w8, [x0, #0x5e]: the handheld field's flag)
-builds.e0f3ccfa = { fn = "f_831f3200", offset = 0x3b8 }
+hot = true
+args = ["x24:ptr:model", "s4:f32:coef"]
+signature_offset = 0x91bc
+signature = "bd4d9284 bd404305"   # (ldr s4, [x20, #0xd90]; ldr s5, [x24, #0x40])
+guards = [
+    { offset = 0x91c0, signature = "bd404305 bd4d8e80 39422f08" },   # (ldr s5, [x24, #0x40]; ldr s0, [x20, #0xd8c]; ldrb w8, [x24, #0x8b])
+    { offset = 0x91d4, signature = "37000008/fff8001f 1f0420a4" },   # (tbnz w8, #0, *; fmadd s4, s5, s4, s8)
+]
+builds.e0f3ccfa = { fn = "f_8009bb80", offset = 0x91bc }
+
+[[site]]
+name = "lod.modelCoefRead3"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s4; x25 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x25:ptr:model", "s4:f32:coef"]
+guards = [
+    { offset = 0xb9c4, signature = "bd4d9284 bd404325 bd4d8e80 39422f28" },   # (ldr s4, [x20, #0xd90]; ldr s5, [x25, #0x40]; ldr s0, [x20, #0xd8c]; ldrb w8, [x25, #0x8b])
+    { offset = 0xb9dc, signature = "37000008/fff8001f aa1b03f8" },   # (tbnz w8, #0, *; mov x24, x27)
+]
+builds.e0f3ccfa = { fn = "f_8009bb80", within = "lod.modelCoefRead2", offset = 0xb9c4 }
+
+[[site]]
+name = "lod.modelCoefRead4"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s10; x22 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x22:ptr:model", "s10:f32:coef"]
+signature_offset = 0x112c
+signature = "bd4d938a"   # (ldr s10, [x28, #0xd90])
+guards = [
+    { offset = 0x1130, signature = "bd4042cb 1e213921 1e202008 1e214d2e bd4d8f8c 39422ec8" },   # (ldr s11, [x22, #0x40]; fsub s1, s9, s1; fcmp s0, #0.0; fcsel s14, s9, s1, mi; ldr s12, [x28, #0xd8c]; ldrb w8, [x22, #0x8b])
+    { offset = 0x1148, signature = "37000008/fff8001f 1f0a2160" },   # (tbnz w8, #0, *; fmadd s0, s11, s10, s8)
+]
+builds.e0f3ccfa = { fn = "f_812342c0", offset = 0x112c }
+
+[[site]]
+name = "lod.modelCoefRead5"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s5; x8 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x8:ptr:model", "s5:f32:coef"]
+signature_offset = 0x1e4
+signature = "bd4d92a5"   # (ldr s5, [x21, #0xd90])
+guards = [
+    { offset = 0x1e8, signature = "bd404106 bd400120 90000009/9f00001f bd40ed21 39422d09" },   # (ldr s6, [x8, #0x40]; ldr s0, [x9]; adrp x9, *; ldr s1, [x9, #0xec]; ldrb w9, [x8, #0x8b])
+    { offset = 0x228, signature = "37000009/fff8001f 1e212000" },   # (tbnz w9, #0, *; fcmp s0, s1)
+]
+builds.e0f3ccfa = { fn = "f_831f48b0", offset = 0x1e4 }
+
+[[site]]
+name = "lod.modelCoefRead6"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s5; x20 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x20:ptr:model", "s5:f32:coef"]
+signature_offset = 0x2a4
+signature = "bd4d9265"   # (ldr s5, [x19, #0xd90])
+guards = [
+    { offset = 0x2a8, signature = "bd404286 bd400100 90000008/9f00001f bd40ed01 39422e88" },   # (ldr s6, [x20, #0x40]; ldr s0, [x8]; adrp x8, *; ldr s1, [x8, #0xec]; ldrb w8, [x20, #0x8b])
+    { offset = 0x2e8, signature = "37000008/fff8001f 1e212000" },   # (tbnz w8, #0, *; fcmp s0, s1)
+]
+builds.e0f3ccfa = { fn = "f_831f4d80", offset = 0x2a4 }
+
+[[site]]
+name = "lod.modelCoefRead7"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s4; x20 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x20:ptr:model", "s4:f32:coef"]
+signature_offset = 0xfd8
+signature = "bd4d9364"   # (ldr s4, [x27, #0xd90])
+guards = [
+    { offset = 0xfdc, signature = "bd404285 bd4d8f60 39422e88" },   # (ldr s5, [x20, #0x40]; ldr s0, [x27, #0xd8c]; ldrb w8, [x20, #0x8b])
+    { offset = 0xff0, signature = "37000008/fff8001f 1f0420a4" },   # (tbnz w8, #0, *; fmadd s4, s5, s4, s8)
+]
+builds.e0f3ccfa = { fn = "f_83647b20", offset = 0xfd8 }
+
+[[site]]
+name = "lod.modelCoefRead8"
+doc = "A model's LOD calc has read the scene's model LOD coefficient (scene+0xd90) into s5; x23 is the model, whose +0x8b bit 0 (a progressive transition: the trees) it tests next"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x23:ptr:model", "s5:f32:coef"]
+signature_offset = 0x480
+signature = "bd4d9105"   # (ldr s5, [x8, #0xd90])
+guards = [
+    { offset = 0x484, signature = "bd4d8d09 39422ee8" },   # (ldr s9, [x8, #0xd8c]; ldrb w8, [x23, #0x8b])
+    { offset = 0x4b4, signature = "37000008/fff8001f 1e292100" },   # (tbnz w8, #0, *; fcmp s8, s9)
+]
+builds.e0f3ccfa = { fn = "f_836b82e0", offset = 0x480 }
 
 # Tree and bush distance (mods/detail): the foliage view's LOD distances, before they reach its constants.
 [[site]]

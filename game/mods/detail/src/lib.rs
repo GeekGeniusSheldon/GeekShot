@@ -11,9 +11,23 @@ use std::sync::{
 
 /// Native mod id.
 pub const ID: &str = "system/detail";
-const SITES: [(&str, usize, &[usize]); 5] = [
-    ("lod.modelStartCoefDocked", 0, &[0]),
-    ("lod.modelStartCoefHandheld", 0, &[0]),
+/// A model-detail site's register past the 32 vector ones: the model in x(n - [`MODEL`]). Each such site is where a
+/// model has read the scene's model LOD coefficient (scene+0xd90), which is scaled there, never where the scene stores
+/// it: a read takes whatever the game stored, and a change of the setting reaches every model at once. A model with a
+/// progressive transition (its +0x8b bit 0: the trees) keeps the game's own coefficient: scaled, a far pine drew as a
+/// bare trunk (#3929), as the older port of these hooks found (#227).
+const MODEL: usize = 32;
+/// The flag of a model with a progressive transition: bit 0 of its byte at +0x8b.
+const PROGRESSIVE: (u64, u8) = (0x8b, 1);
+const SITES: [(&str, usize, &[usize]); 11] = [
+    ("lod.modelCoefRead1", 0, &[4, MODEL + 25]),
+    ("lod.modelCoefRead2", 0, &[4, MODEL + 24]),
+    ("lod.modelCoefRead3", 0, &[4, MODEL + 25]),
+    ("lod.modelCoefRead4", 0, &[10, MODEL + 22]),
+    ("lod.modelCoefRead5", 0, &[5, MODEL + 8]),
+    ("lod.modelCoefRead6", 0, &[5, MODEL + 20]),
+    ("lod.modelCoefRead7", 0, &[4, MODEL + 20]),
+    ("lod.modelCoefRead8", 0, &[5, MODEL + 23]),
     ("foliage.lodDistances", 1, &[8, 9, 11, 12, 13, 0]),
     ("foliage.undergrowthDistances", 1, &[8, 0]),
     ("foliage.groundDetail", 2, &[]),
@@ -38,6 +52,13 @@ fn apply(g: &mut GuestCtx<'_>, regs: &[usize], f: f32) {
         {
             let _ = mem::write(sp, 0x16c, end);
             let _ = mem::write(sp, 0x2b0, sq);
+        }
+    } else if let &[coef, model] = regs
+        && model >= MODEL
+    {
+        let model = g.x(model - MODEL);
+        if model == 0 || !mem::read::<u8>(model, PROGRESSIVE.0).is_some_and(|b| b & PROGRESSIVE.1 != 0) {
+            g.set_vreg_f32(coef, g.vreg_f32(coef) * f);
         }
     } else {
         for &reg in regs {
@@ -145,6 +166,76 @@ fn ground_keeps_fade_shape() {
     assert_eq!(ground(35., 125., 4.), Some((140., 2000.)));
     assert_eq!(ground(0., 125., 4.), None);
     assert_eq!(ground(35., f32::NAN, 4.), None);
+}
+
+#[test]
+fn a_progressive_tree_reads_the_games_own_model_lod_coefficient() {
+    // #3929: the scene's model LOD coefficient passes the model-detail sites (factor row 0) on its way to a model:
+    // where the scene stores it (lod.modelStartCoef*) if the mod hooks the store, then where a model reads it if the
+    // mod hooks the reads. At 200% a model with a progressive transition (model+0x8b bit 0: the trees) must end with
+    // the game's own coefficient (scaled, a far pine drew as a bare trunk); every other model with twice it.
+    use host_sys::fake;
+    let model = 0x9200_0000;
+    let rows = |store: bool| -> Vec<_> {
+        SITES.iter().filter(|s| s.1 == 0 && s.0.starts_with("lod.modelStartCoef") == store).collect()
+    };
+    // (the fix hooks the reads alone; main hooked the stores alone, and this test is first run there)
+    let (stores, reads) = (rows(true), rows(false));
+    assert!(!stores.is_empty() || !reads.is_empty(), "no model-detail site");
+    // (the guest as a site sees it: every x register the model, every s register the coefficient)
+    let at = |regs: &[usize], coef: f32| {
+        let mut raw = guest::Ctx::zeroed();
+        raw.x.fill(model);
+        let mut g = GuestCtx::new(&mut raw);
+        for v in 0..32 {
+            g.set_vreg_f32(v, coef);
+        }
+        apply(&mut g, regs, 2.0);
+        g.vreg_f32(regs[0])
+    };
+    // (bit 0 alone: the byte's other bits don't exempt a model)
+    for (flags, want) in [(0_u8, 2.0_f32), (1, 1.0), (2, 2.0), (3, 1.0)] {
+        fake::reset();
+        fake::map(model, 0x100);
+        assert!(mem::write(model, 0x8b, flags));
+        let stored: Vec<(&str, f32)> = if stores.is_empty() {
+            vec![("the game's store", 1.0)]
+        } else {
+            stores.iter().map(|s| (s.0, at(s.2, 1.0))).collect()
+        };
+        for (store, coef) in stored {
+            let read: Vec<(&str, f32)> = if reads.is_empty() {
+                vec![("the stored value", coef)]
+            } else {
+                reads.iter().map(|r| (r.0, at(r.2, coef))).collect()
+            };
+            for (site, value) in read {
+                assert_eq!(
+                    value, want,
+                    "{store}, then {site}: model flags {flags:#x} read {value} at 200%, not {want}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn each_model_read_site_names_the_registers_its_table_entry_uses() {
+    // (the handler finds the coefficient and the model by the registers in SITES: the site's args must say the same)
+    let table = include_str!("../sites.toml");
+    let mut reads = 0;
+    for (name, _, regs) in SITES {
+        let &[coef, model] = regs else { continue };
+        if model < MODEL {
+            continue;
+        }
+        reads += 1;
+        let site = table.split("[[site]]").find(|s| s.contains(&format!("name = \"{name}\""))).expect(name);
+        let args = site.lines().find(|l| l.starts_with("args = ")).expect(name);
+        let want = format!("args = [\"x{}:ptr:model\", \"s{coef}:f32:coef\"]", model - MODEL);
+        assert_eq!(args, want, "{name}");
+    }
+    assert_eq!(reads, 8, "the eight places a model reads the coefficient");
 }
 
 #[test]

@@ -330,8 +330,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **View Distance & Vegetation** opens the distance controls. Auto follows the graphics quality tier. Minimum uses
   Performance, Low and Balanced use Original, High uses High and Ultra uses Ultra. Extreme is manual only.
   Choosing a distance preset clears individual distance overrides. Changing overall quality keeps them.
-  **Object detail distance** controls model detail, including terrain. **Tree and bush distance** affects trees and
-  undergrowth. **Ground detail distance** extends pebbles and small flowers. **Sun shadow distance** changes coverage
+  **Object detail distance** controls model detail, including terrain; trees keep the game's own.
+  **Tree and bush distance** affects trees and undergrowth. **Ground detail distance** extends pebbles and small flowers. **Sun shadow distance** changes coverage
   independently of resolution. Farther shadows can look softer.
   The table shows the distances each preset applies to rows that still follow Auto.
 

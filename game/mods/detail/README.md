@@ -6,14 +6,19 @@ choices across changes of graphics quality. The two reset buttons apply to this 
 
 ## Rendering
 
-The native mod uses hooks.unsafe for seven worker sites. The docked and handheld model coefficients and tree and
-undergrowth registers follow siantm's [#3082](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/3082).
+The native mod uses hooks.unsafe for eleven distance sites on worker threads. The model coefficient and the tree
+and undergrowth registers follow siantm's [#3082](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/3082).
 The separate ground fade and squared distance on the foliage stack follow Jiro113's
 [#1784](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/1784). Each view supplies the unscaled values.
 Shadow distance moves the sun cascade far plane in system/shadows. The character-shadow changes in
 [#227](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/227) are outside this control.
 
 The model coefficient controls detail transitions. It cannot guarantee that a distant object stays loaded.
+Object detail distance scales the coefficient at the eight places a model reads it, not where the scene stores it,
+so a change reaches every model at once. A model with a progressive transition, the trees, keeps the game's own
+coefficient: scaled, a far pine drew as a bare trunk
+([#3929](https://git.magicbean.dev/MagicBeanDev/Longshot/issues/3929)), as the older port of these hooks found in
+[#227](https://git.magicbean.dev/MagicBeanDev/Longshot/pulls/227).
 The field uses map models, so terrain shares the model control. The low-tree shadow shares the foliage clamp.
 Ground detail keeps the existing fade shape. An independent pixel cutoff, decorative density, fade interval and
 object disappearance distance still need isolated in-game evidence.
