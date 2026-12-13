@@ -12,8 +12,8 @@
 //! fields of those names. Branch and literal offsets are in bytes from the instruction's own address; memory offsets
 //! are in bytes, already scaled.
 //!
-//! `Display` writes an instruction the way LLVM's disassembler does with `-M no-aliases` (the [`print`] module), so
-//! the decoder is checked against llvm-mc word for word (`tests/llvm_mc.rs`).
+//! `Display` writes an instruction the way LLVM's disassembler does with `-M no-aliases` (the [`print`] module; a
+//! register offset as without it), so the decoder is checked against llvm-mc word for word (`tests/llvm_mc.rs`).
 
 mod bitmask;
 mod decode;

@@ -1,6 +1,7 @@
 //! The decoder against LLVM's disassembler, word for word: random words in every encoding group (and words with each
 //! group's selector bits fixed), each decoded here and by `llvm-mc --disassemble -mcpu=cortex-a78c -M no-aliases`.
-//! Both must agree on whether the word is an instruction, and on its text.
+//! Both must agree on whether the word is an instruction, and on its text. The loads and stores with a register offset
+//! are read without `-M no-aliases`, which writes an unshifted and a shifted X index (the LSL form) alike.
 //!
 //! Any llvm-mc from LLVM 18 on: CI installs Ubuntu 24.04's (LLVM 18), which names PRFM's SLC operations (`pldslckeep`)
 //! only with `-mattr=+prfm-slc-target` (newer LLVM names them either way), and reads two more encodings as an older
@@ -9,8 +10,9 @@
 //! What is not compared: the system registers this decoder does not name (llvm-mc names thousands), and the SYS
 //! aliases (DC, IC, AT, TLBI).
 //!
-//! Needs llvm-mc: the one `LLVM_MC` names, which must run (CI's rust job sets it), else the one on PATH; with
-//! neither, the check says so and passes. `LIFTER_WORDS=<n>` sets the words per group (default 40000).
+//! Needs llvm-mc: the one `LLVM_MC` names, which must run (CI's rust job sets it), else the one on PATH; with neither,
+//! the check fails, unless `LONGSHOT_NO_CLANG=1`, which passes over it. `LIFTER_WORDS=<n>` sets the words per group
+//! (default 40000).
 
 use a64::{Insn, decode};
 use std::collections::{BTreeMap, HashSet};
@@ -36,15 +38,21 @@ fn llvm_mc() -> Option<String> {
     found.ok().filter(|s| s.success()).map(|_| "llvm-mc".to_string())
 }
 
-/// llvm-mc's text for each word, `None` where it says the encoding is invalid.
-fn disassemble(mc: &str, words: &[u32]) -> Vec<Option<String>> {
+/// A load or store (or PRFM) with a register offset, by its encoding.
+fn register_offset(word: u32) -> bool {
+    word & 0x3b20_0c00 == 0x3820_0800
+}
+
+/// llvm-mc's text for each word, `None` where it says the encoding is invalid; `options` its further arguments.
+fn disassemble(mc: &str, options: &[&str], words: &[u32]) -> Vec<Option<String>> {
     let mut input = String::with_capacity(words.len() * 20);
     for w in words {
         let b = w.to_le_bytes();
         input.push_str(&format!("0x{:02x} 0x{:02x} 0x{:02x} 0x{:02x}\n", b[0], b[1], b[2], b[3]));
     }
     let mut child = Command::new(mc)
-        .args(["--disassemble", "-triple=aarch64", "-mcpu=cortex-a78c", "-mattr=+prfm-slc-target", "-M", "no-aliases"])
+        .args(["--disassemble", "-triple=aarch64", "-mcpu=cortex-a78c", "-mattr=+prfm-slc-target"])
+        .args(options)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -203,14 +211,19 @@ fn matches_llvm_mc() {
         return;
     };
     let per_group = std::env::var("LIFTER_WORDS").ok().and_then(|s| s.parse().ok()).unwrap_or(40_000);
-    let words = words(per_group);
+    let (offsets, mut words): (Vec<u32>, Vec<u32>) = words(per_group).into_iter().partition(|&w| register_offset(w));
     // (llvm-mc over parts of the words at once, a process each: the same words, their texts in the same order)
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
-    let theirs: Vec<Option<String>> = std::thread::scope(|scope| {
-        let handles: Vec<_> =
-            words.chunks(words.len().div_ceil(threads)).map(|part| scope.spawn(|| disassemble(&mc, part))).collect();
-        handles.into_iter().flat_map(|h| h.join().expect("an llvm-mc part")).collect()
-    });
+    let read = |options: &[&str], words: &[u32]| -> Vec<Option<String>> {
+        std::thread::scope(|scope| {
+            let parts = words.chunks(words.len().div_ceil(threads));
+            let handles: Vec<_> = parts.map(|part| scope.spawn(|| disassemble(&mc, options, part))).collect();
+            handles.into_iter().flat_map(|h| h.join().expect("an llvm-mc part")).collect()
+        })
+    };
+    let mut theirs = read(&["-M", "no-aliases"], &words);
+    theirs.extend(read(&[], &offsets));
+    words.extend(offsets);
     assert_eq!(theirs.len(), words.len());
     let mut failures: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
     let mut compared = 0usize;

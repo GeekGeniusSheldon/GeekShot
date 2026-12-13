@@ -15,7 +15,9 @@ file and depends on no other crate.
   target, or a plain operation).
 - [`src/bitmask.rs`](src/bitmask.rs): `decode_bit_masks`, the logical immediates (the Arm ARM's DecodeBitMasks).
 - [`src/print.rs`](src/print.rs), [`src/print/simd.rs`](src/print/simd.rs): `Display`, the text LLVM's disassembler
-  writes with `-M no-aliases`, for the check against llvm-mc and the lifter's messages.
+  writes with `-M no-aliases` (a register offset as without it: for an X index, the LSL form, `-M no-aliases` shows a
+  shift whether or not the instruction has one), for the check against llvm-mc, the listings people read and the
+  lifter's messages.
 
 ## Used by / uses
 
@@ -39,9 +41,11 @@ cargo test -p a64
 ```
 
 The unit tests cover the bitmask immediates, the kinds and a few decodes. `tests/llvm_mc.rs` checks the decoder
-against `llvm-mc --disassemble -mcpu=cortex-a78c -M no-aliases` word for word: random words in every encoding group,
-both must agree on whether each is an instruction and on its text. It uses the llvm-mc that `LLVM_MC` names, else the
-one on PATH, and passes saying so with neither. `LIFTER_WORDS=<n>` sets the words per group (40000 by default).
+against `llvm-mc --disassemble -mcpu=cortex-a78c -M no-aliases` word for word (the register-offset loads and stores
+without `-M no-aliases`): random words in every encoding group, both must agree on whether each is an instruction and
+on its text. It uses the llvm-mc that `LLVM_MC` names, else the one on PATH; if neither is there, the check fails
+unless `LONGSHOT_NO_CLANG=1` is set. `LIFTER_WORDS=<n>` sets the words per group (40000 by default). `tests/print.rs`
+checks the register offsets' text, with and without a shift, and needs no LLVM.
 CI's `rust` job runs it with the rest of the workspace, with `LLVM_MC` set; `LIFTER_WORDS=1000000 cargo test -p a64 --test
 llvm_mc` runs a longer one.
 

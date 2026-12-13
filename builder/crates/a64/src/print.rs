@@ -1,6 +1,8 @@
 //! An instruction as text, the way LLVM's AArch64 disassembler writes it with `-M no-aliases` (which still applies the
-//! aliases its printer writes by hand: the bitfield moves, MOVZ/MOVN and some ORRs as MOV, BFC). Its use is checking the
-//! decoder against llvm-mc, and naming instructions in the lifter's messages.
+//! aliases its printer writes by hand: the bitfield moves, MOVZ/MOVN and some ORRs as MOV, BFC), but for a register
+//! offset, written as LLVM's normal output does: `-M no-aliases` hides whether an X index (the LSL form) is shifted.
+//! Its use is checking the decoder against llvm-mc, the listings people read (`longshot-builder dev disasm`,
+//! `scripts/re.py dis`), and naming instructions in the lifter's messages.
 
 use crate::*;
 use std::fmt::{self, Display, Formatter};
@@ -86,11 +88,13 @@ impl Display for Mem {
             Addr::PostIndex { rn, imm } => write!(f, "[{}], #{imm}", xsp(rn)),
             Addr::RegOffset { rn, rm, extend, shifted } => {
                 let index = if extend.is_64() { x(rm) } else { w(rm) };
-                // (LLVM's printMemExtend: LSL always shows the access size's shift, whatever the S bit)
-                if extend == Extend::Uxtx {
-                    write!(f, "[{}, {index}, lsl #{}]", xsp(rn), size.0)
-                } else if shifted {
-                    write!(f, "[{}, {index}, {} #{}]", xsp(rn), extend.name(), size.0)
+                // (as LLVM's normal output: no LSL where the instruction shifts nothing. With `-M no-aliases` LLVM
+                // shows LSL's shift whatever the S bit, which reads as another address; an extend's only with S set)
+                let lsl = extend == Extend::Uxtx;
+                if shifted {
+                    write!(f, "[{}, {index}, {} #{}]", xsp(rn), if lsl { "lsl" } else { extend.name() }, size.0)
+                } else if lsl {
+                    write!(f, "[{}, {index}]", xsp(rn))
                 } else {
                     write!(f, "[{}, {index}, {}]", xsp(rn), extend.name())
                 }
