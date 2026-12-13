@@ -370,6 +370,24 @@ PipelineSource& pipeline_source() {
     return caches;
 }
 
+// A deferred draw can have the same key as the prepared pipeline but a different dynamic blend equation.
+// Retry the loader's cache-only request once, checking that the indexed note still belongs to this draw.
+VkPipeline programs_retry_deferred(const Program& p, uint64_t key, const NvnState& s) {
+    if (!index_ready.load(std::memory_order_acquire)) return VK_NULL_HANDLE;
+    const auto it = index_notes.find(p.key);
+    if (it == index_notes.end()) return VK_NULL_HANDLE;
+    for (const auto& ref : it->second) {
+        if (ref.key != key || ref.variant != p.variant) continue;
+        auto note = std::make_unique<PipeNote>();
+        if (!pipe_note_at(own_handle(pipe_notes_file(), 1), ref.at, note.get()) ||
+            note->key != key || note->prog != p.key || note->variant != p.variant || !note_key_holds(p, *note))
+            return VK_NULL_HANDLE;
+        if (!std::memcmp(note->s.blend, s.blend, note->n * sizeof s.blend[0])) return VK_NULL_HANDLE;
+        return pipeline_source().graphics(p, *note);
+    }
+    return VK_NULL_HANDLE;
+}
+
 /// RX_VK_LOAD, or the default (load_default.h): create where no earlier session's first uses waited too long for loads (with
 /// mesh shaders or through the compute fallback), start otherwise. Decided once the device is up (vk_main.cpp); start until then
 std::atomic<int> load_mode{-1};

@@ -646,6 +646,9 @@ replace = [["uint8_t dst_w = w1;", "uint8_t dst_w = w0;"]]
 [warm_graphics_pipeline]
 source = "gpu/vk/vk_draw.cpp"
 block = "PipeEntry* graphics_pipeline("
+[[warm_graphics_pipeline.mutant]]
+name = "a deferred dynamic blend miss goes straight to the compiler"
+replace = [["pl = programs_retry_deferred(p, key, s);", "pl = VK_NULL_HANDLE;"]]
 
 [warm_pipeline_cache_play]
 source = "gpu/vk/vk_draw.cpp"
@@ -661,7 +664,16 @@ block = "void programs_frames_note() {"
 
 [warm_programs_index]
 source = "gpu/vk/vk_programs.cpp"
-block = "void programs_index("
+parts = [{block = "void programs_index("}, {block = "VkPipeline programs_retry_deferred("}]
+[[warm_programs_index.mutant]]
+name = "retry a note replaced with another variant"
+replace = [["note->variant != p.variant || ", ""]]
+[[warm_programs_index.mutant]]
+name = "retry a note whose baked state no longer matches its key"
+replace = [[" || !note_key_holds(p, *note)", ""]]
+[[warm_programs_index.mutant]]
+name = "read the index before it is published"
+replace = [["if (!index_ready.load(std::memory_order_acquire)) return VK_NULL_HANDLE;", ""]]
 
 # (test_warm_saves_as_it_goes: when a warm's next save is due)
 [warm_save_due]

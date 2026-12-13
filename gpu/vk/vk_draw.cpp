@@ -3960,7 +3960,12 @@ PipeEntry* graphics_pipeline(const Program& p, const NvnState& s, const Targets&
             // (one let go undrawn: its program's modules may have gone since it was made (load_work), made again here first, as
             // the library link below does on this thread)
             if (released && program_modules_dropped(p)) program_cache_complete_graphics(p);
-            if (const VkPipeline pl = build_graphics(p, s, at, topo, -1, &cold)) {
+            gate_busy = false;
+            VkPipeline pl = build_graphics(p, s, at, topo, -1, &cold);
+            // AMD can key on a disabled blend equation even when the draw sets it dynamically.
+            if (!pl && cold && !gate_busy && dev.eds3_blend && dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY)
+                pl = programs_retry_deferred(p, key, s);
+            if (pl) {
                 e->pipeline = pl;
                 e->ready.store(true, std::memory_order_release);
                 kept_rebuilt += released;

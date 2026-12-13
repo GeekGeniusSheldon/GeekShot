@@ -22,8 +22,10 @@ using mkwvk::setting_number;
 using VkPipeline = void*;
 using VkPipelineCache = void*;
 using VkPrimitiveTopology = int;
+constexpr int VK_DRIVER_ID_AMD_PROPRIETARY = 1;
 
 struct {
+    int driver_id = 0;
     struct { bool pipelineCreationCacheControl = true; } vk13;
     bool eds3_blend = true, eds3_polygon = true, eds3_clamp = true, eds3_a2c = true;
 } dev;
@@ -93,7 +95,9 @@ struct NoteRef {
 };
 
 struct PipeNote {
-    uint64_t key = 0;
+    uint64_t key = 0, prog = 0, variant = 0;
+    uint32_t n = 1;
+    NvnState s{};
 };
 
 struct ComputePlan {
@@ -237,8 +241,8 @@ inline bool pipe_same(uint64_t, uint64_t, int, uint32_t, int, uint32_t, const ui
                       uint32_t, uint32_t) {
     return false;
 }
-inline uint64_t pipeline_key(const Program& p, const NvnState&, const Targets&, VkPrimitiveTopology topo) {
-    return (p.key << 16) ^ (p.variant << 4) ^ (uint64_t)topo;
+inline uint64_t pipeline_key(const Program& p, const NvnState&, const Targets& at, VkPrimitiveTopology topo) {
+    return (uint64_t(at.n) << 48) ^ (p.key << 16) ^ (p.variant << 4) ^ (uint64_t)topo;
 }
 inline bool pipeline_note(uint64_t, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const uint8_t*) {
     return stub_fresh_note;
@@ -258,7 +262,8 @@ inline bool program_cache_complete_graphics(const Program& p) {   // (the module
 inline VkPipeline gpl_link(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, uint64_t[2]) { return nullptr; }
 inline void gpl_build_cold(const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, int, uint64_t) {}
 inline uint64_t texture_frame_no() { return stub_frame_no; }
-inline VkPipeline build_graphics(const Program& p, const NvnState&, const Targets&, VkPrimitiveTopology, int = -1, bool* cold = nullptr) {
+static uint64_t cached_blend = 0;
+inline VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets&, VkPrimitiveTopology, int = -1, bool* cold = nullptr) {
     ++stub_build_calls;
     if (cold) {
         ++stub_build_probe_calls;
@@ -270,7 +275,7 @@ inline VkPipeline build_graphics(const Program& p, const NvnState&, const Target
             *cold = true;
             return nullptr;
         }
-        if (!stub_probe_hits) {
+        if (!stub_probe_hits || s.blend[0] != cached_blend) {
             *cold = true;
             return nullptr;
         }
@@ -288,7 +293,6 @@ inline void jobs_push_late(std::function<void()>, std::atomic<bool>* = nullptr, 
 // ---- Production blocks cut from gpu/vk/vk_draw.cpp ----
 // (the RAM a play-cache start reads, vk_programs.cpp: a 16 GB PC; pipeline_cache_play.inc reads it since #3370)
 static uint32_t ram_total_mb() { return 16384; }
-#include "cut/warm_graphics_pipeline.inc"
 #include "cut/warm_pipeline_cache_play.inc"
 
 // ---- Production blocks cut from gpu/vk/vk_programs.cpp ----
@@ -342,13 +346,34 @@ static inline uint32_t attribute_type_of(uint32_t a) { return a & 0xFFu; }
 static inline std::vector<std::pair<uint64_t, uint64_t>> compute_variants_learned() { return {{0x9999, 7}}; }
 static inline int workers_cap(bool) { return 0; }
 static inline void load_worker(int) {}
-struct PipeSource { const char* name() const { return "pipeline caches"; } };
+static PipeNote saved;
+static int reads = 0;
+[[maybe_unused]] static FILE* own_handle(const std::string&, int) { return nullptr; }
+[[maybe_unused]] static std::string pipe_notes_file() { return {}; }
+[[maybe_unused]] static bool pipe_note_at(FILE*, int64_t at, PipeNote* note) {
+    ++reads;
+    *note = saved;
+    return at == 64;
+}
+[[maybe_unused]] static bool note_key_holds(const Program& p, const PipeNote& note) {
+    return pipeline_key(p, note.s, Targets{int(note.n)}, 3) == note.key;
+}
+struct PipeSource {
+    const char* name() const { return "pipeline caches"; }
+    VkPipeline graphics(const Program& p, const PipeNote& note) {
+        bool cold = false;
+        return build_graphics(p, note.s, {}, 3, -1, &cold);
+    }
+};
 static inline PipeSource pipeline_source() { return {}; }
 static inline double ms_between(Clock::time_point a, Clock::time_point b) {
     return std::chrono::duration<double, std::milli>(b - a).count();
 }
 #include "cut/warm_programs_index.inc"
 } // namespace prod_index
+
+using prod_index::programs_retry_deferred;
+#include "cut/warm_graphics_pipeline.inc"
 
 
 static void reset_play_state() {
@@ -531,6 +556,52 @@ TEST_CASE("save-load warm cache: play-cache init, load-at-create index, marker g
     PipeEntry* e2c = graphics_pipeline(p2c, s, at, 3, types);
     CHECK((e2c && !e2c->ready.load() && stub_jobs_pushed == 1));
     CHECK(census.load_pipes_cold.load() == 0);
+
+    // The logical key omits dynamic blend. AMD can still require the prepared equation even with blending disabled.
+    enum Trial { Restored, Warm, Busy, Stale, ChangedTargets, Unreadable, Static, Cold, OtherDriver, SameEquation, Released };
+    for (auto trial : {Restored, Warm, Busy, Stale, ChangedTargets, Unreadable, Static, Cold, OtherDriver, SameEquation, Released}) {
+        CAPTURE(trial);
+        reset_pipe_counters();
+        Program prog{uint64_t(0x80 + trial), 7};
+        NvnState live{};
+        live.blend[0] = 123;
+        const auto key = pipeline_key(prog, live, at, 3);
+        kept_ready[key] = nullptr;
+        kept_ready_n = kept_ready.size();
+        prod_index::index_notes[prog.key] = {{64, prog.variant, key}};
+        prod_index::saved = {key, prog.key, prog.variant};
+        prod_index::reads = 0;
+        cached_blend = trial == Warm ? live.blend[0] : 0;
+        stub_probe_busy = trial == Busy;
+        if (trial == Stale) prod_index::saved.variant++;
+        if (trial == ChangedTargets) prod_index::saved.n++;   // matching header, different baked key
+        if (trial == Unreadable) prod_index::index_notes[prog.key][0].at++;
+        if (trial == SameEquation) prod_index::saved.s = live;
+        // Start can release an undrawn pipeline but never publishes a note index.
+        const auto released_cold = kept_rebuilt_cold.load();
+        if (trial == Released) {
+            kept_released.insert(key);
+            prod_index::index_ready = false;
+        }
+        dev.driver_id = trial == OtherDriver ? 0 : VK_DRIVER_ID_AMD_PROPRIETARY;
+        dev.eds3_blend = trial != Static;
+        stub_probe_hits = trial != Cold;
+        auto* entry = graphics_pipeline(prog, live, at, 3, types);
+        const bool ready = trial == Restored || trial == Warm;
+        const bool retry = trial == Restored || trial == Cold;
+        const bool read = retry || trial == Stale || trial == ChangedTargets || trial == Unreadable || trial == SameEquation;
+        CHECK(entry->ready.load() == ready);
+        CHECK(stub_jobs_pushed == !ready);
+        CHECK(stub_build_probe_calls == (retry ? 2 : 1));
+        CHECK(prod_index::reads == read);
+        CHECK(census.load_pipes_cold.load() == (!ready && trial != Released));
+        CHECK(kept_rebuilt_cold.load() == released_cold + (trial == Released));
+        CHECK(live.blend[0] == 123);
+    }
+    prod_index::index_ready = true;
+    dev.driver_id = 0;
+    cached_blend = 0;
+    stub_probe_hits = true;
 
     // 7. RX_VK_PIPE_FAST=1 fast L1 path: creates once and hits L1 on repeat without re-probing or pushing jobs.
     reset_pipe_counters();
