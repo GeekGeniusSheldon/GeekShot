@@ -23,7 +23,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use api::disk::{Disk, DiskError, EditLock, Entry, EntryKind, OsDisk};
 use api::loader::{Loader, LoaderConfig};
-use api::manifest::Version;
 use api::settings::OptionsFile;
 
 use game_files::code_mods;
@@ -230,7 +229,7 @@ fn read_dev(
         dev_mods: dev,
         cache_dir: places.game_dir.join("modcache"),
         // (not known: the highest, so no mod's need of a release refuses it)
-        longshot: Some(release.unwrap_or_else(|| Version::new(65_535, 65_535, 65_535))),
+        longshot: Some(release.unwrap_or(api::loader::resolve::UNRELEASED)),
         api: crate::handle::resolve::api_version(),
         game_build: None,
         features: Vec::new(),

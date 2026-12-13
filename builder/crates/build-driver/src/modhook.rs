@@ -125,6 +125,8 @@ pub struct BuilderCx<'a> {
     pub game_input: Option<PathBuf>,
     /// The version folder: the program's own.
     pub version_dir: PathBuf,
+    /// The release this program carries ([`crate::sources::carried_version`]).
+    pub release: Option<String>,
     /// The builder's cache (`--cache`, `LONGSHOT_CACHE`, else the per-user one).
     pub cache_dir: PathBuf,
     /// How the command speaks (`--output`).
@@ -159,6 +161,7 @@ impl<'a> BuilderCx<'a> {
             profile_dir,
             game_input,
             version_dir: version.to_path_buf(),
+            release: crate::sources::carried_version(),
             cache_dir: cache,
             output,
             play,
@@ -270,6 +273,7 @@ pub fn with_modtool<T>(cx: &BuilderCx, f: impl FnOnce(&modtool::BuilderCx<'_>) -
         profile_dir: Some(cx.profile_dir.clone()),
         game_input: cx.game_input.clone(),
         version_dir: Some(cx.version_dir.clone()),
+        release: cx.release.clone(),
         cache_dir: cx.cache_dir.clone(),
         output: if cx.output == Output::Json { modtool::OutputMode::Json } else { modtool::OutputMode::Text },
         play: &play,

@@ -105,7 +105,8 @@ pub struct LoaderConfig {
     pub dev_mods: Vec<PathBuf>,
     /// The game folder's `modcache/`.
     pub cache_dir: PathBuf,
-    /// This Longshot's release, `None` when its version is not one.
+    /// This Longshot's release, `None` when its version is not one (a nightly, a build of a checkout): newer than every
+    /// release then ([`resolve::UNRELEASED`]), so a mod's `longshot >= x.y.z` loads on a nightly.
     pub longshot: Option<Version>,
     /// This Longshot's API version.
     pub api: (u32, u32),
@@ -2851,7 +2852,7 @@ impl Loader {
         let input = resolve::Input {
             installed: &installed,
             list,
-            longshot: self.cfg.longshot.unwrap_or_default(),
+            longshot: self.cfg.longshot.unwrap_or(resolve::UNRELEASED),
             api: self.cfg.api,
             game_build: self.cfg.game_build.as_deref(),
             features: if self.offline { None } else { Some(&features) },

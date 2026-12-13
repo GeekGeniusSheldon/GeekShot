@@ -33,6 +33,102 @@ pub struct Input<'a> {
     pub features: Option<&'a [&'a str]>,
 }
 
+impl Input<'_> {
+    /// The Longshot and game the mods are resolved for.
+    #[must_use]
+    pub fn here(&self) -> Here<'_> {
+        Here { longshot: self.longshot, api: self.api, game_build: self.game_build, features: self.features }
+    }
+}
+
+/// The Longshot and game a mod would run on: what [`own_check`] judges a mod's needs against.
+#[derive(Debug, Clone, Copy)]
+pub struct Here<'a> {
+    /// This Longshot's release ([`UNRELEASED`] for a nightly or a build of a checkout).
+    pub longshot: Version,
+    /// This Longshot's API version, `(major, minor)`.
+    pub api: (u32, u32),
+    /// The game's build id, or `None`: `game.builds` not checked.
+    pub game_build: Option<&'a str>,
+    /// The API features this game has, or `None`: `requires` not checked.
+    pub features: Option<&'a [&'a str]>,
+}
+
+/// The version a Longshot that is no release counts as: a nightly, a build of a checkout, a version not known. Newer
+/// than every release (above every version a manifest can write, so `longshot = x.y.z` never takes it and
+/// `longshot > x.y.z` always does), so `longshot >= x.y.z` takes it (a nightly has what the next release will have,
+/// and nightlies are recent: the oldest kept is a few days old); a mod that needs something a nightly may lack names
+/// it in `requires`, which every build checks by what it has.
+pub const UNRELEASED: Version = Version::new(crate::manifest::version::VERSION_PART_MAX + 1, 0, 0);
+
+/// Whether a `game.builds` entry names the game build `build` (its whole id): an entry is 8 to 64 hex digits, the
+/// start of the ids it names.
+#[must_use]
+pub fn same_build(entry: &str, build: &str) -> bool {
+    entry.len() >= 8 && build.starts_with(entry)
+}
+
+/// This Longshot's release from its version's name (`v4.1.0`, `4.1.0`, `v4.1.0 (abc1234)`): [`UNRELEASED`] for any
+/// other (`nightly-412-1a2b3c4d`, `v4.1.0-3-gabc1234`, `unknown`, empty).
+#[must_use]
+pub fn release_of(name: &str) -> Version {
+    let r = name.split(" (").next().unwrap_or("").trim();
+    Version::parse(r.strip_prefix('v').unwrap_or(r), false).unwrap_or(UNRELEASED)
+}
+
+/// What one release of a mod needs of the Longshot and the game it runs on, alone (no other mod): the parts of its
+/// manifest [`own_check`] reads. A mod repository's index carries the same for each release, so an installer judges a
+/// release by the loader's own rule before it fetches it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Needs<'a> {
+    /// The API it was written for, `(major, minor)`; `None` not said (or a 0.x API without its minor: not told).
+    pub api: Option<(u32, u32)>,
+    /// Its dependencies: only `longshot` ones are read.
+    pub dependencies: &'a [crate::manifest::Dep],
+    /// `game.builds`: empty or `["*"]` for every build.
+    pub builds: &'a [String],
+    /// `requires`: the API features it cannot run without.
+    pub requires: &'a [String],
+}
+
+impl<'a> Needs<'a> {
+    /// A manifest's.
+    #[must_use]
+    pub fn of(m: &'a ModManifest) -> Self {
+        Needs { api: m.api, dependencies: &m.dependencies, builds: &m.builds, requires: &m.requires }
+    }
+}
+
+/// Whether a mod with these needs can load on `here`, alone: `None` when it can, else why not, with what the reason
+/// names (`longshot`, the build, the feature). The loader's resolve step 2
+/// (`docs/modding/manifest.md#how-the-resolver-decides`), in its order: the API, a `longshot` dependency,
+/// `game.builds`, `requires`.
+#[must_use]
+pub fn own_check(n: &Needs<'_>, here: &Here<'_>) -> Option<(OffReason, Option<String>)> {
+    if let Some((major, minor)) = n.api {
+        let (want_major, want_minor) = here.api;
+        if major != want_major || (if want_major == 0 { minor != want_minor } else { minor > want_minor }) {
+            return Some((OffReason::Api, None));
+        }
+    }
+    if n.dependencies.iter().any(|d| d.is_longshot() && !d.takes(here.longshot)) {
+        return Some((OffReason::Longshot, Some("longshot".into())));
+    }
+    if let Some(build) = here.game_build
+        && !n.builds.is_empty()
+        && !(n.builds.len() == 1 && n.builds[0] == "*")
+        && !n.builds.iter().any(|b| same_build(b, build))
+    {
+        return Some((OffReason::GameBuild, Some(build.to_owned())));
+    }
+    if let Some(features) = here.features
+        && let Some(missing) = n.requires.iter().find(|q| !features.contains(&q.as_str()))
+    {
+        return Some((OffReason::Feature, Some(missing.clone())));
+    }
+    None
+}
+
 /// Why an enabled mod does not load: the codes the vectors and the launcher use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OffReason {
@@ -220,36 +316,15 @@ impl<'a> R<'a, '_> {
         }
     }
 
-    /// Step 2: what a mod needs of this Longshot and this game, alone.
+    /// Step 2: what a mod needs of this Longshot and this game, alone ([`own_check`]).
     fn own_checks(&mut self) {
-        let input = self.input;
+        let here = self.input.here();
         for i in 0..self.c.len() {
             if !self.c[i].alive {
                 continue;
             }
-            let m = self.man(i);
-            if let Some((major, minor)) = m.api {
-                let (want_major, want_minor) = input.api;
-                if major != want_major || (if want_major == 0 { minor != want_minor } else { minor > want_minor }) {
-                    self.off(i, OffReason::Api, None);
-                    continue;
-                }
-            }
-            if m.dependencies.iter().any(|d| d.is_longshot() && !d.takes(input.longshot)) {
-                self.off(i, OffReason::Longshot, Some("longshot".into()));
-                continue;
-            }
-            if let Some(build) = input.game_build
-                && !(m.builds.len() == 1 && m.builds[0] == "*")
-                && !m.builds.iter().any(|b| b == build)
-            {
-                self.off(i, OffReason::GameBuild, Some(build.to_owned()));
-                continue;
-            }
-            if let Some(features) = input.features
-                && let Some(missing) = m.requires.iter().find(|q| !features.contains(&q.as_str()))
-            {
-                self.off(i, OffReason::Feature, Some(missing.clone()));
+            if let Some((reason, other)) = own_check(&Needs::of(self.man(i)), &here) {
+                self.off(i, reason, other);
             }
         }
     }
@@ -694,5 +769,21 @@ mod tests {
         let want: Vec<(String, &str, Option<String>)> =
             want.iter().map(|(i, s, h)| ((*i).to_owned(), *s, h.map(str::to_owned))).collect();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_build_entry_matches_by_its_start_and_a_nightly_is_above_every_version() {
+        let whole = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
+        assert!(same_build("e0f3ccfa", whole), "the start a dump is checked by, in a manifest");
+        assert!(same_build(whole, whole));
+        assert!(!same_build("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3349", whole), "another build of the same start");
+        assert!(!same_build("e0f3ccfb", whole));
+        assert!(!same_build("e0f3cc", whole), "fewer than 8 digits names no build");
+        let top = Version::new(65_535, 65_535, 65_535);
+        assert!(UNRELEASED > top);
+        let exactly = crate::manifest::Dep::parse("longshot = 65535.65535.65535").unwrap();
+        assert!(!exactly.takes(UNRELEASED));
+        let above = crate::manifest::Dep::parse("longshot > 65535.65535.65535").unwrap();
+        assert!(above.takes(UNRELEASED));
     }
 }

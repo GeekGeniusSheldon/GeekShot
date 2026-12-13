@@ -268,7 +268,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
     for v in &mut mods {
         let entry = entries.iter().find(|e| e["id"] == v["id"]);
         v["in_profile"] = entry.is_some().into();
-        for k in ["sha256", "source", "pinned", "update", "path"] {
+        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path"] {
             v[k] = entry.map_or(Value::Null, |e| e[k].clone());
         }
         listing(&st, v);
@@ -290,7 +290,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
             "load_order": null, "manifest": null, "manifest_problem": null, "code_hash": null, "trust": null,
             "warning": null, "build": null, "content": null, "in_profile": true,
         });
-        for k in ["sha256", "source", "pinned", "update", "path"] {
+        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path"] {
             v[k] = e[k].clone();
         }
         listing(&st, &mut v);
@@ -387,10 +387,20 @@ pub(crate) fn installed(cx: &BuilderCx<'_>, out: &mut Out) -> Result<()> {
     for m in r["mods"].as_array().into_iter().flatten() {
         let on = if m["on"] == true { "" } else { " [off]" };
         let pinned = if m["pinned"].is_string() { " [pinned]" } else { "" };
-        let up = m["update"]["version"].as_str().map(|v| format!(" (update: {v})")).unwrap_or_default();
+        let beta = if m["beta"] == true { " [betas]" } else { "" };
+        let up = if m["update"].is_object() {
+            format!(" (update: {})", crate::cmd::install::marked(&m["update"]))
+        } else {
+            String::new()
+        };
+        let held = m["held"]["why"].as_str().map(|w| format!(" (held back: {w})")).unwrap_or_default();
         let state = m["state"].as_str().unwrap_or_default();
         let ver = m["version"].as_str().unwrap_or("-");
-        out.line(format!("{} {ver}{on}{pinned}{up}: {state}{}", m["id"].as_str().unwrap_or_default(), why_of(m)));
+        out.line(format!(
+            "{} {ver}{on}{pinned}{beta}{up}{held}: {state}{}",
+            m["id"].as_str().unwrap_or_default(),
+            why_of(m)
+        ));
     }
     out.result(r);
     Ok(())

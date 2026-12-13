@@ -26,6 +26,7 @@ pub fn record_mods(dir: &Path, cache: &Path) -> Result<Vec<String>> {
         profile_dir: Some(dir.to_path_buf()),
         game_input: None,
         version_dir: None,
+        release: None,
         cache_dir: cache.to_path_buf(),
         output: OutputMode::Text,
         play: &play,

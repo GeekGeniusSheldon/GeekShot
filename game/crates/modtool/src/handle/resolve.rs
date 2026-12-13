@@ -58,7 +58,7 @@ pub(crate) fn run(task: &Task<'_>, cx: &BuilderCx<'_>, args: &ResolveArgs) -> Re
         installed: &unique,
         list: &list,
         // (not known: the highest, and its refusals left out below)
-        longshot: release.unwrap_or_else(|| Version::new(65_535, 65_535, 65_535)),
+        longshot: release.unwrap_or(resolve::UNRELEASED),
         api: api_version(),
         game_build: None,
         features: None,

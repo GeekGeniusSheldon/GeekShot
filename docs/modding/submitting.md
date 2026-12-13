@@ -226,6 +226,11 @@ are next refreshed, on a builder that reads the index from the release mirror
 
 - **A new version**: tag it, then submit again on the website, or add another `[[release]]` at the end of the same
   file. A published release never changes and is never removed, and a version is never released twice.
+- **A beta**: `prerelease = true` in its `[[release]]`. Only the players who turn on *Get beta versions* for the mod
+  get it ([betas and what a release needs](publishing.md#betas-and-what-a-release-needs)). Same id, plain version
+  numbers: after a beta `1.3.0` comes the stable `1.3.1`.
+- **A release for a newer Longshot**: its `mod.toml`'s `requires` (preferred) or `longshot >= x.y.z` says so, and
+  players on an older Longshot keep the newest release that loads for them. Never a second id.
 - **Co-owners**: add the numeric ids of the accounts that may submit releases with you to `co_owners`. Only the owner
   changes that list. Any public member of an organisation can submit its mods. To hand a mod to someone else, add them
   as a co-owner: a mod's id never moves to another owner.

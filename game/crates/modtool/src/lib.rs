@@ -18,6 +18,7 @@ pub mod archive;
 pub mod args;
 pub mod bridge;
 mod cmd;
+pub mod compat;
 mod components;
 pub mod cx;
 mod declarations;
@@ -132,6 +133,8 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     order <id> --up|--down|--to N       a mod moved in the profile's load order (system mods stay first)
     enable <id> | disable <id>          a mod of the profile switched on or off (profile.json, in place)
     pin <id> <version> | unpin <id>     keep a mod at a version (updates leave it), or let it move again
+    beta <id> on|off                    get a mod's betas (installs and updates take the newest release that
+                                        loads here, beta or not), or only its stable releases (the default)
     install <id> [--version V] [--source URL] [--sha256 HASH] [--plan]
                                         with the dependencies it needs; --plan: only list what it would fetch
     update [id] [--refresh]             one mod, or every mod with an update
@@ -227,6 +230,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "order" => cmd::install::run(Op::Order, rest, cx, out),
         "disable" => cmd::install::run(Op::Disable, rest, cx, out),
         "unpin" => cmd::install::run(Op::Unpin, rest, cx, out),
+        "beta" => cmd::install::run(Op::Beta, rest, cx, out),
         "add" => cmd::install::run(Op::Add, rest, cx, out),
         "import" => cmd::install::run(Op::Import, rest, cx, out),
         "emulators" => {

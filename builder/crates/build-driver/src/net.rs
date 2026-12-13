@@ -211,6 +211,7 @@ impl Bounds {
                     profile_dir: Some(profile.clone()),
                     game_input: None,
                     version_dir: Some(version.clone()).filter(|v| v.is_dir()),
+                    release: crate::sources::carried_version(),
                     cache_dir: cache.clone(),
                     output: modtool::OutputMode::Text,
                     play: &play,

@@ -96,7 +96,7 @@ fn resolve_list(info: &Info, list: &[ListEntry<'_>], mods: &[ModManifest]) -> Re
     let input = Input {
         installed: &installed,
         list,
-        longshot: version.unwrap_or(Version::new(65535, 65535, 65535)),
+        longshot: version.unwrap_or(resolve::UNRELEASED),
         api: (api.0.parse().map_err(failed)?, api.1.parse().map_err(failed)?),
         game_build: info.game_build.as_deref(),
         features: Some(&features),

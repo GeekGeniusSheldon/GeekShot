@@ -564,6 +564,13 @@ pub fn carried_release(pack: &[u8]) -> Option<(String, String)> {
     }
 }
 
+/// The release this program carries (`v4.1.0`, `nightly-70-...`): none for a developer's build, which carries no
+/// sources.
+#[must_use]
+pub fn carried_version() -> Option<String> {
+    carried_release(embedded()).map(|(release, _)| release)
+}
+
 /// `pack` unpacked into the cache: its tree into `<cache>/sources/<hash>/` with each tool at `tools/<name>/` in it,
 /// hard-linked from `<cache>/tools/<name>-<hash>/`, each folder unpacked only when it is not there already. Two
 /// builders at once each unpack into a folder of their own and the first rename wins; a stopped one leaves a folder

@@ -13,12 +13,13 @@ use std::time::SystemTime;
 use mod_store::{ModFiles as _, RecordFiles};
 use serde_json::{Value, json};
 
+use crate::compat;
 use crate::cx::BuilderCx;
 use crate::download::{DOWNLOAD_MAX, ScratchDir};
 use crate::net::{Net, Watch};
 use crate::ops::{
-    Caller, DetailsArgs, Event, GcArgs, IdArgs, InstalledArgs, Op, OpError, OrderArgs, PathArgs, Pick, PinArgs,
-    RefreshArgs, RemoveArgs, SearchArgs, Sort, SourceAdd, SourceOrder, SourceUrl, SourcesArgs, TagsArgs,
+    BetaArgs, Caller, DetailsArgs, Event, GcArgs, IdArgs, InstalledArgs, Op, OpError, OrderArgs, PathArgs, Pick,
+    PinArgs, RefreshArgs, RemoveArgs, SearchArgs, Sort, SourceAdd, SourceOrder, SourceUrl, SourcesArgs, TagsArgs,
 };
 use crate::profile::{self, Pin, Profile};
 use crate::repo::{self, Release, RepoMod};
@@ -152,6 +153,10 @@ pub fn perform(caller: Caller, op: Op, env: &Env<'_, '_>) -> Result<Value, OpErr
         Op::Unpin(a) => {
             not_game("unpin a mod")?;
             unpin(&a, env)
+        }
+        Op::Beta(a) => {
+            not_game("choose a mod's betas")?;
+            beta(&a, env)
         }
         Op::Remove(a) => {
             if a.all_profiles {
@@ -486,23 +491,32 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let place = env.place();
     let list = place.read()?;
     let only = a.source.as_deref().map(|s| configured(&list.sources, s).map(Source::spec)).transpose()?;
-    let mut hits: Vec<(u32, sources::Offered)> = sources::offered(&place, &list.sources)
+    let (here, betas) = (compat::Here::of(env.cx), compat::Betas::read(&place));
+    // (the text first, then one pick for each mod it matched, kept for the filters and the page)
+    let mut hits: Vec<Hit> = sources::offered(&place, &list.sources)
         .into_iter()
         .filter(|o| only.as_deref().is_none_or(|u| o.source.spec() == u))
         .filter(|o| a.tags.iter().all(|t| o.m.tags.iter().any(|x| x.eq_ignore_ascii_case(t))))
-        .filter(|o| a.include_unsafe || !sources::newest(&o.m, &o.source).is_some_and(crate::tier::is_unsafe))
-        .filter(|o| !a.fits || sources::newest(&o.m, &o.source).and_then(repo::fits) == Some(true))
         .filter_map(|o| {
             let r = if a.text.trim().is_empty() { 1 } else { relevance(&o.m, &a.text) };
             (r > 0).then_some((r, o))
         })
+        .map(|(r, o)| {
+            let beta = betas.of(&o.m.id);
+            let p = compat::pick(&o.m, &o.source, &here, beta);
+            let (latest, held) = (p.release.cloned(), p.held.map(|(r, h)| (r.clone(), h)));
+            Hit { r, o, beta, latest, held }
+        })
+        .filter(|h| a.include_unsafe || !h.shown().is_some_and(crate::tier::is_unsafe))
+        // (what fits: a release that loads here, and whose API this game can tell)
+        .filter(|h| !a.fits || h.latest.as_ref().and_then(repo::fits) == Some(true))
         .collect();
-    let name = |o: &sources::Offered| o.m.name.clone().unwrap_or_else(|| o.m.id.clone()).to_lowercase();
+    let name = |h: &Hit| h.o.m.name.clone().unwrap_or_else(|| h.o.m.id.clone()).to_lowercase();
     match a.sort {
-        Sort::Relevance => hits.sort_by(|x, y| y.0.cmp(&x.0).then_with(|| name(&x.1).cmp(&name(&y.1)))),
-        Sort::Name => hits.sort_by_key(|(_, o)| name(o)),
+        Sort::Relevance => hits.sort_by(|x, y| y.r.cmp(&x.r).then_with(|| name(x).cmp(&name(y)))),
+        Sort::Name => hits.sort_by_key(name),
         Sort::Updated => {
-            hits.sort_by(|x, y| y.1.m.updated.cmp(&x.1.m.updated).then_with(|| name(&x.1).cmp(&name(&y.1))));
+            hits.sort_by(|x, y| y.o.m.updated.cmp(&x.o.m.updated).then_with(|| name(x).cmp(&name(y))));
         }
     }
     let per = match a.per_page {
@@ -516,8 +530,10 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         .iter()
         .skip((a.page as usize).saturating_mul(per))
         .take(per)
-        .map(|(_, o)| {
-            let latest = sources::newest(&o.m, &o.source);
+        .map(|h| {
+            let (o, beta, latest) = (&h.o, h.beta, h.latest.as_ref());
+            // (the tier, fit and licence of the release shown: the one an install takes, else the one held back)
+            let shown = h.shown();
             let have = entries.iter().find(|e| e.id() == o.m.id).map(|e| match e.pin() {
                 Some(Pin::Source { version, .. }) => Value::String(version),
                 _ => Value::String("manual".into()),
@@ -533,16 +549,34 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 "id": o.m.id, "name": o.m.name.as_deref().unwrap_or(&o.m.id), "summary": o.m.summary,
                 "description": o.m.description, "source_code": o.m.source_code, "tags": o.m.tags, "icon": icon, "source": o.source.spec(),
                 "from_repo": o.source.kind == Kind::Repo,
-                "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size})),
-                "risk": latest.map(|r| crate::tier::of(r).0), "unsafe": latest.is_some_and(crate::tier::is_unsafe),
-                "replaces_game_files": latest.is_some_and(|r| r.replaces_game_files),
-                "fits": latest.and_then(repo::fits),
-                "licence": latest.and_then(|r| r.licence.clone()), "categories": o.m.categories,
+                "latest": latest.map(|r| json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
+                                                "prerelease": r.prerelease})),
+                "held": held_json(h.held.as_ref().map(|(r, w)| (r, w))), "beta": beta,
+                "risk": shown.map(|r| crate::tier::of(r).0), "unsafe": shown.is_some_and(crate::tier::is_unsafe),
+                "replaces_game_files": shown.is_some_and(|r| r.replaces_game_files),
+                "fits": shown.and_then(repo::fits),
+                "licence": shown.and_then(|r| r.licence.clone()), "categories": o.m.categories,
                 "installed": have, "clash": o.clash,
             })
         })
         .collect();
     Ok(json!({"total": total, "page": a.page, "mods": page}))
+}
+
+/// A mod `search` matched: its relevance, its offer, and its pick (picked once, for the filters and the page).
+struct Hit {
+    r: u32,
+    o: sources::Offered,
+    beta: bool,
+    latest: Option<Release>,
+    held: Option<(Release, compat::Held)>,
+}
+
+impl Hit {
+    /// The release shown: the one an install takes, else the newest held back.
+    fn shown(&self) -> Option<&Release> {
+        self.latest.as_ref().or(self.held.as_ref().map(|(r, _)| r))
+    }
 }
 
 /// The mod `id` from the source named (configured) or the first by the player's order, with the other sources
@@ -656,7 +690,9 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     let readme = file("README.md").map(|b| String::from_utf8_lossy(&b).into_owned());
     let vendored = vendored(file("vendor/longshot-vendor.json"));
     let mut licences: Vec<Value> = manifest.get("license").cloned().into_iter().collect();
-    if let Some(l) = sources::newest(&o.m, &o.source).and_then(|r| r.licence.clone()).map(Value::String)
+    let (here, beta) = (compat::Here::of(env.cx), compat::Betas::read(&env.place()).of(&a.id));
+    let picked = compat::pick(&o.m, &o.source, &here, beta);
+    if let Some(l) = picked.release.and_then(|r| r.licence.clone()).map(Value::String)
         && !licences.contains(&l)
     {
         licences.push(l);
@@ -670,9 +706,12 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         o.m.releases
             .iter()
             .map(|r| {
+                let held = here.check(r).err();
                 json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
                    "permissions": r.permissions, "git": r.git, "files": r.files, "prerelease": r.prerelease,
                    "dependencies": r.dependencies, "api_minor": r.api_minor, "fits": repo::fits(r),
+                   "requires": r.requires, "game_builds": r.game_builds,
+                   "loads": held.is_none(), "why": held.map(|h| h.text),
                    "licence": r.licence, "withdrawn": r.withdrawn,
                    "risk": crate::tier::of(r).0, "unsafe": crate::tier::is_unsafe(r),
                    "replaces_game_files": r.replaces_game_files})
@@ -680,7 +719,9 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
             .collect();
     let screenshots: Vec<Value> =
         o.m.screenshots.iter().map(|u| media(env, Some(u))).filter(|v| !v.is_null()).collect();
-    let newest = sources::newest(&o.m, &o.source);
+    let newest = picked.release;
+    // (the tier and fit of the release shown: the one an install takes, else the one held back)
+    let shown = newest.or(picked.held.as_ref().map(|(r, _)| *r));
     let own = copy
         .as_ref()
         .map_or_else(|| listing_paths(&Value::Null, |_, _| None), |f| listing_paths(&manifest, stored_listing_file(f)));
@@ -692,19 +733,41 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
         "images": own["images"], "long_description": own["long_description"],
         "source": o.source.spec(), "from_repo": o.source.kind == Kind::Repo, "licences": licences,
         "vendored": vendored, "versions": versions, "clash": o.clash,
-        "risk": newest.map(|r| crate::tier::of(r).0), "unsafe": newest.is_some_and(crate::tier::is_unsafe),
-        "replaces_game_files": newest.is_some_and(|r| r.replaces_game_files),
-        "fits": newest.and_then(repo::fits),
+        "risk": shown.map(|r| crate::tier::of(r).0), "unsafe": shown.is_some_and(crate::tier::is_unsafe),
+        "replaces_game_files": shown.is_some_and(|r| r.replaces_game_files),
+        "fits": shown.and_then(repo::fits),
+        "latest": newest.map(|r| json!({"version": r.version, "sha256": r.sha256, "size": r.size,
+                                        "prerelease": r.prerelease})),
+        "held": held_json(picked.held.as_ref().map(|(r, h)| (*r, h))), "beta": beta,
         "game_api": api::bindings::API_VERSION,
         "categories": o.m.categories,
     }))
 }
 
 /// Whether `to` is another release than the installed `version` (`hash`) worth offering: a newer version, the same
-/// version with other content (a single `.lsmod` whose content changed), or a followed branch's other commit.
-fn is_update(version: &str, hash: &str, to: &Release) -> bool {
+/// version with other content (a single `.lsmod` whose content changed), or a followed branch's other commit
+/// (`follow`: the source follows its branch).
+fn is_update(version: &str, hash: &str, to: &Release, follow: bool) -> bool {
     let v = |s: &str| api::manifest::Version::parse(s.split('-').next().unwrap_or(s), false);
-    to.sha256 != hash && (to.prerelease || to.version == version || v(&to.version) > v(version))
+    to.sha256 != hash && ((follow && to.prerelease) || to.version == version || v(&to.version) > v(version))
+}
+
+/// A pick's release held back, as the ops give it: `{version, prerelease, code, why}` (`code` the loader's reason:
+/// `api`, `longshot`, `game-build`, `feature`), or null.
+fn held_json(held: Option<(&Release, &compat::Held)>) -> Value {
+    held.map_or(
+        Value::Null,
+        |(r, h)| json!({"version": r.version, "prerelease": r.prerelease, "code": h.reason.code(), "why": h.text}),
+    )
+}
+
+/// `beta`: the player's choice to get mod `id`'s betas, kept by the builder for every profile.
+fn beta(a: &BetaArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
+    if !api::manifest::id_valid(&a.id) {
+        return Err(OpError::new("bad_args", format!("{}: not a mod's id (owner/name)", a.id)));
+    }
+    let changed = compat::Betas::set(&env.place(), &a.id, a.on)?;
+    Ok(json!({"id": a.id, "beta": a.on, "changed": changed}))
 }
 
 /// The version a mod is pinned at in the profile, when the player pinned it.
@@ -920,6 +983,7 @@ fn installed_list(env: &Env<'_, '_>, dir: &Path) -> Result<Vec<Value>, OpError> 
     let place = env.place();
     let list = place.read()?;
     let store = env.store();
+    let (here, betas) = (compat::Here::of(env.cx), compat::Betas::read(&place));
     let mut out = Vec::new();
     for e in p.mods() {
         let (id, on) = (e.id(), e.on());
@@ -928,15 +992,25 @@ fn installed_list(env: &Env<'_, '_>, dir: &Path) -> Result<Vec<Value>, OpError> 
                 let source = store.record(&id, &version).ok().flatten().map(|r| r.source.url);
                 let src = source.as_deref().and_then(|s| configured(&list.sources, s).ok());
                 let listed = src.and_then(|s| place.listing(s).mods.into_iter().find(|m| m.id == id).map(|m| (s, m)));
-                let update =
-                    listed.as_ref().and_then(|(s, m)| sources::newest(m, s)).filter(|r| is_update(&version, &hash, r));
+                let beta = betas.of(&id);
+                let picked = listed.as_ref().map(|(s, m)| (s.follow_branch, compat::pick(m, s, &here, beta)));
+                let update = picked
+                    .as_ref()
+                    .and_then(|(follow, p)| p.release.filter(|r| is_update(&version, &hash, r, *follow)));
+                // (a newer release held back: said only when it is newer than the one installed)
+                let held = picked
+                    .as_ref()
+                    .filter(|(follow, p)| p.held.as_ref().is_some_and(|(r, _)| is_update(&version, &hash, r, *follow)))
+                    .map_or(Value::Null, |(_, p)| held_json(p.held.as_ref().map(|(r, h)| (*r, h))));
                 let name = listed.as_ref().and_then(|(_, m)| m.name.clone()).unwrap_or_else(|| id.clone());
                 let pinned = e.pinned().then(|| version.clone());
                 let update = update.filter(|_| pinned.is_none());
                 out.push(json!({
                     "id": id, "name": name, "version": version, "sha256": hash, "on": on, "source": source,
                     "pinned": pinned,
-                    "update": update.map(|r| json!({"version": r.version, "sha256": r.sha256, "size": r.size})),
+                    "update": update.map(|r| json!({"version": r.version, "sha256": r.sha256, "size": r.size,
+                                                    "prerelease": r.prerelease})),
+                    "held": held, "beta": beta,
                 }));
             }
             Some(Pin::Manual { path }) => out.push(json!({
@@ -1143,7 +1217,8 @@ struct Step {
 }
 
 /// The mods an install of `first` fetches: it, then every required dependency (and theirs) that the profile does
-/// not have at a version it takes, each the newest release its source lists that the dependency takes, in the order
+/// not have at a version it takes, each the newest release its source lists that the dependency takes and that loads
+/// here ([`compat::Here::check`]; never a beta), in the order
 /// they are installed (each after what it needs). What cannot be had is in the second list:
 /// `{id, needs, range}`, the mod that needs it and the dependency as written.
 fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
@@ -1157,6 +1232,7 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
             _ => true,
         })
     };
+    let here = compat::Here::of(env.cx);
     let mut order: Vec<Step> = Vec::new();
     let mut missing = Vec::new();
     let mut todo = vec![first];
@@ -1180,7 +1256,7 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
                 let release =
                     o.m.releases
                         .iter()
-                        .filter(|r| !r.prerelease && !r.withdrawn)
+                        .filter(|r| !r.prerelease && !r.withdrawn && here.check(r).is_ok())
                         .filter(|r| Version::parse(&r.version, false).is_some_and(|v| d.takes(v)))
                         .max_by_key(|r| Version::parse(&r.version, false))
                         .cloned()?;
@@ -1189,7 +1265,7 @@ fn plan(env: &Env<'_, '_>, first: Step) -> (Vec<Step>, Vec<Value>) {
             match found {
                 Some(s) => todo.push(s),
                 None => missing.push(json!({"id": d.id, "needs": step.id, "range": text,
-                                            "why": "no configured source has a release it takes"})),
+                                            "why": "no configured source has a release it takes that loads here"})),
             }
         }
         order.push(step);
@@ -1259,13 +1335,18 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
     let stored_source =
         from.as_ref().and_then(|(v, _)| env.store().record(&p.id, v).ok().flatten()).map(|r| r.source.url);
     let o = find(env, &p.id, p.source.as_deref().or(stored_source.as_deref()))?;
+    let picked = compat::pick(&o.m, &o.source, &compat::Here::of(env.cx), compat::Betas::read(&env.place()).of(&p.id));
     let release = match &p.version {
         Some(v) => o.m.releases.iter().find(|r| &r.version == v),
-        None => sources::newest(&o.m, &o.source),
+        None => picked.release,
     }
-    .ok_or_else(|| {
-        let v = p.version.as_deref().unwrap_or("at all");
-        OpError::new("not_found", format!("{}: {} has no release {v}", p.id, o.source.spec()))
+    .ok_or_else(|| match (&p.version, &picked.held) {
+        // (none loads here: the newest said, and why)
+        (None, Some((_, h))) => OpError::new("not_found", format!("{}: no release loads here ({})", p.id, h.text)),
+        _ => {
+            let v = p.version.as_deref().unwrap_or("at all");
+            OpError::new("not_found", format!("{}: {} has no release {v}", p.id, o.source.spec()))
+        }
     })?;
     if let Some(h) = &p.sha256
         && *h != release.sha256
@@ -1277,10 +1358,12 @@ fn install(caller: Caller, p: &Pick, env: &Env<'_, '_>, update: bool) -> Result<
             o.source.spec()
         )));
     }
+    // (a versionless update moves only to what the listing offers as one: never back, from a beta the player no
+    // longer gets betas of to an older stable, as `installed` offers no update then)
     if let Some((v, h)) = &from
-        && *h == release.sha256
+        && (*h == release.sha256 || (p.version.is_none() && !is_update(v, h, release, o.source.follow_branch)))
     {
-        return Ok(json!({"id": p.id, "from": v, "to": release.version, "code": false}));
+        return Ok(json!({"id": p.id, "from": v, "to": v, "code": false}));
     }
     // (an install brings what it needs: the plan, the dependencies first; an update moves one pin)
     if !update {
@@ -1357,7 +1440,9 @@ pub fn ensure(env: &Env<'_, '_>, id: &str, version: &str, hash: &str) -> Result<
     fetch_new(env)?;
     let o = find(env, id, source.as_deref())?;
     let Some(r) = o.m.releases.iter().find(|r| r.version == version && r.sha256 == hash) else {
-        let newest = sources::newest(&o.m, &o.source).map_or_else(|| "none".to_owned(), |r| r.version.clone());
+        let newest = compat::pick(&o.m, &o.source, &compat::Here::of(env.cx), false)
+            .release
+            .map_or_else(|| "none".to_owned(), |r| r.version.clone());
         return Err(OpError::new(
             "not_found",
             format!("{id} {version}: {} no longer has it (its newest is {newest}: mod update {id})", o.source.spec()),

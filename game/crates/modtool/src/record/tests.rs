@@ -90,6 +90,7 @@ fn read(s: &Scratch, cache: &Path) -> Vec<(String, bool)> {
         profile_dir: Some(s.path().to_path_buf()),
         game_input: None,
         version_dir: None,
+        release: None,
         cache_dir: cache.to_path_buf(),
         output: OutputMode::Text,
         play: &play,

@@ -68,24 +68,29 @@ again with `accept_key`. The repo format is in the modding spec's chapter 15.
 | `search` | *`text`*, *`tags`* (all of them), *`sort`* (`"relevance"`, `"name"`, `"updated"`), *`page`* (from 0), *`per_page`* (≤ 100), *`source`*, *`unsafe`* (bool: unsafe-tier mods too), *`fits`* (bool: only what fits this game's API) | `{total, page, mods: [Summary]}` | yes |
 | `tags` | *`source`* | `{tags: [{name, mods}], categories: [{name, mods}]}` | yes |
 | `details` | `id`, *`source`* | `Details` | yes |
-| `installed` | *`profile`* | `{format: 1, game, mods: [...]}`, every mod the profile's next start sees as the game's loader reads it (its manifest, state, trust, warning, build), each with its entry's `sha256`, `source`, `pinned` (the version it is pinned at, or null) and `update` (the newest release the mod's source has, `{version, sha256}`, or null; a pinned mod: null): `docs/modding/tools.md`, "What the game will do" | yes |
+| `installed` | *`profile`* | `{format: 1, game, mods: [...]}`, every mod the profile's next start sees as the game's loader reads it (its manifest, state, trust, warning, build), each with its entry's `sha256`, `source`, `pinned` (the version it is pinned at, or null), `update` (the newest release of the mod's source that loads here and is newer, `{version, sha256, size, prerelease}`, or null; a pinned mod: null), `held` (a newer one that does not load, as `Summary`'s) and `beta`: `docs/modding/tools.md`, "What the game will do" | yes |
 | `check_updates` | *`refresh`* (bool) | `[{id, from, to: {version, sha256}, source}]` | yes |
 | `resolve` | `mods`: `[{id, version?}]` | `{order: [id], missing: [{id, needs, range}], conflicts: [{a, b, why}], api: [{id, wants}]}`: the load order and what keeps a set from loading (the loader's own rules) | yes |
 
-`Summary`: `{id, name, summary, description, source_code, tags, categories, icon, source, from_repo, latest: {version, api, sha256}, installed,
-clash, risk, unsafe, replaces_game_files, fits, licence}`. `icon` is a local file (below) or null; `from_repo` false for
+`Summary`: `{id, name, summary, description, source_code, tags, categories, icon, source, from_repo, latest: {version, api, sha256, size, prerelease}, held, beta, installed,
+clash, risk, unsafe, replaces_game_files, fits, licence}`. `latest` is the release an install takes: the newest that
+loads here by the loader's check of a mod alone (`modtool::compat`), a beta only when the player asked for the mod's
+betas (`beta`), or null; `held` `{version, prerelease, code, why}`, a newer release that does not load here and why, or
+null. `icon` is a local file (below) or null; `from_repo` false for
 a single-mod source ("not from a repo"); `clash` lists the other sources offering the same id (the player's source order
 decides which one is used). The tier (`risk`: `low`, `medium`, `high` or `unsafe`, the riskiest permission's, one the
 schema lacks counting as `unsafe`; `unsafe`; `replaces_game_files`, a whole file in `romfs/` or `romfslite/`, an asset
 patch not counting: `modtool::tier::replaces_game_file` on a single-mod source's files, and for a repository the signed
 index's value as it is, `false` when the index leaves it out), `fits` (this game's API takes it, by
-the loader's rule; null when a 0.x release gives no minor) and `licence` are the newest release's.
+the loader's rule; null when a 0.x release gives no minor) and `licence` are `latest`'s, or the held release's when
+`latest` is null.
 
 `Details`: `{id, name, summary, description, source_code, manifest, readme, icon, screenshots, source, from_repo, licences, vendored, versions,
-clash, categories, game_api, risk, unsafe, replaces_game_files, fits}`: `readme` the text, `screenshots` local files,
+clash, categories, game_api, latest, held, beta, risk, unsafe, replaces_game_files, fits}`: `readme` the text, `screenshots` local files,
 `licences` the mod's, its newest release's and its vendored packages', `vendored` each `{name, version, licence,
 sha256}`, `versions` each `{version, api, api_minor, sha256, size, permissions, git, files, prerelease, dependencies,
-licence, withdrawn, risk, unsafe, replaces_game_files, fits}`. A withdrawn release is never the newest, an update or a
+requires, game_builds, loads, why, licence, withdrawn, risk, unsafe, replaces_game_files, fits}` (`loads`: it passes
+the loader's check here; `why` the sentence when it does not). A withdrawn release is never the newest, an update or a
 dependency.
 
 **Media:** the builder downloads icons and screenshots into its cache, capped in size and pixels, and answers with
@@ -95,10 +100,11 @@ local paths. The game draws them as opaque images and never fetches anything its
 
 | Op | Args | Result | Game |
 |---|---|---|---|
-| `install` | `id`, `source`, `version`, `sha256` (the game: all four; the CLI: `id`, the rest optional, newest by default), *`plan`* (bool) | `{id, version, sha256, code, dependencies}`, the required dependencies installed with it first; with `plan`, only `{plan: [{id, version, sha256, source, needed_by}], missing: [{id, needs, range, why}]}` | yes |
+| `install` | `id`, `source`, `version`, `sha256` (the game: all four; the CLI: `id`, the rest optional, by default `Summary`'s `latest`: the newest release that loads here, `not_found` with the held one's reason when none does), *`plan`* (bool) | `{id, version, sha256, code, dependencies}`, the required dependencies installed with it first; with `plan`, only `{plan: [{id, version, sha256, source, needed_by}], missing: [{id, needs, range, why}]}` | yes |
 | `update` | `id`, `source`, `version`, `sha256` (as `install`) | `{id, from, to, code}` (a pinned mod: `refused`) | yes |
 | `pin` | `id`, `version` | `{id, pinned, moved}`: installed at `version` first when it is at another | no |
 | `unpin` | `id` | `{id, was_pinned}` | no |
+| `beta` | `id`, `on` (bool) | `{id, beta, changed}`: the player's choice to get the mod's betas (`<cache>/mods/betas.json`, every profile's; the mod need not be installed). With it on, `install` and `update` take the newest release that loads here, beta or not; a dependency never resolves to one | no |
 | `enable`, `disable` | `id` | `{id, on, changed, code, restart}`: its switch in `profile.json`, in place; refused as `set_mods` is (below) | no |
 | `order` | `id`, one of *`up`*, *`down`*, *`to`* (a place from 1) | `{id, from, to, order}`; a system mod: `system_mod` | no |
 | `remove` | `id` (or a folder of `mods/` no entry names), *`all_profiles`* (bool; not from the game), *`keep_files`* (bool) | `{id, profiles, deleted}`: a mod of the profile's own folder has its files deleted unless `keep_files`; a folder: `{id: null, path, profiles: [], deleted}` | yes |

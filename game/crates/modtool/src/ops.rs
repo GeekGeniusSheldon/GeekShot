@@ -60,6 +60,9 @@ pub enum Op {
     Pin(PinArgs),
     /// A mod's pin taken off: updates move it again (not from the game).
     Unpin(IdArgs),
+    /// The player's choice to get a mod's betas or not: an install and an update then take the newest release that
+    /// loads here, beta or not (not from the game).
+    Beta(BetaArgs),
     /// A mod moved in the profile's load order (not from the game: its Mods tab moves them).
     Order(OrderArgs),
     /// A mod of the profile switched on (not from the game: its Mods tab has its own switch).
@@ -350,6 +353,16 @@ pub struct OrderArgs {
     /// To this place, from 1 (past the end: last).
     #[serde(default)]
     pub to: Option<usize>,
+}
+
+/// `beta`'s arguments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BetaArgs {
+    /// The mod's id (installed or not).
+    pub id: String,
+    /// Its betas wanted.
+    pub on: bool,
 }
 
 /// A mod named by its id.

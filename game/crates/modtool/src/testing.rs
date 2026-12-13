@@ -80,6 +80,8 @@ pub(crate) struct FakeBuilder {
     pub(crate) cache: Scratch,
     pub(crate) profile_dir: Option<PathBuf>,
     pub(crate) version_dir: Option<PathBuf>,
+    /// The release the builder carries (`BuilderCx::release`).
+    pub(crate) release: Option<String>,
     pub(crate) output: OutputMode,
     /// The plays asked for.
     pub(crate) plays: Rc<RefCell<Vec<PlayRequest>>>,
@@ -95,6 +97,7 @@ impl FakeBuilder {
             cache: Scratch::new(&format!("{name}-cache")),
             profile_dir: None,
             version_dir: None,
+            release: None,
             output: OutputMode::Text,
             plays: Rc::default(),
             asked: Rc::default(),
@@ -118,6 +121,7 @@ impl FakeBuilder {
             profile_dir: self.profile_dir.clone(),
             game_input: None,
             version_dir: self.version_dir.clone(),
+            release: self.release.clone(),
             cache_dir: self.cache.path().to_path_buf(),
             output: self.output,
             play: &play,

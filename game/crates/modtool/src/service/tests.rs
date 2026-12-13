@@ -177,8 +177,12 @@ impl World {
     }
 }
 
+/// This game's API, `(major, minor)`: a fixture's releases are for it, so they load here.
+const API: (u16, u16) = (api::bindings::API_VERSION_MAJOR, api::bindings::API_VERSION_MINOR);
+
+/// A repo's release of this game's API (one that loads here).
 fn release(version: &str, sha: &str, url: &str) -> Value {
-    json!({"version": version, "api": 1, "sha256": sha, "size": 10, "files": [{"url": url}]})
+    json!({"version": version, "api": API.0, "api_minor": API.1, "sha256": sha, "size": 10, "files": [{"url": url}]})
 }
 
 #[test]
@@ -263,9 +267,9 @@ fn a_repo_whose_key_changed_is_refused_until_accepted() {
     w.net.serve(url, text);
     let list = w.cli(Op::Sources(SourcesArgs { refresh: true }));
     assert!(list[0]["error"].as_str().unwrap().starts_with("signature"), "{list}");
-    // (a new repo with an unknown field is refused)
+    // (a new repo of a format this builder does not read is refused; an unknown field alone is ignored: repo.rs)
     let (sk, pk) = keys(3);
-    let bad = serde_json::to_vec(&json!({"v": 1, "name": "R", "key": pk, "mods": [], "extra": 1})).unwrap();
+    let bad = serde_json::to_vec(&json!({"v": 2, "name": "R", "key": pk, "mods": []})).unwrap();
     w.net.serve("https://bad.example/longshot-repo.json", bad.clone());
     w.net.serve("https://bad.example/longshot-repo.json.sig", sign(&sk, &bad));
     let e = w.op(
@@ -339,9 +343,9 @@ fn installs_from_git_and_from_files_are_checked_by_their_hash() {
     let bad = mod_files("o/bad", "1.0.0", "");
     w.net.serve("https://cdn.example/bad.lsmod", lsmod(&borrowed(&bad)));
     let mods = json!([
-        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&hud), "size": 1,
+        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&hud), "size": 1,
                                        "git": {"url": git, "commit": repo.head}}]},
-        {"id": "o/pkg", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&pkg), "size": 1,
+        {"id": "o/pkg", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&pkg), "size": 1,
             "files": [{"url": "https://mirror.example/gone.lsmod"}, {"url": "https://cdn.example/pkg.lsmod"}]}]},
         {"id": "o/bad", "releases": [release("1.0.0", &"0".repeat(64), "https://cdn.example/bad.lsmod")]},
     ]);
@@ -386,9 +390,9 @@ fn a_git_release_on_a_known_host_installs_from_its_archive_falls_back_to_git_and
     let manifest = lfs.iter().find(|(p, _)| p == "mod.toml").unwrap();
     w.net.serve(&lfs_tar, targz(&[("lfs/mod.toml", Some(&manifest.1))]));
     let mods = json!([
-        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&hud), "size": 1,
+        {"id": "o/hud", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&hud), "size": 1,
                                        "git": {"url": "https://github.com/o/hud.git", "commit": hud_commit}}]},
-        {"id": "o/lfs", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&lfs), "size": 1,
+        {"id": "o/lfs", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&lfs), "size": 1,
                                        "git": {"url": lfs_git, "commit": repo.head}}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -406,7 +410,7 @@ fn a_git_release_on_a_known_host_installs_from_its_archive_falls_back_to_git_and
     let borrowed_stale: Vec<(&str, Option<&[u8]>)> =
         stale_entries.iter().map(|(p, b)| (p.as_str(), b.as_deref())).collect();
     w.net.serve(&format!("https://github.com/o/stale/archive/{stale_commit}.tar.gz"), targz(&borrowed_stale));
-    let mods2 = json!([{"id": "o/stale", "releases": [{"version": "1.0.0", "api": 1, "sha256": "0".repeat(64),
+    let mods2 = json!([{"id": "o/stale", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "0".repeat(64),
         "size": 1, "git": {"url": "https://github.com/o/stale.git", "commit": stale_commit}}]}]);
     w.serve_repo("https://other.example/longshot-repo.json", 2, &mods2);
     w.add("https://other.example/longshot-repo.json");
@@ -707,7 +711,7 @@ fn search_leaves_unsafe_mods_out_unless_asked_and_details_say_each_tier() {
     let w = World::new("tier");
     let mods = json!([
         {"id": "a/safe", "releases": [release("1.0.0", &"1".repeat(64), "https://cdn.example/s.lsmod")]},
-        {"id": "a/code", "releases": [{"version": "1.0.0", "api": 1, "sha256": "2".repeat(64), "size": 1,
+        {"id": "a/code", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "2".repeat(64), "size": 1,
             "permissions": ["exefs"], "replaces_game_files": true, "files": [{"url": "https://cdn.example/c.lsmod"}]}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -742,9 +746,9 @@ fn install_plans_and_brings_its_dependencies() {
     let mods = json!([
         {"id": "a/lib", "releases": [release("1.0.0", &"3".repeat(64), "https://cdn.example/old.lsmod"),
                                      release("1.2.0", &hash(&lib), "https://cdn.example/lib.lsmod")]},
-        {"id": "a/app", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&app), "size": 1,
+        {"id": "a/app", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&app), "size": 1,
             "dependencies": ["a/lib>=1.1.0", "?a/extra"], "files": [{"url": "https://cdn.example/app.lsmod"}]}]},
-        {"id": "a/broken", "releases": [{"version": "1.0.0", "api": 1, "sha256": "4".repeat(64), "size": 1,
+        {"id": "a/broken", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": "4".repeat(64), "size": 1,
             "dependencies": ["a/gone"], "files": [{"url": "https://cdn.example/b.lsmod"}]}]},
     ]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
@@ -867,6 +871,98 @@ fn a_withdrawn_release_is_never_the_newest_and_releases_say_their_licence() {
     let d = w.cli(Op::Details(DetailsArgs { id: "a/hud".into(), source: None }));
     assert_eq!(d["versions"][1]["withdrawn"], true);
     assert_eq!(d["licences"], json!(["MIT"]));
+}
+
+#[test]
+fn installs_and_updates_take_the_newest_release_that_loads_and_say_why_a_newer_one_is_held_back() {
+    let w = World::new("held");
+    let files = |v: &str| mod_files("a/hud", v, "");
+    let (one, two, three) = (files("1.0.0"), files("1.1.0"), files("1.2.0"));
+    for (n, f) in [(1, &one), (2, &two), (3, &three)] {
+        w.net.serve(&format!("https://cdn.example/{n}.lsmod"), lsmod(&borrowed(f)));
+    }
+    let first = release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod");
+    let mut beta = release("1.1.0", &hash(&two), "https://cdn.example/2.lsmod");
+    beta["prerelease"] = json!(true);
+    let mut later = release("1.2.0", &hash(&three), "https://cdn.example/3.lsmod");
+    later["requires"] = json!(["not.in.this.build"]);
+    let mods = json!([{"id": "a/hud", "releases": [first, beta, later]}]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let held = "1.2.0 needs the API feature not.in.this.build, which this Longshot does not have";
+    // (search and details: the newest that loads, the newer one held back and why; no beta asked)
+    let s = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(
+        (s["mods"][0]["latest"]["version"].as_str(), s["mods"][0]["beta"].as_bool()),
+        (Some("1.0.0"), Some(false))
+    );
+    assert_eq!(
+        (s["mods"][0]["held"]["version"].as_str(), s["mods"][0]["held"]["why"].as_str()),
+        (Some("1.2.0"), Some(held))
+    );
+    assert_eq!(s["mods"][0]["held"]["code"], "feature");
+    let d = w.cli(Op::Details(DetailsArgs { id: "a/hud".into(), source: None }));
+    assert_eq!((d["versions"][2]["loads"].as_bool(), d["versions"][2]["why"].as_str()), (Some(false), Some(held)));
+    assert_eq!(d["versions"][0]["loads"], true);
+    w.cli(Op::Install(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(w.pin("a/hud"), Some(Pin::Source { version: "1.0.0".into(), hash: hash(&one) }));
+    // (no update: the beta was not asked for, and 1.2.0 does not load; the held one is said)
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!((hud(&inst)["update"].clone(), hud(&inst)["held"]["version"].as_str()), (Value::Null, Some("1.2.0")));
+    assert_eq!(w.cli(Op::CheckUpdates(SourcesArgs::default())), json!([]));
+    // (betas asked for: the beta is the update, marked so)
+    let b = w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: true }));
+    assert_eq!((b["beta"].as_bool(), b["changed"].as_bool()), (Some(true), Some(true)));
+    assert_eq!(
+        w.op(Caller::Game, Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: false })).unwrap_err().code,
+        "refused"
+    );
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!(
+        (hud(&inst)["update"]["version"].as_str(), hud(&inst)["update"]["prerelease"].as_bool()),
+        (Some("1.1.0"), Some(true))
+    );
+    assert_eq!(hud(&inst)["beta"], true);
+    let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(r["to"], "1.1.0");
+    // (betas off again: nothing offered back down, the installed beta stays)
+    w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/hud".into(), on: false }));
+    let inst = w.cli(Op::Installed(InstalledArgs::default()));
+    assert_eq!((hud(&inst)["version"].as_str(), hud(&inst)["update"].clone()), (Some("1.1.0"), Value::Null));
+    // (nor does a named update move it back to the older stable)
+    let r = w.cli(Op::Update(Pick { id: "a/hud".into(), source: None, version: None, sha256: None, plan: false }));
+    assert_eq!(r["to"], "1.1.0");
+    assert_eq!(w.pin("a/hud"), Some(Pin::Source { version: "1.1.0".into(), hash: hash(&two) }));
+}
+
+#[test]
+fn an_install_refuses_when_no_release_loads_here_and_a_dependency_is_never_a_beta() {
+    let w = World::new("none-loads");
+    let mut only = release("2.0.0", &"7".repeat(64), "https://cdn.example/x.lsmod");
+    only["dependencies"] = json!(["longshot < 0.0.1"]);
+    let lib = mod_files("a/lib", "1.1.0", "");
+    w.net.serve("https://cdn.example/lib.lsmod", lsmod(&borrowed(&lib)));
+    let mut lib_beta = release("1.1.0", &hash(&lib), "https://cdn.example/lib.lsmod");
+    lib_beta["prerelease"] = json!(true);
+    let mut app = release("1.0.0", &"8".repeat(64), "https://cdn.example/app.lsmod");
+    app["dependencies"] = json!(["a/lib >= 1.0.0"]);
+    let mods = json!([
+        {"id": "a/old", "releases": [only]},
+        {"id": "a/lib", "releases": [lib_beta]},
+        {"id": "a/app", "releases": [app]},
+    ]);
+    w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
+    w.add("https://site.example/longshot-repo.json");
+    let e = w.op(
+        Caller::Cli,
+        Op::Install(Pick { id: "a/old".into(), source: None, version: None, sha256: None, plan: false }),
+    );
+    let e = e.unwrap_err();
+    assert_eq!(e.code, "not_found");
+    assert!(e.text.contains("no release loads here (2.0.0 needs Longshot < 0.0.1"), "{}", e.text);
+    w.cli(Op::Beta(crate::ops::BetaArgs { id: "a/lib".into(), on: true }));
+    let plan = w.cli(Op::Install(Pick { id: "a/app".into(), source: None, version: None, sha256: None, plan: true }));
+    assert_eq!(plan["missing"][0]["id"], "a/lib", "a dependency never resolves to a beta, betas asked or not");
 }
 
 #[test]
@@ -1416,7 +1512,7 @@ fn a_default_repo_is_there_unasked_its_key_built_in_and_a_removal_is_remembered(
     let timer = mod_files("official/timer", "1.0.0", "");
     w.net.serve("https://forge.example/timer.lsmod", lsmod(&borrowed(&timer)));
     let index = |sk: &ed25519_dalek::SigningKey, pk: &str| {
-        let mods = json!([{"id": "official/timer", "releases": [{"version": "1.0.0", "api": 1,
+        let mods = json!([{"id": "official/timer", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1,
             "sha256": hash(&timer), "size": 1, "permissions": ["state.read"],
             "files": [{"url": "https://forge.example/timer.lsmod"}]}]}]);
         let text = serde_json::to_vec(&json!({"v": 1, "name": "Official", "key": pk, "mods": mods})).unwrap();
@@ -1491,7 +1587,7 @@ fn default_index(sk: &ed25519_dalek::SigningKey, pk: &str, mods: &[Listed<'_>]) 
     let mods: Vec<Value> = mods
         .iter()
         .map(|(id, version, files)| {
-            json!({"id": id, "releases": [{"version": version, "api": 1, "sha256": hash(files), "size": 1,
+            json!({"id": id, "releases": [{"version": version, "api": API.0, "api_minor": API.1, "sha256": hash(files), "size": 1,
                 "permissions": [], "files": [{"url": format!("https://forge.example/{version}.lsmod")}]}]})
         })
         .collect();
@@ -1599,7 +1695,7 @@ fn a_moved_source_keeps_its_last_listing_while_the_new_address_fails() {
     let place = crate::sources::Place::new(w.b.cache.path());
     let moved = place.read().unwrap().sources.remove(0);
     // (absent already where hard links aren't, which is the case this covers)
-    match std::fs::remove_file(place.dir_of(&moved).join("listing.json")) {
+    match std::fs::remove_file(place.dir_of(&moved).join("listing-2.json")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("{e}"),
         _ => (),
     }
@@ -1887,7 +1983,7 @@ fn a_mirror_with_other_files_takes_no_room_from_the_next() {
     let other = mod_files("o/m", "1.0.0", "someone else's");
     w.net.serve("https://bad.example/m.lsmod", lsmod(&borrowed(&other)));
     w.net.serve("https://good.example/m.lsmod", lsmod(&borrowed(&good)));
-    let mods = json!([{"id": "o/m", "releases": [{"version": "1.0.0", "api": 1, "sha256": hash(&good), "size": 1,
+    let mods = json!([{"id": "o/m", "releases": [{"version": "1.0.0", "api": API.0, "api_minor": API.1, "sha256": hash(&good), "size": 1,
         "files": [{"url": "https://bad.example/m.lsmod"}, {"url": "https://good.example/m.lsmod"}]}]}]);
     w.serve_repo("https://site.example/longshot-repo.json", 1, &mods);
     w.add("https://site.example/longshot-repo.json");

@@ -314,12 +314,15 @@ fn path_ok(s: &str) -> bool {
         && s.split('/').all(|p| !p.is_empty() && p.len() <= 255 && p != "." && p != "..")
 }
 
-fn build_ok(s: &str) -> bool {
+/// A `game.builds` entry: `*`, or a game build id (8 to 64 lower-case hex digits).
+#[must_use]
+pub fn build_ok(s: &str) -> bool {
     s == "*" || ((8..=64).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)))
 }
 
 /// An API feature's name: dotted parts, each starting with a lower-case letter, then letters, digits and `_`.
-fn feature_ok(s: &str) -> bool {
+#[must_use]
+pub fn feature_ok(s: &str) -> bool {
     s.len() <= 128
         && s.split('.').all(|p| {
             p.as_bytes().first().is_some_and(u8::is_ascii_lowercase)

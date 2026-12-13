@@ -12,9 +12,16 @@
 //!     "files": [{"url": "https://…/x.lsmod"}, {"url": "https://mirror/x.lsmod"}]}]}]}
 //! ```
 //!
-//! Read strictly: an unknown key anywhere is refused (a newer format is a new `v`), as are a release with neither
-//! `git` nor `files`, a URL that is not HTTPS (git's also `ssh://` and `user@host:path`), a hash that is not 64
-//! lowercase hex digits, an id or a version the manifest reader would refuse, and an id or a version twice. A mod's
+//! A release may also say what it needs of the Longshot it runs on beyond `api` and `dependencies`' `longshot >= ...`:
+//! `"requires": ["player.state.life"]` (its `mod.toml`'s `requires`) and `"game_builds": ["<build id>"]` (its
+//! `game.builds`; left out for every build), and that it is a beta, `"prerelease": true`. An installer picks the newest
+//! release that passes the loader's own check of these ([`crate::compat`]).
+//!
+//! Read tolerantly where it can grow: a key this reader does not know is ignored, so an index that gains a field stays
+//! readable by the builders already shipped (a change they must not misread is a new `v`). Refused: a `v` other than 1,
+//! a release with neither `git` nor `files`, a URL that is not HTTPS (git's also `ssh://` and `user@host:path`), a hash that is not 64
+//! lowercase hex digits, an id, a version, a feature's name or a build id the manifest reader would refuse, and an id or
+//! a version twice. A mod's
 //! `name`, `summary`, `description`, `source_code`, `tags`, `icon`, `screenshots` and `updated` are optional: what a list of mods shows before one
 //! is installed.
 //!
@@ -42,6 +49,8 @@ pub const MODS_MAX: usize = 20_000;
 pub const DEPENDENCIES_MAX: usize = 64;
 /// The most releases a mod lists.
 pub const RELEASES_MAX: usize = 1_000;
+/// The most entries a release's `requires` or `game_builds` has.
+pub const LIST_MAX: usize = 256;
 
 /// A repo Longshot adds for every player ([`crate::sources::Place::read`] adds it once), its key built in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,7 +78,6 @@ pub const DEFAULT_REPOS: &[DefaultRepo] = &[DefaultRepo {
 
 /// A repo's index.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RepoFile {
     /// The format: 1.
     pub v: u32,
@@ -83,7 +91,6 @@ pub struct RepoFile {
 
 /// One mod a repo offers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RepoMod {
     /// `owner/name`.
     pub id: String,
@@ -120,7 +127,6 @@ pub struct RepoMod {
 
 /// One release of a mod: where its files are, and their content hash.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Release {
     /// Its version, `1.2.0`.
     pub version: String,
@@ -142,9 +148,16 @@ pub struct Release {
     /// Its files as packages (`.lsmod`), each URL holding the same files (mirrors).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileRef>,
-    /// A pre-release (a single mod's newest commit when the player follows the branch).
+    /// A beta: offered only to a player who asked for this mod's betas ([`crate::compat::Betas`]), never as a
+    /// dependency; or a single mod's newest commit when the player follows the branch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub prerelease: bool,
+    /// The API features it cannot run without: its `mod.toml`'s `requires`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requires: Vec<String>,
+    /// The game builds it is for: its `mod.toml`'s `game.builds` (empty, or `["*"]`, for every build).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub game_builds: Vec<String>,
     /// The mods it needs, as its `mod.toml`'s `dependencies` writes them (`owner/name>=1.2.0`, `?owner/name`...):
     /// `install` fetches the required ones it can (`install --plan` lists them first).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -165,7 +178,6 @@ pub struct Release {
 
 /// A release's files at a git commit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GitPin {
     /// The repository.
     pub url: String,
@@ -178,7 +190,6 @@ pub struct GitPin {
 
 /// A package of a release's files.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct FileRef {
     /// Its URL (HTTPS).
     pub url: String,
@@ -309,6 +320,25 @@ pub fn check_release(r: &Release) -> Result<(), String> {
     if let Some(f) = r.files.iter().find(|f| !crate::net::https_ok(&f.url)) {
         return Err(format!("{}: not an https:// URL", f.url));
     }
+    if r.requires.len() > LIST_MAX || r.game_builds.len() > LIST_MAX {
+        return Err(format!("more than {LIST_MAX} requires or game_builds"));
+    }
+    if let Some(q) = r.requires.iter().find(|q| !api::manifest::feature_ok(q)) {
+        return Err(format!("requires: \"{q}\" is not an API feature's name"));
+    }
+    if let Some(b) = r.game_builds.iter().find(|b| !api::manifest::build_ok(b)) {
+        return Err(format!("game_builds: \"{b}\" is not a game build id"));
+    }
+    if r.game_builds.len() > 1 && r.game_builds.iter().any(|b| b == "*") {
+        return Err("game_builds: \"*\" with build ids".into());
+    }
+    // (as a manifest's lists: a value twice is refused, so an index never says what no manifest could)
+    for (name, list) in [("requires", &r.requires), ("game_builds", &r.game_builds)] {
+        let mut seen = std::collections::BTreeSet::new();
+        if let Some(twice) = list.iter().find(|v| !seen.insert(v.as_str())) {
+            return Err(format!("{name}: \"{twice}\" is listed twice"));
+        }
+    }
     Ok(())
 }
 
@@ -404,12 +434,52 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn unknown_fields_and_bad_values_are_refused() {
+    fn unknown_fields_are_ignored_so_an_index_can_grow() {
         let (_, pk) = keys(1);
-        assert!(matches!(parse(index(&pk, r#", "extra": 1"#).as_bytes()), Err(RepoError::Bad(_))));
+        let release = parse(index(&pk, r#", "extra": 1, "later": {"x": [1]}"#).as_bytes()).unwrap();
+        assert_eq!(release.mods[0].releases[0].version, "1.2.0");
         let top = index(&pk, "").replacen(r#""v": 1"#, r#""v": 1, "more": true"#, 1);
-        assert!(parse(top.as_bytes()).is_err());
-        assert!(parse(index(&pk, "").replacen(r#""v": 1"#, r#""v": 2"#, 1).as_bytes()).is_err());
+        assert!(parse(top.as_bytes()).is_ok());
+        let in_mod = index(&pk, "").replacen(r#""name": "HUD","#, r#""name": "HUD", "stars": 5,"#, 1);
+        assert!(parse(in_mod.as_bytes()).is_ok());
+        let git = r#", "git": {"url": "https://g.example/a.git", "commit": "COMMIT", "branch": "main"}"#
+            .replace("COMMIT", &"a".repeat(40));
+        assert!(parse(index(&pk, &git).as_bytes()).is_ok());
+        assert!(parse(index(&pk, "").replacen(r#""v": 1"#, r#""v": 2"#, 1).as_bytes()).is_err(), "a new format");
+    }
+
+    #[test]
+    fn a_release_says_its_needs_and_that_it_is_a_beta() {
+        let (_, pk) = keys(1);
+        let text =
+            index(&pk, r#", "prerelease": true, "requires": ["player.state.life"], "game_builds": ["e0f3ccfa"]"#);
+        let r = &parse(text.as_bytes()).unwrap().mods[0].releases[0];
+        assert!(r.prerelease);
+        assert_eq!(
+            (r.requires.as_slice(), r.game_builds.as_slice()),
+            (&["player.state.life".to_owned()][..], &["e0f3ccfa".to_owned()][..])
+        );
+        // (written back only when said: an index without them is the same bytes as before)
+        let plain = serde_json::to_value(&parse(index(&pk, "").as_bytes()).unwrap().mods[0].releases[0]).unwrap();
+        assert!(
+            plain.get("requires").is_none() && plain.get("game_builds").is_none() && plain.get("prerelease").is_none()
+        );
+        for bad in [
+            r#", "requires": ["Player"]"#,
+            r#", "requires": [""]"#,
+            r#", "game_builds": ["E0F3CCFA"]"#,
+            r#", "game_builds": ["abc"]"#,
+            r#", "game_builds": ["*", "e0f3ccfa"]"#,
+            r#", "game_builds": ["e0f3ccfa", "e0f3ccfa"]"#,
+            r#", "requires": ["player.state.life", "player.state.life"]"#,
+        ] {
+            assert!(parse(index(&pk, bad).as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn bad_values_are_refused() {
+        let (_, pk) = keys(1);
         assert!(parse(index("bm90IGEga2V5", "").as_bytes()).is_err());
         let http = index(&pk, "").replace("https://example.org", "http://example.org");
         assert!(parse(http.as_bytes()).is_err());

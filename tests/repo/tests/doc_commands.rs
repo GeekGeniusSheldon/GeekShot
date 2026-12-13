@@ -98,6 +98,7 @@ fn mod_commands() -> Vec<(String, Vec<&'static str>)> {
                 "order",
                 "disable",
                 "unpin",
+                "beta",
                 "add",
                 "import",
                 "emulators",

@@ -46,7 +46,7 @@ are in).
 | [`anim`](#anim) | A glTF's animations as a file the game plays |
 | [`data`](#data) | Your own game's names, on your PC alone |
 | [`asset`](#asset) | Changed game files as asset patches, edited from your own game's files |
-| [`source`, `search`, `tags`, `details`, `install`, `update`, `pin`, `enable`, `remove`, `installed`, `show`, `add`, `import`, `emulators`, `gc`](#sources-and-the-store) | Mod sources, the store and the profile's mods |
+| [`source`, `search`, `tags`, `details`, `install`, `update`, `pin`, `beta`, `enable`, `remove`, `installed`, `show`, `add`, `import`, `emulators`, `gc`](#sources-and-the-store) | Mod sources, the store and the profile's mods |
 | [`permissions`](#permissions) | The API's permissions as the game asks for them |
 | [`installed`, `resolve`, `build-state`, `settings`](#what-the-game-will-do) | What the game's next start makes of the profile's mods, and a mod's settings |
 | [`serve`](#serve) | The mod operations as JSON lines, for a launcher |
@@ -477,12 +477,13 @@ operations](https://git.magicbean.dev/MagicBeanDev/Longshot/src/branch/main/docs
 | `source refresh [url]` | One source fetched again, or every one: the sources list (only the one named) |
 | `source remove <url>` | A source removed (its installed mods stay); the default repo, once removed, stays removed until added again |
 | `source order <url>...` | Your order of the sources, every one once: the first that offers an id is the one used |
-| `search [words] [--tag T]... [--sort relevance\|name\|updated] [--page N] [--per-page N] [--source URL] [--unsafe] [--fits]` | The mods the sources offer. Mods of the unsafe tier are left out unless `--unsafe`; `--fits`: only those whose newest release fits this game's API |
+| `search [words] [--tag T]... [--sort relevance\|name\|updated] [--page N] [--per-page N] [--source URL] [--unsafe] [--fits]` | The mods the sources offer, each with the release an install takes (the newest that loads here) and a newer one held back. Mods of the unsafe tier are left out unless `--unsafe`; `--fits`: only those with a release that loads here and whose API this game can tell |
 | `tags [--source URL]` | The tags and categories the sources' mods have, each with how many mods |
-| `details <id> [--source URL]` | A mod's releases (each with its tier, fit, licence, dependencies, withdrawn), readme, licences and vendored packages |
-| `install <id> [--version V] [--source URL] [--sha256 HASH] [--plan]` | A mod into the store and the profile (newest by default), with every required dependency the profile lacks. `--plan`: only what it would fetch |
-| `update [id] [--refresh]` | One mod, or every one with an update (a pinned mod stays) |
+| `details <id> [--source URL]` | A mod's releases (each with its tier, fit, whether it loads here and why not, licence, dependencies, withdrawn, beta), readme, licences and vendored packages |
+| `install <id> [--version V] [--source URL] [--sha256 HASH] [--plan]` | A mod into the store and the profile (by default the newest release that loads here: [betas and what a release needs](publishing.md#betas-and-what-a-release-needs)), with every required dependency the profile lacks. `--plan`: only what it would fetch |
+| `update [id] [--refresh]` | One mod, or every one with an update: the newest release that loads here (a pinned mod stays) |
 | `pin <id> <version>`, `unpin <id>` | A mod kept at a version (installed at it first), or let move again |
+| `beta <id> on\|off` | Get a mod's betas (installs and updates take the newest release that loads here, beta or not), or its stable releases only, the default. Kept by the builder for every profile; set before or after installing. It is about what an install or an update takes on its own: `--version` still installs the beta it names, a source that follows its branch still takes the branch's commit when it loads, and turning betas off never moves an installed beta back to an older stable (its next stable newer than it is its update) |
 | `enable <id>`, `disable <id>` | A mod of the profile switched on or off (`profile.json`, in place, under its lock), by the Mods tab's rules |
 | `order <id> --up\|--down\|--to N` | A mod moved in the profile's load order (system mods stay first) |
 | `remove <id \| mods/folder> [--all-profiles] [--keep-files]` | A mod out of the profile (or of every profile); a mod of your own has its files in `mods/` deleted unless `--keep-files` (a folder that the game lists under another id, or that holds another mod, is kept). A folder of `mods/` that no entry names is deleted the same way |
@@ -509,9 +510,14 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   a single-mod source; for a repository it is the index's own value, `false` when the index leaves it out). Its
   **fit**: `fits`
   (bool, or `null` for a 0.x API release that gives no `api_minor`), by the loader's rule against `game_api`.
+- **Held back**: `held`, `{"version", "prerelease", "code", "why"}` or `null`: the newest release this player would
+  be offered (a beta only with betas on) when it is newer than the one an install or an update takes and does not
+  load here; `code` the loader's reason (`api`, `longshot`, `game-build`, `feature`), `why` the sentence to show
+  (`1.3.0 needs Longshot >= 4.2.0; this is 4.1.0`). `beta`: the player asked for the mod's betas (`beta <id> on`).
 - `search`: `{"mods": [{"id", "name", "summary", "description", "source_code", "tags", "categories", "icon", "source", "from_repo", "latest": {"version",
-  "api", "sha256", "size"}, "installed", "clash", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", ...}`, the
-  tier, fit and licence the newest release's. `icon` is the index's picture, else, for an installed mod, its own
+  "api", "sha256", "size", "prerelease"}, "held", "beta", "installed", "clash", "risk", "unsafe", "replaces_game_files", "fits", "licence"}], "total", ...}`, the
+  tier, fit and licence those of `latest`, the release an install takes (the newest that loads here; `null` when
+  none does), else of `held`. `icon` is the index's picture, else, for an installed mod, its own
   (below).
 - **A mod's own listing** ([`icon`, `images`, `longDescription`](manifest.md#the-mods-listing)) is given as absolute
   paths of files on the PC, so a launcher shows it offline: `"icon"` (a path or `null`), `"images"` (a list of paths,
@@ -523,10 +529,13 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
   (install it, or unpack it into a folder). Read them, never write them.
 - `details`: the mod's `id`, `name`, `summary`, `description`, `source_code`, `manifest`, `readme`, `icon`, `screenshots`, `source`, `from_repo`,
   `licences`, `vendored`, `clash`, `categories`, `game_api`, `images`, `long_description` (the stored version's own
-  listing, above; `icon` is the index's picture, else the mod's own), the newest release's `risk`, `unsafe`,
+  listing, above; `icon` is the index's picture, else the mod's own), `latest` (`{"version", "sha256", "size",
+  "prerelease"}`: the release an install takes), `held`, `beta`, that release's `risk`, `unsafe`,
   `replaces_game_files`, `fits`; and `versions`: `[{"version", "api", "api_minor", "sha256", "size", "permissions",
-  "git", "files", "prerelease", "dependencies", "licence", "withdrawn", "risk", "unsafe", "replaces_game_files",
-  "fits"}]`. A withdrawn release is never the newest, an update or a dependency.
+  "git", "files", "prerelease", "dependencies", "requires", "game_builds", "loads", "why", "licence", "withdrawn",
+  "risk", "unsafe", "replaces_game_files", "fits"}]` (`loads`: it passes the loader's check here; `why` the sentence
+  when it does not). A withdrawn release is never the newest, an update or a dependency.
+- `beta`: `{"id", "beta", "changed"}`.
 - `tags`: `{"tags": [{"name", "mods"}], "categories": [{"name", "mods"}]}`, by name, lower case.
 - `install --plan`: `{"plan": [{"id", "version", "sha256", "source", "needed_by"}], "missing": [{"id", "needs", "range",
   "why"}]}`, what is needed first; `needed_by` is `null` for the mod asked for. `install`: `{"id", "version", "sha256",
@@ -553,7 +562,7 @@ With `--output json` these are stable: keys are only ever added. `null` is a val
 - `source refresh`: the `source list` array.
 
 A repo's `longshot-repo.json` may give a release `dependencies` (as `mod.toml` writes them), `licence`, `withdrawn`,
-`api_minor` and `replaces_game_files`, and a mod `categories`.
+`prerelease`, `api_minor`, `requires`, `game_builds` and `replaces_game_files`, and a mod `categories`.
 
 ### What the game will do
 
@@ -591,7 +600,7 @@ fails with the code `no_game` (exit status 1).
   (`mods.json`, `longshot_mods.txt`), which neither the game nor the build reads. `skipped`: the entries of `mods/` left
   out by name (a `-` or `_` first), `[{"path", "why"}]`. Each mod: `{"id", "name", "version", "kind", "system",
   "native", "required", "on", "live", "folder", "state", "why", "load_order", "manifest", "manifest_problem",
-  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update" (`{"version", "sha256", "size"}` or `null`), "path",
+  "code_hash", "trust", "warning", "build", "content", "in_profile", "sha256", "source", "pinned", "update" (`{"version", "sha256", "size", "prerelease"}` or `null`), "held", "beta", "path",
   "icon", "images", "long_description"}` (the last three its own listing as files, above).
   - `system`: one of Longshot's built-in mods. `required`: a built-in mod the player cannot switch off (a launcher
     shows its switch on and locked; switching it off answers `system_required`). Every other built-in mod switches as
@@ -620,9 +629,10 @@ fails with the code `no_game` (exit status 1).
     `sites.toml` alone under `hooks.observe` alone, taken with no acceptance and no warning
     ([observe-only](unsafe.md)). A system mod is accepted and granted what it lists.
   - `build`: as `build-state` gives it.
-  - `sha256`, `source`, `pinned`, `update`, `path`: the profile's entry, as the mod operations' `installed` has them
-    (`null` for a mod the profile has no entry of). `pinned` is the version it is pinned at, and a pinned mod's
-    `update` is `null`.
+  - `sha256`, `source`, `pinned`, `update`, `held`, `beta`, `path`: the profile's entry, as the mod operations'
+    `installed` has them (`null` for a mod the profile has no entry of). `pinned` is the version it is pinned at, and
+    a pinned mod's `update` is `null`. `update` is the newest release that loads here and is newer than the one
+    installed; `held` a newer one that does not load, and why ([held back](#the-results-a-launcher-reads)).
 - `resolve`: `{"format", "game", "switched", "order", "off", "needs"}`. `switched`: `--on` and `--off` as
   `[{"id", "on"}]` (`[]` without them); a mod the profile has no entry of is read as if it had `{"id", "on"}`. `order`: the ids that load, in load order. `off`: each mod
   that is on and does not load, `{"id", "reason", "other", "text"}`: the resolver's reason (`not-installed`,

@@ -52,6 +52,10 @@ pub struct BuilderCx<'a> {
     pub game_input: Option<PathBuf>,
     /// The game version's folder (the built game).
     pub version_dir: Option<PathBuf>,
+    /// The Longshot release this builder carries (`v4.1.0`, `nightly-70-...`; none for a developer's build): what a
+    /// release of a mod is judged for when the version folder has no game built yet to say
+    /// ([`crate::compat::Here::of`]).
+    pub release: Option<String>,
     /// The builder's cache folder (LONGSHOT_CACHE): the mods installed from sources live in its `mods/` (fetched again by
     /// their hash when missing), with the sources' indexes and the media. A profile's manual mods are its own
     /// `mods/` folder, never here.

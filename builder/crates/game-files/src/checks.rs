@@ -11,6 +11,10 @@ use std::path::Path;
 /// The build of the game the patches, the site tables and the profiles were made for (main's build id, its start).
 pub const SUPPORTED_BUILD: &str = "e0f3ccfa";
 
+/// That build's whole id, as the game knows it (`host_sys::info::build_id`): what a mod's `game.builds` is matched
+/// against.
+pub const SUPPORTED_BUILD_ID: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
+
 /// Every module of an exefs is one the builder can read: an NSO (main.npdm aside, and a `.part` an unpack left).
 pub fn check_modules(exefs: &Path) -> Result<()> {
     for entry in std::fs::read_dir(exefs).at(exefs)? {
@@ -309,6 +313,12 @@ pub fn unresolved(done: &[romfs::StandIn]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_whole_build_id_is_the_supported_build() {
+        assert!(super::SUPPORTED_BUILD_ID.starts_with(super::SUPPORTED_BUILD));
+        assert_eq!(super::SUPPORTED_BUILD_ID.len(), 40);
+    }
+
     use super::*;
     use crate::nup::tests::{sample, scratch};
 
