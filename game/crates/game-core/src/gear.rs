@@ -8,6 +8,7 @@ use crate::{items, mem, quick_select, travel};
 
 const EQUIPMENT_LIST: u64 = 1;
 const MASK_CATEGORY: u64 = 9;
+const BOOTS_CATEGORY: u64 = 10;
 const ADULT: u64 = 0;
 const LIVE_TUNIC_SLOT: u64 = 1;
 
@@ -22,6 +23,8 @@ pub enum Slot {
     Tunic,
     /// The accessory assigned to D-pad Up.
     Accessory,
+    /// The special boots assigned to D-pad Down.
+    Boots,
 }
 
 impl Slot {
@@ -31,6 +34,7 @@ impl Slot {
             Self::Shield => b"EquipShield",
             Self::Tunic => b"EquipArmor",
             Self::Accessory => b"EquipHeadArmor",
+            Self::Boots => b"EquipBoot",
         })
     }
 
@@ -42,6 +46,15 @@ impl Slot {
             Self::Accessory => name.strip_prefix("Armor_Child_Mask_").is_some_and(|mask| {
                 matches!(mask, "Keaton" | "Skull" | "Spooky" | "Bunny" | "Goron" | "Zora" | "Gerudo" | "Truth")
             }),
+            Self::Boots => matches!(name, "Armor_Adult_HeavyBoot" | "Armor_Adult_HoverBoot"),
+        }
+    }
+
+    fn wear_category(self) -> Option<u64> {
+        match self {
+            Self::Accessory => Some(MASK_CATEGORY),
+            Self::Boots => Some(BOOTS_CATEGORY),
+            _ => None,
         }
     }
 }
@@ -55,7 +68,7 @@ pub struct Assignment {
     pub slot: Slot,
     /// The actor name, or empty for an unassigned slot or the default tunic.
     pub actor: String,
-    /// Whether the assigned accessory is worn. Other slots use false.
+    /// Whether the assigned accessory or boots are worn. Other slots use false.
     pub worn: bool,
 }
 
@@ -78,10 +91,8 @@ fn current_actor(context: quick_select::Context, slot: Slot) -> Option<String> {
     Some(quick_select::read_name(output, &mut buffer)?.to_owned())
 }
 
-fn worn(context: quick_select::Context) -> Option<bool> {
-    call::at(&mut OwnThread, Location::items_accessoryWorn, &[context.pouch, MASK_CATEGORY])
-        .ok()
-        .map(|value| value & 1 != 0)
+fn worn(context: quick_select::Context, category: u64) -> Option<bool> {
+    call::at(&mut OwnThread, Location::items_accessoryWorn, &[context.pouch, category]).ok().map(|value| value & 1 != 0)
 }
 
 /// Read the authoritative assignment. The PlayerStatus mirrors are updated by a later game frame.
@@ -91,7 +102,10 @@ pub fn assignment(slot: Slot) -> Option<Assignment> {
     if slot == Slot::Tunic && actor == "Armor_Adult_Normal" {
         actor.clear();
     }
-    let worn = slot == Slot::Accessory && !actor.is_empty() && worn(context)?;
+    let worn = match slot.wear_category() {
+        Some(category) if !actor.is_empty() => worn(context, category)?,
+        _ => false,
+    };
     Some(Assignment { age: context.age, slot, actor, worn })
 }
 
@@ -102,7 +116,9 @@ pub fn restore(assignment: &Assignment) -> bool {
     }
     let desired = (!assignment.actor.is_empty()).then_some(assignment.actor.as_str());
     apply(assignment.slot, desired)
-        && (assignment.slot != Slot::Accessory || desired.is_none() || set_worn(assignment.worn))
+        && (assignment.slot.wear_category().is_none()
+            || desired.is_none()
+            || set_worn(assignment.slot, assignment.worn))
         && self::assignment(assignment.slot).as_ref() == Some(assignment)
 }
 
@@ -120,7 +136,7 @@ pub fn available() -> bool {
         .all(|location| location.func().is_some())
 }
 
-/// Whether this build has the native accessory-wear operation.
+/// Whether this build has the native shortcut wear operation.
 pub fn wear_available() -> bool {
     available() && Location::items_setAccessoryWorn.func().is_some()
 }
@@ -130,6 +146,9 @@ pub fn eligible(slot: Slot, actor: &str) -> Option<bool> {
     let context = quick_select::context()?;
     if !slot.matches(actor) {
         return Some(false);
+    }
+    if slot == Slot::Boots {
+        return Some(context.age == ADULT && items::held(actor)? > 0);
     }
     if matches!(slot, Slot::Accessory) {
         // Category 9 masks share a pouch slot in the native equipment list. Both ages can use a carried mask.
@@ -203,28 +222,35 @@ pub fn apply(slot: Slot, desired: Option<&str>) -> bool {
     accepted && assignment(slot).is_some_and(|value| value.actor == desired.unwrap_or_default())
 }
 
-fn set_worn_inner(desired: bool) -> Option<()> {
+/// Whether the native shortcut's assignment is currently worn.
+pub fn is_worn(slot: Slot) -> Option<bool> {
+    slot.wear_category()?;
+    Some(assignment(slot)?.worn)
+}
+
+fn set_worn_inner(slot: Slot, desired: bool) -> Option<()> {
+    let category = slot.wear_category()?;
     let context = quick_select::context()?;
-    let actor = current_actor(context, Slot::Accessory)?;
-    if !Slot::Accessory.matches(&actor) {
+    let actor = current_actor(context, slot)?;
+    if !slot.matches(&actor) {
         return None;
     }
-    if worn(context)? == desired {
+    if worn(context, category)? == desired {
         return Some(());
     }
-    if (desired && eligible(Slot::Accessory, &actor) != Some(true)) || quick_select::context()? != context {
+    if (desired && eligible(slot, &actor) != Some(true)) || quick_select::context()? != context {
         return None;
     }
     let mut caller = OwnThread;
     let frame = name_frame(&mut caller, &actor)?;
     let enabled = u64::from(desired);
-    caller.call_at(Location::items_setAccessoryWorn.func()?, frame, &[context.pouch, MASK_CATEGORY, enabled]).ok()?;
+    caller.call_at(Location::items_setAccessoryWorn.func()?, frame, &[context.pouch, category, enabled]).ok()?;
     caller.call_at(Location::items_equipmentChanged.func()?, frame, &[context.pouch, frame, enabled]).ok()?;
     Some(())
 }
 
-/// Set the assigned accessory's worn state while preserving its assignment.
-pub fn set_worn(worn: bool) -> bool {
-    set_worn_inner(worn).is_some()
-        && assignment(Slot::Accessory).is_some_and(|value| !value.actor.is_empty() && value.worn == worn)
+/// Set the shortcut's worn state while preserving its assignment.
+pub fn set_worn(slot: Slot, worn: bool) -> bool {
+    set_worn_inner(slot, worn).is_some()
+        && assignment(slot).is_some_and(|value| !value.actor.is_empty() && value.worn == worn)
 }

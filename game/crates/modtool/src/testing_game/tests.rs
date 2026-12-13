@@ -3807,6 +3807,19 @@ changed.on("warn_at", () => {
   ]));
   if (value === 4) log.info(String(items.clearEquipment("accessory")));
   if (value === 5) log.info(String(items.selectNativeItem("Item_NayruLove")));
+  if (value === 8) log.info(JSON.stringify([
+    items.setEquipment("boots", "Armor_Adult_HeavyBoot"),
+    items.setEquipmentWorn("boots", true),
+  ]));
+  if (value === 9) log.info(JSON.stringify([
+    items.setEquipmentWorn("boots", false),
+    items.setEquipment("boots", "Armor_Adult_HoverBoot"),
+    items.equipmentWorn("boots"),
+    items.equipmentWorn("accessory"),
+  ]));
+  if (value === 10) log.info(JSON.stringify([
+    items.equipmentWorn("boots"), items.equipmentWorn("accessory"),
+  ]));
 });
 "#,
         r#"
@@ -3814,6 +3827,7 @@ const shield = "PlayerStatus.EquipShield";
 const mask = "PlayerStatus.EquipHeadArmor";
 const worn = "PlayerStatus.IsActiveHeadArmor";
 const mp = "PlayerStatus.MP";
+const boots = "PlayerStatus.EquipBoot";
 
 async function enter(game) {
   game.enterMap("test-field", { age: "child" })
@@ -3863,6 +3877,34 @@ export default {
     await game.frames(2);
     assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
     assert.equal(game.flag(worn), 1);
+  },
+  "stopping restores the worn boots and leaves the worn mask alone": async (game, assert) => {
+    await enter(game);
+    game.setState({ age: "adult" });
+    game.setHeld("Armor_Adult_HeavyBoot", 1).setHeld("Armor_Adult_HoverBoot", 1);
+    game.setFlag(worn, true, { kind: "bool" });
+    game.setSetting("warn_at", 8);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true]);
+    assert.equal(game.flag(boots), "Armor_Adult_HeavyBoot");
+    game.saveGame(0);
+    await game.frames(4);
+
+    game.setSetting("warn_at", 9);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true, false, true]);
+    assert.equal(game.flag(boots), "Armor_Adult_HoverBoot");
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.flag(boots), "Armor_Adult_HeavyBoot");
+    assert.equal(game.flag(mask), "Armor_Child_Mask_Keaton");
+    assert.equal(game.flag(worn), 1);
+    await game.turnOn();
+    game.setSetting("warn_at", 10);
+    await game.frames(2);
+    assert.deepEqual(JSON.parse(game.logs.at(-1).text), [true, true]);
   },
   "a later magic spend and player gear pick take precedence": async (game, assert) => {
     await enter(game);
@@ -3962,5 +4004,5 @@ export default {
         .replace(r#"["state.read", "ui.hud"]"#, r#"["state.read", "state.write", "items.read", "ui.hud"]"#);
     s.write("mod.toml", crate::testing::toml_of(&manifest));
     let r = run_dir(&s, None);
-    assert_eq!(r.counts(), (9, 0, 0), "{r:#?}");
+    assert_eq!(r.counts(), (10, 0, 0), "{r:#?}");
 }

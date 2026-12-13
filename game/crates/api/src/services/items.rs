@@ -1133,6 +1133,7 @@ fn native_slot(slot: EquipmentSlot) -> game_core::gear::Slot {
         EquipmentSlot::Shield => Slot::Shield,
         EquipmentSlot::Tunic => Slot::Tunic,
         EquipmentSlot::Accessory => Slot::Accessory,
+        EquipmentSlot::Boots => Slot::Boots,
     }
 }
 
@@ -1161,8 +1162,18 @@ impl ItemsApi for Services {
         self.change_native_gear(cx, slot, || game_core::gear::apply(slot, None))
     }
 
+    fn equipment_worn(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot) -> ApiResult<Option<bool>> {
+        let _ = cx.main()?;
+        Ok(game_core::gear::is_worn(native_slot(slot)))
+    }
+
+    fn set_equipment_worn(&self, cx: &mut CallCx<'_>, slot: EquipmentSlot, worn: bool) -> ApiResult<bool> {
+        let slot = native_slot(slot);
+        self.change_native_gear(cx, slot, || game_core::gear::set_worn(slot, worn))
+    }
+
     fn set_accessory_worn(&self, cx: &mut CallCx<'_>, worn: bool) -> ApiResult<bool> {
-        self.change_native_gear(cx, game_core::gear::Slot::Accessory, || game_core::gear::set_worn(worn))
+        self.set_equipment_worn(cx, EquipmentSlot::Accessory, worn)
     }
 
     fn native_item_eligible(&self, cx: &mut CallCx<'_>, item: &str) -> ApiResult<Option<bool>> {

@@ -273,7 +273,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.grant" | "items.pending" | "items.remove" => items.give,
         "items.held" => items.held,
         "items.equipmentEligible" | "items.setEquipment" | "items.clearEquipment" => game_core::gear::available(),
-        "items.setAccessoryWorn" => game_core::gear::wear_available(),
+        "items.equipmentWorn" => game_core::gear::available(),
+        "items.setEquipmentWorn" | "items.setAccessoryWorn" => game_core::gear::wear_available(),
         "items.nativeItemEligible" | "items.nativeItemSelected" | "items.selectNativeItem" => {
             game_core::quick_select::selection_available()
         }

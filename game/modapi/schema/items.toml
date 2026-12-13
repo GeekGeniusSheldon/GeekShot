@@ -106,6 +106,27 @@ params = [{ name = "slot", type = "EquipmentSlot", doc = "The native equipment s
 returns = { type = "bool", doc = "True when the change was made or the slot was already empty." }
 
 [[function]]
+name = "equipmentWorn"
+since = "0.1"
+permission = "items.read"
+contexts = ["mod"]
+doc = "Reads whether Link has activated the assigned boots or accessory. An empty slot returns false."
+params = [{ name = "slot", type = "EquipmentSlot", doc = "The boots or accessory slot." }]
+returns = { type = "bool?", doc = "Null for other slots or if no assignment can be read now." }
+
+[[function]]
+name = "setEquipmentWorn"
+since = "0.1"
+permission = "state.write"
+contexts = ["mod"]
+doc = "Changes the active state of the assigned boots or accessory without replacing its assignment. Longshot journals confirmed changes."
+params = [
+  { name = "slot", type = "EquipmentSlot", doc = "The boots or accessory slot." },
+  { name = "worn", type = "bool", doc = "True to put on, false to take off." },
+]
+returns = { type = "bool", doc = "True when the change was made or the assignment was already in the requested wear state." }
+
+[[function]]
 name = "setAccessoryWorn"
 since = "0.1"
 permission = "state.write"

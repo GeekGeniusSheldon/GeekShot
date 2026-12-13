@@ -191,6 +191,7 @@ values = [
   { name = "shield", doc = "The shield slot." },
   { name = "tunic", doc = "The tunic slot." },
   { name = "accessory", doc = "The accessory assigned to D-pad Up." },
+  { name = "boots", doc = "The footwear assigned to D-pad Down." },
 ]
 
 [[record]]
