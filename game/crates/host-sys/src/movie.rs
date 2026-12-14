@@ -52,6 +52,15 @@ pub fn action(live: i32) -> (i32, bool) {
     }
 }
 
+/// Record a cancellation handled by a pause editor while the game pad was held.
+pub fn pause_cancel() {
+    #[cfg(not(feature = "fake"))]
+    // SAFETY: the recorder guards its own state and takes no pointers.
+    unsafe {
+        crate::ffi::hos_input_movie_pause_cancel();
+    }
+}
+
 /// The action the game took at Link's update, for a recording (0 none).
 pub fn action_taken(action: i32) {
     #[cfg(not(feature = "fake"))]
@@ -148,12 +157,12 @@ pub fn menu(screen: u64, choice: &MenuChoice) {
 
 /// The next of a playing recording's menu choices for this screen at this frame; answer each with [`menu_done`].
 #[must_use]
-pub fn menu_take(screen: u64) -> Option<MenuChoice> {
+pub fn menu_take(screen: u64, pause: bool) -> Option<MenuChoice> {
     #[cfg(not(feature = "fake"))]
     {
         let mut m = crate::ffi::MovieMenu { f: 0, kind: 0, used: 0, screen: 0, button: 0, key: [0; 64] };
         // SAFETY: m is ours; the host fills it.
-        if unsafe { crate::ffi::hos_input_movie_menu_take(screen, &raw mut m) } == 0 {
+        if unsafe { crate::ffi::hos_input_movie_menu_take(screen, i32::from(pause), &raw mut m) } == 0 {
             return None;
         }
         m.key[63] = 0;
@@ -166,7 +175,7 @@ pub fn menu_take(screen: u64) -> Option<MenuChoice> {
     }
     #[cfg(feature = "fake")]
     {
-        crate::fake::movie_menu_take(screen)
+        crate::fake::movie_menu_take(screen, pause)
     }
 }
 

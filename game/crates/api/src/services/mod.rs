@@ -410,6 +410,7 @@ impl Services {
     pub fn mod_starting(&mut self, main: &MainThread, id: &ModId, m: &Arc<ModManifest>, grants: &Grants, system: bool) {
         self.manifests.get_mut().insert(id.clone(), Arc::clone(m));
         self.perms.get_mut().started(id.as_str(), grants.clone());
+        self.pause_menu_followers(id);
         let storage = self.storage.get_mut();
         // (any mod may write the game's state, so the journal follows the saves whatever it holds)
         storage.watch(main);
@@ -439,6 +440,7 @@ impl Services {
         self.journal.get_mut().undo(id);
         self.claims.get_mut().gone(id.as_str());
         self.perms.get_mut().gone(id.as_str());
+        self.pause_menu_followers(id);
         self.settings.get_mut().detach(id.as_str());
         self.running.get_mut().remove(id);
         Rc::make_mut(self.load_order.get_mut()).retain(|o| o != id);

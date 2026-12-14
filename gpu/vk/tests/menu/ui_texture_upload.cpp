@@ -17,8 +17,10 @@ struct { VkDevice device{}; bool hdr=false; bool offscreen=false; } dev;
 uint64_t retirement=0, timeline_done=0;
 uint64_t vk_retirement_value() { return retirement; }
 uint64_t vk_timeline_completed() { return timeline_done; }
-Col hdr10_of(Col c, float) { std::abort(); return c; }
+static float encoded_white;
+Col hdr10_of(Col c, float white) { encoded_white = white; return c; }
 bool srgb_target=false, coherent=false;
+std::atomic<bool> present_native_pq{false};
 int64_t presents=0;
 constexpr int kPresentSlotsMax = 8;   // (vk_internal.h's: ui_texture_upload_wiring checks it)
 #include "cut/uit_ring.inc"
@@ -117,6 +119,209 @@ void submit() {
 }
 static void logf(const char*, ...) {}   // (give_set's line, once: no log here)
 #include "cut/uit_uploader.inc"
+
+struct Vec2 { float x, y; };
+struct Vec4 { float x, y, z, w; };
+namespace paint { using ::Vec2; using ::Vec4; }
+struct Vertex { Vec2 pos, uv; Col col; };
+struct IntelDriverGate { ~IntelDriverGate() {} };
+struct List {};
+struct Offscreen {
+    const List* list;
+    VkImage image;
+    VkImageView view;
+    uint32_t w, h;
+    bool fresh;
+};
+struct Colours { bool hdr = false, srgb = false; float white = 0; };
+static bool painted_hdr, fresh;
+static VkImage last_painted;
+static bool draw_offscreen(VkCommandBuffer, const Offscreen& off, VkFormat, Colours& c) {
+    painted_hdr = c.hdr;
+    fresh = off.fresh;
+    last_painted = off.image;
+    return true;
+}
+static int builds, decode;
+static std::map<VkPipeline, VkPipelineColorBlendAttachmentState> blends;
+static VkResult extern_guarded_graphics(VkPipelineCache, const VkGraphicsPipelineCreateInfo* info, VkPipeline* pipeline) {
+    ++builds;
+    if (fault == "pipeline") return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    const auto* spec = info->pStages[1].pSpecializationInfo;
+    decode = 0;
+    if (spec) {
+        int constants[2];
+        require(spec->dataSize == sizeof constants && spec->mapEntryCount == 2, "colour conversion and alpha mode");
+        std::memcpy(constants, spec->pData, sizeof constants);
+        decode = constants[0];
+        const auto src = info->pColorBlendState->pAttachments[0].srcColorBlendFactor;
+        require(constants[1] == (src == VK_BLEND_FACTOR_ONE), "shader alpha mode matches the blend");
+    }
+    *pipeline = handle<VkPipeline>();
+    blends[*pipeline] = info->pColorBlendState->pAttachments[0];
+    return VK_SUCCESS;
+}
+static void check_blend(VkPipeline pipeline, VkBlendFactor source) {
+    const auto& blend = blends.at(pipeline);
+    require(blend.blendEnable && blend.srcColorBlendFactor == source &&
+            blend.dstColorBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, "colour is premultiplied exactly once");
+    require(blend.srcAlphaBlendFactor == VK_BLEND_FACTOR_ONE &&
+            blend.dstAlphaBlendFactor == VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA, "coverage accumulates over the destination");
+}
+#include "cut/uit_fixture.inc"
+;
+static float pushed_white;
+VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags stages,
+                                             uint32_t offset, uint32_t size, const void* values) {
+    require(stages == VK_SHADER_STAGE_FRAGMENT_BIT && offset == 16 && size == sizeof(float), "image shader paper white");
+    std::memcpy(&pushed_white, values, size);
+}
+#include "cut/uit_pause.inc"
+#include "cut/uit_vertices.inc"
+
+static VkPipeline choose_pipeline(VkCommandBuffer cmd, VkFormat format, VkPipeline pipe, const Texture* tex, const Colours& colours) {
+    struct { int gradient = -1; } c;
+#include "cut/uit_choose.inc"
+    return use;
+}
+
+static void check_pause() {
+    const auto cmd = handle<VkCommandBuffer>();
+    VkCommandBufferSubmitInfo infos[2]{};
+    infos[0].commandBuffer = handle<VkCommandBuffer>();
+    infos[1].commandBuffer = cmd;
+    VkSubmitInfo2 submission{};
+    submission.pCommandBufferInfos = infos;
+    List list;
+    PauseBody body{&list, 64, 36, {0.1f, 0}, {0.9f, 1}, {0.75f, 0.875f, 1, 1}, 11};
+    const auto target = VK_FORMAT_R8G8B8A8_UNORM;
+    auto publish = [&](bool ok) {
+        submission.commandBufferInfoCount = 2;
+        pause_body_submitted(submission, ok);
+    };
+    dev.hdr = true;
+    mkwvk::test_settings().hdr_paper_white = 240;
+    for (const char* fail : {"image", "view", "descriptor"}) {
+        fault = fail;
+        paint_pause_surface(cmd, body);
+        require(!pause_binding(target, 1, body.display).pipe, "a failed pause allocation stays hidden");
+    }
+    fault.clear();
+    paint_pause_surface(cmd, body);
+    require(painted_hdr && fresh, "HDR text uses the uploaded images' encoding");
+    submission.commandBufferInfoCount = 1;
+    pause_body_submitted(submission, true);
+    require(!pause_binding(target, 1, body.display).pipe, "an unrelated submission does not publish");
+    publish(false);
+    require(!pause_binding(target, 1, body.display).pipe, "a refused submission stays hidden");
+    paint_pause_surface(cmd, body);
+    require(fresh, "a refused submission did not change the layout");
+    publish(true);
+    fault = "pipeline";
+    require(!pause_binding(target, 1, body.display).pipe, "a pipeline failure skips the draw");
+    fault.clear();
+    require(!pause_binding(target, 1, body.display).pipe && builds == 1, "at most one pipeline attempt per frame");
+    ++presents;
+    paint_pause_surface(cmd, body);
+    require(fresh, "a second surface is independent of the last submitted one");
+    publish(true);
+    retirement = 29;
+    const auto sampled = pause_binding(target, 28, body.display);
+    require(sampled.back.x == 0.75f && sampled.back.y == 0.875f, "the native Back bounds follow the sampled surface");
+    require(sampled.pipe && sampled.white == 240 && decode == 3 && sampled.uv0.x == 0.1f, "retry, decode PQ for Expanded HDR");
+    check_blend(sampled.pipe, VK_BLEND_FACTOR_ONE);
+    require(pause_binding(VK_FORMAT_R16G16B16A16_SFLOAT, 28, body.display).pipe && decode == 2, "PQ into a linear scene");
+    require(pause_binding(VK_FORMAT_A2B10G10R10_UNORM_PACK32, 28, body.display).pipe && decode == 3, "a 10-bit target alone does not mean PQ");
+    present_native_pq = true;
+    require(pause_binding(VK_FORMAT_A2B10G10R10_UNORM_PACK32, 28, body.display).pipe && decode == 0, "native PQ stays PQ");
+    require(pause_binding(VK_FORMAT_B8G8R8A8_UNORM, 28, body.display).pipe && decode == 3, "native PQ does not extend to an SDR scene");
+    present_native_pq = false;
+    // A replay can still be recording its draw while frame generation submits the next overlay.
+    const auto old_image = views.at(sets.at(sampled.set));
+    body.display = 12;
+    body.uv0.x = 0.2f;
+    body.back = {};
+    mkwvk::test_settings().hdr_paper_white = 320;
+    paint_pause_surface(cmd, body);
+    require(last_painted != old_image, "an outstanding read still owns its pixels, even at the same size");
+    const auto before = pause_binding(target, 28, 11);
+    require(!pause_binding(target, 28, body.display).pipe, "a pending new visit must not bind the previous body");
+    require(before.back.x == 0.75f, "a pending write leaves Back bounds intact");
+    require(before.set == sampled.set && before.white == 240 && before.uv0.x == 0.1f, "a pending write leaves the old binding intact");
+    publish(true);
+    retirement = 31;
+    const auto after = pause_binding(target, 30, body.display);
+    require(after.back.z == 0.0f, "a new frame can drop the native Back bounds");
+    require(after.set != sampled.set && after.white == 320 && after.uv0.x == 0.2f, "a new submission publishes pixels and metadata together");
+    last_painted = VK_NULL_HANDLE;
+    require(!pause_binding(target, 30, 11).pipe, "an older marker must not draw a newer visit");
+    timeline_done = 28;
+    paint_pause_surface(cmd, body);
+    require(!last_painted && sets.size() == 2, "a delayed replay blocks reuse without growing the pool");
+    require(!pause_binding(target, 30, 13).pipe, "a busy GPU cannot borrow another visit's body");
+    timeline_done = 29;
+    paint_pause_surface(cmd, body);
+    require(last_painted == old_image && !fresh, "the completed replay releases its image with the submitted layout");
+    publish(false);
+    require(!pause_binding(target, 30, body.display).pipe, "a refused update cannot display the previous page");
+    body.w++;
+    paint_pause_surface(cmd, body);
+    require(fresh && !pause_binding(target, 30, body.display).pipe, "a resized image is private until submitted");
+    hide_pause_surface();
+    publish(true);
+    require(!pause_binding(target, 31, body.display).pipe, "a late submission cannot revive a hidden body");
+    hide_pause_surface();
+    presents += kFramesLater;
+    capture_until = 30;
+    reap(false);
+    require(sets.size() == 3, "a capture in flight still owns the painter's resources");
+    timeline_done = 30;
+    reap(false);
+    require(sets.size() == 1 && sets.count(after.set), "last replay read protects the old descriptor");
+    timeline_done = 31;
+    reap(false);
+    require(sets.empty() && images.empty() && views.empty(), "all hidden images are released");
+
+    // A window with only an sRGB view gives us a linear sample even on an SDR desktop.
+    dev.hdr = false;
+    srgb_target = true;
+    paint_pause_surface(cmd, body);
+    publish(true);
+    const auto srgb = VK_FORMAT_R8G8B8A8_SRGB;
+    require(pause_binding(target, 32, body.display).pipe && decode == 4, "encode linear samples for an SDR UNORM scene");
+    require(pause_binding(srgb, 32, body.display).pipe && decode == 0, "an sRGB attachment encodes the sample itself");
+    srgb_target = false;
+    paint_pause_surface(cmd, body);
+    publish(true);
+    require(pause_binding(srgb, 33, body.display).pipe && decode == 1, "decode an SDR UNORM sample before blending in linear light");
+    const auto matching = pause_binding(target, 33, body.display);
+    require(matching.pipe && decode == 0, "matching UNORM targets keep the original encoding");
+    check_blend(matching.pipe, VK_BLEND_FACTOR_ONE);
+    hide_pause_surface();
+    timeline_done = 33;
+    presents += kFramesLater;
+    reap(false);
+    require(sets.empty() && images.empty() && views.empty(), "the SDR images are released");
+}
+
+static void check_vertices() {
+    std::set<Ring*> in_flight;
+    for (presents = 1; presents <= kPresentSlotsMax; ++presents) {
+        start_lists(true);
+        // A world atlas, the pause body, eight animated pop-outs and the window all use the same allocator.
+        for (int i = 0; i < 11; ++i) {
+            Ring& r = next_vertices();
+            require(!r.buf, "a list cannot overwrite a buffer still in flight");
+            r.buf = handle<VkBuffer>();
+            in_flight.insert(&r);
+        }
+        start_lists(false);
+        require(!in_flight.count(&next_vertices()), "a paired capture has separate buffers");
+    }
+    presents = 1 + kRing;
+    start_lists(true);
+    require(in_flight.count(&next_vertices()), "a new frame reuses a completed list's storage");
+}
 static std::vector<uint8_t> pattern(unsigned w,unsigned h,bool alpha,unsigned seed) {
     std::vector<uint8_t> px((size_t)w*h*(alpha?1:4));
     for(unsigned y=0;y<h;y++) for(unsigned x=0;x<w;x++) {
@@ -167,8 +372,66 @@ static void finish(Texture& tex) {
     release(tex); reap(true);
     require(buffers.empty() && images.empty() && views.empty() && sets.empty() && dead.empty(),"retirement must release all resources");
 }
+static void check_image_targets() {
+    const auto target = VK_FORMAT_R8G8B8A8_UNORM;
+    const auto plain = pipeline_for(target, false);
+    check_blend(plain, VK_BLEND_FACTOR_SRC_ALPHA);
+    for (bool hdr : {false, true}) for (bool srgb : {false, true}) for (bool mask : {false, true}) {
+        if (hdr && srgb) continue;
+        Texture tex;
+        init_pixels(tex, mask, false, 1);
+        srgb_target = srgb;
+        dev.hdr = hdr;
+        encoded_white = pushed_white = 0;
+        mkwvk::test_settings().hdr_paper_white = 240;
+        require(upload({}, tex), "capture source upload");
+        submit();
+        dev.hdr = srgb_target = false;
+        mkwvk::test_settings().hdr_paper_white = 320;
+        Colours colours;
+        const auto pipe = choose_pipeline({}, target, plain, &tex, colours);
+        require(pipe != VK_NULL_HANDLE, "capture image pipeline");
+        check_blend(pipe, VK_BLEND_FACTOR_SRC_ALPHA);
+        if (mask || (!srgb && !hdr))
+            require(pipe == plain && !encoded_white && !pushed_white, "coverage and SDR UNORM need no conversion");
+        else if (srgb)
+            require(pipe != plain && decode == 4 && !pushed_white, "sRGB view samples are linear and need encoding");
+        else
+            require(pipe != plain && decode == 3 && pushed_white == 240 && encoded_white == 240, "PQ uses its upload paper white");
+        require(tex.pixels.empty(), "the original bytes are gone after upload");
+        colours.hdr = true;
+        colours.white = 320;
+        pushed_white = 0;
+        const auto live = choose_pipeline({}, target, plain, &tex, colours);
+        require(live != VK_NULL_HANDLE, "live image pipeline");
+        check_blend(live, VK_BLEND_FACTOR_SRC_ALPHA);
+        if (mask)
+            require(live == plain && !pushed_white, "HDR coverage uses only vertex colour");
+        else if (hdr)
+            require(live != plain && decode == 7 && pushed_white == 320.f / 240.f, "the live image follows paper white");
+        else
+            require(live != plain && decode == (srgb ? 6 : 5) && pushed_white == 320, "SDR images follow a live switch to HDR");
+        colours.hdr = false;
+        pushed_white = 0;
+        require(choose_pipeline({}, target, plain, &tex, colours) == pipe, "a live SDR target uses the same conversion as the shot");
+        colours.srgb = true;
+        const auto linear = choose_pipeline({}, VK_FORMAT_R8G8B8A8_SRGB, plain, &tex, colours);
+        if (mask || srgb)
+            require(linear == plain, "a linear sample in a linear target keeps its colour");
+        else
+            require(linear && linear != plain && decode == (hdr ? 2 : 1), "the sRGB view needs linear samples");
+        colours.srgb = srgb;
+        colours.hdr = hdr;
+        colours.white = 240;
+        require(choose_pipeline({}, target, plain, &tex, colours) == plain, "matching images need no shader conversion");
+        finish(tex);
+    }
+}
 static int run(const std::string& mode, bool is_coherent) {
     coherent=is_coherent;
+    if (mode == "pause") { check_pause(); return 0; }
+    if (mode == "capture") { check_image_targets(); return 0; }
+    if (mode == "vertices") { check_vertices(); return 0; }
     if(mode=="headless") dev.offscreen=true, retirement=7;   // (no window: RX_VK_SHOT_MENU's overlays, recorded on the timeline)
     const bool alpha=mode.rfind("alpha",0)==0;
     const bool dirty=mode.find("dirty")!=std::string::npos;
@@ -239,7 +502,7 @@ static int run_case(const char* name) {
 TEST_CASE("UI texture uploads and their retirement") {
   for (const char* cache : {"coherent", "noncoherent"})
     for (const char* c : {"rgba-create", "alpha-create", "rgba-dirty", "alpha-dirty", "failure-buffer", "failure-image", "failure-view",
-                          "failure-descriptor", "destroy", "ring-destroy", "idle", "headless"}) {
+                          "failure-descriptor", "destroy", "ring-destroy", "idle", "headless", "pause", "capture", "vertices"}) {
       const SelfRun r = run_self(std::string(c) + " " + cache);
       CHECK_MESSAGE(r.status == 0, c, " ", cache, ": ", r.out);
     }

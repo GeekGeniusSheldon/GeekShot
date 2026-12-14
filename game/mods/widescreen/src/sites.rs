@@ -8,13 +8,14 @@
 //! <https://github.com/NotRexed/Hookshot/pull/2843>.
 
 use std::cell::Cell;
+use std::sync::atomic::Ordering;
 
 use crate::layout as at;
 use crate::wide;
 use game_sites::{SiteCx, SiteFn};
 
-use crate::panes::GameMem;
-use crate::state::{forced, ui_scales, with_ui};
+use crate::panes::{GameMem, PaneMem};
+use crate::state::{RUNNING, forced, ui_scales, with_ui};
 use crate::{bg, picture, screen, title};
 
 thread_local! {
@@ -117,24 +118,55 @@ fn pane_dirty(cx: &mut SiteCx<'_, '_>) -> i32 {
 }
 
 /// `ui.paneNoParent`: the transform being made has no parent.
-fn pane_no_parent(cx: &mut SiteCx<'_, '_>) -> i32 {
+pub(crate) fn pane_no_parent(cx: &mut SiteCx<'_, '_>) -> i32 {
     PARENT.with(|p| p.set(0));
     cx.next()
 }
 
 /// `ui.paneParent`: the parent it multiplies by.
-fn pane_parent(cx: &mut SiteCx<'_, '_>) -> i32 {
+pub(crate) fn pane_parent(cx: &mut SiteCx<'_, '_>) -> i32 {
     let parent = wide::site_parent(cx.guest()).0;
     PARENT.with(|p| p.set(parent));
     cx.next()
 }
 
+/// The stock guide backgrounds are windows, separate from the prompt text and
+/// the picture drawer. Keep their top edge in place and trim only the bottom.
+fn fit_guide(pane: wide::Pane, half: f32) {
+    let Some(y) = pane.y().filter(|y| *y < 0.0) else { return };
+    let (Some((_, anchor)), Some(h), Some(sy)) = (pane.anchors(), pane.h(), pane.yy()) else { return };
+    let height = h * sy;
+    let top = y + anchor.back(height);
+    let visible = top + half;
+    if visible > 0.0
+        && visible < height
+        && let Some(name) = pane.name_ptr()
+        && (wide::guest_is(name, "W_GuideBg_00") || wide::guest_is(name, "W_GuideBg_01"))
+        && at::PANE_YY.write(pane.0, visible / h)
+    {
+        pane.set_y(top - anchor.back(visible));
+    }
+}
+
 /// `ui.panePlaced`: the pane's translation stored: noted, and moved by the plan.
-fn pane_placed(cx: &mut SiteCx<'_, '_>) -> i32 {
+pub(crate) fn pane_placed(cx: &mut SiteCx<'_, '_>) -> i32 {
     let pane = wide::site_placed(cx.guest()).0;
     let parent = PARENT.with(|p| p.replace(0));
-    let scope = screen::scope();
-    with_ui(|ui| ui.placed(&mut GameMem, pane, parent, scope));
+    let extra = if RUNNING.load(Ordering::Acquire) {
+        let scope = screen::scope();
+        if let Some(half) = scope.pause_half_height() {
+            fit_guide(wide::Pane(pane), half);
+        }
+        with_ui(|ui| {
+            ui.placed(&mut GameMem, pane, parent, scope);
+            ui.shape.mex
+        })
+    } else {
+        0.0
+    };
+    if let Some(offset) = game_core::menus::pause_pages::page_slide_offset(pane, extra) {
+        GameMem.set_x(pane, GameMem.x(pane) + offset * GameMem.xx(parent));
+    }
     cx.next()
 }
 
@@ -149,18 +181,19 @@ fn pane_size(cx: &mut SiteCx<'_, '_>) -> i32 {
 }
 
 /// `ui.pictureConstants`: the area title card's frame packed in strips, the pause menu's background in pieces.
-fn picture_constants(cx: &mut SiteCx<'_, '_>) -> i32 {
-    if !title::constants(cx.guest()) {
+pub(crate) fn picture_constants(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !RUNNING.load(Ordering::Acquire) || !title::constants(cx.guest()) {
         bg::constants(cx.guest());
     }
     cx.next()
 }
 
 /// `ui.pictureDraw`: their strips and pieces drawn before the drawer's own.
-fn picture_draw(cx: &mut SiteCx<'_, '_>) -> i32 {
-    if !title::draw(cx.guest()) {
+pub(crate) fn picture_draw(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !bg::drawing(wide::draw_site(cx.guest()).0) && (!RUNNING.load(Ordering::Acquire) || !title::draw(cx.guest())) {
         bg::draw(cx.guest());
     }
+    game_core::menus::pause_pages::mark_header_draw(cx.guest());
     cx.next()
 }
 
@@ -189,8 +222,8 @@ fn list_setup(cx: &mut SiteCx<'_, '_>) -> i32 {
     cx.next()
 }
 
-/// Every site the mod handles, and its handler.
-pub const HANDLERS: [(&str, SiteFn); 24] = [
+/// Sites installed only while the mod is running. Shared sites live in [`crate::hooks`].
+pub const HANDLERS: [(&str, SiteFn); 19] = [
     ("wide.outSize", out_size),
     ("wide.outSizeOther", out_size),
     ("wide.sceneSize", scene_size),
@@ -207,19 +240,14 @@ pub const HANDLERS: [(&str, SiteFn); 24] = [
     ("wide.savePicture", save_picture),
     ("ui.calcDirty", calc_dirty),
     ("ui.paneDirty", pane_dirty),
-    ("ui.paneNoParent", pane_no_parent),
-    ("ui.paneParent", pane_parent),
-    ("ui.panePlaced", pane_placed),
     ("ui.paneSize", pane_size),
-    ("ui.pictureConstants", picture_constants),
-    ("ui.pictureDraw", picture_draw),
     ("ui.layoutBuilt", layout_built),
     ("ui.listSetup", list_setup),
 ];
 
 /// The sites' names, as the manifest lists them.
-pub const SITES: [&str; 24] = {
-    let mut out = [""; 24];
+pub const SITES: [&str; HANDLERS.len()] = {
+    let mut out = [""; HANDLERS.len()];
     let mut i = 0;
     while i < HANDLERS.len() {
         out[i] = HANDLERS[i].0;
@@ -233,6 +261,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pause_guide_trims_the_bottom_while_keeping_its_top_edge() {
+        use host_sys::fake;
+
+        fake::reset();
+        let layout = 0x9000_0000;
+        let (res, names, name, pane) = (layout + 0x200, layout + 0x300, layout + 0x400, wide::Pane(layout + 0x600));
+        fake::map(layout, 0x1000);
+        assert!(at::PANE_LAYOUT.write(pane.0, layout));
+        assert!(at::LAYOUT_RES.write(layout, res));
+        assert!(at::LAYOUT_PANES.write(layout, pane.0));
+        assert!(at::RES_PANE_NAMES.write(res, names));
+        fake::write_u64(names, name);
+        fake::write(name, b"W_GuideBg_00\0");
+        assert!(at::PANE_H.write(pane.0, 126.0));
+        for (origin, y) in [(0, -960.0), (3, -1023.0), (6, -1086.0)] {
+            assert!(at::PANE_FLAGS.write(pane.0, origin << at::PANE_ORIGIN_SHIFT));
+            assert!(at::PANE_YY.write(pane.0, 0.84375));
+            assert!(pane.set_y(y * 0.84375));
+            fit_guide(pane, 1080.0 * 0.84375);
+            let h = pane.h().unwrap() * pane.yy().unwrap();
+            let top = pane.y().unwrap() + pane.anchors().unwrap().1.back(h);
+            assert!((top + 960.0 * 0.84375).abs() < 0.001);
+            assert!((top - h + 1080.0 * 0.84375).abs() < 0.001);
+        }
+        fake::reset();
+    }
+
+    #[test]
     fn every_wide_and_ui_site_of_the_list_is_handled() {
         let mut wanted: Vec<&str> = game_sites::SiteId::all()
             .map(game_sites::SiteId::name)
@@ -240,6 +296,7 @@ mod tests {
             .collect();
         wanted.sort_unstable();
         let mut handled: Vec<&str> = SITES.to_vec();
+        handled.extend(crate::hooks::ENGINE_CALLBACKS.iter().map(|&(site, _)| site));
         handled.sort_unstable();
         assert_eq!(handled, wanted);
     }

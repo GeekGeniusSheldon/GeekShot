@@ -234,6 +234,16 @@ impl Scan {
             .collect()
     }
 
+    /// String values of properties written as `name: "value"` anywhere in the module.
+    pub fn literal_properties<'a>(&'a self, name: &'a str) -> impl Iterator<Item = String> + 'a {
+        self.toks.iter().enumerate().filter_map(move |(i, t)| {
+            if self.text(*t) == name && self.kind(i + 1) == Kind::Colon {
+                return self.literal(i + 2);
+            }
+            None
+        })
+    }
+
     /// Whether a method of that name is called anywhere (`.name(`).
     #[must_use]
     pub fn calls_method(&self, name: &str) -> bool {

@@ -215,6 +215,14 @@ pub fn gradient(q: &Quad, p: [f32; 2]) -> [f32; 4] {
 
 /// The quad's premultiplied colour at pixel centre `p` (`main` of `ui_quad.frag`), before its clip.
 fn quad_color(q: &Quad, p: [f32; 2], tex: Option<(&Tex, bool)>) -> [f32; 4] {
+    let fade = || {
+        let [opaque, _, clear, _] = q.border;
+        if opaque == clear {
+            return 1.0;
+        }
+        let t = (clear - p[0]) / (clear - opaque);
+        if (0.0..=1.0).contains(&t) { t } else { 0.0 }
+    };
     let t = || {
         [
             ((p[0] - q.rect[0]) / (q.rect[2] - q.rect[0]).max(1e-6)).clamp(0.0, 1.0),
@@ -249,7 +257,7 @@ fn quad_color(q: &Quad, p: [f32; 2], tex: Option<(&Tex, bool)>) -> [f32; 4] {
         quad::GRADIENT => mul(gradient(q, p), coverage(sd_round_rect(p, q.rect, q.radii))),
         quad::MASK => {
             let s = tex.map_or([1.0; 4], |(t2, _)| sample(t2, uv(t())));
-            mul(q.color, s[0])
+            mul(q.color, s[0] * fade())
         }
         quad::IMAGE => {
             let s = tex.map_or([1.0; 4], |(t2, r8)| {
@@ -257,7 +265,7 @@ fn quad_color(q: &Quad, p: [f32; 2], tex: Option<(&Tex, bool)>) -> [f32; 4] {
                 if r8 { [1.0, 1.0, 1.0, s[0]] } else { s }
             });
             let pm = [s[0] * s[3], s[1] * s[3], s[2] * s[3], s[3]];
-            let k = coverage(sd_round_rect(p, q.rect, q.radii));
+            let k = coverage(sd_round_rect(p, q.rect, q.radii)) * fade();
             [pm[0] * q.color[0] * k, pm[1] * q.color[1] * k, pm[2] * q.color[2] * k, pm[3] * q.color[3] * k]
         }
         _ => {
@@ -454,8 +462,46 @@ pub fn render(f: &Frame, t: &Textures) -> Picture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{DrawList, Texture};
+    use crate::draw::{DrawList, Texture, Transform};
     use crate::style::rgba8;
+
+    #[test]
+    fn pause_preview_fades_in_both_directions_and_clips_at_the_band() {
+        for kind in [quad::MASK, quad::IMAGE] {
+            let mut q = Quad { kind, rect: [0.0, 0.0, 12.0, 10.0], color: [0.5; 4], ..Quad::default() };
+            assert_eq!(quad_color(&q, [4.0, 5.0], None), [0.5; 4]);
+            for (opaque, clear) in [(2.0, 10.0), (10.0, 2.0)] {
+                q.border = [opaque, 0.0, clear, 0.0];
+                for (x, alpha) in [(1.0, 0.0), (opaque, 0.5), (6.0, 0.25), (clear, 0.0), (11.0, 0.0)] {
+                    assert_eq!(quad_color(&q, [x, 5.0], None), [alpha; 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pause_preview_fade_follows_translation_and_scaling_about_a_pivot() {
+        let t = Transform { about: [4.0, 5.0], scale: 2.0, translate: [100.0, 7.0], alpha: 1.0 };
+        for (kind, texture) in [(quad::MASK, Texture::Page(1)), (quad::IMAGE, Texture::Image(1))] {
+            for (opaque, clear, at_left) in [(2.0, 10.0, 0.75), (10.0, 2.0, 0.25)] {
+                let mut list = DrawList::new();
+                let start = list.marks();
+                let q = Quad {
+                    kind,
+                    rect: [0.0, 0.0, 12.0, 10.0],
+                    color: [1.0; 4],
+                    border: [opaque, 0.0, clear, 0.0],
+                    ..Quad::default()
+                };
+                list.quad(q, texture);
+                list.transform_since(start, &t);
+                // The fade now spans x = 100 to 116 inside the transformed quad.
+                for (x, alpha) in [(98.0, 0.0), (104.0, at_left), (108.0, 0.5), (118.0, 0.0)] {
+                    assert_eq!(quad_color(&list.quads[0], [x, 12.0], None), [alpha; 4]);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_wide_faint_gradient_is_dithered_so_it_shows_no_bands() {

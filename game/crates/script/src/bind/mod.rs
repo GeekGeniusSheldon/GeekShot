@@ -604,6 +604,9 @@ fn api_on_handle(m: &ModState, ei: usize, h: Handle, args: &[Val]) -> JsResult<V
     let what = format!("{owner}.{}.on()", ev.name);
     sub_enter(m, &what, ev.permission, ev.feature)?;
     no_options(m, &what, args)?;
+    if let Some(Err(e)) = m.shared.full.with(|s| s.map(|s| s.check_handle_subscription(&m.id, h))) {
+        return Err(throw_api(m, &what, &e));
+    }
     let mut sub = plain_sub(SubKind::Event(ei), &args[0]);
     sub.handle = Some(h);
     subscribe(m, &what, sub)
@@ -1088,6 +1091,11 @@ struct CallHostImpl<'a> {
 }
 
 impl CallHost for CallHostImpl<'_> {
+    fn release_handle_events(&mut self, children: &[Handle]) {
+        let retired: std::collections::HashSet<_> = children.iter().copied().collect();
+        free_handle_subs(self.m, |handle| retired.contains(&handle));
+    }
+
     fn promise(&mut self) -> Promise {
         let m = self.m;
         let id = m.shared.promise_serial.get() + 1;
@@ -1394,9 +1402,12 @@ pub(crate) fn api_call(m: &ModState, fi: usize, this_handle: Option<Handle>, arg
     // a handle released: its events' subscriptions go with it (they would never fire again)
     if res.is_ok()
         && f.dispose
-        && let (Some(h), Some(ht)) = (this_handle, f.handle)
+        && let Some(h) = this_handle
+        && let Some(ht) = f.handle
     {
-        free_handle_subs(m, h, ht);
+        free_handle_subs(m, |handle| {
+            usize::from(handle.ty) == ht && handle.id == h.id && handle.generation == h.generation
+        });
     }
     let promise = frame_state.promise;
     let kept_as = frame_state.kept_as;
@@ -1528,19 +1539,14 @@ fn bytes_and_handles_as_text(m: &ModState, args: &[Val], vals: &mut [Value]) -> 
     Ok(again)
 }
 
-/// Lets go of every subscription to events of handle `h` (of handle type `ht`), as it is released.
-fn free_handle_subs(m: &ModState, h: Handle, ht: usize) {
-    let t = m.shared.tables;
+/// A released handle and any children retired with it no longer have live event subscriptions.
+fn free_handle_subs(m: &ModState, retired: impl Fn(Handle) -> bool) {
     let ids: Vec<u32> = m
         .bind
         .borrow()
         .subs
         .iter()
-        .filter(|s| {
-            s.func.is_some()
-                && matches!(s.kind, SubKind::Event(e) if t.events[e].handle == Some(ht))
-                && s.handle.is_some_and(|sh| sh.id == h.id && sh.generation == h.generation)
-        })
+        .filter(|s| s.func.is_some() && s.handle.is_some_and(&retired))
         .map(|s| s.id)
         .collect();
     for id in ids {

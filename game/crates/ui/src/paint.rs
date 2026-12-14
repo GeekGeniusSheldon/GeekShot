@@ -29,6 +29,8 @@ pub struct Hit {
     pub kind: Kind,
     /// Its box, target px: left, top, right, bottom.
     pub rect: [f32; 4],
+    /// Target pixels per virtual pixel, including this node's and its ancestors' transforms.
+    pub scale: f32,
     /// What of it shows (its Scrolls' views): empty when none.
     pub visible: [f32; 4],
     /// Its props.
@@ -78,6 +80,13 @@ impl Hit {
     #[must_use]
     pub fn takes_focus(&self) -> bool {
         self.kind.focusable() && !self.props.disabled || self.kind == Kind::List
+    }
+
+    /// Hit types which accept a pointer press, in paint order.
+    pub(crate) fn pointer_target(&self) -> bool {
+        self.kind.focusable()
+            || matches!(self.kind, Kind::Canvas | Kind::List)
+            || self.props.part == Some(crate::ops::Part::Handle)
     }
 
     /// A Section's title (the kit's: its `focusKey` starts "@section:"): a page's or a tab's focus starts at its first
@@ -421,6 +430,7 @@ impl P<'_, '_> {
             id,
             kind: Kind::Choice,
             rect: hit,
+            scale: s,
             visible: hit,
             props: Arc::clone(props),
             scrollers: Vec::new(),
@@ -624,6 +634,7 @@ impl P<'_, '_> {
         self.out.list.transform_since_in(marks, &t, clip);
         for h in self.out.hits.iter_mut().skip(hits) {
             h.rect = t.rect(h.rect);
+            h.scale *= t.scale;
             if let Some([left, right]) = h.span {
                 let moved = t.rect([left, 0.0, right, 0.0]);
                 h.span = Some([moved[0], moved[2]]);
@@ -777,6 +788,12 @@ impl P<'_, '_> {
         let handle = props.part == Some(crate::ops::Part::Handle);
         if self.inert == 0 && (kind.focusable() || matches!(kind, Kind::Scroll | Kind::List | Kind::Canvas) || handle) {
             let mut visible = r;
+            // A clipping container can hide a hit even when it isn't a scroller.
+            if clip != 0
+                && let Some(c) = self.out.list.clips.get(clip as usize)
+            {
+                visible = crate::draw::intersect(visible, c.rect);
+            }
             for sid in scrollers {
                 if let Some(h) = self.out.hits.iter().find(|h| (h.serial, h.id) == *sid) {
                     visible = crate::draw::intersect(visible, h.visible);
@@ -787,6 +804,7 @@ impl P<'_, '_> {
                 id,
                 kind,
                 rect: r,
+                scale: s,
                 visible,
                 props: Arc::clone(&props),
                 scrollers: scrollers.to_vec(),

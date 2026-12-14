@@ -211,6 +211,11 @@ pub enum Surface {
     Settings,
     /// The mod's debug page, the whole screen.
     Debug,
+    /// Content of this mod's registered pause page.
+    Pause {
+        /// Hash of the page's id, compared only within this mod.
+        id: u64,
+    },
     /// The whole screen, over everything else: the engine's own screens alone (the start-up screen,
     /// `longshot-game` `screens`). No batch mounts it ("screen" is no surface a mod names): the engine sends its mount.
     Screen,
@@ -234,6 +239,7 @@ impl Surface {
             Surface::World => "gfx.world",
             Surface::Window { .. } => "ui.window",
             Surface::Settings | Surface::Debug => "ui.settings",
+            Surface::Pause { .. } => "ui.pausemenu",
             Surface::Screen | Surface::ScreenOverHost => "engine",
         }
     }
@@ -1429,9 +1435,10 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         Some("settings" | "debug" | "world") => &[],
         Some("slot") => &["hash"],
         Some("map") => &["map"],
+        Some("pause") => &["id"],
         _ => {
             return Err(
-                "its surface is \"hud\", \"window\", \"settings\", \"debug\", \"world\", \"slot\" or \"map\"".into()
+                "its surface is \"hud\", \"window\", \"settings\", \"debug\", \"pause\", \"world\", \"slot\" or \"map\"".into(),
             );
         }
     };
@@ -1486,6 +1493,17 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         },
         Some("window") => {
             Surface::Window { focus: get("focus").map(|v| boolean(v, "focus")).transpose()?.unwrap_or(false) }
+        }
+        Some("pause") => {
+            let id = get("id")
+                .and_then(Value::as_str)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 48
+                        && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+                })
+                .ok_or("a pause mount needs a registered page id")?;
+            Surface::Pause { id: slot_hash("", id) }
         }
         Some("settings") => Surface::Settings,
         _ => Surface::Debug,

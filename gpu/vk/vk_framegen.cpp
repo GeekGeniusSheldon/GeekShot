@@ -120,6 +120,7 @@ struct Job {
     int64_t at;
     uint64_t value;   // (the recording that makes its frames)
     int64_t queued;   // (when framegen_queue handed it to the display thread)
+    uint64_t pause_display;   // visit already painted into this set, zero for presenter fallback
 };
 struct Pipe {
     VkDescriptorSetLayout set = VK_NULL_HANDLE;
@@ -911,7 +912,7 @@ void display_main() {
         antilag_present_frame = (timed ? j.set->game[f] : f == j.set->made) ? j.set->antilag_id : 0;
         present_defer_into = &s.pending[k];
         const int64_t t0 = now_ns();
-        present_image(j.set->show_image[f], fg.w, fg.h, nullptr, j.set->show_view[f], false, true, fg.color_format);
+        present_image(j.set->show_image[f], fg.w, fg.h, nullptr, j.set->show_view[f], false, true, fg.color_format, j.pause_display);
         present_defer_into = nullptr;
         s.pending[k].game = timed ? j.set->game[f] : f == j.set->made;   // (RX_VK_PRESENT_PROBE's columns, as at its copy)
         s.pending[k].set = s.id;
@@ -1142,7 +1143,7 @@ void display_main() {
                 // (NVIDIA Reflex: the set's game frame is presented as the game frame it was made at, made frames as none)
                 reflex_present_frame = (timed ? j.set->game[f] : f == j.set->made) ? j.set->reflex_id : 0;
                 antilag_present_frame = (timed ? j.set->game[f] : f == j.set->made) ? j.set->antilag_id : 0;
-                present_image(j.set->show_image[f], fg.w, fg.h, nullptr, j.set->show_view[f], false, true, fg.color_format);
+                present_image(j.set->show_image[f], fg.w, fg.h, nullptr, j.set->show_view[f], false, true, fg.color_format, j.pause_display);
             }
             fg_latency_note(j.at, t, timed ? j.set->game[f] : f == j.set->made, j.set->reflex_id,
                             s.ahead ? s.pending[k].swapchain : VK_NULL_HANDLE, s.ahead ? s.pending[k].swapchain_generation : 0);   // (RX_VK_FG_LATENCY_LOG)
@@ -2457,10 +2458,10 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     return true;
 }
 
-void framegen_queue(uint64_t value) {
+void framegen_queue(uint64_t value, uint64_t pause_display) {
     if (!fg.recorded) return;
     std::lock_guard lk(fg.mu);
-    fg.jobs.push_back({fg.recorded, fg.recorded_at, value, now_ns()});
+    fg.jobs.push_back({fg.recorded, fg.recorded_at, value, now_ns(), pause_display});
     fg.recorded = nullptr;
     fg.cv.notify_all();
 }

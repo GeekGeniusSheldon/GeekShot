@@ -4,7 +4,7 @@
 // mod's types/ folder (types/longshot-testing.d.ts). Types only: a test imports them with `import type`.
 declare module "longshot/testing" {
   import type { ActorInfo, ActorQuery, Age, ErrorName, Feature, GameState, GrantResult, ItemReason, LiftState,
-    PadButton, PadButtons, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
+    PadButton, PadButtons, PauseMenuStockTab, PauseMenuFooterShortcut, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
     Version } from "longshot";
 
   /** longshot/stats' StatsDetail. */
@@ -861,8 +861,9 @@ declare module "longshot/testing" {
     /** The action ring takes a mod's prompt (showActionPrompt) there (the default) or not (false: a game build without
      *  the ring's sites, where showActionPrompt throws NotAvailableError). */
     allowActionPrompt(on?: boolean): this;
-    /** The game's own pause (its pause menu, or the game over screen) held or let go: game.paused tells it at the next
-     *  frame. state().mode is the test's to set (setState). */
+    /** Change the native pause state without building or destroying a menu. game.paused observes it on the next
+     *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
+     *  closing and reopening. state().mode is the test's to set (setState). */
     setGamePaused(on?: boolean): this;
     /** The game shows or hides its own HUD (a cutscene's): HUD roots mounted with hideWithGame (the default) are hidden
      *  while it is hidden (ui.hud() leaves them out). */
@@ -1413,10 +1414,6 @@ declare module "longshot/testing" {
     playAnswer?: number;
   }
 
-  /** The fake game's menus (`game.menu`): the fake game's alone. setLang, setGameLang and pauseButtons are for any mod;
-   *  the rest is the Insert menu as the renderer hosts it (`longshot/settings-host`), for the system mods that draw it
-   *  or read it (`settings.host`, docs/modding/system-mods.md). Each call returns the menu, for chaining:
-   *  `game.menu.declare(decls).open()`. */
   /** A marker as the game draws it (`game.map.markers`). */
   export interface FakeMapMarker {
     readonly layer: string;
@@ -1471,14 +1468,44 @@ declare module "longshot/testing" {
     readonly naviSaid: readonly { readonly line: string; readonly ifIdle: boolean }[];
   }
 
+  /** A stock tab by name or a mod page with its current caption. */
+  export type FakePausePage = PauseMenuStockTab | { readonly owner: string; readonly id: string; readonly label: string };
+  /** Omitting owner selects a page belonging to the mod under test. */
+  export type FakePauseTarget = PauseMenuStockTab | { readonly owner?: string; readonly id: string };
+
+  /** The fake game's menus (`game.menu`). Any mod can set the language and test the pause menu.
+   *  The Insert menu controls are for system mods that draw or read it through `longshot/settings-host`
+   *  (`settings.host`, docs/modding/system-mods.md). Chain actions with `game.menu.declare(decls).open()`. */
   export interface FakeMenu {
     /** The menu's language as a code ("pt-BR"): what longshot/i18n's t looks texts up in ("en" until set). */
     setLang(code: string): this;
     /** The language the game runs in, one of its codes ("fr"): longshot/i18n's tGame and gameLang, and content.read's
      *  own ("en-US" until set). A mod reads it at its start, so set it before the first frame. */
     setGameLang(code: string): this;
-    /** The texts of the buttons the mods put on the pause menu, in the page's order. */
+    /** The mod buttons added to the stock System page with pauseMenu.addButton(), in display order. */
     readonly pauseButtons: readonly string[];
+    /** Visible pause tabs in navigation order. */
+    readonly pausePages: readonly FakePausePage[];
+    /** The selected tab, or null when the pause menu is closed. */
+    readonly activePage: FakePausePage | null;
+    /** Open a fresh pause menu on a tab (default Items). Use await game.frames(1) to deliver events. */
+    openPause(page?: FakePauseTarget): this;
+    /** Select a visible tab on the open menu. The fake game completes the turn immediately. */
+    selectPage(page: FakePauseTarget): this;
+    /** Close the current pause menu and discard pending presses. Advance a frame to deliver onExit. */
+    closePause(): this;
+    /** Visible mod actions on the selected page, starting next to Back. Includes disabled actions.
+     *  Omits Back itself. Empty when closed or on a stock tab. */
+    readonly pauseFooter: readonly {
+      readonly label: string;
+      readonly button: PauseMenuFooterShortcut | null;
+      readonly enabled: boolean;
+    }[];
+    /** Click a visible action by zero-based index in pauseFooter. A click cancels a held row, closes
+     *  the dropdown and finishes editing. An unavailable action has no effect. Advance a frame to deliver pressed. */
+    pressFooter(index: number): this;
+    /** Press and release a footer shortcut on the selected page. */
+    pressFooterButton(button: PauseMenuFooterShortcut): this;
     /** System mods: the test's own settings from now on (a native mod's, `system/menu-test`), each at its default:
      *  the rows the menu reads from settingsHost. */
     declare(decls: readonly FakeMenuDeclaration[]): this;

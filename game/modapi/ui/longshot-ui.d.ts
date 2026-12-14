@@ -6,6 +6,8 @@
 declare module "longshot/ui" {
   import type { Event, Frame, Handle, SettingId, SettingValue } from "longshot";
   import type { Actor, ActorEvent, ActorInfo } from "longshot";
+  import type { PauseMenuFooterButton, PauseMenuFooterOptions, PauseMenuPage, PauseMenuPageOptions,
+    PauseMenuPagePlacement, PauseMenuPress } from "longshot";
 
   // ---- what the Canvas, the icons and the world take ----
 
@@ -538,6 +540,43 @@ declare module "longshot/ui" {
      *  its root's exit: the handle's isMounted turns false. */
     for?: number;
   }
+  /** Mount one optional body inside a page registered by this mod (ui.pausemenu). Only surface and id are
+   *  accepted. The game supplies the frame, font, scaling and transitions. Keep Window, World and Slot outside
+   *  the body. See docs/modding/pause-menu.md#adding-a-page. */
+  export interface PauseMountOptions {
+    surface: "pause";
+    /** The same id passed to pauseMenu.addPage before mounting. */
+    id: string;
+  }
+  /** One footer action. Supply a stable key for actions that can move or be replaced. */
+  export interface PauseMenuAction extends PauseMenuFooterOptions {
+    readonly key?: Key;
+    readonly visible?: boolean;
+    readonly enabled?: boolean;
+    readonly onPress: (event: PauseMenuPress) => void;
+  }
+  /** Use once inside page.mount(). Its children fill the existing pane. Removing the component
+   *  releases only its own actions. Back is provided by the game. Also exported by longshot/ui/kit. */
+  export function PauseMenu(props: { actions?: readonly PauseMenuAction[]; children?: UiNode }): UiNode;
+  /** A registered tab that owns its optional body and footer. Keep it across menu closes.
+   *  Use isActive(), onEnter.on(listener) and onExit.on(listener) to follow the selected body.
+   *  setVisible(false) keeps the registration and its state. release() or [Symbol.dispose]() unmounts the body,
+   *  removes the tab and releases its actions. A repeated release is safe. Other calls after release throw
+   *  StaleHandleError. Stopping the mod cleans up the registration, body and actions. */
+  export interface PausePage extends Handle, Pick<PauseMenuPage, "onEnter" | "onExit" | "isActive" | "setLabel" | "setVisible"> {
+    /** Mount once, then use the returned handle's update() to change the contents. unmount() leaves a blank
+     *  body and allows another mount. isMounted and isOpen do not indicate which tab is active. */
+    mount(element: UiElement): Mounted;
+    /** Adds an action beside Back. Subscribe with pressed.on(listener). The handle exposes setLabel(),
+     *  setVisible(), setEnabled() and release(). Hidden and disabled actions keep their shortcut until release. */
+    addFooterButton(options: PauseMenuFooterOptions): PauseMenuFooterButton;
+  }
+  /** Register a tab through game.pauseMenu.addPage with ui.pausemenu. Call once at startup, outside rendering.
+   *  For example, createPausePage({ id: "journal", label: "Journal" }, { before: "items" }).
+   *  Choose before or after a stock tab, or omit placement to append after System. The body starts blank
+   *  with Back in the footer. Mount <PauseMenu actions={...}> for declarative actions or call
+   *  page.addFooterButton(options). Both forms use game.pauseMenu.addFooterButton. */
+  export function createPausePage(options: PauseMenuPageOptions, placement?: PauseMenuPagePlacement): PausePage;
   export interface Mounted {
     update(element: UiElement): void;
     open(): void;
@@ -547,7 +586,10 @@ declare module "longshot/ui" {
     unmount(): void;
     [Symbol.dispose](): void;
   }
-  export function mount(element: UiElement, options?: MountOptions): Mounted;
+  /** Mount a UI tree and keep the handle to update() or unmount() it. A pause body stays mounted across tab
+   *  changes. The selected tab controls visibility. createPausePage handles cleanup on release. When using
+   *  pauseMenu.addPage directly, unmount the body before releasing the page. */
+  export function mount(element: UiElement, options?: MountOptions | PauseMountOptions): Mounted;
   export interface NotifyOptions {
     /** Replaces this mod's notice of the same key that still shows, and starts its time again (at most 64 bytes). */
     key?: string;
@@ -638,6 +680,7 @@ declare module "longshot/ui/jsx-runtime" {
 }
 
 declare module "longshot/ui/kit" {
+  export { PauseMenu, type PauseMenuAction } from "longshot/ui";
   import type { SettingId } from "longshot";
   import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
   import type { TabsBase } from "longshot/ui";

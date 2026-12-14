@@ -407,6 +407,11 @@
   const mods = {
     self: native.self,
     inspect,
+    inspectPause() { inMod("inspectPause()"); return deepFreeze(native.inspectPause()); },
+    selectPausePage(key) {
+      inMod("selectPausePage()");
+      return native.selectPausePage(text("longshot/mods selectPausePage()", key, "a tab key"));
+    },
     logs(id) { inMod("logs()"); return deepFreeze(native.logs(modId("logs()", id))); },
     restart(id) { inMod("restart()"); return native.restart(modId("restart()", id)); },
     setEnabled(id, on) {

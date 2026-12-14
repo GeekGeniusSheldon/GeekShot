@@ -240,7 +240,7 @@ impl Services {
         if ops.is_empty() {
             return;
         }
-        let grants = Grants { hud: true, window: false, settings: false, world: false };
+        let grants = Grants { hud: true, window: false, settings: false, world: false, pause: false };
         let batch = format!("[{}]", ops.join(","));
         if let Err(why) = self.ui_commit_text(&ModId::new(ID), grants, &batch, &[], &mut |_| false) {
             host_sys::log::warn(&format!("ui: the notices could not be drawn: {why}"));

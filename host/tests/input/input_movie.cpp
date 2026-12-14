@@ -340,11 +340,16 @@ TEST_CASE("the glue, a process a scenario") {
         CHECK((val(l[0], "profile") == "route" && val(l[0], "save") == "kokiri-start"));
         bool yaw = false;
         for (size_t i = 1; i < l.size(); i++) {
-            CHECK((!l[i].count("w") && !l[i].count("in") && val(l[i], "cmd") != "focus" && val(l[i], "cmd") != "itemkey"));
+            CHECK((!l[i].count("w") && !l[i].count("in") && !l[i].count("screen") && !l[i].count("button") &&
+                   val(l[i], "cmd") != "focus" && val(l[i], "cmd") != "itemkey"));
             yaw |= val(l[i], "cmd") == "view" && l[i].count("yaw");
         }
         CHECK(yaw);
-        Out p = run({{"HOS_INPUT_PLAY", route}, {"SCRAMBLE", "1"}, {"VIEWDRIFT", "100"}}, 170);
+        const auto tabs = of(l, "tab");
+        REQUIRE(tabs.size() == 1);
+        CHECK(val(tabs[0], "page") == "system");
+        Out p = run({{"HOS_INPUT_PLAY", route}, {"SCRAMBLE", "1"}, {"VIEWDRIFT", "100"}, {"MENUSCREEN", "111"}}, 170);
+        CHECK(p.menu == std::vector<Row>{{"82", "2", "0", "tab:system"}});
         for (int fr = 21; fr < 150; fr++) CHECK(p.at("VIEW", fr)[0] == g(0.25 * fr));
         CHECK(p.log("playback over at frame 129 of 129: 0 of 129 updates of Link's apart"));
     }

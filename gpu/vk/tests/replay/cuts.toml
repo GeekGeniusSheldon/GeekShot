@@ -477,6 +477,10 @@ block = "bool occ_queries_on()"
 source = "gpu/vk/vk_replay.cpp"
 parts = [{between = ["bool submit_retry_on() {", "// (longshot) The present gate ("]}, {block = "VkResult submit_or_retry(const VkSubmitInfo2& "}]
 
+[[submit_or_retry.mutant]]
+name = "a refused pause surface published"
+replace = [["ui::pause_body_submitted(si, res == VK_SUCCESS);", "ui::pause_body_submitted(si, true);"]]
+
 # (batch 23-24: the timeline values the submit and present paths take, ordered, direct and queued)
 [tm_do_submit]
 source = "gpu/vk/vk_replay.cpp"

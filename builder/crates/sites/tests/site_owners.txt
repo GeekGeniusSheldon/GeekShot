@@ -34,6 +34,7 @@ camera.lockOnYaw	core
 camera.lockOnPitch	core
 menu.focus	core
 menu.update	core
+pausePages.turn	core
 pauseButtons.layout	core
 pauseButtons.screen	core
 pauseButtons.page	core

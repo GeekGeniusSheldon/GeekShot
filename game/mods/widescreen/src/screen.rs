@@ -35,8 +35,8 @@ const MINIMAP_FRAME: [f32; 4] = [1200.0, 1860.0, -1040.0, -360.0];
 thread_local! {
     /// The PlayerStatus screen owns its item text calculations on this thread.
     static PLAYER_STATUS: Cell<bool> = const { Cell::new(false) };
-    /// The map screen's scope on this thread, while its update runs (the panes it places read it).
-    static SCOPE: Cell<Scope> = const { Cell::new(Scope { map: MapMode::Unscoped, minimap: IDENTITY }) };
+    /// Placement overrides for the duration of a screen's update.
+    static SCOPE: Cell<Scope> = const { Cell::new(Scope { map: MapMode::Unscoped, minimap: IDENTITY, pause_fit: None }) };
     /// The map screens this thread updated last, and the map each drew (`refresh_map_mode`'s ring).
     static SEEN: Cell<([(u64, MapMode); 4], usize)> = const { Cell::new(([(0, MapMode::Unscoped); 4], 0)) };
 }
@@ -137,6 +137,17 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         }
         return u;
     }
+    // The common backdrop, page and overlay retain their own projections across HUD layout
+    // changes. Fit each against its actual projection so all three keep the same edges.
+    if matches!(vtable, game_core::layout::menus::PAUSE_BODY_VTABLE | game_core::layout::menus::PAUSE_OVERLAY_VTABLE)
+        || (vtable != 0 && vtable == game_core::locations::Location::wide_keepCommon.addr())
+    {
+        let pause_fit = game_core::mem::read::<f32>(screen, crate::layout::HUD_PROJECTION)
+            .filter(|&mx| mx.is_finite() && mx >= crate::layout::UI_M00)
+            .map(|mx| crate::layout::UI_M00 / mx);
+        u.previous = Some(SCOPE.with(|c| c.replace(Scope { pause_fit, ..c.get() })));
+        return u;
+    }
     let hidden = HUD_HIDDEN.load(Ordering::Relaxed);
     if !game_core::map::is_map_vtable(vtable) {
         if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
@@ -166,7 +177,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     } else {
         IDENTITY
     };
-    SCOPE.with(|c| c.set(Scope { map: mode, minimap }));
+    SCOPE.with(|c| c.set(Scope { map: mode, minimap, pause_fit: None }));
     u.previous = Some(previous);
     if mini && (hidden || by_a_mod) {
         u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
@@ -422,12 +433,65 @@ mod tests {
     }
 
     #[test]
+    fn pause_body_backdrop_and_hearts_keep_the_same_frame_when_the_hud_layout_changes() {
+        use crate::panes::fake::FakeMem;
+        use crate::ui::{TickIn, Ui};
+        use game_core::layout::menus::{PAUSE_BODY_VTABLE, PAUSE_OVERLAY_VTABLE};
+
+        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        fake::reset();
+        fake::map(MAP, 0x3000);
+        let common = 0x9200_0000;
+        locations::set(Location::wide_keepCommon, common);
+        for (vtable, name) in
+            [(PAUSE_OVERLAY_VTABLE, "MenuOverlay_00"), (PAUSE_BODY_VTABLE, "PlusMenu_00"), (common, "Common_00")]
+        {
+            fake::write_u64(MAP, vtable);
+            let mut ui = Ui::new();
+            let mut mem = FakeMem::default();
+            let root = 0x1_0000;
+            for ratio in [4.0 / 3.0, 16.0 / 10.0] {
+                let input = |hud_layout| TickIn {
+                    ratio,
+                    hud_layout,
+                    menus_extended: false,
+                    keep_mask: 0,
+                    keep_forced: false,
+                    placements: [DEFAULT_PLACEMENT; 3],
+                };
+                for (before, after) in [(0, 1), (1, 0), (1, 2)] {
+                    // The screen retains its original projection when the planner rebuilds the menu.
+                    let old = ui.tick(&input(before), &mem);
+                    fake::write_u32(MAP + layout::HUD_PROJECTION, (layout::UI_M00 * old.qx).to_bits());
+                    ui.tick(&input(after), &mem);
+                    mem.add(root, 0x3000, (name, "RootPane"), [0.0, 0.0, 3840.0, 2160.0]);
+                    let prior = scope();
+                    RUNNING.store(true, Ordering::Release);
+                    let update = hud_update_begin(MAP);
+                    ui.placed(&mut mem, root, 0, scope());
+                    hud_update_end(update);
+                    RUNNING.store(false, Ordering::Release);
+                    assert_eq!(scope(), prior, "the next screen keeps its own fit");
+                    let pane = mem.get(root);
+                    assert!((pane.xx * old.qx - 1.0).abs() < 1e-5, "{name} width at {ratio}, HUD {before} to {after}");
+                    assert!((pane.yy * old.qy - ratio / (16.0 / 9.0)).abs() < 1e-5);
+                    let disabled = hud_update_begin(MAP);
+                    assert_eq!(scope(), prior, "no pause override when Widescreen is off");
+                    hud_update_end(disabled);
+                }
+            }
+        }
+        locations::reset();
+        fake::reset();
+    }
+
+    #[test]
     fn while_the_mod_is_off_an_update_changes_nothing() {
         let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
         let u = hud_update_begin(0x9000_0000);
         assert!(u.collapsed.is_none() && u.previous.is_none());
         hud_update_end(u);
-        assert_eq!(scope(), Scope { map: MapMode::Unscoped, minimap: IDENTITY });
+        assert_eq!(scope(), Scope { map: MapMode::Unscoped, minimap: IDENTITY, pause_fit: None });
         assert!(!toggle_hud(), "no toggle while off");
     }
 

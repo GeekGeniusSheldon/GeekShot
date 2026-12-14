@@ -63,6 +63,8 @@ const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
     (
         "longshot/ui",
         &[
+            ("PauseMenu", "ui.pausemenu"),
+            ("createPausePage", "ui.pausemenu"),
             ("hideGameHud", "camera.write"),
             ("notify", "ui.hud"),
             ("project", "state.read"),
@@ -71,6 +73,19 @@ const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
             ("useGame", "state.read"),
         ],
     ),
+    (
+        "longshot/mods",
+        &[
+            ("inspect", "mods.inspect"),
+            ("inspectPause", "mods.inspect"),
+            ("logs", "mods.inspect"),
+            ("reload", "mods.control"),
+            ("restart", "mods.control"),
+            ("selectPausePage", "mods.control"),
+            ("setEnabled", "mods.control"),
+        ],
+    ),
+    ("longshot/ui/kit", &[("PauseMenu", "ui.pausemenu")]),
     ("longshot/net", &[("connect", "net"), ("fetch", "net")]),
 ];
 
@@ -328,7 +343,7 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
     let deps: HashMap<&str, DepKind> = manifest.dependencies.iter().map(|d| (d.id.as_str(), d.kind)).collect();
     let shipped_names: BTreeSet<&str> = shipped.iter().map(|f| f.rel.as_str()).collect();
     let mut used = Uses::new();
-    let mut handle_used = BTreeSet::new();
+    let mut possibly_used = BTreeSet::new();
     let mut frame_uses = 0usize;
     let mut read_any = false;
     for f in sources(shipped) {
@@ -427,10 +442,11 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
         if scan.bindings.iter().any(|b| b.specifier.starts_with("longshot")) {
             for (name, perm) in &members().handle_methods {
                 if scan.calls_method(name) {
-                    handle_used.insert(*perm);
+                    possibly_used.insert(*perm);
                 }
             }
         }
+        let mut mounts_ui = false;
         for u in scan.uses() {
             let bind = &scan.bindings[u.binding];
             let line = scan.pos(u.at);
@@ -487,6 +503,7 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                     uses_perm(&format!("{short}.{name}"), perm, &mut used);
                 }
                 if bind.specifier == "longshot/ui" {
+                    mounts_ui |= name == "mount";
                     if let Some((_, perm)) = UI_SURFACES.iter().find(|(n, _)| *n == name) {
                         // (a Window is also a debug page's root, mounted on "debug" with ui.settings: the source's
                         //  mount options are not read here, so a mod that asks ui.settings alone has its Window so)
@@ -502,6 +519,20 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                         frame_uses += 1;
                     }
                 }
+            }
+        }
+        if mounts_ui {
+            // A component root can specify its surface in the mount options. A literal in
+            // the same file can explain a grant, but cannot prove a missing permission.
+            for name in scan.literal_properties("surface") {
+                let perm = match name.as_str() {
+                    "hud" => "ui.hud",
+                    "pause" => "ui.pausemenu",
+                    "window" => "ui.window",
+                    "debug" | "settings" => "ui.settings",
+                    _ => continue,
+                };
+                possibly_used.insert(perm);
             }
         }
         for at in scan.endless_loops() {
@@ -586,7 +617,7 @@ fn sources_lint(m: &ModDir, manifest: &ModManifest, shipped: &[Shipped], report:
                 || perm.starts_with("net:")
                 || perm.starts_with("memory.")
                 || used.contains_key(perm)
-                || handle_used.contains(perm)
+                || possibly_used.contains(perm)
             {
                 continue;
             }
@@ -714,6 +745,60 @@ mod tests {
 
     fn has(all: &[String], pieces: &[&str]) -> bool {
         all.iter().any(|l| pieces.iter().all(|p| l.contains(p)))
+    }
+
+    #[test]
+    fn pause_inspection_and_mount_surfaces_account_for_their_permissions() {
+        let s = test_mod(
+            "pause-inspect",
+            json!({"permissions": ["ui.hud", "ui.pausemenu", "ui.window"]}),
+            &[(
+                "main.js",
+                r#"import { mount } from "longshot/ui";
+import { inspectPause, selectPausePage } from "longshot/mods";
+mount(body, { surface: "pause", id: "notes" });
+mount(line, { surface: "hud" });
+selectPausePage(inspectPause().pages[0].key);"#,
+            )],
+        );
+        let findings = lint_of(s.path());
+        assert!(has(&findings, &["error", "uses mods.inspect"]), "{findings:?}");
+        assert!(has(&findings, &["error", "uses mods.control"]), "{findings:?}");
+        assert!(has(&findings, &["warning", "declares ui.window"]), "{findings:?}");
+        assert!(!has(&findings, &["warning", "declares ui.hud"]), "{findings:?}");
+        assert!(!has(&findings, &["warning", "declares ui.pausemenu"]), "{findings:?}");
+    }
+
+    #[test]
+    fn the_pause_page_example_uses_its_declared_permission() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/modding/examples/pause-page");
+        let findings = lint_of(&dir);
+        assert!(!findings.iter().any(|f| f.starts_with("error") || f.contains("does not seem to use")), "{findings:?}");
+    }
+
+    #[test]
+    fn creating_a_pause_page_through_ui_needs_only_the_pause_menu_permission() {
+        let files = &[(
+            "main.js",
+            r#"import { createPausePage } from "longshot/ui";
+createPausePage({ id: "journal", label: "Journal" });"#,
+        )];
+        let missing = test_mod("pause-no-perm", json!({}), files);
+        let findings = lint_of(missing.path());
+        assert!(has(&findings, &["error", "uses ui.pausemenu"]), "{findings:?}");
+        let ok = test_mod("pause-perm", json!({"permissions": ["ui.pausemenu"]}), files);
+        let findings = lint_of(ok.path());
+        assert!(!findings.iter().any(|f| f.starts_with("error") || f.contains("does not seem to use")), "{findings:?}");
+    }
+
+    #[test]
+    fn jsx_pause_actions_require_the_pause_menu_permission_from_either_import() {
+        for module in ["longshot/ui", "longshot/ui/kit"] {
+            let source = format!(r#"import {{ PauseMenu }} from "{module}"; export const body = <PauseMenu />;"#);
+            let dir = test_mod("pause-jsx", json!({"entry": "main.tsx"}), &[("main.tsx", &source)]);
+            let findings = lint_of(dir.path());
+            assert!(has(&findings, &["error", "uses ui.pausemenu", "PauseMenu"]), "{module}: {findings:?}");
+        }
     }
 
     #[test]

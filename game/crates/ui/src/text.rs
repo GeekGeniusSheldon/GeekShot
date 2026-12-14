@@ -768,7 +768,7 @@ pub fn paint(
 
 /// A glyph of a run at `pen` (target px, on its baseline) into `out`.
 #[allow(clippy::too_many_arguments)]
-fn glyph_quad(
+pub(crate) fn glyph_quad(
     atlas: &mut Atlas,
     out: &mut DrawList,
     font: &parley::FontData,

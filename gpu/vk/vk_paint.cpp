@@ -10,7 +10,7 @@
 // Colours are sRGB-encoded with straight alpha in the lists; at record they are made what the target wants: linear for an
 // sRGB window image (which encodes them again), HDR10's PQ code values at the HDR rows' paper white for an HDR10 one, and
 // corrected for the Colour vision mode. A colour image is uploaded the same way (sampled as sRGB for an sRGB target; made
-// HDR10 for an HDR10 one).
+// HDR10 for an HDR10 one). A target change or an SDR capture converts any cached images at draw time.
 //
 // Fonts: the game's own menu font, read in memory from the player's game files (romfs Font2, vk_game_font.h), never written
 // anywhere; else Libertinus (SIL OFL 1.1, third_party/fonts, compiled in by builder/crates/build-compile/src/generated).
@@ -19,12 +19,15 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -43,6 +46,10 @@
 extern const unsigned longshot_font_body_size, longshot_font_strong_size, longshot_font_heading_size;
 extern const unsigned char longshot_font_body[], longshot_font_strong[], longshot_font_heading[];
 
+namespace mkwvk {
+extern std::atomic<bool> present_native_pq;   // (vk_replay.cpp do_present: the game's last presentation)
+}
+
 namespace mkwvk::paint {
 
 struct Texture {
@@ -53,6 +60,8 @@ struct Texture {
     struct Rect { int x, y, w, h; };
     std::vector<Rect> updates;          // (a kept one's rects changed since its last upload)
     bool up = false;                    // (made on the GPU: its layout SHADER_READ_ONLY_OPTIMAL)
+    bool srgb = false;                  // (sRGB view: the sampler decodes its RGB to linear)
+    float pq_white = 0;                 // (paper white used at upload, zero for SDR and coverage)
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
     VkImageView view = VK_NULL_HANDLE;
@@ -739,6 +748,7 @@ void name_fonts() {
 
 // ---- the GPU's side: textures, the pipeline, the vertex buffers ----
 uint64_t retired_value() { return dev.offscreen ? vk_retirement_value() : 0; }
+uint64_t capture_until = 0;   // (a paired capture also uses the painter's textures on the replay timeline)
 struct Dead {   // (no longer used by anything recorded after `at`: gone once the frames in flight then are done)
     int64_t at;
     VkImage image = VK_NULL_HANDLE;
@@ -748,6 +758,7 @@ struct Dead {   // (no longer used by anything recorded after `at`: gone once th
     VkBuffer buf = VK_NULL_HANDLE;
     VmaAllocation buf_alloc = nullptr;
     uint64_t value = retired_value();   // (with no window: the timeline value past its last use)
+    uint64_t replay_read = 0;            // (also sampled by a game recording, independently of presentation)
 };
 std::vector<Dead> dead;
 // doc: docs/dev/reference/architecture.md#frame-generations-presents (rule 4: what a copy reads lives through the slots)
@@ -763,14 +774,26 @@ VkDescriptorSetLayout set_layout = VK_NULL_HANDLE;
 VkPipelineLayout pipe_layout = VK_NULL_HANDLE;
 VkShaderModule vert = VK_NULL_HANDLE, frag = VK_NULL_HANDLE, gradient_frag = VK_NULL_HANDLE;
 VkSampler sampler = VK_NULL_HANDLE;
-std::map<std::pair<int, bool>, VkPipeline> pipes;   // (by the target's format, and whether it is the gradient's)
+// Different owners: the presenter draws the lists, replay draws the finished pause surface under pause_body_mu.
+enum class Conversion : int { None, SrgbToLinear, PqToLinear, PqToSrgb, LinearToSrgb, SrgbToPq, LinearToPq, RescalePq };   // paint.frag
+struct PipelineEntry {
+    VkPipeline pipe = VK_NULL_HANDLE;
+    int64_t attempt = -1;
+};
+std::map<std::pair<int, int>, PipelineEntry> pipes, premultiplied_pipes;
+int64_t pause_frame = 0;
 std::vector<Texture*> live;        // (made and not given back: uploaded at record)
 int users = 0;                     // (user textures among them)
 
 void reap(bool all) {
+    if (capture_until) {
+        if (!all && vk_timeline_completed() < capture_until) return;
+        capture_until = 0;
+    }
     for (size_t i = 0; i < dead.size();) {
         Dead& d = dead[i];
-        if (!all && (presents - d.at < kFramesLater || (dev.offscreen && (!d.value || vk_timeline_completed() < d.value)))) {
+        if (!all && (presents - d.at < kFramesLater || (dev.offscreen && (!d.value || vk_timeline_completed() < d.value))
+                     || (d.replay_read && vk_timeline_completed() < d.replay_read))) {
             i++;
             continue;
         }
@@ -819,6 +842,7 @@ Col hdr10_of(Col c, float white) {
 /// target) or HDR10 (an HDR10 one)
 struct Colours {
     int mode = 0;
+    bool srgb = srgb_target;
     bool hdr = false;
     float white = 200;
     struct Entry { Col original = kAlphaMask, corrected = 0; };
@@ -836,7 +860,7 @@ struct Colours {
                 c = (c & kAlphaMask) | e.corrected;
             }
         }
-        if (srgb_target) return linear_of(c);
+        if (srgb) return linear_of(c);
         if (hdr) return hdr10_of(c, white);
         return c;
     }
@@ -860,7 +884,7 @@ struct Colours {
             }
             auto byte = [](float v) { return (Col)std::clamp((int)(v * 255.0f + 0.5f), 0, 255); };
             Col c = byte(rgb[0]) | byte(rgb[1]) << 8 | byte(rgb[2]) << 16 | kAlphaMask;
-            if (srgb_target) c = linear_of(c);
+            if (srgb) c = linear_of(c);
             else if (hdr) c = hdr10_of(c, white);
             p[0] = (c & 0xFF) / 255.0f, p[1] = (c >> 8 & 0xFF) / 255.0f, p[2] = (c >> 16 & 0xFF) / 255.0f, p[3] = g.centre[3];
             p[4] = g.outer[0], p[5] = g.outer[1], p[6] = g.outer[2], p[7] = g.radii[0];
@@ -876,7 +900,7 @@ struct Colours {
             }
             p[k * 4] = rgb[0], p[k * 4 + 1] = rgb[1], p[k * 4 + 2] = rgb[2], p[k * 4 + 3] = c[3];
         }
-        p[8] = srgb_target ? 1.0f : hdr ? 2.0f : 0.0f, p[9] = white, p[10] = 1.0f / (ten ? 1023.0f : 255.0f);
+        p[8] = srgb ? 1.0f : hdr ? 2.0f : 0.0f, p[9] = white, p[10] = 1.0f / (ten ? 1023.0f : 255.0f);
         return p;
     }
 };
@@ -899,12 +923,11 @@ void pixels(const Texture& tex, int x, int y, int w, int h, unsigned char* dst) 
     for (int row = 0; row < h; row++) {
         const unsigned char* src = tex.pixels.data() + ((size_t)(y + row) * tex.w + x) * bpp;
         unsigned char* out = dst + (size_t)row * w * bpp;
-        if (tex.format == Format::kRgba8 && dev.hdr) {   // (a colour image, as HDR10 shows it)
-            const float white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+        if (tex.pq_white > 0) {   // (a colour image, as HDR10 shows it)
             for (int i = 0; i < w; i++) {
                 Col c;
                 memcpy(&c, src + i * 4, 4);
-                c = hdr10_of(c, white);
+                c = hdr10_of(c, tex.pq_white);
                 memcpy(out + i * 4, &c, 4);
             }
         } else {
@@ -955,6 +978,9 @@ bool upload(VkCommandBuffer cmd, Texture& tex) {
         // (an sRGB window image without a UNORM view blends in linear light: a colour image sampled as sRGB to match, the
         // lists' colours made linear in record. Coverage is the same either way)
         ci.format = tex.format == Format::kAlpha8 ? VK_FORMAT_R8_UNORM : srgb_target ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+        // A later screenshot can target SDR even when this image was made for HDR. Keep dirty rects in one encoding.
+        tex.srgb = ci.format == VK_FORMAT_R8G8B8A8_SRGB;
+        tex.pq_white = dev.hdr && ci.format == VK_FORMAT_R8G8B8A8_UNORM ? (float)std::clamp(settings_now().hdr_paper_white, 80, 400) : 0;
         ci.extent = {(uint32_t)tex.w, (uint32_t)tex.h, 1};
         ci.mipLevels = ci.arrayLayers = 1;
         ci.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -1009,14 +1035,24 @@ bool upload(VkCommandBuffer cmd, Texture& tex) {
     return true;
 }
 
-VkPipeline pipeline_for(VkFormat format, bool gradient) {
-    const std::pair<int, bool> key{(int)format, gradient};
-    if (auto it = pipes.find(key); it != pipes.end()) return it->second;
+VkPipeline pipeline_for(VkFormat format, bool gradient, bool premultiplied = false, Conversion decode = Conversion::None) {
+    const std::pair<int, int> key{(int)format, (gradient ? 1 : 0) | ((int)decode << 1)};
+    auto& cache = premultiplied ? premultiplied_pipes : pipes;
+    PipelineEntry& entry = cache[key];
+    if (entry.pipe) return entry.pipe;
+    const int64_t frame_number = premultiplied ? pause_frame : presents;
+    if (entry.attempt == frame_number) return VK_NULL_HANDLE;
+    const bool first = entry.attempt < 0;
+    entry.attempt = frame_number;
     VkPipeline pipe = VK_NULL_HANDLE;
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vert, "main"};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT,
                  gradient ? gradient_frag : frag, "main"};
+    const int constants[] = {(int)decode, premultiplied ? 1 : 0};
+    const VkSpecializationMapEntry entries[] = {{0, 0, sizeof(int)}, {1, sizeof(int), sizeof(int)}};
+    const VkSpecializationInfo specialization{2, entries, sizeof constants, constants};
+    if (decode != Conversion::None) stages[1].pSpecializationInfo = &specialization;
     const VkVertexInputBindingDescription bind{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
     const VkVertexInputAttributeDescription attrs[3] = {{0, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, pos)},
                                                         {1, 0, VK_FORMAT_R32G32_SFLOAT, offsetof(Vertex, uv)},
@@ -1034,7 +1070,8 @@ VkPipeline pipeline_for(VkFormat format, bool gradient) {
     ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
     VkPipelineColorBlendAttachmentState ba{};
     ba.blendEnable = VK_TRUE;
-    ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA, ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    ba.srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
+    ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     ba.colorBlendOp = VK_BLEND_OP_ADD;
     ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE, ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
     ba.alphaBlendOp = VK_BLEND_OP_ADD;
@@ -1055,24 +1092,65 @@ VkPipeline pipeline_for(VkFormat format, bool gradient) {
         IntelDriverGate gate;
         if (extern_guarded_graphics(VK_NULL_HANDLE, &gi, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
     }
-    if (!pipe)
-        logf("vk: paint: its %spipeline for the format %d was not made: %s", gradient ? "gradient's " : "", (int)format,
-             gradient ? "no gradients" : "no overlays");
-    pipes[key] = pipe;
+    if (!pipe && first)
+        logf("vk: paint: its %spipeline for format %d was not made, retrying next frame",
+             gradient ? "gradient " : premultiplied ? "pause " : "", (int)format);
+    entry.pipe = pipe;
     return pipe;
 }
 
-// (the vertex buffers in turn: one more than present_image's frame slots, twice: a frame may draw twice, its offscreen list
-// and the window's, and each draw takes the next buffer)
-constexpr int kRing = 2 * (kPresentSlotsMax + 1);
+// Rotate by present, not by draw. The number of active pop-outs and offscreen lists varies every frame.
+constexpr int kRing = kPresentSlotsMax + 1;
 struct Ring {
     VkBuffer buf = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
     void* map = nullptr;
     uint64_t size = 0;
     uint64_t value = 0;   // (with no window: the timeline value past its last use, retired_value)
-} ring[kRing];
-int ring_next = 0;
+};
+struct FrameBuffers {
+    size_t used = 0;
+    std::deque<Ring> buffers;
+} ring[kRing], capture_buffers;
+FrameBuffers* current_buffers = nullptr;
+
+void start_lists(bool live_frame) {
+    // shot_ask_record owns only one paired capture at a time, independently of the window's frame slots.
+    current_buffers = live_frame ? &ring[presents % kRing] : &capture_buffers;
+    current_buffers->used = 0;
+}
+
+Ring& next_vertices() {
+    FrameBuffers& slot = *current_buffers;
+    if (slot.used == slot.buffers.size()) slot.buffers.emplace_back();
+    return slot.buffers[slot.used++];
+}
+
+// Uploaded RGBA images can outlive a swapchain or a change of paper white. Convert their samples before tinting
+// whenever the target differs, including an SDR screenshot. Coverage and matching images keep the plain pipeline.
+VkPipeline image_pipeline(VkCommandBuffer cmd, VkFormat format, VkPipeline plain, const Texture& tex, const Colours& colours) {
+    if (tex.format == Format::kAlpha8) return plain;
+    const float target_white = colours.hdr ? colours.white : 0;
+    if (tex.pq_white == target_white && tex.srgb == colours.srgb) return plain;
+    Conversion conversion;
+    float white = 0;
+    if (target_white > 0) {
+        if (tex.pq_white > 0) {
+            conversion = Conversion::RescalePq;
+            white = target_white / tex.pq_white;
+        } else {
+            conversion = tex.srgb ? Conversion::LinearToPq : Conversion::SrgbToPq;
+            white = target_white;
+        }
+    } else if (tex.pq_white > 0) {
+        conversion = colours.srgb ? Conversion::PqToLinear : Conversion::PqToSrgb;
+        white = tex.pq_white;
+    } else {
+        conversion = colours.srgb ? Conversion::SrgbToLinear : Conversion::LinearToSrgb;
+    }
+    if (white > 0) vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 16, sizeof white, &white);
+    return pipeline_for(format, false, false, conversion);
+}
 
 /// list drawn on cmd inside a w x h render pass of format: its vertices and indices into the next buffer of the ring, their
 /// colours made the target's
@@ -1080,8 +1158,7 @@ bool draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
     if (!list.IdxBuffer.Size || !list.VtxBuffer.Size) return false;
     VkPipeline pipe = pipeline_for(format, false);
     if (!pipe) return false;
-    Ring& r = ring[ring_next];
-    ring_next = (ring_next + 1) % kRing;
+    Ring& r = next_vertices();
     const uint64_t vbytes = (uint64_t)list.VtxBuffer.Size * sizeof(Vertex), ibytes = (uint64_t)list.IdxBuffer.Size * 4;
     // (with no window nothing paces the ring by presents: a buffer the GPU may still read, by the timeline, is let go as
     // the Dead list's are and a new one made, never written over)
@@ -1108,7 +1185,7 @@ bool draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
         const bool hdr_image = colours.hdr && c.tex && c.tex->format == Format::kRgba8;
         for (int v = c.VtxOffset; v < end; v++) {
             vout[v] = list.VtxBuffer[v];
-            // HDR colour textures already carry paper white; their tints are factors. Coverage textures still get
+            // HDR colour samples carry paper white after conversion. Their tints are factors. Coverage textures still get
             // their RGB from the vertex.
             vout[v].col = hdr_image ? colours.image_tint(vout[v].col) : colours(vout[v].col);
         }
@@ -1124,6 +1201,7 @@ bool draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
     vkCmdSetViewport(cmd, 0, 1, &vp);
     const float pc[4] = {2.0f / (float)w, 2.0f / (float)h, -1.0f, -1.0f};
     vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, pc);
+    vkCmdPushConstants(cmd, pipe_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 16, sizeof colours.white, &colours.white);
     VkDescriptorSet bound = VK_NULL_HANDLE;
     VkPipeline bound_pipe = pipe;
     bool drew = false;
@@ -1136,7 +1214,8 @@ bool draw(VkCommandBuffer cmd, const List& list, uint32_t w, uint32_t h, VkForma
         const float x1 = std::min(c.ClipRect.z, (float)w), y1 = std::min(c.ClipRect.w, (float)h);
         if (x1 <= x0 || y1 <= y0) continue;
         const VkRect2D sc{{(int32_t)x0, (int32_t)y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}};
-        const VkPipeline use = c.gradient < 0 ? pipe : pipeline_for(format, true);
+        const VkPipeline use = c.gradient >= 0 ? pipeline_for(format, true)
+            : image_pipeline(cmd, format, pipe, *tex, colours);
         if (!use) continue;
         if (use != bound_pipe) bound_pipe = use, vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, use);
         if (c.gradient >= 0) {
@@ -1223,7 +1302,7 @@ struct Offscreen {
 };
 Offscreen offscreen_next;
 bool offscreen_was_drawn = false;
-void draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, Colours& colours) {
+bool draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, VkFormat format, Colours& colours) {
     // (after what read it: the world layer's draws, earlier on this queue, and the copy's barrier at the command buffer's start)
     layout(cmd, o.image, o.fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0,
@@ -1240,11 +1319,125 @@ void draw_offscreen(VkCommandBuffer cmd, const Offscreen& o, Colours& colours) {
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
     vkCmdBeginRendering(cmd, &ri);
-    draw(cmd, *o.list, o.w, o.h, pipeline_format, colours);
+    const bool painted = draw(cmd, *o.list, o.w, o.h, format, colours);
     vkCmdEndRendering(cmd);
     layout(cmd, o.image, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
            VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    return painted;
+}
+
+// The presenter owns the pending list. Recording workers read only the texture and its UVs.
+struct PauseBody {
+    const List* list = nullptr;
+    uint32_t w = 0, h = 0;
+    Vec2 uv0{}, uv1{};
+    Vec4 back{};
+    uint64_t display = 0;
+};
+PauseBody pause_body_next;
+std::mutex pause_body_mu;
+// A replay worker can already have recorded a binding while frame generation submits another present.
+// Keep its pixels, UVs and encoding together until the replay timeline has passed that read.
+struct PauseSurface {
+    Texture tex;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    Vec2 uv0{}, uv1{};
+    Vec4 back{};
+    float white = 0;   // (zero for SDR, otherwise the paper white of this PQ surface)
+    uint64_t display = 0;   // the visit whose pixels were painted, zero when hidden
+    uint64_t replay_read = 0;
+};
+PauseSurface pause_current, pause_back;
+bool pause_allocated = false;   // (presenter only, so the common hidden case needs no lock)
+enum class PauseSubmit { Pending, Succeeded, Failed };
+std::atomic<VkCommandBuffer> pause_pending{VK_NULL_HANDLE};
+std::atomic<PauseSubmit> pause_submit_status{PauseSubmit::Pending};
+
+void update_pause_publication() {
+    const auto submitted = pause_submit_status.exchange(PauseSubmit::Pending, std::memory_order_acq_rel);
+    if (submitted == PauseSubmit::Pending) return;
+    pause_pending.store(VK_NULL_HANDLE, std::memory_order_release);
+    if (submitted == PauseSubmit::Failed) {
+        pause_current.display = 0;
+        return;
+    }
+    pause_back.tex.up = true;
+    std::swap(pause_current, pause_back);
+}
+
+// Only the presenter retires an image, once its writer has submitted. Its last game read can outlive that present.
+void retire_pause_surface(PauseSurface& surface) {
+    if (!surface.tex.image) return;
+    Dead old{presents};
+    old.image = surface.tex.image, old.alloc = surface.tex.alloc;
+    old.view = surface.tex.view, old.set = surface.tex.set;
+    old.replay_read = surface.replay_read;
+    dead.push_back(old);
+    surface = {};
+}
+
+void hide_pause_surface() {
+    if (!pause_allocated) return;
+    std::lock_guard lk(pause_body_mu);
+    update_pause_publication();
+    retire_pause_surface(pause_current);
+    // A previously queued copy can finish later. Hide it now and retire it on the next present after submission.
+    pause_back.display = 0;
+    if (pause_pending.load(std::memory_order_relaxed)) return;
+    retire_pause_surface(pause_back);
+    pause_allocated = false;
+}
+
+void paint_pause_surface(VkCommandBuffer cmd, const PauseBody& body) {
+    std::lock_guard lk(pause_body_mu);
+    update_pause_publication();
+    if (pause_pending.load(std::memory_order_relaxed)) return;
+    ++pause_frame;
+    const VkFormat format = srgb_target ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    for (auto* surface : {&pause_current, &pause_back}) {
+        if (surface->tex.w != (int)body.w || surface->tex.h != (int)body.h || surface->format != format)
+            retire_pause_surface(*surface);
+    }
+    // Drop a repaint instead of waiting for replay or growing the pool when it falls behind.
+    if (pause_back.replay_read && vk_timeline_completed() < pause_back.replay_read) return;
+    pause_back.replay_read = 0;
+    Texture& tex = pause_back.tex;
+    if (!tex.image) {
+        VkImageCreateInfo ic{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ic.imageType = VK_IMAGE_TYPE_2D, ic.format = format, ic.extent = {body.w, body.h, 1};
+        ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ic.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (!create_image(ic, tex.image, tex.alloc)) {
+            tex = {};
+            pause_current.display = 0;
+            return;
+        }
+        VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vc.image = tex.image, vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format;
+        vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(dev.device, &vc, nullptr, &tex.view) != VK_SUCCESS) {
+            destroy_image(tex.image, tex.alloc);
+            tex = {};
+            pause_current.display = 0;
+            return;
+        }
+        tex.w = (int)body.w, tex.h = (int)body.h, pause_back.format = format;
+        pause_allocated = true;
+    }
+    if (!tex.set && !give_set(tex)) {
+        pause_current.display = 0;
+        return;
+    }
+    Colours plain;
+    // Text, shapes, gradients and any cached RGBA images use the same paper white.
+    plain.hdr = dev.hdr && !srgb_target;
+    plain.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
+    pause_back.white = plain.hdr ? plain.white : 0;
+    const bool painted = draw_offscreen(cmd, {body.list, tex.image, tex.view, body.w, body.h, !tex.up}, format, plain);
+    pause_back.display = painted ? body.display : 0;
+    pause_back.uv0 = body.uv0, pause_back.uv1 = body.uv1, pause_back.back = body.back;
+    pause_pending.store(cmd, std::memory_order_release);
 }
 
 // (the pop-out windows' pictures (popout): each drawn into an image of its own, copied to a buffer in cached host memory,
@@ -1416,6 +1609,44 @@ void offscreen(List* list, VkImage image, VkImageView view, uint32_t w, uint32_t
 }
 bool offscreen_drawn() { return offscreen_was_drawn; }
 
+void pause_body(const List* list, uint32_t w, uint32_t h, const float picture[4], Vec4 back, uint64_t display) {
+    if (!w || !h) return;
+    pause_body_next = {list, w, h,
+                       {picture[0] / (float)w, picture[1] / (float)h},
+                       {(picture[0] + picture[2]) / (float)w, (picture[1] + picture[3]) / (float)h}, back, display};
+}
+
+void pause_body_submitted(const VkSubmitInfo2& submit, bool ok) {
+    const VkCommandBuffer pending = pause_pending.load(std::memory_order_acquire);
+    if (!pending) return;
+    for (uint32_t i = 0; i < submit.commandBufferInfoCount; ++i) {
+        if (submit.pCommandBufferInfos[i].commandBuffer != pending) continue;
+        pause_submit_status.store(ok ? PauseSubmit::Succeeded : PauseSubmit::Failed, std::memory_order_release);
+        return;
+    }
+}
+
+PauseBinding pause_binding(VkFormat format, uint64_t value, uint64_t display) {
+    std::lock_guard lk(pause_body_mu);
+    update_pause_publication();
+    if (!display || pause_current.display != display) return {};
+    const bool linear_target = is_srgb(format) || format == VK_FORMAT_B10G11R11_UFLOAT_PACK32
+        || format == VK_FORMAT_R16G16B16A16_SFLOAT || format == VK_FORMAT_R32G32B32A32_SFLOAT;
+    Conversion decode = Conversion::None;
+    if (pause_current.white > 0) {
+        const bool native_pq = format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && present_native_pq.load(std::memory_order_relaxed);
+        if (!native_pq) decode = linear_target ? Conversion::PqToLinear : Conversion::PqToSrgb;
+    } else if (linear_target != is_srgb(pause_current.format)) {
+        // An sRGB image view supplies linear samples. A UNORM scene expects display-encoded RGB.
+        decode = linear_target ? Conversion::SrgbToLinear : Conversion::LinearToSrgb;
+    }
+    const VkPipeline pipe = pipeline_for(format, false, true, decode);
+    if (!pipe) return {};
+    pause_current.replay_read = std::max({pause_current.replay_read, value, vk_retirement_value()});
+    return {pipe, pipe_layout, pause_current.tex.set, pause_current.uv0, pause_current.uv1, pause_current.white,
+            pause_current.back};
+}
+
 bool begin(uint32_t w, uint32_t h) {
     if (!tried) ready = init();
     if (!ready || (!dev.offscreen && dev.swap_views.empty())) return false;
@@ -1464,34 +1695,48 @@ void user_texture_release(Texture* tex) {
 
 void idle() {
     if (!ready) return;
+    hide_pause_surface();
     presents++;
     reap(false);   // (staging buffers and old textures let go while nothing shows too)
 }
 
 static bool record_target(VkCommandBuffer cmd, VkImage image, VkImageView view, uint32_t w, uint32_t h,
-                          int mode, VkFormat format, bool hdr, bool draw_popouts) {
+                          int mode, VkFormat format, bool hdr, bool live_frame) {
     const Offscreen off = offscreen_next;   // (asked for in this frame: drawn below, or not at all)
     offscreen_next = Offscreen{};
     offscreen_was_drawn = false;
-    presents++;
+    // A separate capture must leave the live frame's pending body and published texture alone.
+    const PauseBody body = pause_body_next;
+    if (live_frame) pause_body_next = {};
+    // A window capture has no present fence. Counting it could recycle a live frame's buffers too soon.
+    if (live_frame || dev.offscreen) presents++;
     reap(false);
-    if (!ready || !image || !view) return false;
+    if (!ready || !image || !view) {
+        if (live_frame) hide_pause_surface();
+        return false;
+    }
+    if (!live_frame) capture_until = vk_retirement_value();
+    start_lists(live_frame);
     bool textures_ok = true;   // (a texture that could not be made has no descriptor: draws that sample it must not be recorded)
     for (Texture* t : live) textures_ok &= upload(cmd, *t);
     if (!textures_ok) {   // (this frame's overlays left out; the texture is tried again next frame)
         static bool told = false;
         if (!told) told = true, logf("vk: paint: a texture could not be made (out of memory?): the overlays wait for it");
+        if (live_frame) hide_pause_surface();
         return false;
     }
     Colours colours;
+    colours.srgb = is_srgb(format);
     colours.mode = mode, colours.hdr = hdr, colours.white = (float)std::clamp(settings_now().hdr_paper_white, 80, 400);
     if (off.list && off.image && off.view && off.w && off.h && off.list->IdxBuffer.Size) {   // (its glyphs and images are up)
         Colours plain;   // (the labels: linear for an sRGB target alone; the scene's own passes after the world layer
                          // apply the Colour vision mode and HDR10 to them)
-        draw_offscreen(cmd, off, plain);
-        offscreen_was_drawn = true;
+        offscreen_was_drawn = draw_offscreen(cmd, off, pipeline_format, plain);
     }
-    if (draw_popouts) {   // (the pop-out windows' pictures: their Colour vision mode as the window's overlays)
+    if (live_frame) {
+        if (body.list && body.list->IdxBuffer.Size && body.w && body.h) paint_pause_surface(cmd, body);
+        else hide_pause_surface();
+        // The pop-out windows use the same Colour vision mode as the window's overlays.
         for (auto& [key, p] : popouts_) {
             if (!p.list) continue;
             Colours pc;

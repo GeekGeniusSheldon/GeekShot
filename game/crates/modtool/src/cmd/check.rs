@@ -687,14 +687,13 @@ fn sites(m: &ModDir, report: &mut Report) {
     }
 }
 
-/// The types (`--types`): the API's types written, then `tsgo --noEmit -p <folder>`, its errors as findings. Whether
+/// The types (`--types`): the API's types written, then `tsgo --noEmit -p .` in the mod, its errors as findings. Whether
 /// `tsgo` was there.
 fn types(m: &ModDir, report: &mut Report) -> Result<bool> {
     crate::apitypes::write(&m.dir, m.manifest.as_ref().ok())?;
     let Some(tsgo) = find_tsgo(&m.dir) else { return Ok(false) };
     let run = std::process::Command::new(&tsgo)
-        .args(["--noEmit", "--pretty", "false", "-p"])
-        .arg(&m.dir)
+        .args(["--noEmit", "--pretty", "false", "-p", "."])
         .current_dir(&m.dir)
         .output()
         .map_err(|e| Error::Failed(format!("{}: did not start: {e}", tsgo.display())))?;

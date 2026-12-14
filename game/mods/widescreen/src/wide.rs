@@ -843,8 +843,12 @@ impl Pane {
 pub struct PictureRecord {
     /// Its size across.
     pub w: f32,
+    /// Its size up and down.
+    pub h: f32,
     /// Its matrix's first column, by rows.
     pub m0: [f32; 3],
+    /// Its matrix's second column, by rows.
+    pub m1: [f32; 3],
     /// Its matrix's translation, by rows.
     pub t: [f32; 3],
     /// Each texture's corner coordinates (top left, top right, bottom left, bottom right; u, v each).
@@ -857,12 +861,26 @@ pub struct PictureRecord {
 const QUAD_LEFT: f32 = -0.5;
 
 impl PictureRecord {
+    /// Centre and signed height on screen, without reading textures for pictures
+    /// that already fit. A vertically flipped picture has negative height.
+    pub(crate) fn vertical_span(rec: u64) -> Option<(f32, f32)> {
+        let row = layout::REC_MTX + 16;
+        let y = mem::read::<f32>(rec, row + 12)?;
+        let scale = mem::read::<f32>(rec, row + 4)?;
+        Some((y, scale * layout::REC_HEIGHT.read(rec)?))
+    }
+
     /// The record at `rec`, `None` when it cannot be read.
     #[must_use]
     pub fn read(rec: u64) -> Option<Self> {
-        let mut o = PictureRecord { w: layout::REC_SIZE.read(rec)?, ..PictureRecord::default() };
+        let mut o = PictureRecord {
+            w: layout::REC_SIZE.read(rec)?,
+            h: layout::REC_HEIGHT.read(rec)?,
+            ..PictureRecord::default()
+        };
         for r in 0..3u64 {
             o.m0[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r)?;
+            o.m1[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r + 4)?;
             o.t[r as usize] = mem::read::<f32>(rec, layout::REC_MTX + 16 * r + 12)?;
         }
         o.count = (layout::REC_TEXTURES.read(rec)? & 7).min(6) as usize;
@@ -877,20 +895,31 @@ impl PictureRecord {
     /// Writes into the record at `rec` the piece from `t0` to `t1` of the picture's width, drawn `wide` (local units)
     /// and moved `d` across the canvas (`split_piece`).
     pub fn write_piece(&self, rec: u64, t0: f32, t1: f32, wide: f32, d: f32) {
-        let at = QUAD_LEFT * (self.w - wide) + t0 * self.w; // (its left side where t0 was)
+        let bounds = [t0, 0.0, t1, 1.0];
+        self.write_region(rec, bounds, bounds, wide, d);
+    }
+
+    /// Place part of a picture and map independent normalized texture bounds onto it.
+    pub fn write_region(&self, rec: u64, bounds: [f32; 4], sample: [f32; 4], wide: f32, d: f32) {
+        let [left, top, _, bottom] = bounds;
+        let at = QUAD_LEFT * (self.w - wide) + left * self.w; // (its left side where left was)
+        let y = (0.5 - f32::midpoint(top, bottom)) * self.h;
         for r in 0..3usize {
-            let moved = self.t[r] + self.m0[r] * at + if r == 0 { d } else { 0.0 };
+            let moved = self.t[r] + self.m0[r] * at + self.m1[r] * y + if r == 0 { d } else { 0.0 };
             let _ = mem::write::<f32>(rec, layout::REC_MTX + 16 * r as u64 + 12, moved);
         }
         let _ = layout::REC_SIZE.write(rec, wide);
+        let _ = layout::REC_HEIGHT.write(rec, (bottom - top) * self.h);
         for (i, q) in self.uv.iter().enumerate().take(self.count) {
             let base = layout::REC_UV[i];
-            for k in 0..2usize {
-                let (a, b) = (&q[4 * k..4 * k + 2], &q[4 * k + 2..4 * k + 4]);
-                for j in 0..2usize {
-                    let off = base + 16 * k as u64 + 4 * j as u64;
-                    let _ = mem::write::<f32>(rec, off, a[j] + (b[j] - a[j]) * t0);
-                    let _ = mem::write::<f32>(rec, off + 8, a[j] + (b[j] - a[j]) * t1);
+            for (row, t) in [sample[1], sample[3]].into_iter().enumerate() {
+                for (column, u) in [sample[0], sample[2]].into_iter().enumerate() {
+                    for j in 0..2usize {
+                        let upper = q[j] + (q[2 + j] - q[j]) * u;
+                        let lower = q[4 + j] + (q[6 + j] - q[4 + j]) * u;
+                        let offset = base + 16 * row as u64 + 8 * column as u64 + 4 * j as u64;
+                        let _ = mem::write::<f32>(rec, offset, upper + (lower - upper) * t);
+                    }
                 }
             }
         }
@@ -1284,7 +1313,9 @@ mod tests {
         fake::map(rec, 0x800);
         let o = PictureRecord {
             w: 100.0,
+            h: 80.0,
             m0: [1.0, 0.0, 0.0],
+            m1: [0.0, 1.0, 0.0],
             t: [10.0, 0.0, 0.0],
             uv: [[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]; 6],
             count: 1,
@@ -1296,5 +1327,11 @@ mod tests {
         assert_eq!(&o.uv[0][..], &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
         let uv0 = (0..8u64).map(|k| mem::read::<f32>(rec, layout::REC_UV[0] + 4 * k).unwrap()).collect::<Vec<_>>();
         assert_eq!(uv0, [0.5, 0.0, 1.0, 0.0, 0.5, 1.0, 1.0, 1.0]);
+
+        o.write_region(rec, [0.0, 0.25, 1.0, 0.5], [0.125, 0.25, 0.875, 0.5], 100.0, 0.0);
+        assert_eq!(layout::REC_HEIGHT.read(rec), Some(20.0));
+        assert_eq!(mem::read::<f32>(rec, layout::REC_MTX + 28), Some(10.0));
+        let uv0 = (0..8u64).map(|k| mem::read::<f32>(rec, layout::REC_UV[0] + 4 * k).unwrap()).collect::<Vec<_>>();
+        assert_eq!(uv0, [0.125, 0.25, 0.875, 0.25, 0.125, 0.5, 0.875, 0.5]);
     }
 }

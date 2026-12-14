@@ -463,6 +463,50 @@ impl Services {
         Json::from_value(&v).map(Value::Json)
     }
 
+    /// Developer-only pause diagnostics for the built-in mod inspector.
+    pub fn inspect_pause(&self, cx: &CallCx<'_>) -> ApiResult<Value> {
+        self.inspect_allowed(cx, "mods.inspect", "inspectPause()")?;
+        if !self.dev.borrow().mode {
+            return Err(ApiError::context("pause inspection requires developer mode"));
+        }
+        let menu = game_core::menus::pause_pages::inspector::snapshot();
+        let pages: Vec<J> = menu
+            .pages
+            .into_iter()
+            .map(|row| {
+                let footer: Vec<J> = row
+                    .footer
+                    .iter()
+                    .map(|a| {
+                        let button =
+                            a.button.and_then(|i| super::input::PAD_BUTTONS.get(usize::from(i))).map(|b| b.name());
+                        json!({"label":a.label, "button":button, "visible":a.visible, "enabled":a.enabled})
+                    })
+                    .collect();
+                let mut page = json!({"key":row.key, "id":row.id, "owner":row.owner, "label":row.label,
+                "visible":row.visible, "active":row.active});
+                page["footer"] = J::Array(footer);
+                page
+            })
+            .collect();
+        // A game-owned snapshot can exceed the text limit for values supplied by scripts.
+        let mut snapshot = json!({"open":menu.open, "supportsPages":menu.supports_pages});
+        snapshot["pages"] = J::Array(pages);
+        Json::tree(snapshot).map(Value::Json)
+    }
+
+    /// Follow a live selection token in the currently open pause menu.
+    pub fn inspect_select_pause_page(&self, cx: &CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+        self.inspect_allowed(cx, "mods.control", "selectPausePage()")?;
+        if !self.dev.borrow().mode {
+            return Err(ApiError::context("pause inspection requires developer mode"));
+        }
+        let [Value::String(key)] = args else {
+            return Err(ApiError::argument("selectPausePage expects a tab key"));
+        };
+        Ok(Value::Bool(game_core::menus::pause_pages::inspector::select_page(key)))
+    }
+
     /// `logs(id)`: the mod's last lines, oldest first.
     pub fn inspect_logs(&self, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
         self.inspect_allowed(cx, "mods.inspect", "logs()")?;

@@ -202,6 +202,23 @@ void offscreen(paint::List* list, VkImage image, VkImageView view, uint32_t w, u
 /// The last frame recorded drew the offscreen list it was given (false: none, or its textures were not all up and nothing
 /// of the frame was drawn: the image is as it was)
 bool offscreen_drawn();
+
+/// Paint the hosted pause body to a transparent texture for the next native pause-overlay draw.
+/// picture contains the left, top, width and height of the game's image in the list's coordinates.
+/// back is the native Back button's rectangle normalized to that picture.
+void pause_body(const paint::List* list, uint32_t w, uint32_t h, const float picture[4], paint::Vec4 back, uint64_t display);
+/// A snapshot for the native overlay draw. The descriptor stays alive through the replay's timeline value.
+struct PauseBinding {
+    VkPipeline pipe;
+    VkPipelineLayout layout;
+    VkDescriptorSet set;
+    paint::Vec2 uv0, uv1;
+    float white;
+    paint::Vec4 back{};   // native Back bounds relative to the game picture
+};
+PauseBinding pause_binding(VkFormat format, uint64_t value, uint64_t display);
+/// Publish a prepared body only once the command buffer that wrote it is queued.
+void pause_body_submitted(const VkSubmitInfo2& submit, bool ok);
 /// (pop-out windows, vk_ui.cpp) list drawn at this frame's record into the picture of the system window key (w x h pixels,
 /// an image of the painter's own of overlay_format()'s encoding, cleared to nothing), then copied to the CPU: popouts_collect
 /// hands it over once the GPU is done with it. Several keys a frame; a later call for the same key replaces it

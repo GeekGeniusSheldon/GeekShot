@@ -63,7 +63,7 @@ async function pressButton(game: FakeGame, label: string): Promise<void> {
   await game.frames(2);
   await drawn(game);
 }
-/** Shows a tab: 0 Mods, 1 Log, 2 Frame */
+/** Shows a tab by index (0 Mods, 1 Log, 2 Frame, 3 Pause in dev mode). */
 async function tab(game: FakeGame, i: number): Promise<void> {
   game.ui.change(game.ui.find({ kind: "Tabs" }), i);
   await game.frames(2);
@@ -205,18 +205,98 @@ export default {
     assert.equal(Math.round(Number(stacked?.w)), Math.round(big.width - 64 - 10), "drawn at its size too");
   },
 
+  "a saved Pause tab falls back to Mods outside dev mode": async (game, assert) => {
+    game.seedStorage("global", { view: { page: 3 } });
+    await open(game);
+    const tabs = game.ui.find({ kind: "Tabs" });
+    assert.deepEqual(tabs.props?.options, ["Mods", "Log", "Frame"]);
+    assert.equal(tabs.props?.selected, 0);
+    assert.equal(game.ui.findAll({ focusKey: "pause-pages" }).length, 0);
+  },
+
+  "the developer Pause tab follows the live menu and jumps to a selected stock page": async (game, assert) => {
+    game.devMode = true;
+    game.enterMap("test-field");
+    await open(game);
+    assert.deepEqual(game.ui.find({ kind: "Tabs" }).props?.options, ["Mods", "Log", "Frame", "Pause"]);
+    await tab(game, 3);
+    const text = windowText(game);
+    for (const word of ["Collection", "Equipment", "Items", "System", "Stock", "Open the game's pause menu"])
+      assert.ok(text.includes(word), text);
+    assert.equal(button(game, "Jump").props?.disabled, true);
+    await pressButton(game, "Pause");
+    game.menu.openPause("items");
+    await nextRead(game);
+    assert.equal(button(game, "Jump").props?.disabled, true, "the inspector is holding the closed snapshot");
+    await pressButton(game, "Resume");
+    await nextRead(game);
+    const pages = game.ui.find({ kind: "List", focusKey: "pause-pages" });
+    assert.equal(pages.props?.selected, 2);
+    assert.ok(game.ui.text(pages).includes("Active"), game.ui.text(pages));
+    game.ui.change(pages, 0);
+    await drawn(game);
+    assert.equal(game.menu.activePage, "items", "inspecting another tab leaves the menu alone");
+    await pressButton(game, "Jump");
+    assert.equal(game.ui.windows().length, 0);
+    assert.equal(game.menu.activePage, "collection");
+    game.menu.closePause();
+  },
+
+  "the developer Pause tab follows a mod's caption, visibility and footer actions": async (game, assert) => {
+    game.devMode = true;
+    game.addMod("test/pages");
+    game.enterMap("test-field");
+    await game.frames(1);
+    game.menu.openPause("items");
+    await open(game);
+    await tab(game, 3);
+    const pages = () => game.ui.find({ kind: "List", focusKey: "pause-pages" });
+    // Hidden pages stay in the inspector but cannot be selected in the game.
+    game.ui.change(pages(), 3);
+    await drawn(game);
+    assert.ok(windowText(game).includes("Drafts"));
+    assert.equal(button(game, "Jump").props?.disabled, true);
+    game.ui.change(pages(), 2);
+    await drawn(game);
+    const text = windowText(game);
+    for (const word of ["Journal", "test/journal", "Read note", "ZR", "Disabled", "New entry", "Hidden"])
+      assert.ok(text.includes(word), text);
+    await pressButton(game, "Jump");
+    assert.equal(game.ui.windows().length, 0);
+    assert.deepEqual(game.menu.pauseFooter, [{ label: "Read note", button: "zr", enabled: false }]);
+    assert.deepEqual(game.menu.activePage, { id: "notes", owner: "test/journal", label: "Journal" });
+    game.menu.closePause();
+  },
+
+  "a stale pause selection keeps the inspector open": async (game, assert) => {
+    game.devMode = true;
+    game.seedStorage("global", { view: { page: 3 } });
+    game.enterMap("test-field");
+    await game.frames(1);
+    game.menu.openPause("items");
+    await open(game);
+    assert.equal(game.ui.find({ kind: "Tabs" }).props?.selected, 3);
+    await pressButton(game, "Pause");
+    game.menu.closePause();
+    assert.notEqual(button(game, "Jump").props?.disabled, true);
+    await pressButton(game, "Jump");
+    assert.ok(game.ui.window(TITLE)?.open);
+    assert.equal(game.menu.activePage, null);
+  },
+
   "every pane inside the window, each tab: nothing laid out past the screen": async (game, assert) => {
+    game.devMode = true;
     game.fakeMod("mooki/heart-hud", {});
     game.modStats("mooki/heart-hud", { history: ramp(120, () => 1), lastSlow: SLOW, native: { frameMs: 0.4, averageMs: 0.4,
       maxMs: 1, sitesMs: 0.1, siteCalls: 3, totalMs: 4 } });
     await open(game);
     await choose(game, 1);
-    for (let page = 0; page < 3; page++) {
+    for (let page = 0; page < 4; page++) {
       await tab(game, page);
       const box = game.ui.layout(root(game));
       // (the panes of each tab: the mod pane's content scrolls inside its Scroll, so only the Scroll itself is checked)
       const panes: UiQuery[][] = [[{ kind: "Tabs" }, TABLE, { kind: "Scroll" }], [{ kind: "Tabs" }, { kind: "List" }],
-        [{ kind: "Tabs" }, { kind: "Canvas" }]];
+        [{ kind: "Tabs" }, { kind: "Canvas" }], [{ kind: "Tabs" }, { kind: "List" }, { kind: "Pressable", label: "Jump" }]];
       for (const q of panes[page] ?? [])
         for (const n of game.ui.findAll(q)) {
           const r = game.ui.layout(n);

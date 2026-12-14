@@ -149,6 +149,7 @@ impl Core {
         let shift = vec![0.0; items.len()];
         Some(Reorder {
             list,
+            source: k,
             children,
             items,
             from,
@@ -163,7 +164,7 @@ impl Core {
     }
 
     /// An item is held (by the pointer or the keys).
-    fn reorder_held(&self) -> Option<&Reorder> {
+    pub(super) fn reorder_held(&self) -> Option<&Reorder> {
         self.widgets.reorder.as_ref().filter(|r| r.released.is_none())
     }
 
@@ -191,7 +192,13 @@ impl Core {
 
     /// The keys and the controller on a reorderable list: whether the hold took this input.
     pub(super) fn reorder_keys(&mut self, inp: &Input) -> bool {
-        let y = inp.nav & navb::COMPACT != 0 && inp.has(flag::PAD);
+        // The pause page already resolved Y and Ctrl+Space. The current prompt device
+        // can have changed since that controller read, especially during playback.
+        let pickup = (inp.nav & navb::COMPACT != 0 && inp.has(flag::PAD))
+            || (inp.nav & navb::REORDER != 0
+                && self.pause_footer.focus().is_none()
+                && self.widgets.popup.is_none()
+                && self.focus.is_some_and(|key| self.in_pause_body(key)));
         if let Some(pointer) = self.reorder_held().map(|r| r.pointer.is_some()) {
             if inp.nav & navb::BACK != 0 {
                 self.reorder_cancel();
@@ -199,15 +206,24 @@ impl Core {
                 // (the pointer holds it: its release drops it)
             } else if inp.nav & (navb::UP | navb::DOWN) != 0 {
                 self.reorder_step_by(inp.nav & navb::UP != 0);
-            } else if inp.nav & navb::CONFIRM != 0 || y || inp.keys.contains(&SPACE) {
+            } else if inp.nav & navb::CONFIRM != 0 || pickup || inp.keys.contains(&SPACE) {
                 self.reorder_drop();
             }
             return inp.nav != 0 || !inp.keys.is_empty();
         }
-        if !(y || inp.has(flag::CTRL) && inp.keys.contains(&SPACE)) {
+        if !(pickup || inp.has(flag::CTRL) && inp.keys.contains(&SPACE)) {
             return false;
         }
-        let Some(r) = self.focus.and_then(|f| self.reorder_of(f)) else { return false };
+        let Some(key) = self.focus else { return false };
+        // A new footer row or a floating window can cover the focused item without moving focus.
+        if self.in_pause_body(key)
+            && !self.hosted.is_some_and(|(page, _)| {
+                self.hits_of(page).iter().any(|h| (h.serial, h.id) == key && self.hit_enabled(page, h))
+            })
+        {
+            return false;
+        }
+        let Some(r) = self.reorder_of(key) else { return false };
         let (list, from) = (r.list, r.place(r.from));
         self.widgets.reorder = Some(r);
         self.reorder_tell(list, Some(from));
@@ -230,19 +246,18 @@ impl Core {
         }
     }
 
-    /// The drag handle under the pointer in window `w`, of an item that can be taken.
-    pub(super) fn handle_at(&self, w: Key, p: [f32; 2]) -> Option<Hit> {
-        let handle = |h: &Hit| h.props.part == Some(Part::Handle);
-        let h = self.top_hit(w, p, &|h| handle(h) || h.kind.focusable())?;
-        (handle(&h) && self.reorder_item((h.serial, h.id)).is_some()).then_some(h)
+    /// Only the frontmost pointer target can act as a handle.
+    pub(super) fn reorder_handle(&self, h: &Hit) -> bool {
+        let key = (h.serial, h.id);
+        h.props.part == Some(Part::Handle)
+            && (!self.in_pause_body(key) || (!h.props.disabled && self.node_enabled(key)))
+            && self.reorder_item(key).is_some()
     }
 
-    /// The left button on a drag handle: its item held by the pointer. Whether it was one (one whose item cannot be
-    /// taken now takes the click all the same: nothing under it is pressed).
-    pub(super) fn reorder_press(&mut self, w: Key, p: [f32; 2]) -> bool {
-        let Some(h) = self.handle_at(w, p) else { return false };
+    /// A handle consumes the press even if its item cannot be taken right now.
+    pub(super) fn reorder_press(&mut self, w: Key, h: &Hit, p: [f32; 2]) {
         let k = (h.serial, h.id);
-        let Some(mut r) = self.reorder_of(k) else { return true };
+        let Some(mut r) = self.reorder_of(k) else { return };
         let mut scrollers = h.scrollers.clone();
         scrollers.extend(self.slot_scrollers(k));
         let scroll = scrollers.first().map(|s| (*s, self.scroll_now(*s)));
@@ -264,7 +279,6 @@ impl Core {
         self.widgets.reorder = Some(r);
         self.widgets.drag = Some(Drag::Reorder);
         self.reorder_tell(list, Some(place));
-        true
     }
 
     /// The pointer moved while it holds an item.
@@ -320,7 +334,7 @@ impl Core {
     }
 
     /// The held item put back.
-    fn reorder_cancel(&mut self) {
+    pub(super) fn reorder_cancel(&mut self) {
         if let Some(r) = self.widgets.reorder.as_mut().filter(|r| r.released.is_none()) {
             r.to = r.from;
         }

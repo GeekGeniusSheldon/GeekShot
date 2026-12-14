@@ -1248,12 +1248,15 @@ static void mouse_buttons_arm_screen(int captured, int menu, int screen, uint32_
     else mouse_carried = counted;
 }
 static void mouse_buttons_arm(int captured, int menu) { mouse_buttons_arm_screen(captured, menu, 0, 0, 0); }
+/* The pause reorder chord reserves Space even for the HUD shortcut, which normally owns its bindings. */
+static int pause_space_reserved;
 /* whether a control's key is down: a key always (kmap_down: not Enter with Alt), a mouse button only with mouse (after
    mouse_buttons_arm, when it counts) */
 static int bound_down(int i, int mouse) {
     for (int k = 0; k < 2; k++) {
         const int vk = sampled_key(i, k);
         if (vk <= 0) continue;
+        if (vk == 0x20 && pause_space_reserved) continue;
         if (i != HOS_KEY_TOGGLE_HUD &&
             (oc_consumed_keys[vk] || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 0) || vk == sampled_key(HOS_KEY_TOGGLE_HUD, 1)))
             continue;
@@ -1479,8 +1482,10 @@ static void aim_invert(uint64_t buttons, int32_t stick[4]) {
    the mouse, the controllers and scripted input keep their tilt. The host reads the key (readable 0 while the keys are
    not the game's: the menu open, the window behind another one) and hands it over; the mod decides */
 /* *taps: the host's own presses (hos_hid_tap), apart from the rest */
-static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
+static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int *reorder) {
+    static int pause_chord_held;
     *buttons = *taps = 0;
+    *reorder = 0;
     memset(stick, 0, 4 * sizeof *stick);
     item_row_live = item_mouse_live = 0;   /* (set below, where the player's mouse and keys are the game's) */
     sprint_now = 0;
@@ -1561,6 +1566,15 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
         mouse_carried = 0;
         game_walk_read(0, 0);   /* (behind: a toggled walk is kept) */
         goto done;
+    }
+    /* Record the held chord so playback can sample it after a skipped frame.
+       Losing Ctrl or keyboard focus ends the chord, but only a physical Space
+       release frees the binding and allows another pickup. */
+    if (pause_space_reserved) {
+        pause_space_reserved = (GetAsyncKeyState(0x20) & 0x8000) != 0;
+        *reorder = pause_chord_held && pause_space_reserved && key(0x11) && game_pause_page_interactive();
+    } else if (key(0x20) && key(0x11) && game_pause_page_interactive()) {
+        pause_space_reserved = *reorder = 1;
     }
     int deck_builtin_input = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
     uint64_t down = 0;   /* (the pads' buttons and the bound keys down at this read) */
@@ -1675,6 +1689,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4]) {
     stick_max(stick, keys);
     if (keys[0] || keys[1] || keys[2] || keys[3]) player_used();
 done:
+    pause_chord_held = *reorder;
     /* (longshot, mouse_native.c) the keys and the pads are the right stick too: while they turn the camera, its angles are
        the native mouse's new start, so the two do not undo each other. On every way out, behind another window too: there
        the pads alone (Controller in background) turned it, and the native camera put its angles back each frame, so the
@@ -1727,12 +1742,22 @@ static void npad_states(Ctx *c) {
        merge below runs, so neither the player's devices, the script, the bridge nor the toggles reach the game.
        HOS_INPUT_RECORD: a game frame has one pad, its first read's (its later reads are given the same: an input that
        changed between two reads of a frame reached the game's jobs or not as their race went) */
+    int hos_input_movie_active(void);
     int hos_input_movie_begin(MoviePad *given);
     void hos_input_movie_end(const MoviePad *p);
     MoviePad given;
-    const int played = connected && hos_input_movie_begin(&given);
+    /* Decide the source inside the handoff. A live read already merging when playback
+       starts must publish before the first recorded read can touch the menu's edge history.
+       Never hold the movie's own lock across game callbacks. */
+    static SRWLOCK movie_read_lock = SRWLOCK_INIT;
+    static uint64_t movie_word;
+    static int movie_consume_left;
+    static uint64_t stick_way[2];   /* live and recorded hysteresis are independent */
+    if (connected) AcquireSRWLockExclusive(&movie_read_lock);
+    const int movie = connected && hos_input_movie_active();
+    const int played = movie ? hos_input_movie_begin(&given) : MOVIE_MERGE;
     uint64_t axes = 0, flight = 0;   /* (the free camera and flight cheats' inputs, taken from the sticks) */
-    int height = 0;
+    int height = 0, chord = 0;
     if (connected && played) {   /* (a recording given to the game, or a recorded frame's later read: the pads still read for
                                     the Insert menu (hos_pad_raw), not the game's input; behind other windows only as the
                                     player's Controller in background row lets them) */
@@ -1746,7 +1771,7 @@ static void npad_states(Ctx *c) {
         }
     }
     if (connected && !played) {
-        read_input(&buttons, &taps, stick);
+        read_input(&buttons, &taps, stick, &chord);
         const int sprint_enabled = sprint_frame;
         const int synthetic_sprint = buttons >> B_SPRINT & 1;
         buttons &= ~(1ULL << B_SPRINT);
@@ -1831,6 +1856,7 @@ static void npad_states(Ctx *c) {
        sticks' directions from the axes themselves) */
     /* (what the game is given: recorded here, or the recording's; HOS_INPUT_RECORD / HOS_INPUT_PLAY) */
     uint64_t word = played ? 0 : oc_pad_word(buttons);   /* (while the game waits for a note button, the five are the controls: oc_notes) */
+    const int reorder = played ? given.reorder : chord;
     if (played) {   /* (the frame's pad, with the cheats' inputs as it had them) */
         word = given.bits;
         memcpy(stick, given.stick, sizeof given.stick);
@@ -1838,13 +1864,36 @@ static void npad_states(Ctx *c) {
         __atomic_store_n(&move_stick_held, abs(stick[0]) > 4096 || abs(stick[1]) > 4096, __ATOMIC_RELAXED);
         __atomic_store_n(&free_camera_axes, given.axes, __ATOMIC_RELAXED);
         __atomic_store_n(&free_camera_height, given.height, __ATOMIC_RELAXED);
-    } else if (connected) {
-        const MoviePad pad = {word, {stick[0], stick[1], stick[2], stick[3]}, flight, axes, height};
+    } else if (movie) {
+        const MoviePad pad = {word, {stick[0], stick[1], stick[2], stick[3]}, flight, axes, height, 0, reorder};
         hos_input_movie_end(&pad);   /* (recording: the frame's pad) */
     }
-    if (connected) oc_track(word);   /* (the note buttons of the try, for the songs: game-core's ocarina) */
-    game_menu_input(word);
-    if (connected) __atomic_store_n(&hos_hid_given, word, __ATOMIC_RELAXED);   /* (read as an AtomicU64: host-sys's buttons_given) */
+    if (connected) {
+        oc_track(word);   /* (the note buttons of the try, for the songs: game-core's ocarina) */
+        int consume_left;
+        if (played == MOVIE_REPEAT_PAD) {
+            word = movie_word;
+            consume_left = movie_consume_left;
+        } else {
+            /* Apply the Insert menu's stick thresholds to the actual pad, including movement keys and playback.
+               Only the page receives this direction. The native controller never gets synthetic D-pad bits. */
+            const int playback = played == MOVIE_PLAY_PAD;
+            if (!playback) stick_way[1] = 0;
+            const uint64_t way = pad_left_stick_way(stick[0], stick[1], stick_way[playback]);
+            stick_way[playback] = way;
+            const uint64_t left = way >> HOS_PAD_LS_UP & 1 ? 1ULL << B_UP :
+                                  way >> HOS_PAD_LS_DOWN & 1 ? 1ULL << B_DOWN :
+                                  way >> HOS_PAD_LS_LEFT & 1 ? 1ULL << B_LEFT :
+                                  way >> HOS_PAD_LS_RIGHT & 1 ? 1ULL << B_RIGHT : 0;
+            const GameMenuInput routed = game_menu_input(word, playback, played == MOVIE_PLAY_PAD ? given.pause_cancel : 0,
+                                                         left, reorder);
+            word = routed.buttons;
+            consume_left = routed.consume_left;
+            if (movie) movie_word = word, movie_consume_left = consume_left;
+        }
+        if (consume_left) stick[0] = stick[1] = 0;
+        __atomic_store_n(&hos_hid_given, word, __ATOMIC_RELAXED);   /* (host-sys's buttons_given) */
+    }
     int64_t s = ++sampling;
     for (int i = 0; i < count; i++) {
         uint64_t e = out + (uint64_t)i * STATE_SIZE;
@@ -1854,7 +1903,10 @@ static void npad_states(Ctx *c) {
         memcpy(GP(e + 16), stick, 16);
         G32(e + 32) = connected ? ATTR_CONNECTED : 0;
     }
-    if (connected) input_snapshot_active = 0;
+    if (connected) {
+        input_snapshot_active = 0;
+        ReleaseSRWLockExclusive(&movie_read_lock);
+    }
     RET(count);
 }
 HLE(_ZN2nn3hid13GetNpadStatesEPNS0_16NpadFullKeyStateEiRKj) { npad_states(c); }

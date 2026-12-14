@@ -104,7 +104,7 @@ struct PopDraw {
 std::unordered_map<uint64_t, PopDraw> pop_draws;
 // (what the game says this present, ui_begin: whether its screen has every input (the game's input held), whether it
 //  hosts a debug page in play instead, and the keys that are its own this present)
-std::atomic<bool> modal_now{false}, debug_hosted{false};
+std::atomic<bool> modal_now{false}, debug_hosted{false}, pause_hosted{false}, pause_header_shown{false};
 uint32_t reserved_keys[8] = {};
 bool hosted_asked = false;   // (the last present asked the game's page of UI)
 /// Presents in a row whose frame had a hosted root while the menu was closed and no debug page asked (dropped,
@@ -302,12 +302,21 @@ void fill_poly(paint::List* dl, const Poly& poly, Col col) {
 }
 
 /// A convex polygon of the texture over `box` (its uv), in col, its edges anti-aliased (AddImageRounded's way)
-void image_poly(paint::List* dl, const Poly& poly, paint::Texture* tex, const float box[4], const float uv[4], Col col) {
+void image_poly(paint::List* dl, const Poly& poly, paint::Texture* tex, const float box[4], const float uv[4], Col col,
+                const float* fade) {
     if (poly.size() < 3 || !col) return;
     dl->PushTexture(tex);
     const int first = dl->VtxBuffer.Size;
     fill_poly(dl, poly, col);
     paint::shade_linear_uv(*dl, first, Vec2(box[0], box[1]), Vec2(box[2], box[3]), Vec2(uv[0], uv[1]), Vec2(uv[2], uv[3]));
+    if (fade[0] != fade[2]) {
+        for (int i = first; i < dl->VtxBuffer.Size; ++i) {
+            auto& v = dl->VtxBuffer[i];
+            const float factor = std::clamp((fade[2] - v.pos.x) / (fade[2] - fade[0]), 0.0f, 1.0f);
+            const auto alpha = (Col)((float)(v.col >> paint::kAlphaShift) * factor + 0.5f);
+            v.col = (v.col & ~paint::kAlphaMask) | (alpha << paint::kAlphaShift);
+        }
+    }
     dl->PopTexture();
 }
 
@@ -440,16 +449,30 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
         break;
     }
     case MKW_UI_QUAD_MASK:
+    case MKW_UI_QUAD_IMAGE: {
         if (!tex) break;
-        if (!cut) {   // (the common case: a glyph's texels, whole pixels, no edge)
+        const bool mask = q.kind == MKW_UI_QUAD_MASK;
+        const bool fade = q.border[0] != q.border[2];
+        if (mask && !cut && !fade) {   // (the common case: a glyph's texels, whole pixels, no edge)
             dl->AddImage(tex, Vec2(q.rect[0], q.rect[1]), Vec2(q.rect[2], q.rect[3]), Vec2(q.uv[0], q.uv[1]),
                          Vec2(q.uv[2], q.uv[3]), col_of(q.color));
             break;
         }
-        box_poly(q.rect, nullptr, poly);
-        clip_poly(poly, *cut);
-        image_poly(dl, poly, tex, q.rect, q.uv, col_of(q.color));
+        box_poly(q.rect, mask ? nullptr : q.radii, poly);
+        if (cut) clip_poly(poly, *cut);
+        if (fade) {
+            // End geometry at the fade boundary, including when it crosses a glyph.
+            const float left = std::min(q.border[0], q.border[2]);
+            const float right = std::max(q.border[0], q.border[2]);
+            if (q.rect[2] <= left || q.rect[0] >= right) break;
+            const float band[4] = {left, q.rect[1], right, q.rect[3]};
+            static Poly fade_band;
+            box_poly(band, nullptr, fade_band);
+            clip_poly(poly, fade_band);
+        }
+        image_poly(dl, poly, tex, q.rect, q.uv, col_of(q.color), q.border);
         break;
+    }
     case MKW_UI_QUAD_GRADIENT: {
         box_poly(q.rect, q.radii, poly);
         if (cut) clip_poly(poly, *cut);
@@ -462,12 +485,6 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
         dl->AddGradient(pts.data(), (int)pts.size(), Vec2(q.uv[0], q.uv[1]), Vec2(q.uv[2], q.uv[3]), g);
         break;
     }
-    case MKW_UI_QUAD_IMAGE:
-        if (!tex) break;
-        box_poly(q.rect, q.radii, poly);
-        if (cut) clip_poly(poly, *cut);
-        image_poly(dl, poly, tex, q.rect, q.uv, col_of(q.color));
-        break;
     default: {   // (a shape: its fill inside its border's inner edge, then the border's band, each side its own width)
         const bool bordered = (q.border[0] > 0 || q.border[1] > 0 || q.border[2] > 0 || q.border[3] > 0) && q.border_color[3] > 0;
         if (!bordered) {
@@ -730,6 +747,8 @@ static uint32_t begin_present(bool front) {
     }
     modal_now.store(modal, std::memory_order_relaxed);
     debug_hosted.store((shell & MKW_UI_SHELL_DEBUG) != 0, std::memory_order_relaxed);
+    pause_hosted.store((shell & MKW_UI_SHELL_PAUSE) != 0, std::memory_order_relaxed);
+    pause_header_shown.store((shell & MKW_UI_SHELL_PAUSE_HEADER) != 0, std::memory_order_relaxed);
     if (shell & MKW_UI_SHELL_KEYS) pad_last = false;
     if (shell & MKW_UI_SHELL_PAD) pad_last = true;
     return shell;
@@ -997,9 +1016,9 @@ void draw_batches(paint::List* dl, const MkwUiFrame* f, uint32_t first, uint32_t
 }
 
 /// What dl got from vertex v0 and command c0 on moved: each point p to to + (p - from) * k, and its alpha times a
-void transform_since(paint::List* dl, int v0, int c0, Vec2 from, Vec2 to, float k, float a) {
-    const auto at = [&](float x, float y) { return Vec2(to.x + (x - from.x) * k, to.y + (y - from.y) * k); };
-    if (k != 1.0f || from.x != to.x || from.y != to.y) {
+void transform_since(paint::List* dl, int v0, int c0, Vec2 from, Vec2 to, Vec2 k, float a) {
+    const auto at = [&](float x, float y) { return Vec2(to.x + (x - from.x) * k.x, to.y + (y - from.y) * k.y); };
+    if (k.x != 1.0f || k.y != 1.0f || from.x != to.x || from.y != to.y) {
         for (int v = v0; v < dl->VtxBuffer.Size; v++) dl->VtxBuffer[v].pos = at(dl->VtxBuffer[v].pos.x, dl->VtxBuffer[v].pos.y);
         for (int i = c0; i < dl->CmdBuffer.Size; i++) {   // (its own clips: what it drew stays inside them)
             Vec4& r = dl->CmdBuffer[i].ClipRect;
@@ -1076,7 +1095,7 @@ bool scene_label(const MkwUiFrame* f, const MkwUiRoot& g, const float pic[4], co
     const float cx = (float)(L.cell.x + wl::Atlas::kPad), cy = (float)(L.cell.y + wl::Atlas::kPad);
     const int v0 = scene_list->VtxBuffer.Size, c0 = scene_list->CmdBuffer.Size;
     draw_batches(scene_list, f, g.first, g.count);
-    transform_since(scene_list, v0, c0, Vec2(g.rect[0], g.rect[1]), Vec2(cx, cy), 1.0f, 1.0f);
+    transform_since(scene_list, v0, c0, Vec2(g.rect[0], g.rect[1]), Vec2(cx, cy), {1.0f, 1.0f}, 1.0f);
     wl::Label l{};
     std::memcpy(l.point, g.point, sizeof l.point);
     l.in_metres = g.metres > 0;
@@ -1128,7 +1147,7 @@ void draw_world(paint::List* dl, const MkwUiFrame* f, const MkwUiRoot& g, const 
     const int v0 = dl->VtxBuffer.Size, c0 = dl->CmdBuffer.Size;
     draw_batches(dl, f, g.first, g.count);
     const Vec2 to(pic[0] + g.frac[0] * pic[2], pic[1] + g.frac[1] * pic[3]);
-    transform_since(dl, v0, c0, Vec2(g.anchor[0], g.anchor[1]), to, g.scale, a);
+    transform_since(dl, v0, c0, Vec2(g.anchor[0], g.anchor[1]), to, {g.scale, g.scale}, a);
 }
 
 /// A popped-out window's root drawn into its own list, at its system window's pixels, and handed to the painter for its
@@ -1157,10 +1176,63 @@ void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
             if (f->roots[i].kind == kind) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
 }
+
+// In a window the native game draw already contains the last published body. Headless shots have no
+// preceding UI present, so draw their own body first and never publish one for a later shot.
+void draw_pause(paint::List* dl, const MkwUiFrame* f, const float pic[4], const Vec4* shot) {
+    if (!pause_header_shown.load(std::memory_order_relaxed)) return;
+    if (!dev.offscreen && (f->width != dev.swap_extent.width || f->height != dev.swap_extent.height)) return;
+    // A windowed pair is taken before the next UI tick. Its cached body and footer
+    // need a matching native marker. Headless captures have already ticked their UI.
+    const bool matches = !shot || dev.offscreen || pause_scene_display() == f->pause_display;
+    const bool page = f->pause_display && pause_hosted.load(std::memory_order_relaxed) && matches;
+    // A queued source can still show the outgoing page. Publish the new list for the
+    // next native draw, but never mix its footer with a different visit's picture.
+    const uint64_t scene = shot || dev.offscreen ? 0 : pause_scene_display();
+    static paint::List body;
+    if (page) {
+        // Annotated shots draw their own body. In a window replay restores the published surface after
+        // clean readback where possible. Its fallback still publishes the next frame's native layer.
+        const bool publish = !shot && !dev.offscreen;
+        const bool overlay = !scene;
+        bool started = false;
+        Vec4 back{};
+        for (uint32_t i = 0; i < f->nroots; ++i) {
+            const MkwUiRoot& g = f->roots[i];
+            const bool under_back = g.kind == MKW_UI_ROOT_PAUSE_BACK;
+            if (g.kind != MKW_UI_ROOT_PAUSE && !under_back) continue;
+            // The game has already drawn the Back label into a capture. Its fill belongs only in the underlay.
+            if (overlay && !under_back) draw_batches(dl, f, g.first, g.count);
+            if (!publish) continue;
+            if (under_back && pic[2] > 0 && pic[3] > 0) {
+                back = {(g.rect[0] - pic[0]) / pic[2], (g.rect[1] - pic[1]) / pic[3],
+                        (g.rect[2] - pic[0]) / pic[2], (g.rect[3] - pic[1]) / pic[3]};
+            }
+            if (!started) body.reset((float)f->width, (float)f->height);
+            started = true;
+            draw_batches(&body, f, g.first, g.count);
+        }
+        if (started) ui::pause_body(&body, f->width, f->height, pic, back, f->pause_display);
+    }
+    const bool footer = page && (!scene || scene == f->pause_display);
+    for (uint32_t i = 0; i < f->nroots; ++i) {
+        const MkwUiRoot& g = f->roots[i];
+        if (g.kind == MKW_UI_ROOT_PAUSE_HEADER || (g.kind == MKW_UI_ROOT_PAUSE_FOOTER && footer)) {
+            draw_batches(dl, f, g.first, g.count);
+        }
+    }
+    // Pause draws first in the new capture list. The game's blit fills the entire shot with its
+    // picture, excluding the window's bars. Match that blit before ordinary window clips can join ours.
+    if ((shot || dev.offscreen) && pic[2] > 0 && pic[3] > 0) {
+        const Vec4 target = shot ? *shot : Vec4{0, 0, (float)f->width, (float)f->height};
+        transform_since(dl, 0, 0, {pic[0], pic[1]}, {target.x, target.y}, {target.z / pic[2], target.w / pic[3]}, 1.0f);
+    }
+}
 }  // namespace
 
-static void draw_ui(paint::List* dl, bool draw_popouts) {
+static void draw_ui(paint::List* dl, const Vec4* shot) {
     if (!usable() || !dl) return;
+    const bool draw_popouts = !shot;
     const MkwUiFrame* f = frame;
     if (!f) return;
     if (!f->same || f->serial != serial_taken) take_textures(*f);   // (a `same` frame says nothing new of them)
@@ -1192,10 +1264,8 @@ static void draw_ui(paint::List* dl, bool draw_popouts) {
     picture_rect((float)f->width, (float)f->height, host->aspect_ratio ? host->aspect_ratio() : 0.0f, pic);
     // (nothing of its own: the frame's lists alone, so the menu paints nothing outside its cards and banner, whatever
     //  the bars round a picture not of the window's shape)
-    // (a hosted root, or one the host draws over it, with the menu closed: drawn only for the debug page in play; the
-    //  menu's page, its tabs and its prompts never, so a frame of the menu's left from before its close (a frame the
-    //  UI made from an older input) cannot leave the page drawn over the game. Dropped for more than two presents in a
-    //  row: said once, with what names its path)
+    // With Insert closed, a hosted root belongs to a debug page. The pause body has a group of its own.
+    // A stale Insert frame is dropped once its host stops asking for it.
     const bool closed = !ui_modal(), debug = debug_hosted.load(std::memory_order_relaxed);
     bool stray = false;
     for (uint32_t i = 0; closed && !debug && f->roots && i < f->nroots; i++)
@@ -1214,15 +1284,18 @@ static void draw_ui(paint::List* dl, bool draw_popouts) {
     if (!f->nroots || !f->roots) {
         draw_batches(dl, f, 0, f->nbatches);
     } else {
+        if (closed) draw_pause(dl, f, pic, shot);
         for (uint32_t i = 0; i < f->nroots; i++) {
             const MkwUiRoot& g = f->roots[i];
-            // (drawn after the rest, draw_hosted; but the debug page in play, the menu closed, is drawn here)
+            // Draw the in-game pages here and the Insert page after the rest in draw_hosted.
             // (a window popped out is drawn into its own system window, never over the game's picture)
             if (g.kind == MKW_UI_ROOT_POPOUT) {
                 if (draw_popouts) draw_popout(f, g);
                 continue;
             }
-            if (g.kind == MKW_UI_ROOT_HOSTED_BAR
+            if (g.kind == MKW_UI_ROOT_PAUSE || g.kind == MKW_UI_ROOT_PAUSE_BACK
+                || g.kind == MKW_UI_ROOT_PAUSE_FOOTER || g.kind == MKW_UI_ROOT_PAUSE_HEADER
+                || g.kind == MKW_UI_ROOT_HOSTED_BAR
                 || ((g.kind == MKW_UI_ROOT_HOSTED || g.kind == MKW_UI_ROOT_OVER_HOSTED) && (!closed || !debug)))
                 continue;
             if (g.kind != MKW_UI_ROOT_WORLD) {
@@ -1259,7 +1332,7 @@ bool ui_hosted() {
     return false;
 }
 
-void ui_draw(paint::List* dl) { draw_ui(dl, true); }
+void ui_draw(paint::List* dl) { draw_ui(dl, nullptr); }
 
 void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
     const MkwUiFrame* f = usable() ? frame : nullptr;
@@ -1270,8 +1343,10 @@ void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h) {
     // Capture draws into a newly begun list. Its first command can be filled in place; the cached
     // UI's explicit clips and its full-screen clips all start in the live UI's pixel coordinates.
     dl->set_full_clip(source_w, source_h);
-    draw_ui(dl, false);
-    transform_since(dl, 0, 0, {0.0f, 0.0f}, offset, scale, 1.0f);
+    // Position and size of the whole shot in the source space, before the window fit below.
+    const Vec4 shot{-offset.x / scale, -offset.y / scale, w / scale, h / scale};
+    draw_ui(dl, &shot);
+    transform_since(dl, 0, 0, {0.0f, 0.0f}, offset, {scale, scale}, 1.0f);
     dl->set_full_clip((float)w, (float)h);
 }
 

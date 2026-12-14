@@ -23,7 +23,11 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 16 (16: the output's `hits` and `seen`, the input's `wheel_at` and `serial`; 15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
+`MKW_UI_VERSION` is 17. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+The visit follows the visible body through its exit animation, even when input has already moved to another page.
+A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
+
+Earlier changes (16: the output's `hits` and `seen`, the input's `wheel_at` and `serial`; 15: the pop-out ask's `flags`, `MKW_UI_POPOUT_ON_TOP`, where its padding was; 14: separate pop-out navigation repeats in the input; 13: no `host_rect`, `host_mod`, `host_surface`, `bar_rect` or `menu_*` in the input: what is hosted is the game's; 2: a border's width a side; 3: the output's copy, label, help, Back and close, the root groups, the hosted page's input; 4: the input's `bar_rect`, the hosted page's banner group; 5: the input's `taken`; 6: the output's `focus`; 7: the input's `menu_unit` and `menu_safe`; 8: the GRADIENT quad; 9: the input's `now_ns`; 10: the output's `cursor`; 11: the input's `menu_share`; 12: the windows popped out, the input's `popouts`, `pointer_in` and `focus_in` and the output's `popouts`). It changes with any struct or rule below; a renderer draws nothing of a frame whose `version` is
 not its own.
 
 ## Getting a frame
@@ -85,6 +89,25 @@ bytes): every batch is in one group, the groups in order (`nroots` 0: draw the b
   tab keys' caps either side, when the page has a banner (`game_ui::core::Host::bar`): drawn after the page and
   outside its clip (the Insert menu's own tabs' place). The page then lays that Tabs out with no strip of its own, and
   the titles are clicked there.
+- `MKW_UI_ROOT_PAUSE` (6) draws the clipped page body inside the native pause scene, below the menu graphics.
+  The presenter paints into a second surface and publishes its texture and sampling coordinates together
+  after a successful submit. If replay still needs that surface, the presenter keeps the last published
+  frame until it can repaint safely.
+  The first native pause draw checks the timer and file trigger for the upcoming present. A request
+  received after the body was inserted waits for the next clean frame. On a capture frame replay copies
+  the clean scene first, then restores the published body to the game image before headset output,
+  frame generation and color grading. A failed insertion on an ordinary frame also gets this retry.
+  If the retry fails, the attachment is unavailable or debug interpolation already ran, the window
+  overlay draws the body. Frame generation carries the same decision for that frame.
+- `MKW_UI_ROOT_PAUSE_FOOTER` (7) and `MKW_UI_ROOT_PAUSE_HEADER` (8) draw the action buttons and overflow
+  captions above the scene, below windows. Annotated captures map the pause groups and their clips
+  from the fitted game picture to the full image. A windowed capture reuses the last UI tick, so it
+  draws the body and footer only when that tick's visit matches the native marker in the captured frame.
+  Ordinary windows retain the fit of the complete UI frame.
+- `MKW_UI_ROOT_PAUSE_BACK` (9) holds the fallback fill for the Back prompt when a replacement layout
+  lacks the native guide windows. Its `rect` gives the button's edges in frame pixels. The normal
+  pause draw puts this fill under the game lettering.
+  A restore or overlay after the game drew the lettering skips the fill to keep the label legible.
 
 ### Batches
 
@@ -100,6 +123,10 @@ bytes): every batch is in one group, the groups in order (`nroots` 0: draw the b
 
 `MkwUiQuad` (112 bytes): `rect`, `uv`, `color`, `border_color`, `radii` (top-left, top-right, bottom-right,
 bottom-left), `border` (the widths: left, top, right, bottom), `blur`, `kind`, `clip`, `pad`.
+
+On MASK and IMAGE, unequal `border[0]` and `border[2]` give the x coordinates of an opacity ramp. Multiply
+premultiplied colour and alpha by 1 at the first edge, falling linearly to 0 at the second. Either edge can be
+on the left. Clip to that band. Equal edges disable the ramp and the clip.
 
 | `kind` | Draws |
 |---|---|

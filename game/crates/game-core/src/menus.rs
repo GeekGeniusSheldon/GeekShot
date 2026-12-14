@@ -35,15 +35,23 @@ use crate::fixes::high_fps::{hex, switch_on};
 use crate::layout::menus as layout;
 use crate::mem;
 
+/// The stock pause pages and their native layouts and tabs.
+pub mod pause_pages;
+use pause_pages::{
+    PageId, Tab as PauseTab, carousel, header as pause_header, navigation as pause_navigation,
+    registered as pause_registered,
+};
+
 /// The host's mouse buttons (`HOS_MOUSE_*`, gpu/vk/vk_api.h), as [`host_sys::mouse::Pointer::pressed`] gives them.
 const MOUSE_LEFT: u32 = 1;
 /// The right button.
 const MOUSE_RIGHT: u32 = 2;
+const BACK_TAP: &str = "0:B/80";
 /// The middle button.
 const MOUSE_MIDDLE: u32 = 4;
 
 /// Whether the mouse menus are this platform's (the host's window takes the mouse for them on Windows only).
-const MOUSE_MENUS: bool = cfg!(windows);
+pub const MOUSE_MENUS: bool = cfg!(windows);
 
 /// A menu choice of the mouse's, as an input recording keeps it and gives it again in a replay
 /// (host/input_movie.c's `MovieMenu`): the input movie is the host's, so the type is host-sys's.
@@ -57,6 +65,8 @@ static SPRINT_MENU_SEEN: AtomicBool = AtomicBool::new(false);
 static MENU_NS: AtomicI64 = AtomicI64::new(0);
 /// When the pause screen itself last updated, for Save when the pause manager is unavailable.
 static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
+#[cfg(test)]
+pub(crate) static PAUSE_TESTS: Mutex<()> = Mutex::new(());
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 
@@ -212,14 +222,16 @@ fn button_rect(button: u64) -> Option<Rect> {
     Some(r)
 }
 
-/// A pause menu slot's box: its frame as drawn ([`PAUSE_SLOTS`]) about its slot layout's root pane, through that
-/// pane's matrix. `None` for a slot not listed (a mod's), or with no root pane shown: it keeps the box the mouse took
-/// before ([`button_rect`], then [`list_boxes`]).
-fn slot_rect(button: u64) -> Option<Rect> {
-    let bx = layout::BUTTON_BOX.read(button).unwrap_or(0);
+fn slot_root(button: u64) -> Option<u64> {
+    let hit_box = layout::BUTTON_BOX.read_ptr(button)?;
+    let owner = layout::BOX_LAYOUT.read_ptr(hit_box)?;
+    layout::LAYOUT_PANES.read_ptr(owner)
+}
+
+/// A pause menu slot's drawn frame in screen coordinates. Unlisted slots use the native hit box.
+fn slot_rect(button: u64, root: u64, page: &pause_pages::StockPage) -> Option<Rect> {
     let name = text_at(layout::PANE_NAME.read(button).unwrap_or(0), 64);
-    let root = layout::LAYOUT_PANES.read(layout::BOX_LAYOUT.read(bx).unwrap_or(0)).unwrap_or(0);
-    let &(_, [x0, x1, y0, y1]) = PAUSE_SLOTS.iter().find(|(names, _)| names.contains(&name.as_str()))?;
+    let [x0, x1, y0, y1] = page.slot_frame(&name)?;
     let m = peek_f32s::<12>(root.wrapping_add(layout::BOX_MATRIX)).filter(|m| m[0] > 1e-3 && m[4] > 1e-3)?;
     let (sx, sy, tx, ty) = (m[0], m[4], m[9], m[10]);
     Some(Rect {
@@ -229,60 +241,6 @@ fn slot_rect(button: u64) -> Option<Rect> {
         y1: ty + sy * f32::from(y1),
     })
 }
-
-/// The pause menu's slots' frames as drawn (an item or its count reaching past its frame is not the slot's: the Deku
-/// sticks, the slingshot, the bow), measured from the menu as shown, each slot's frame hidden in turn (an item an age
-/// can't use: its grey cover; one set to a button: its square): about the slot layout's root pane, over its scale, in
-/// the layout's units (x0, x1, y0, y1). A slot's own hit box is the game's touch box, and many are far from the frame:
-/// Pa_HeadEquip_00's is 800 wide for a hexagon 308 across, Pa_ItemIcon_05's 100 wide on the right of a frame 268 wide,
-/// Pa_SkullSign_00's 280 for a frame 430.
-const PAUSE_SLOTS: &[(&[&str], [i16; 4])] = &[
-    // System
-    (
-        &["Pa_Button_00", "Pa_Button_01", "Pa_Button_02", "Pa_Button_03", "Pa_Button_04", "Pa_Button_05"],
-        [-344, 344, -84, 86],
-    ),
-    // Items
-    (&["Pa_ItemIcon_00"], [-126, 122, -236, 236]),
-    (&["Pa_ItemIcon_01"], [-144, 146, -158, 158]),
-    (&["Pa_ItemIcon_02"], [-138, 134, -178, 178]),
-    (
-        &[
-            "Pa_ItemIcon_04",
-            "Pa_ItemIcon_05",
-            "Pa_ItemIcon_17",
-            "Pa_ItemIcon_18",
-            "Pa_ItemIcon_19",
-            "Pa_ItemIcon_20",
-            "Pa_ItemIcon_21",
-        ],
-        [-134, 134, -124, 124],
-    ),
-    (&["Pa_ItemIcon_06"], [-234, 234, -432, 192]),
-    (&["Pa_ItemIcon_07"], [-198, 202, -168, 168]),
-    (&["Pa_ItemIcon_08"], [-226, 226, -228, 226]),
-    (&["Pa_ItemIcon_09", "Pa_ItemIcon_10", "Pa_ItemIcon_11"], [-228, 224, -70, 70]),
-    (&["Pa_ItemIcon_12"], [-142, 142, -100, 100]),
-    (&["Pa_ItemIcon_14", "Pa_ItemIcon_15", "Pa_ItemIcon_16"], [-148, 148, -170, 170]),
-    (&["Pa_ItemIcon_03", "Pa_ItemIcon_22"], [-136, 136, -106, 106]),
-    (&["Pa_ItemIcon_23"], [-120, 120, -126, 126]),
-    (&["Pa_ItemIcon_24"], [-118, 118, -120, 120]),
-    // Equipment
-    (&["Pa_Epuipment_00", "Pa_Epuipment_01", "Pa_Epuipment_02"], [-130, 130, -266, 266]),
-    (&["Pa_Epuipment_03", "Pa_Epuipment_04", "Pa_Epuipment_05"], [-160, 160, -226, 232]),
-    (&["Pa_Epuipment_06", "Pa_Epuipment_07", "Pa_Epuipment_08"], [-170, 170, -196, 192]),
-    (&["Pa_FootEquip_00", "Pa_FootEquip_01", "Pa_HeadEquip_01", "Pa_HeadEquip_02"], [-172, 172, -192, 192]),
-    (&["Pa_HeadEquip_00"], [-154, 154, -134, 134]),
-    // Collection
-    (&["Pa_Bag_00", "Pa_Bag_01", "Pa_Bag_02", "Pa_Bag_03", "Pa_Bag_04", "Pa_Bag_05"], [-116, 116, -122, 114]),
-    (&["Pa_Fairy_00", "Pa_Fairy_01", "Pa_Fairy_02"], [-230, 230, -154, 156]),
-    (&["Pa_Gauntlet_00", "Pa_Scales_00"], [-166, 166, -168, 168]),
-    (&["Pa_Gauntlet_01"], [-162, 170, -250, 230]),
-    (&["Pa_HeartPiece_00"], [-252, 248, -240, 214]),
-    (&["Pa_Membership_00"], [-166, 166, -178, 172]),
-    (&["Pa_Ocarina_00", "Pa_Ocarina_01"], [-284, 286, -202, 204]),
-    (&["Pa_SkullSign_00"], [-216, 214, -222, 230]),
-];
 
 /// The mouse's place and the buttons shown, with the one under it.
 #[derive(Debug, Clone)]
@@ -393,16 +351,20 @@ fn system_overlay_units() -> f32 {
 }
 
 /// The guides' keys as their fills set them: (overlay, guide, key), the last 64.
-static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32)>> = Mutex::new(Vec::new());
+static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
 
 /// Notes a guide's key (any thread).
-fn note_guide(overlay: u64, guide: u32, key: u32) {
+fn note_guide(overlay: u64, guide: u32, key: u32, label: u32) {
     let mut keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    keys.retain(|&(o, g, _)| (o, g) != (overlay, guide));
+    keys.retain(|&(o, g, _, _)| (o, g) != (overlay, guide));
     if keys.len() >= 64 {
         keys.remove(0);
     }
-    keys.push((overlay, guide, key));
+    keys.push((overlay, guide, key, label));
+}
+
+fn guide_binding(overlay: u64, guide: u32) -> Option<(u32, u32)> {
+    lock(&GUIDE_KEYS).iter().find_map(|&(o, i, key, label)| (o == overlay && i == guide).then_some((key, label)))
 }
 
 /// The press a guide's key taps: the game's guide keys (None, A, B, X, Y, L, ZL, R, ZR, ...); the sticks and the
@@ -411,7 +373,7 @@ fn note_guide(overlay: u64, guide: u32, key: u32) {
 fn guide_tap(key: u32) -> Option<&'static str> {
     Some(match key {
         1 => "0:A/80",
-        2 => "0:B/80",
+        2 => BACK_TAP,
         3 => "0:X/80",
         4 => "0:Y/80",
         5 => "0:L/80",
@@ -440,7 +402,7 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 /// Widescreen mod keeps it over the whole picture of another shape).
 fn prompt_at(x: f32, y: f32) -> Option<u32> {
     let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-    keys.into_iter().find_map(|(overlay, guide, key)| {
+    keys.into_iter().find_map(|(overlay, guide, key, _)| {
         let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
             layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
             layout::PAUSE_OVERLAY_VTABLE => (layout::PAUSE_OVERLAY_GUIDES, x),
@@ -489,7 +451,7 @@ fn trace_prompts() {
     static LAST: Mutex<String> = Mutex::new(String::new());
     let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let mut line = String::new();
-    for (overlay, guide, key) in keys {
+    for (overlay, guide, key, _) in keys {
         let r = (|| {
             let (count_at, panes_at) = match mem::read::<u64>(overlay, 0) {
                 Some(layout::SYSTEM_OVERLAY_VTABLE) => layout::SYSTEM_OVERLAY_GUIDES,
@@ -535,7 +497,7 @@ fn trace_prompts() {
 pub(crate) fn on_guide_set(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let (o, i, k) = layout::GUIDE_SET_REGS;
-    note_guide(g.x(o), g.w(i), g.w(k));
+    note_guide(g.x(o), g.w(i), g.w(k), g.w(3));
     0
 }
 
@@ -550,39 +512,46 @@ fn pane_owner(pane: u64) -> u64 {
     peek64(at)
 }
 
-/// A page object's name (the pause menu's: [`layout::PAGES`]).
+/// A page object's name (the pause menu's: [`pause_pages::STOCK_PAGES`]).
 fn page_name(obj: u64) -> String {
     text_at(layout::PAGE_NAME_WALK.iter().fold(obj, |p, &o| peek64(p.wrapping_add(o))), 96)
 }
 
-/// The pause menu's page a button is on (0 Collection, 1 Equipment, 2 Items, 3 System), if it is on one.
-fn pause_page(button: u64) -> Option<usize> {
-    let name = page_name(pane_owner(button));
-    layout::PAGES.iter().position(|p| *p == name)
+/// The stock pause page that owns a button, through its native layout owner.
+fn pause_page(button: u64) -> Option<&'static pause_pages::StockPage> {
+    pause_pages::by_layout(&page_name(pane_owner(button)))
 }
 
-/// The buttons shown and the smallest under the mouse (a slot inside a panel). On the pause menu, only the page shown
-/// (the focused button's): a page it has turned away from keeps its buttons' boxes where it was last drawn, partway
-/// through its slide, and a picture wider than 16:9 shows the mouse over them (at 21:9 on Collection, the Items
-/// page's slots at the right, over Collection's own column and past it). A page's slot takes the mouse over its frame
-/// as drawn ([`slot_rect`]), and only there: the slots' gaps are no slot's. A slot the table doesn't list keeps its
-/// box as before.
-fn hit_test(screen: u64, h: &mut Hit) {
+#[derive(Clone, Copy)]
+enum HitScope {
+    Screen,
+    Pause(Option<PageId>),
+}
+
+/// The clickable buttons and the smallest frame under the mouse. Pause pages share a native
+/// button list and a departing page can retain its last hit boxes after it stops drawing.
+fn hit_test(screen: u64, h: &mut Hit, scope: HitScope) {
     h.n = 0;
     h.hit = 0;
-    let mut shown = None;
+    if matches!(scope, HitScope::Pause(None)) {
+        return;
+    }
     each_entry(screen, 400, |button| {
-        if shown.is_none() && layout::BUTTON_STATE.read(button).is_some_and(|s| s != 0) {
-            shown = pause_page(button);
-        }
-    });
-    each_entry(screen, 400, |button| {
-        let page = pause_page(button);
+        let page = match scope {
+            HitScope::Screen => None,
+            HitScope::Pause(selected) => {
+                let Some(page) = pause_page(button).filter(|page| Some(page.id) == selected) else { return };
+                let root = slot_root(button);
+                if root.is_some_and(|root| layout::OVERLAY_VISIBILITY.read(root).is_some_and(|flags| flags & 1 == 0)) {
+                    return;
+                }
+                root.map(|root| (page, root))
+            }
+        };
         if h.n < 128
-            && (shown.is_none() || page.is_none_or(|p| Some(p) == shown))
             && let Some(r) = button_rect(button)
         {
-            let frame = if page.is_some() { slot_rect(button) } else { None };
+            let frame = page.and_then(|(page, root)| slot_rect(button, root, page));
             h.rect[h.n] = frame.unwrap_or(r);
             h.fixed[h.n] = frame.is_some();
             h.button[h.n] = button;
@@ -603,7 +572,7 @@ fn hit_test(screen: u64, h: &mut Hit) {
     }
 }
 
-/// The pause menu's tab bar's L sign.
+/// The panel's tab bar's L sign.
 const TAB_L: i32 = 4;
 /// ... its R sign.
 const TAB_R: i32 = 5;
@@ -624,33 +593,9 @@ fn tab_spread() -> f32 {
     f32::from_bits(TAB_SPREAD.load(Ordering::Relaxed))
 }
 
-/// The tab bar across the top (no buttons of the screen's list: the pages' names and the L and R signs). Each tab's
-/// highlight measured from the menu as shown (21:9 at Centred, 2 units a pixel): Collection -917 to -462, Equipment
-/// -457 to -2, Items 3 to 458, System 463 to 918; the boxes meet in the gaps between, and the L and R signs (at -990
-/// and 990) take the bar past them. A spread bar's places are taken back to these ([`set_tab_spread`]). -1: none.
-fn tab_at(x: f32, y: f32) -> i32 {
-    if !(layout::TAB_BAR_FROM_Y..=1080.0).contains(&y) {
-        return -1;
-    }
-    let x = x / tab_spread();
-    if (-1100.0..-917.0).contains(&x) {
-        return TAB_L;
-    }
-    if (-917.0..918.0).contains(&x) {
-        return if x < -460.0 {
-            0
-        } else if x < 0.0 {
-            1
-        } else if x < 460.0 {
-            2
-        } else {
-            3
-        };
-    }
-    if (918.0..=1100.0).contains(&x) {
-        return TAB_R;
-    }
-    -1
+/// The pause menu's tab or shoulder prompt at the pointer.
+fn tab_at(x: f32, y: f32) -> Option<PauseTab> {
+    pause_header::hit(x, y)
 }
 
 /// The panel's tab bar (Key Items, Threads of Time, Map; L and R) across: its tabs 520 apart, Map's highlight measured
@@ -897,20 +842,28 @@ struct Keys {
     click_item: i32,
 }
 
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum TabTarget {
+    Pause(PageId),
+    Panel(i32),
+}
+
+#[derive(Debug)]
+struct PanelTurn {
+    target: i32,
+    from: Option<i32>,
+    started_ns: i64,
+}
+
 /// The mouse's state: one, taken by one screen's update at a time.
 #[derive(Debug)]
 struct Mouse {
-    /// A clicked tab: the page to step to, and how many pages the menu has, and the page stepped from.
-    tab_goal: i32,
-    tab_pages: i32,
-    tab_from: i32,
-    goal_ns: i64,
+    /// A clicked tab and the last page stepped from on the way to it.
+    panel_turn: Option<PanelTurn>,
     /// The last pane f_802ed660 was handed.
     focused_button: u64,
     /// The button the mouse asked the focus for, until it has it.
     asked: u64,
-    /// The pause menu's shown page: 0 Collection, 1 Equipment, 2 Items, 3 System (L and R step through them).
-    page_now: i32,
     /// A left press on a panel page, its click at the release.
     ldown: bool,
     ldrag: bool,
@@ -927,7 +880,7 @@ struct Mouse {
     scroll_row: u64,
     scroll_lo: f32,
     scroll_hi: f32,
-    last_cur: i32,
+    last_cur: Option<TabTarget>,
     arrive_ns: i64,
     keys: Keys,
     /// The panel's wheel turn waiting (its direction, 0 none): the current turn and one waiting are the most that can
@@ -940,13 +893,9 @@ struct Mouse {
 impl Mouse {
     const fn new() -> Self {
         Self {
-            tab_goal: -1,
-            tab_pages: 0,
-            tab_from: -9,
-            goal_ns: 0,
+            panel_turn: None,
             focused_button: 0,
             asked: 0,
-            page_now: -1,
             ldown: false,
             ldrag: false,
             lx0: 0,
@@ -961,7 +910,7 @@ impl Mouse {
             scroll_row: 0,
             scroll_lo: 0.0,
             scroll_hi: 0.0,
-            last_cur: -9,
+            last_cur: None,
             arrive_ns: 0,
             keys: Keys { adult: false, keys_ns: 0, click_ns: 0, click_item: -1 },
             panel_pending: 0,
@@ -1013,15 +962,13 @@ impl Mouse {
         if screen != pause_screen() {
             PAUSE_SCREEN.store(screen, Ordering::Relaxed);
             TICKS.store(0, Ordering::Relaxed);
+            self.panel_turn = None;
         }
-        let obj = pane_owner(pane);
         self.focused_button = pane;
         self.asked = 0;
-        let page = page_name(obj);
-        if let Some(i) = layout::PAGES.iter().position(|p| *p == page) {
-            self.page_now = i as i32;
-        }
         if trace() {
+            let obj = pane_owner(pane);
+            let page = page_name(obj);
             host_sys::log::info(&format!(
                 "menu: focus (caller {}, tick {}) screen {} pane {} {} page {} {page}; owner screen {}",
                 hex(lr),
@@ -1068,6 +1015,33 @@ impl Mouse {
         }
     }
 
+    /// Act on a clicked tab once the current page has settled. A press during the slide is lost.
+    fn turn_tabs(&mut self, screen: u64, current: Option<TabTarget>, now: i64) {
+        if current != self.last_cur {
+            self.last_cur = current;
+            self.arrive_ns = now;
+        }
+        let ready = now - self.arrive_ns > 250_000_000;
+        if let Some(TabTarget::Pause(from)) = current {
+            pause_registered::advance_stock_click(screen, from, ready, now);
+        }
+        let Some(turn) = &mut self.panel_turn else { return };
+        let Some(TabTarget::Panel(from)) = current else {
+            self.panel_turn = None;
+            return;
+        };
+        if from == turn.target || now - turn.started_ns > 4_000_000_000 {
+            self.panel_turn = None;
+        } else if ready && Some(from) != turn.from {
+            let tap = panel_tap((from - turn.target).signum());
+            host_sys::input::tap(tap);
+            if trace() {
+                host_sys::log::info(&format!("menu: tab: page {from} toward {}: {tap}", turn.target));
+            }
+            turn.from = Some(from);
+        }
+    }
+
     /// The mouse on the screen in front (`mouse_tick_locked`).
     #[allow(clippy::too_many_lines, reason = "the C's one pass over the mouse, kept in its order")]
     #[allow(clippy::cast_precision_loss, reason = "pixels and the layout's units")]
@@ -1089,10 +1063,16 @@ impl Mouse {
         let (mut px, mut py, w, h, mut pressed, wheel) = (p.x, p.y, p.width, p.height, p.pressed, p.wheel);
         // (the cursor hidden while the pad is in use: the wheel only, no pointing)
         let hidden = p.hidden;
-        let pause = screen == pause_screen();
+        let pause = peek64(screen) == layout::PAUSE_BODY_VTABLE;
+        let (selected_page, ready_page) = if pause { carousel::mouse_selection(screen) } else { (None, None) };
+        let ready_id = if pause_registered::custom_controls_active() { None } else { ready_page };
+        let scope = if pause { HitScope::Pause(ready_id) } else { HitScope::Screen };
         let scale = (3840.0 / w as f32).max(2160.0 / h as f32);
-        self.hit.x = (px - w / 2) as f32 * scale;
-        self.hit.y = (h / 2 - py) as f32 * scale;
+        [self.hit.x, self.hit.y] = if pause && pause_pages::template_visible() {
+            pause_pages::Canvas::current(w as f32, h as f32).point(px as f32, py as f32)
+        } else {
+            [(px - w / 2) as f32 * scale, (h / 2 - py) as f32 * scale]
+        };
         self.hit.hit = 0;
         let mut moved = !hidden && (px != self.last_x || py != self.last_y);
         if !hidden {
@@ -1107,21 +1087,19 @@ impl Mouse {
         // The pause menu's Items page: the chosen item's model at the right, turned left and right by the right stick:
         // a drag there turns it, off the buttons; the page's slots at the left (to x about 100), the tabs above (y
         // 900), the prompts below (-960).
-        let item_model = pause && self.page_now == 2;
+        let model_page = ready_id.map(pause_pages::stock_page).filter(|page| page.has_model_drag());
+        let item_model = model_page.is_some();
+        if pause && ready_page.is_none() {
+            self.ldown = false;
+            self.ldrag = false;
+        }
         if page >= 0 || item_model {
             let held = host_sys::mouse::left_held();
             let was_down = self.ldown;
             let mut grab = !item_model;
             let (hx, hy) = (self.hit.x, self.hit.y);
-            if item_model
-                && pressed & MOUSE_LEFT != 0
-                && !self.ldown
-                && hx > 300.0
-                && hx < 1900.0
-                && hy > -900.0
-                && hy < 880.0
-            {
-                hit_test(screen, &mut self.hit);
+            if pressed & MOUSE_LEFT != 0 && !self.ldown && model_page.is_some_and(|page| page.drags_model(hx, hy)) {
+                hit_test(screen, &mut self.hit, scope);
                 grab = self.hit.hit == 0;
             }
             if pressed & MOUSE_LEFT != 0 && !self.ldown && grab {
@@ -1187,7 +1165,9 @@ impl Mouse {
         // way (the lowest for down), then the pad's down (up) a notch each, which moves the list on by a row as at its
         // end; then the focus back to the row the mouse is over.
         let now = host_sys::time::now_ns();
-        if wheel != 0 {
+        // A wheel notch in the overflow area moves the tabs without turning to another page.
+        let strip_scroll = wheel != 0 && pause && !hidden && pause_header::scroll(self.hit.x, self.hit.y, wheel);
+        if wheel != 0 && !strip_scroll {
             let mut taps = String::new();
             let k = wheel.unsigned_abs();
             // (the wheel scrolls a list, or turns the pages)
@@ -1220,7 +1200,7 @@ impl Mouse {
                 let mut focused = false;
                 each_entry(screen, 400, |b| focused = focused || focused_shown(b));
                 if focused && page != 1 {
-                    hit_test(screen, &mut self.hit);
+                    hit_test(screen, &mut self.hit, scope);
                 }
                 if !focused || (page != 1 && self.hit.hit == 0) {
                     let ms = 120 * k.min(6) as i32;
@@ -1270,7 +1250,7 @@ impl Mouse {
             self.asked = 0;
         }
         if moved || pressed & MOUSE_LEFT != 0 {
-            hit_test(screen, &mut self.hit);
+            hit_test(screen, &mut self.hit, scope);
         } else {
             self.hit.hit = 0;
         }
@@ -1292,53 +1272,34 @@ impl Mouse {
                 ));
             }
         }
-        // a click on the tabs: L or R pressed as many times as the pages between (one at a time, as the pages slide)
+        // A caption chooses a destination. The L and R prompts take the ordinary native step.
+        let tab_now = if pause { pause_registered::turn_time(now) } else { now };
         if pause && pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
             let tab = tab_at(self.hit.x, self.hit.y);
-            if tab == TAB_L || tab == TAB_R {
-                host_sys::input::tap(if tab == TAB_L { "0:L/120" } else { "0:R/120" });
-            } else if tab >= 0 && self.page_now >= 0 && tab != self.page_now {
-                (self.tab_goal, self.tab_pages, self.goal_ns, self.tab_from) = (tab, 4, now, -9);
+            match tab {
+                Some(PauseTab::Left) => host_sys::input::tap("0:L/120"),
+                Some(PauseTab::Right) => host_sys::input::tap("0:R/120"),
+                Some(tab @ (PauseTab::Custom(_) | PauseTab::Page(_)))
+                    if pause_registered::choose(screen, tab, tab_now) => {}
+                Some(PauseTab::Page(id)) if selected_page.is_some_and(|current| current != id) => {
+                    pause_registered::queue_stock_click(screen, id, tab_now);
+                }
+                _ => {}
             }
-            if trace() && tab != -1 {
+            if trace()
+                && let Some(tab) = tab
+            {
                 host_sys::log::info(&format!(
-                    "menu: mouse ({:.0}, {:.0}): tab {tab} from page {}",
+                    "menu: mouse ({:.0}, {:.0}): tab {tab:?} from page {:?}",
                     f64::from(self.hit.x),
                     f64::from(self.hit.y),
-                    self.page_now
+                    selected_page
                 ));
             }
         }
-        // A tab clicked (the pause menu's, the panel's): L or R one at a time toward it, the next once the page has
-        // come and settled (0.25 s: a press while a page slides in is lost); given up after 4 s.
-        let cur = if pause { self.page_now } else { page };
-        if cur != self.last_cur {
-            self.last_cur = cur;
-            self.arrive_ns = now;
-        }
-        if self.tab_goal >= 0 && (cur < 0 || now - self.goal_ns > 4_000_000_000) {
-            self.tab_goal = -1;
-        }
-        if self.tab_goal >= 0 {
-            if cur == self.tab_goal {
-                self.tab_goal = -1;
-            } else if cur != self.tab_from && now - self.arrive_ns > 250_000_000 {
-                let d = self.tab_goal - cur;
-                // (the panel: 75 ms, not into the next page)
-                let tap = match (self.tab_pages == 4, d < 0) {
-                    (true, true) => "0:L/120",
-                    (true, false) => "0:R/120",
-                    (false, true) => "0:L/75",
-                    (false, false) => "0:R/75",
-                };
-                host_sys::input::tap(tap);
-                if trace() {
-                    let way = if d < 0 { "L" } else { "R" };
-                    host_sys::log::info(&format!("menu: tab: page {cur} toward {}: {way}", self.tab_goal));
-                }
-                self.tab_from = cur;
-            }
-        }
+        let current =
+            if pause { selected_page.map(TabTarget::Pause) } else { (page >= 0).then_some(TabTarget::Panel(page)) };
+        self.turn_tabs(screen, current, tab_now);
         if keys {
             self.key_items(c, screen, &mut pressed, moved, now);
         }
@@ -1350,17 +1311,20 @@ impl Mouse {
         // pause menu, the map).
         if pressed & MOUSE_LEFT != 0 && self.hit.hit == 0 {
             let (x, y) = (self.hit.x, self.hit.y);
-            let tap = match prompt_at(x, y).and_then(guide_tap) {
+            // A registered page's Back button owns its entire painted area, even on an
+            // ultrawide menu where the stock fallback would leave an extra hit box.
+            let back = if pause { pause_pages::footer::back_hit(x, y) } else { None };
+            let prompt = if back.is_none() { prompt_at(x, y) } else { None };
+            let tap = match prompt.and_then(guide_tap) {
                 Some(tap) => Some(tap),
-                None if on_back_prompt(x, y) => Some("0:B/80"),
+                None if back.unwrap_or_else(|| on_back_prompt(x, y)) => Some(BACK_TAP),
                 None => None,
             };
             if trace() {
                 host_sys::log::info(&format!(
-                    "menu: a click off the buttons ({:.0}, {:.0}; window {w}x{h}): the prompt {:?}",
+                    "menu: a click off the buttons ({:.0}, {:.0}; window {w}x{h}): the prompt {prompt:?}, custom Back {back:?}",
                     f64::from(x),
-                    f64::from(y),
-                    prompt_at(x, y)
+                    f64::from(y)
                 ));
             }
             if let Some(tap) = tap {
@@ -1380,7 +1344,7 @@ impl Mouse {
             host_sys::input::tap(if just || self.hit.hit == self.asked { "0.05:A/80" } else { "0:A/80" });
         }
         if pressed & MOUSE_RIGHT != 0 {
-            host_sys::input::tap("0:B/80");
+            host_sys::input::tap(BACK_TAP);
         }
     }
 
@@ -1390,7 +1354,7 @@ impl Mouse {
     /// to the row under the mouse once the list has moved. With no row off the screen that way (a short list, or a
     /// list's end) the focus steps from the focused row to the next, and stays.
     fn wheel_list(&mut self, c: &mut impl Caller, screen: u64, wheel: i32, now: i64) {
-        hit_test(screen, &mut self.hit);
+        hit_test(screen, &mut self.hit, HitScope::Screen);
         let n_rows = self.hit.n;
         let mut order = [0usize; 128];
         for i in 0..n_rows {
@@ -1597,7 +1561,7 @@ impl Mouse {
                 TAB_L => tap.push_str("0:L/75"),
                 TAB_R => tap.push_str("0:R/75"),
                 to if to >= 0 && to != page => {
-                    (self.tab_goal, self.tab_pages, self.goal_ns, self.tab_from) = (to, 3, now, -9);
+                    self.panel_turn = Some(PanelTurn { target: to, from: None, started_ns: now });
                 }
                 _ => {}
             }
@@ -1629,6 +1593,11 @@ static PENDING: Mutex<Option<(u64, u64, u64)>> = Mutex::new(None);
 /// The pause menu's handler of a pane getting the focus (`hos_game_menu_focus`): the screen, the pane and the
 /// caller's return address, before the handler runs.
 pub fn focus(screen: u64, pane: u64, lr: u64) {
+    if let Some(page) = pause_page(pane)
+        && carousel::initial_focus(screen, page.id)
+    {
+        pause_header::focus(screen, page.id);
+    }
     if !MOUSE_MENUS {
         // (every menu screen's pane-focus hook runs elsewhere too, without the mouse menus)
         host_sys::input::clear_toggles();
@@ -1684,6 +1653,20 @@ struct Screens {
 }
 
 static SCREENS: Mutex<Screens> = Mutex::new(Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 });
+
+/// Whether a foreground native screen is covering the pause body.
+#[must_use]
+pub fn pause_page_covered() -> bool {
+    let screens = lock(&SCREENS);
+    let now = host_sys::time::now_ns();
+    screens.seen.iter().any(|s| {
+        s.screen != 0
+            && s.screen == screens.front_was
+            && s.running
+            && now - s.seen_ns < 100_000_000
+            && !matches!(s.vt, layout::PAUSE_BODY_VTABLE | layout::PAUSE_OVERLAY_VTABLE)
+    })
+}
 
 impl Screens {
     /// The screen's place, or the place of the one gone longest, made anew for it.
@@ -1818,10 +1801,8 @@ impl Screens {
     }
 }
 
-/// Every menu screen's update (`hos_game_menu_tick`): the screens tracked, and the mouse for the one in front. While
-/// an input recording plays, the mouse is the recording's: its focus changes and item choices given at the frame
-/// they were made at, on their screen (a button only when it is one of this screen's buttons now, an item key only
-/// when it is one of the page's items; any other, or one the setter refuses, counted as not met).
+/// Track each menu screen and give the pointer to the one in front. A recording
+/// supplies its own choices, validated against the current screen and registry.
 pub fn tick(c: &mut impl Caller, screen: u64) {
     if screen == 0 {
         return;
@@ -1833,52 +1814,79 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
         PANEL_FRAME_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
     }
     // (before the mouse menus' gate: the mouse's motion turns the item carousel on every platform, host/nn_hid.c)
+    let now = host_sys::time::now_ns();
+    let pause = vt == layout::PAUSE_BODY_VTABLE;
+    let tab_now = if pause { pause_registered::turn_time(now) } else { now };
+    if pause {
+        carousel::update(screen, tab_now);
+    }
+    pause_header::update(c, screen, vt, now);
+    if vt == layout::PAUSE_OVERLAY_VTABLE {
+        pause_pages::footer::update(c, screen);
+    }
     if vt == layout::ITEM_CHOICE_VTABLE {
         host_sys::mouse::item_choice_shown();
     }
-    if !MOUSE_MENUS {
-        // (no pointing in the game's menus here, but the host hears a screen in front or none, as `mouse_tick` and the
-        //  gone below tell it on Windows: a mouse the camera holds is let go on a screen, so a mod window there takes
-        //  its clicks, and given back after; the item carousel, L or R held in play, is no such screen)
-        let mut screens = lock(&SCREENS);
-        let (mine, gone, _) = screens.update(screen, host_sys::time::now_ns(), false);
-        let carousel = screens.front_is_item_choice();
-        drop(screens);
-        if mine && !carousel {
-            host_sys::mouse::game_menu();
-        }
-        if gone {
-            host_sys::mouse::game_menu_gone();
-        }
-        return;
+    let playing = (MOUSE_MENUS || pause) && host_sys::movie::playing();
+    let mut screens = lock(&SCREENS);
+    let previous = screens.front_was;
+    let (mine, gone, panel) = screens.update(screen, now, MOUSE_MENUS);
+    let changed = screens.front_was != previous && screens.front_was != 0;
+    // On Linux a foreground menu releases the camera's pointer for mod windows.
+    // The item carousel held open in play keeps the camera's pointer.
+    let free_pointer = !MOUSE_MENUS && mine && !screens.front_is_item_choice();
+    drop(screens);
+    // Drop SCREENS before taking the registry. A controller read takes them in the other order.
+    if changed && pause_page_covered() {
+        pause_registered::cover_input();
     }
-    let now = host_sys::time::now_ns();
-    let (mine, gone, panel) = lock(&SCREENS).update(screen, now, true);
-    // (a turn dropped even when no screen owns the mouse, so it cannot survive closing and reopening the panel)
-    if !panel || host_sys::movie::playing() {
+    if free_pointer {
+        host_sys::mouse::game_menu();
+    }
+    if MOUSE_MENUS && (!panel || playing) {
         PANEL_CANCEL.store(true, Ordering::Relaxed);
     }
     if gone {
         host_sys::mouse::game_menu_gone();
     }
-    if host_sys::movie::playing() {
-        while let Some(choice) = host_sys::movie::menu_take(screen) {
+    // Both hosts record explicit tab choices from the hosted page and inspector.
+    // Focus and item choices belong to native mouse handling on Windows.
+    if playing {
+        while let Some(choice) = host_sys::movie::menu_take(screen, pause) {
             let met = match &choice {
-                MenuChoice::Focus(button) => {
+                MenuChoice::Focus(button) if MOUSE_MENUS => {
                     let mut has = false;
                     each_entry(screen, 400, |b| has = has || (b != 0 && b == *button));
                     has && focus_button(c, screen, *button) >= 0
                 }
-                MenuChoice::ItemKey(key) => ITEM_KEYS.contains(&key.as_str()) && set_item_key(c, screen, key),
+                MenuChoice::ItemKey(key) => match key.strip_prefix("tab:") {
+                    Some(tab) => pause && pause_registered::replay_tab(screen, tab, tab_now),
+                    None => MOUSE_MENUS && ITEM_KEYS.contains(&key.as_str()) && set_item_key(c, screen, key),
+                },
+                MenuChoice::Focus(_) => false,
             };
             host_sys::movie::menu_done(met);
         }
-    } else if mine {
+    } else if MOUSE_MENUS && mine {
         mouse_tick(c, screen);
     }
-    if screen == pause_screen() {
+    if MOUSE_MENUS && screen == pause_screen() {
         TICKS.fetch_add(1, Ordering::Relaxed);
     }
+}
+
+/// Begin the pause menu's lifetime with the pause body.
+pub(crate) fn pause_scene_started(screen: u64) {
+    carousel::scene_started(screen);
+    pause_registered::started(screen);
+    pause_header::scene_started(screen);
+}
+
+/// Drop pause menu references to a screen being destroyed.
+pub(crate) fn pause_scene_gone(screen: u64) {
+    pause_registered::gone(screen);
+    carousel::scene_gone(screen);
+    pause_header::scene_gone(screen);
 }
 
 /// menu.focus (entry): the screen, the pane and the caller's return address, before the handler runs.
@@ -1904,6 +1912,7 @@ pub(crate) fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
 pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
     ("menu.focus", on_menu_focus),
     ("menu.update", on_menu_update),
+    ("pausePages.turn", pause_navigation::on_turn),
     ("menu.guideSet", on_guide_set),
     ("menu.pauseGuideSet", on_guide_set),
 ];
@@ -1911,6 +1920,8 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use PageId::{Collection, Equipment, Items, System};
+    use PauseTab::{Left, Page, Right};
 
     #[test]
     fn a_guide_s_key_taps_its_button_and_the_last_fill_wins() {
@@ -1918,11 +1929,11 @@ mod tests {
         assert_eq!(guide_tap(3), Some("0:X/80"));
         assert_eq!(guide_tap(0), None, "no key");
         assert_eq!(guide_tap(19), None, "a stick's: not clicked");
-        note_guide(0x1000, 0, 1);
-        note_guide(0x1000, 0, 3);
+        note_guide(0x1000, 0, 1, 0);
+        note_guide(0x1000, 0, 3, 0);
         let keys = GUIDE_KEYS.lock().unwrap().clone();
         assert_eq!(keys.iter().filter(|e| (e.0, e.1) == (0x1000, 0)).count(), 1);
-        assert!(keys.contains(&(0x1000, 0, 3)));
+        assert!(keys.contains(&(0x1000, 0, 3, 0)));
     }
 
     #[test]
@@ -1947,7 +1958,7 @@ mod tests {
         }
         f(layout::GUIDE_PANE_ALPHA, 1.0);
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
-        note_guide(OVERLAY, 0, 3);
+        note_guide(OVERLAY, 0, 3, 0);
         assert_eq!(prompt_at(800.0, -1000.0), Some(3), "on it");
         assert_eq!(prompt_at(950.0, -1000.0), None, "beside it");
         // A button overlapping the guide wins; off the button the guide remains available.
@@ -1967,10 +1978,10 @@ mod tests {
             b(layout::BOX_RECT + 4 * i as u64, v);
         }
         let mut h = Hit { x: 800.0, y: -1000.0, ..Hit::EMPTY };
-        hit_test(SCREEN, &mut h);
+        hit_test(SCREEN, &mut h, HitScope::Screen);
         assert_eq!(h.hit, BUTTON, "button over guide");
         h.y = -1045.0;
-        hit_test(SCREEN, &mut h);
+        hit_test(SCREEN, &mut h, HitScope::Screen);
         assert_eq!(h.hit, 0, "off button");
         assert_eq!(prompt_at(h.x, h.y), Some(3), "on guide");
         // (a wider picture, the overlay over the whole of it: 1000 in the middle 16:9 is 750 in the overlay's units)
@@ -2015,13 +2026,13 @@ mod tests {
     fn the_tabs_are_where_the_menu_shows_them() {
         let _alone = lock(&MENU_STATE);
         set_tab_spread(1.0);
-        assert_eq!(tab_at(-1000.0, 1000.0), TAB_L);
-        assert_eq!(tab_at(-700.0, 1000.0), 0);
-        assert_eq!(tab_at(-228.0, 1000.0), 1);
-        assert_eq!(tab_at(240.0, 1000.0), 2);
-        assert_eq!(tab_at(708.0, 1000.0), 3);
-        assert_eq!(tab_at(1014.0, 1000.0), TAB_R);
-        assert_eq!(tab_at(0.0, 0.0), -1);
+        assert_eq!(tab_at(-1000.0, 1000.0), Some(Left));
+        assert_eq!(tab_at(-700.0, 1000.0), Some(Page(Collection)));
+        assert_eq!(tab_at(-228.0, 1000.0), Some(Page(Equipment)));
+        assert_eq!(tab_at(240.0, 1000.0), Some(Page(Items)));
+        assert_eq!(tab_at(708.0, 1000.0), Some(Page(System)));
+        assert_eq!(tab_at(1014.0, 1000.0), Some(Right));
+        assert_eq!(tab_at(0.0, 0.0), None);
         assert!(on_back_prompt(1700.0, -1000.0));
         assert!(!on_back_prompt(1700.0, -900.0));
     }
@@ -2033,21 +2044,28 @@ mod tests {
         // panel's at -520, 0 and 520, the signs at -990 and 990)
         let _alone = lock(&MENU_STATE);
         let k = (3440.0 / 1440.0) / (16.0 / 9.0);
-        let pause = [(-990.0, TAB_L), (-690.0, 0), (-230.0, 1), (230.0, 2), (690.0, 3), (990.0, TAB_R)];
+        let pause = [
+            (-990.0, Left),
+            (-690.0, Page(Collection)),
+            (-230.0, Page(Equipment)),
+            (230.0, Page(Items)),
+            (690.0, Page(System)),
+            (990.0, Right),
+        ];
         let panel = [(-990.0, TAB_L), (-520.0, 0), (0.0, 1), (520.0, 2), (990.0, TAB_R)];
         set_tab_spread(1.0);
-        assert_eq!(tab_at(-690.0 * k, 1000.0), TAB_L, "spread, the clicks not told: Collection's click is L's");
-        assert_eq!(tab_at(990.0 * k, 1000.0), -1, "... and R's sign takes none");
+        assert_eq!(tab_at(-690.0 * k, 1000.0), Some(Left), "spread, the clicks not told: Collection's click is L's");
+        assert_eq!(tab_at(990.0 * k, 1000.0), None, "... and R's sign takes none");
         set_tab_spread(k);
         for (x, tab) in pause {
-            assert_eq!(tab_at(x * k, 1000.0), tab, "the pause menu's, drawn at {x} times {k}");
+            assert_eq!(tab_at(x * k, 1000.0), Some(tab), "the pause menu's, drawn at {x} times {k}");
         }
         for (x, tab) in panel {
             assert_eq!(panel_tab_at(x * k), tab, "the panel's, drawn at {x} times {k}");
         }
-        assert_eq!(tab_at(-690.0 * k, 0.0), -1, "below the bar: none");
+        assert_eq!(tab_at(-690.0 * k, 0.0), None, "below the bar: none");
         set_tab_spread(f32::NAN);
-        assert_eq!(tab_at(-690.0, 1000.0), 0, "a factor that is no number: the game's places");
+        assert_eq!(tab_at(-690.0, 1000.0), Some(Page(Collection)), "a factor that is no number: the game's places");
         set_tab_spread(1.0);
         for (x, tab) in panel {
             assert_eq!(panel_tab_at(x), tab, "the panel's as the game draws it");
@@ -2061,16 +2079,16 @@ mod tests {
         // its tabs 520 apart; the L and R signs past them. A click 10 inside an edge is that tab's, as drawn and spread.)
         let _alone = lock(&MENU_STATE);
         let pause = [
-            (-927.0, TAB_L),
-            (-907.0, 0),
-            (-472.0, 0),
-            (-447.0, 1),
-            (-12.0, 1),
-            (13.0, 2),
-            (448.0, 2),
-            (473.0, 3),
-            (908.0, 3),
-            (928.0, TAB_R),
+            (-927.0, Left),
+            (-907.0, Page(Collection)),
+            (-472.0, Page(Collection)),
+            (-447.0, Page(Equipment)),
+            (-12.0, Page(Equipment)),
+            (13.0, Page(Items)),
+            (448.0, Page(Items)),
+            (473.0, Page(System)),
+            (908.0, Page(System)),
+            (928.0, Right),
         ];
         let panel = [
             (-794.0, TAB_L),
@@ -2085,7 +2103,7 @@ mod tests {
         for k in [1.0, (3440.0 / 1440.0) / (16.0 / 9.0)] {
             set_tab_spread(k);
             for (x, tab) in pause {
-                assert_eq!(tab_at(x * k, 1000.0), tab, "the pause menu's bar at {x}, spread {k}");
+                assert_eq!(tab_at(x * k, 1000.0), Some(tab), "the pause menu's bar at {x}, spread {k}");
             }
             for (x, tab) in panel {
                 assert_eq!(panel_tab_at(x * k), tab, "the panel's bar at {x}, spread {k}");
@@ -2155,8 +2173,8 @@ mod tests {
             host_sys::fake::write(at + 0x300, name.as_bytes());
             at
         };
-        let collection = page(SCREEN + 0x4000, layout::PAGES[0]);
-        let items = page(SCREEN + 0x5000, layout::PAGES[2]);
+        let collection = page(SCREEN + 0x4000, "PaCollectMenu_00");
+        let items = page(SCREEN + 0x5000, "PaItemMenu_00");
         // (a button of a page: its owner the page, its box at that place, its focus state)
         let button = |at: u64, owner: u64, (x0, y0, x1, y1): (f32, f32, f32, f32), state: u8| {
             let bx = at + 0x100;
@@ -2188,20 +2206,39 @@ mod tests {
             let next = if i + 1 < list.len() { node + 0x40 } else { 0 };
             host_sys::fake::write_u64(node + 8, next);
         }
-        let at = |x: f32, y: f32| {
+        let at = |page, x: f32, y: f32| {
             let mut h = Hit { x, y, ..Hit::EMPTY };
-            hit_test(SCREEN, &mut h);
+            hit_test(SCREEN, &mut h, HitScope::Pause(page));
             h.hit
         };
-        assert_eq!(at(2300.0, -800.0), bag, "Collection's own slot");
-        assert_eq!(at(2370.0, -1000.0), 0, "below Collection's column: Items' slot left there is not shown");
-        assert_eq!(at(750.0, 350.0), heart, "the heart piece, not a smaller box of a page not shown");
+        assert_eq!(at(Some(Collection), 2300.0, -800.0), bag, "Collection's own slot");
+        assert_eq!(
+            at(Some(Collection), 2370.0, -1000.0),
+            0,
+            "below Collection's column: Items' slot left there is not shown"
+        );
+        assert_eq!(at(Some(Collection), 750.0, 350.0), heart, "the heart piece, not a smaller box of a page not shown");
         // (the Items page shown: its own buttons, not Collection's)
+        // The departed button still reports focus and both pages retain their boxes.
+        assert_eq!(at(None, 750.0, 350.0), 0, "all body input waits for the slide to land");
+        assert_eq!(at(Some(Items), 2370.0, -1000.0), left);
+        assert_eq!(at(Some(Items), 750.0, 350.0), small);
+        assert_eq!(at(Some(Items), 900.0, 600.0), 0, "Collection's heart piece, its page not shown");
+
+        // A replacement layout can keep its native buttons without the carousel's pane names.
+        let _alone = lock(&PAUSE_TESTS);
+        carousel::scene_started(SCREEN);
+        carousel::update(SCREEN, 0);
+        let (selected, ready) = carousel::mouse_selection(SCREEN);
+        assert_eq!((selected, ready), (Some(Collection), Some(Collection)));
+        assert_eq!(at(ready, 750.0, 350.0), heart);
+        carousel::turn(SCREEN, Collection, Items, Equipment, 1);
+        assert_eq!(carousel::mouse_selection(SCREEN), (Some(Items), None), "focus is still on the old page");
         host_sys::fake::write(bag + 56, &[0]);
         host_sys::fake::write(left + 56, &[3]);
-        assert_eq!(at(2370.0, -1000.0), left);
-        assert_eq!(at(750.0, 350.0), small);
-        assert_eq!(at(900.0, 600.0), 0, "Collection's heart piece, its page not shown");
+        let (_, ready) = carousel::mouse_selection(SCREEN);
+        assert_eq!(at(ready, 750.0, 350.0), small);
+        carousel::scene_gone(SCREEN);
     }
 
     #[test]
@@ -2221,8 +2258,8 @@ mod tests {
             host_sys::fake::write(at + 0x300, name.as_bytes());
             at
         };
-        let equipment = page(SCREEN + 0xc000, layout::PAGES[1]);
-        let items = page(SCREEN + 0xd000, layout::PAGES[2]);
+        let equipment = page(SCREEN + 0xc000, "PaEquipmentMenu_00");
+        let items = page(SCREEN + 0xd000, "PaItemMenu_00");
         let f = |a: u64, v: f32| host_sys::fake::write_u32(a, v.to_bits());
         // (a slot: its button (owner, focus state, name), its hit box (B_Hit_00, about the slot's centre) in its slot
         // layout, whose first pane (the root) is at the slot's centre at a scale, and the next pane the picture's)
@@ -2234,6 +2271,7 @@ mod tests {
             host_sys::fake::write_u64(at + 0x58, bx);
             host_sys::fake::write_u64(bx + 0x18, lay);
             host_sys::fake::write_u64(lay + 0x100, root);
+            host_sys::fake::write(root + layout::OVERLAY_VISIBILITY.offset(), &[1]);
             for (pane, sc) in [(bx, 1.0), (bx + 0xb0, s), (root, s)] {
                 f(pane + layout::BOX_MATRIX, sc);
                 f(pane + layout::BOX_MATRIX + 16, sc);
@@ -2269,31 +2307,138 @@ mod tests {
             let next = if i + 1 < list.len() { node + 0x40 } else { 0 };
             host_sys::fake::write_u64(node + 8, next);
         }
-        let at = |x: f32, y: f32| {
+        let at = |page, x: f32, y: f32| {
             let mut h = Hit { x, y, ..Hit::EMPTY };
-            hit_test(SCREEN, &mut h);
+            hit_test(SCREEN, &mut h, HitScope::Pause(Some(page)));
             h.hit
         };
         host_sys::fake::write(head + 56, &[3]);
-        assert_eq!(at(-1500.0 - 150.0, -700.0 + 130.0), head, "the hexagon's corner");
-        assert_eq!(at(-1500.0 + 400.0, -700.0), 0, "right of the hexagon, inside its hit box");
-        assert_eq!(at(-1500.0 - 400.0, -700.0), 0, "left of it, inside the hit box mirrored");
+        assert_eq!(at(Equipment, -1500.0 - 150.0, -700.0 + 130.0), head, "the hexagon's corner");
+        assert_eq!(at(Equipment, -1500.0 + 400.0, -700.0), 0, "right of the hexagon, inside its hit box");
+        assert_eq!(at(Equipment, -1500.0 - 400.0, -700.0), 0, "left of it, inside the hit box mirrored");
         host_sys::fake::write(head + 56, &[0]);
         host_sys::fake::write(upper + 56, &[3]);
-        assert_eq!(at(-1886.0 - 0.9 * 125.0, -278.0), five, "the left of its frame, off its hit box");
-        assert_eq!(at(-1886.0 + 0.9 * 140.0, -278.0), 0, "past its frame's right");
-        assert_eq!(at(-1000.0, -120.0), upper, "the upper square's frame, below its hit box");
-        assert_eq!(at(-1000.0, -150.0), 0, "between the two squares: neither");
-        assert_eq!(at(-1000.0, -180.0), lower);
+        assert_eq!(at(Items, -1886.0 - 0.9 * 125.0, -278.0), five, "the left of its frame, off its hit box");
+        assert_eq!(at(Items, -1886.0 + 0.9 * 140.0, -278.0), 0, "past its frame's right");
+        assert_eq!(at(Items, -1000.0, -120.0), upper, "the upper square's frame, below its hit box");
+        assert_eq!(at(Items, -1000.0, -150.0), 0, "between the two squares: neither");
+        assert_eq!(at(Items, -1000.0, -180.0), lower);
+        host_sys::fake::write(lower + 0x500 + layout::OVERLAY_VISIBILITY.offset(), &[0]);
+        assert_eq!(at(Items, -1000.0, -180.0), 0, "a hidden slot can retain a measurable box");
         // (a slot not in the table keeps the box the mouse took before: its hit box mirrored about its picture, and
         // grown to meet the one below over the gap)
-        assert_eq!(at(1000.0 - 100.0, 500.0), odd, "an unlisted slot's hit box mirrored, as before");
-        assert_eq!(at(1000.0, 360.0), odd, "grown down over the gap, as before");
-        assert_eq!(at(1000.0, 340.0), odd_below, "... and the one below grown up to meet it");
+        assert_eq!(at(Items, 1000.0 - 100.0, 500.0), odd, "an unlisted slot's hit box mirrored, as before");
+        assert_eq!(at(Items, 1000.0, 360.0), odd, "grown down over the gap, as before");
+        assert_eq!(at(Items, 1000.0, 340.0), odd_below, "... and the one below grown up to meet it");
     }
 
     /// The tests that read or write the process's menu state ([`MAP_PAGE`]) run one at a time.
     static MENU_STATE: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn a_recorded_pause_tab_reaches_the_registry_through_the_screen_tick_on_both_hosts() {
+        let _alone = lock(&MENU_STATE);
+        let _pause = lock(&PAUSE_TESTS);
+        let open = || {
+            host_sys::fake::reset();
+            host_sys::fake::map(0x8000_0000, 0x4000);
+            let body = screen(0x8000_0200, layout::PAUSE_BODY_VTABLE);
+            carousel::tests::mount_body(body, System);
+            pause_scene_started(body);
+            assert!(carousel::initial_focus(body, System));
+            pause_registered::header_ready(true);
+            carousel::update(body, 0);
+            body
+        };
+        let add = |key, owner, id| {
+            assert!(pause_registered::add_page(key, owner, id, id, 80.0, pause_pages::PagePlacement::After(System)));
+        };
+        let body = open();
+        add(129, "test", "two");
+        host_sys::fake::set_movie(host_sys::fake::MovieState { active: true, ..Default::default() });
+        assert!(pause_registered::choose(body, PauseTab::Custom(129), 0));
+        let recorded = host_sys::fake::movie_menus();
+        assert_eq!(recorded.len(), 1);
+        pause_scene_gone(body);
+        pause_registered::remove_page(129);
+        let body = open();
+        // A new launch reuses the recorded slot for a different mod with the same local id.
+        add(129, "other", "two");
+        add(128, "test", "one");
+        add(130, "test", "two");
+        assert!(!pause_registered::replay_tab(body, "129", 0), "the old slot cannot identify a recorded page");
+        assert!(pause_registered::choose(body, PauseTab::Custom(128), 0));
+        host_sys::fake::advance(1_000_000_000);
+        host_sys::fake::set_movie(host_sys::fake::MovieState {
+            active: true,
+            playing: true,
+            menus: vec![(body + 0x1000, recorded[0].1.clone())],
+            ..Default::default()
+        });
+        tick(&mut crate::call::OwnThread, body);
+        host_sys::fake::advance(1_000_000_000);
+        assert_eq!(pause_registered::hosted_page().unwrap().key, 130);
+        assert_eq!(host_sys::fake::movie_menus(), recorded, "re-record the destination exactly once");
+        assert!(host_sys::movie::menu_take(body, true).is_none());
+        pause_scene_gone(body);
+        pause_registered::remove_page(128);
+        pause_registered::remove_page(129);
+        pause_registered::remove_page(130);
+        host_sys::fake::reset();
+    }
+
+    #[test]
+    fn a_stock_caption_waiting_for_the_slide_expires_on_a_cached_close() {
+        let _alone = lock(&MENU_STATE);
+        let _pause = lock(&PAUSE_TESTS);
+        let screen = 7;
+        let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
+        pause_registered::started(screen);
+        pause_header::scene_started(screen);
+        pause_registered::native(screen, Some(Collection), Some(Collection), None, now);
+        let mut mouse = Mouse::new();
+        pause_registered::queue_stock_click(screen, System, now);
+        mouse.turn_tabs(screen, Some(TabTarget::Pause(Collection)), now);
+        assert_eq!(pause_registered::step_page(), None);
+        let reopen = now + 300_000_000;
+        pause_header::update(&mut crate::call::OwnThread, screen, layout::PAUSE_BODY_VTABLE, reopen);
+        assert_eq!(pause_registered::step_page(), None);
+        mouse.turn_tabs(screen, Some(TabTarget::Pause(Collection)), reopen);
+        let word = pause_registered::filter_for_screen(0, true, reopen);
+        pause_header::scene_gone(screen);
+        pause_registered::gone(screen);
+        assert_eq!(word, 0);
+    }
+
+    #[test]
+    fn a_stock_tab_click_requests_one_native_turn_in_either_direction() {
+        use TabTarget::Pause;
+
+        let _alone = lock(&MENU_STATE);
+        host_sys::fake::reset();
+        let now = 1_000_000_000;
+        let screen = 7;
+        let _pause = lock(&PAUSE_TESTS);
+        for (start, end, button) in [(Collection, System, 5), (System, Collection, 4)] {
+            pause_registered::started(screen);
+            pause_registered::native(screen, Some(start), Some(start), None, now);
+            let mut mouse = Mouse::new();
+            pause_registered::queue_stock_click(screen, end, now);
+            let before = host_sys::fake::taps().len();
+            mouse.turn_tabs(screen, Some(Pause(start)), now);
+            mouse.turn_tabs(screen, Some(Pause(start)), now + 250_000_000);
+            assert_eq!(host_sys::fake::taps().len(), before, "wait for the native slide");
+            mouse.turn_tabs(screen, Some(Pause(start)), now + 250_000_001);
+            mouse.turn_tabs(screen, Some(Pause(Items)), now + 500_000_002);
+            assert!(!pause_registered::waiting_for_stock_click());
+            let turn = now + 250_000_001;
+            let shoulder = 1 << host_sys::input::HID_BITS[button];
+            assert_eq!(pause_registered::filter_for_screen(0, true, turn), shoulder);
+            assert_eq!(pause_registered::filter_for_screen(0, true, turn + 120_000_000), 0);
+            assert_eq!(host_sys::fake::taps().len(), before);
+            pause_registered::gone(screen);
+        }
+    }
 
     /// A menu screen of that vtable, with nothing in it.
     fn screen(at: u64, vtable: u64) -> u64 {

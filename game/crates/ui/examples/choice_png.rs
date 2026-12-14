@@ -10,7 +10,7 @@ use game_ui::input::{Input, flag, nav};
 use game_ui::shadow::{Grants, Shadow};
 use serde_json::{Value, json};
 
-const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true };
+const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true, pause: true };
 const W: u32 = 960;
 const H: u32 = 1080;
 

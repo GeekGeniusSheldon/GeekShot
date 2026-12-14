@@ -15,7 +15,7 @@ pub(crate) struct Host {
     settlements: Arc<Settlements>,
     next: u64,
     made: Vec<u64>,
-    heap: Arc<HeapCounter>,
+    pub(crate) heap: Arc<HeapCounter>,
     faults: Vec<String>,
 }
 

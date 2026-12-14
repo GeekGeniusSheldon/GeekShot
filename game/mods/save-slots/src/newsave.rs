@@ -6,7 +6,8 @@
 //! shows 2: Select and Back) by `f_80a897b0` through the game's own "show n guides" (`saves.pauseGuides`) and "fill guide
 //! i with a key and a label" (`saves.pauseGuide`). At the overlay's update (`menu.update`, the core's), while it is on
 //! the System tab and its third guide is hidden, the mod shows 3 and fills the third with X and the text "Save as New"
-//! (the label's pane set through `saves.layoutSetText`). Another tab's state shows its own count, which hides it.
+//! (the label's pane set through `saves.layoutSetText`). Stock tabs set their own counts. Registered pages borrow
+//! System's overlay state, so the mod puts the guide count back while one of their pages owns the controls.
 //!
 //! X on the tab (the pad as the game was given it): a flag for the next Save, the focus put on the System page's Save
 //! button (the game's focus setter), and A tapped: the game's Save starts. The System page's buttons are `Pa_Button_00`
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use game_core::call;
 use game_core::locations::Location;
 use game_core::mem;
+use game_core::menus::pause_pages;
 use game_sites::SiteCx;
 use guest::GuestCtx;
 
@@ -54,6 +56,8 @@ static X_BEFORE: AtomicBool = AtomicBool::new(false);
 static STATE: AtomicU32 = AtomicU32::new(u32::MAX);
 /// The prompt's path and text in guest memory, made once.
 static PROMPT: AtomicU64 = AtomicU64::new(0);
+/// The pause overlay where this mod added the third guide.
+static PROMPT_OVERLAY: AtomicU64 = AtomicU64::new(0);
 /// The System page's Save button, as a focus on the tab found it (0 none yet).
 static SAVE: AtomicU64 = AtomicU64::new(0);
 
@@ -118,11 +122,32 @@ fn show_prompt(g: &mut GuestCtx<'_>, overlay: u64) {
     if buf == 0 || layout == 0 {
         return;
     }
-    let made = call::at(g, Location::saves_pauseGuides, &[overlay, GUIDE + 1]).is_ok()
-        && call::at(g, Location::saves_pauseGuide, &[overlay, GUIDE, l::KEY_X, l::LABEL_BACK]).is_ok()
+    if call::at(g, Location::saves_pauseGuides, &[overlay, GUIDE + 1]).is_err() {
+        return;
+    }
+    let made = call::at(g, Location::saves_pauseGuide, &[overlay, GUIDE, l::KEY_X, l::LABEL_BACK]).is_ok()
         && call::at(g, Location::saves_layoutSetText, &[layout, buf, buf + 128, 1, 0]).is_ok();
     if made {
+        PROMPT_OVERLAY.store(overlay, Ordering::Relaxed);
         log::debug(format!("save as new: the prompt on the System tab (X {SAVE_AS_NEW})"));
+    } else {
+        let _ = call::at(g, Location::saves_pauseGuides, &[overlay, GUIDE]);
+    }
+}
+
+fn update_prompt(g: &mut GuestCtx<'_>, overlay: u64, state: u32) {
+    if state != STATE_SYSTEM {
+        let _ = PROMPT_OVERLAY.compare_exchange(overlay, 0, Ordering::Relaxed, Ordering::Relaxed);
+    } else if pause_pages::custom_controls_active() {
+        if PROMPT_OVERLAY.load(Ordering::Relaxed) == overlay
+            && (pause_pages::footer_replaced(overlay)
+                || !prompt_shown(overlay)
+                || call::at(g, Location::saves_pauseGuides, &[overlay, GUIDE]).is_ok())
+        {
+            let _ = PROMPT_OVERLAY.compare_exchange(overlay, 0, Ordering::Relaxed, Ordering::Relaxed);
+        }
+    } else if !prompt_shown(overlay) && room() {
+        show_prompt(g, overlay);
     }
 }
 
@@ -148,7 +173,7 @@ fn save_button() -> u64 {
 /// `menu.focus` (the pause menu's handler of a pane getting the focus; x0 the screen, x1 the button): on the System tab,
 /// its Save button kept.
 pub fn on_focus(cx: &mut SiteCx<'_, '_>) -> i32 {
-    if config::list_on() && STATE.load(Ordering::Relaxed) == STATE_SYSTEM {
+    if config::list_on() && STATE.load(Ordering::Relaxed) == STATE_SYSTEM && !pause_pages::custom_controls_active() {
         let g = cx.guest();
         let (screen, button) = (g.x(0), g.x(1));
         if mem::read::<u64>(screen, 0) == Some(Location::saves_pauseMenuVtable.addr())
@@ -170,9 +195,7 @@ pub fn on_menu_update(cx: &mut SiteCx<'_, '_>) -> i32 {
             Some(vt) if vt == Location::saves_pauseOverlayVtable.addr() && vt != 0 => {
                 let state = mem::read::<u32>(screen, OVERLAY_STATE).unwrap_or(u32::MAX);
                 STATE.store(state, Ordering::Relaxed);
-                if state == STATE_SYSTEM && !prompt_shown(screen) && room() {
-                    show_prompt(g, screen);
-                }
+                update_prompt(g, screen, state);
             }
             Some(vt) if vt == Location::saves_pauseMenuVtable.addr() && vt != 0 => x_on_tab(g, screen),
             _ => {}
@@ -187,7 +210,7 @@ fn x_on_tab(g: &mut GuestCtx<'_>, menu: u64) {
     if !x {
         X_BEFORE.store(false, Ordering::Relaxed);
     }
-    if !pressed || STATE.load(Ordering::Relaxed) != STATE_SYSTEM {
+    if !pressed || STATE.load(Ordering::Relaxed) != STATE_SYSTEM || pause_pages::custom_controls_active() {
         return;
     }
     if !room() {

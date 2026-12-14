@@ -57,6 +57,8 @@ everyone. This page is what an agent does on top.
 | Task | Read |
 |---|---|
 | Discovering project commands | `mise tasks`; [setup](docs/dev/setup.md), [developing](docs/dev/developing.md) |
+| Adding a pause menu tab, centre pane content, footer actions or a System button | [Pause menu API feature index](docs/modding/pause-menu.md#feature-index), [agent instructions](docs/modding/agents.md#adding-a-pause-page), [blank Test page](docs/modding/examples/pause-page/src/main.tsx) |
+| Testing or changing the pause page framework | [Automated tests](docs/modding/examples/pause-page/test/page.test.ts), [F8 inspector](docs/modding/pause-menu.md#checking-a-page-in-the-game), [implementation notes](docs/modding/pause-menu.md#registered-pages) |
 | Choosing or claiming work | [From claim to merge](docs/dev/developing.md#from-claim-to-merge), from the open issues (highest severity first); the [team-updates skill](https://git.magicbean.dev/MagicBeanDev/Tooling/src/branch/main/skills/team-updates/SKILL.md) before claiming |
 | Before starting or claiming a change | the [prior-work skill](.claude/skills/prior-work/SKILL.md) |
 | Building, running or testing a change | [developing](docs/dev/developing.md) |

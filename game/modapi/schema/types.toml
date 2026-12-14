@@ -2923,6 +2923,170 @@ order = 31
 payload = "PauseMenuPress"
 doc = "The player chose the button (A, or a click)."
 
+[[record]]
+name = "PauseMenuPageOptions"
+since = "0.1"
+doc = "The identity and caption of a pause tab. The game sizes the tab and highlight from the caption."
+fields = [
+  { name = "id", type = "string", doc = "Unique within the mod. Use 1 to 48 lowercase ASCII letters, digits, hyphens or underscores. Use this same id for the pause surface." },
+  { name = "label", type = "string", doc = "The tab caption, 1 to 48 UTF-8 bytes without control characters." },
+]
+
+[[enum]]
+name = "PauseMenuStockTab"
+since = "0.1"
+doc = "A stock tab that anchors a mod page's placement."
+values = [
+  { name = "collection", doc = "Collection." },
+  { name = "equipment", doc = "Equipment." },
+  { name = "items", doc = "Items." },
+  { name = "system", doc = "System." },
+]
+
+[[record]]
+name = "PauseMenuPagePlacement"
+since = "0.1"
+options = true
+exclusive = true
+doc = "Choose one stock anchor. The default is after System. Tabs in the same gap keep registration order. Passing both `before` and `after` throws ArgumentError."
+fields = [
+  { name = "before", type = "PauseMenuStockTab", doc = "The new tab goes in the gap before this stock tab." },
+  { name = "after", type = "PauseMenuStockTab", doc = "The new tab goes in the gap after this stock tab." },
+]
+
+[[record]]
+name = "PauseMenuPageEvent"
+since = "0.1"
+doc = "A registered page gained or lost the pause body."
+fields = [
+  { name = "frame", type = "int", doc = "The script frame that observed the change." },
+]
+
+[[handle]]
+name = "PauseMenuPage"
+since = "0.1"
+release = "release"
+doc = "The native registration returned by `pauseMenu.addPage`. Releasing it while selected returns to the last stock page. For a page that owns its UI mount too, use `createPausePage` from `longshot/ui`."
+
+[[handle.function]]
+name = "setLabel"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Rename the tab. The strip fits the caption, highlight and pointer target together, keeping the page in its original position."
+params = [{ name = "label", type = "string", doc = "1 to 48 UTF-8 bytes without control characters." }]
+throws = ["ArgumentError"]
+
+[[handle.function]]
+name = "setVisible"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Hide a tab or show it again in its original position. Hiding the active page returns to the previous stock page. Content and footer actions stay registered."
+params = [{ name = "visible", type = "bool", doc = "Whether the tab appears in navigation." }]
+
+[[handle.function]]
+name = "isActive"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Whether this page owns the body of the open pause menu. Changes at the animation handoff and becomes false on close. Focus on a window or the footer leaves the page active."
+returns = { type = "bool", doc = "True while the page owns the body." }
+
+[[handle.event]]
+name = "onExit"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 40
+payload = "PauseMenuPageEvent"
+doc = "The body passed to another page or the menu closed. Delivered before the next page's onEnter. Releasing a page cancels its pending events."
+
+[[handle.event]]
+name = "onEnter"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 41
+payload = "PauseMenuPageEvent"
+doc = "The page took over the pause body, including when the menu reopens on this page. Refresh the contents here. Tabs skipped by a direct jump receive no event."
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Removes the tab, its footer actions and their pending events. Unmount separately mounted content first. The page id can be reused. Repeated releases do nothing."
+
+[[enum]]
+name = "PauseMenuFooterShortcut"
+since = "0.1"
+doc = "A game control for a pause footer action. Each can be assigned once per page. The game reserves Back and the page navigation controls."
+values = [
+  { name = "a", doc = "A. The focused footer action, an open dropdown and dropping a row held with the keyboard or controller take priority over this shortcut." },
+  { name = "x", doc = "X." },
+  { name = "y", doc = "Y." },
+  { name = "zl", doc = "ZL." },
+  { name = "zr", doc = "ZR." },
+]
+
+[[record]]
+name = "PauseMenuFooterOptions"
+since = "0.1"
+options = true
+doc = "A selectable action in a registered pause page's footer."
+fields = [
+  { name = "label", type = "string", required = true, doc = "Required caption, 1 to 48 UTF-8 bytes without control characters." },
+  { name = "button", type = "PauseMenuFooterShortcut", doc = "Optional shortcut using the player's binding. Without one, the player can still click or focus and confirm the action." },
+]
+
+[[handle]]
+name = "PauseMenuFooterButton"
+since = "0.1"
+release = "release"
+doc = "A page-specific action in the pause menu's footer."
+
+[[handle.function]]
+name = "setLabel"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Replace the caption and refit the footer rows. The action keeps its shortcut and registration order."
+params = [{ name = "label", type = "string", doc = "1 to 48 UTF-8 bytes without control characters." }]
+throws = ["ArgumentError"]
+
+[[handle.function]]
+name = "setVisible"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Hide the action and reclaim its space or show it in its original order. Hiding cancels pending presses and keeps the shortcut reserved."
+params = [{ name = "visible", type = "bool", doc = "Whether the action appears in the footer." }]
+
+[[handle.function]]
+name = "setEnabled"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "A disabled action stays visible but dimmed. Disabling cancels pending presses, skips focus and blocks clicks and shortcuts. The shortcut stays reserved until release."
+params = [{ name = "enabled", type = "bool", doc = "Whether the player can choose the action." }]
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Removes the action and its shortcut. A second release does nothing."
+
+[[handle.event]]
+name = "pressed"
+since = "0.1"
+permission = "none"
+phase = "acquire"
+order = 42
+payload = "PauseMenuPress"
+doc = "The player clicked the action, confirmed it while focused or used its shortcut. Delivered on the next script frame while the page is active and the action remains registered, visible and enabled."
+
 # ---- longshot/map: the map screens, the mods' marker layers, the game's own icons and the map cursor
 # (api::services::map over game_core::map; docs/modding/map.md)
 

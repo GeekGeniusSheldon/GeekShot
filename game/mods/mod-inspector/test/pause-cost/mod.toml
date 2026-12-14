@@ -1,0 +1,8 @@
+id = "test/pause-cost"
+name = "Inspector pause workload"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "main.js"
+permissions = ["ui.pausemenu"]

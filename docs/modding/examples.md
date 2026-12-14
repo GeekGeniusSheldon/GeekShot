@@ -1,18 +1,16 @@
 # Example mods
 
-Fifty example script mods and two with no script live in [`docs/modding/examples/`](examples) (lib-and-dependent holds two), each
-with its `mod.toml`, its code, its tests in the fake game and a README. They use only API 0.1 (the
-[reference](reference.md)), and hold no game data: map and flag names and placement ids in them are made up; item names
-are the game's own actor names, which the repository already holds ([items.md](../dev/reference/items.md)).
+The [example mods](examples) use [API 0.1](reference.md) and contain no game data. Map and flag names and
+placement ids are made up. Item names are the game's own actor names, which the repository already holds
+([items.md](../dev/reference/items.md)). The table below lists each example's checks.
 
-Every script mod is **TypeScript**, laid out as [the guide](scripting.md#getting-started) says: `src/main.ts` (`src/main.tsx`
-for a UI in TSX: first-mod, damage-tuner, enemy-hud, enemy-names, map-notes, minimap, link-hud, memory-viewer, settings-page, ui-cases, ui-demo and ui-gallery), tests in
-`test/*.test.ts` typed with `satisfies Tests` (from `"longshot/testing"`), the `tsconfig.json` `Longshot.exe mod init`
-writes (with `"jsx": "react-jsx"` and `"jsxImportSource": "longshot/ui"` for TSX), and `entry = "src/main.ts"` (or
-`.tsx`) in `mod.toml` (seven-rupee's, custom-enemy's and magic-item's content modules too: `content =
-"src/content.ts"`; red-cucco, puffed-cucco, kept-chest and tough-octoroks have only a content module, `src/content.ts`, and no entry). There is no
-`dist/` and no `package.json`: the game compiles each example's `src/` as it loads it. first-mod is the mod [your first
-mod](getting-started.md) builds step by step, whole.
+The script mods use **TypeScript** and follow [the guide](scripting.md#getting-started). Their `mod.toml` names
+`src/main.ts` or `src/main.tsx` as the entry. Examples with fake-game tests use `test/*.test.ts` typed with
+`satisfies Tests` from `"longshot/testing"`. The `tsconfig.json` comes from `Longshot.exe mod init`, with
+`"jsx": "react-jsx"` and `"jsxImportSource": "longshot/ui"` for TSX. Seven-rupee, custom-enemy and magic-item
+also declare `content = "src/content.ts"`. Red-cucco, puffed-cucco, kept-chest and tough-octoroks have only
+the content module and no entry. The game compiles each example's `src/` as it loads it, so there is no
+`dist/` or `package.json`. [Your first mod](getting-started.md) builds first-mod step by step.
 `types/` is not committed: `Longshot.exe mod types` (and `mod check --types`) writes it, `types/longshot-env.d.ts` from
 `"requires"` and `"settings"`. lib-and-dependent's library commits its published declarations, `mod.d.ts`, written by
 `Longshot.exe mod types --lib`. The two test mods, **misbehaving and ui-cases**, pass the API wrong
@@ -74,6 +72,7 @@ examples' tests use parts of it the builder has not taken over, and fail there f
 | [minimap](examples/minimap) | Free drawing and pictures ([Mods' UI](ui.md#free-drawing-canvas)): a `Canvas` drawing Link and the actors around him from `list()` as dots, drawn again only when a dot moved a pixel (`useGame` with an equality of its own); an `Image` of the mod's own PNG (`images/badge.png`, made for it) and an `Icon`; its tests read the draw list (`game.ui.canvas()`) and the image (`game.ui.image()`) | `Longshot.exe mod test docs/modding/examples/minimap` |
 | [sparkline](examples/sparkline) | A graph that slides by real time ([Mods' UI](ui.md#a-graph-that-slides)): the frame time's columns read as typed arrays (`stats.history`, stamped on the present clock), drawn into a `Canvas` only when they change, slid every present by a `drift` style inside a rounded `overflow: "clip"` box: smooth at any frame rate with no script a frame | `Longshot.exe mod test docs/modding/examples/sparkline` |
 | [link-hud](examples/link-hud) | A UI in TSX ([Mods' UI](ui.md)): Link's hearts and rupees on the HUD through `useGame`, his rupees over his head (a `World` at his point), a window with a `List` and a `Button` that a key the player binds (F7, `longshot/input`'s `action`) opens and closes, without taking the game's input, `useState`, `useRef`, `useEffect`, style tokens; `tsconfig.json` with `jsxImportSource: "longshot/ui"`, `entry = "src/main.tsx"` | `Longshot.exe mod test docs/modding/examples/link-hud` |
+| [pause-page](examples/pause-page) | [Register one pause page](pause-menu.md#adding-a-page) between Equipment and Items. **Test** has a blank body and only **Back** in the footer. Its fake tests exercise lifecycle events and changing actions. | `Longshot.exe mod test docs/modding/examples/pause-page` and [check in game](examples/pause-page/README.md) |
 | [settings-page](examples/settings-page) | A settings page from the parts the Insert menu is built with ([A settings page](ui.md#a-settings-page)): the kit's `Page`, `PageBody`, `Section`, `Field`, `Checkbox` and `Link` (a page of its own and Back), the engine's `Tabs` and a `Choice` that opens as a dropdown; tests hosting it as the menu does (every control reached, one control width, the dropdown, the link) | `Longshot.exe mod test docs/modding/examples/settings-page` |
 | [ui-demo](examples/ui-demo) | The UI's primitives and kit ([Mods' UI](ui.md)): `styles()` with states and theme tokens (keys are taffy's, parley's and the visual's fields), a HUD root by `mount`'s surface and region, Arabic and Japanese labels, the kit's `Card`, `Section`, `Checkbox`, `Button` and `TextInput`, a virtualised `List` of 10,000 `Pressable` rows; tests with `game.ui` (real layout, the D-pad, a snapshot) | `Longshot.exe mod test docs/modding/examples/ui-demo` |
 | [ui-gallery](examples/ui-gallery) | Every control and container of the kit in one window, to try with the mouse, the keys and the controller in each Menu theme; tests that walk the focus over every control (`game.ui.reachable()`), step and pick a `Choice`, and draw it in each theme (`game.ui.theme(n)`) | `Longshot.exe mod test docs/modding/examples/ui-gallery` |

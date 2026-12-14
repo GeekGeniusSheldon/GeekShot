@@ -452,6 +452,8 @@ extern volatile uint64_t hos_hid_given;
 int hos_input_movie_active(void);
 /* 1 while a recording is played (started, not over). */
 int hos_input_movie_playing(void);
+/* Record one Back handled by a pause page's editor or binding listener. */
+void hos_input_movie_pause_cancel(void);
 /* The Debug tools' action to take at Link's update, given the live one (0 none); `*dropped` 1 when a playback took
    the live one away. */
 int hos_input_movie_action(int live, int *dropped);
@@ -463,10 +465,10 @@ int hos_input_movie_link(const float pos[3], float face, const float *vel, float
                          int *exact);
 /* The game clock in 60ths while a recording runs, else -1 (hos.h). */
 double hos_input_movie_clock(void);
-/* Recording: a menu choice of the mouse's (kind 1 a focus change, `button`; 2 an item choice, `key`). */
+/* Recording: a menu choice (kind 1 a focus change, `button`; 2 an item or pause tab, `key`). */
 void hos_input_movie_menu(int kind, uint64_t screen, uint64_t button, const char *key);
-/* Playing: the next of the recording's menu choices for this screen at this frame (1, `*out`), else 0. */
-int hos_input_movie_menu_take(uint64_t screen, MovieMenu *out);
+/* Playing: the next choice for this screen at this frame (1, `*out`), else 0. Tabs require `pause`, other choices the recorded screen address. */
+int hos_input_movie_menu_take(uint64_t screen, int pause, MovieMenu *out);
 /* Whether the choice taken was given (1) or not met (0). */
 void hos_input_movie_menu_done(int met);
 /* At each player camera update: -1 nothing recorded or played; 0 recording (`c.n` set); 1 playing (`c` the
@@ -593,6 +595,9 @@ extern volatile int hos_dynres_runs;
 extern volatile uint32_t hos_fixed_scale_bits;
 /* The 3D's resolution object (`f_831f3200`'s, whose +0xe5c is the 3D's scale), as `render.fixedScaleFlags` saw it. */
 extern volatile uint64_t hos_res_module;
+
+/* Mark the native pause header's first NVN draw with the page displayed in this guest frame. */
+void hos_nvn_pause_body_before(uint64_t frame, uint64_t page);
 
 /* ---- the present's and the output preview's C site callbacks (`game_host.h`; host/nvn_native.c, which keeps their
    state, and host/hos_thread.c for the poll's sleep), which the core installs as the engine's

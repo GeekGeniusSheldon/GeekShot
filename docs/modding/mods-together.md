@@ -269,9 +269,31 @@ portal flags a mod with raw-data permissions that exports functions or emits eve
 
 ## For system mods: inspect() and the switches
 
-`longshot/mods` also has `inspect()`, `logs()`, `restart()`, `setEnabled()` and `reload()`: every mod's state and
-costs, and the switches of other mods. They need `mods.inspect` and `mods.control`, which only Longshot's own
-[system mods](system-mods.md) hold. A mod you write cannot: the game does not start a mod that asks for either.
+Only Longshot's own [system mods](system-mods.md) can request `mods.inspect` and `mods.control`.
+The game refuses to start a player-installed mod that requests either permission.
+
+| Permission | Functions exported by `longshot/mods` |
+|---|---|
+| `mods.inspect` | `inspect()` reads mod states and costs. `logs(id)` reads a mod's recent log lines. Developer mode also enables `inspectPause()`. |
+| `mods.control` | `restart(id)`, `setEnabled(id, on)` and `reload(id)` control other mods. Developer mode also enables `selectPausePage(key)`. |
+
+### Pause menu inspection
+
+The [F8 inspector](pause-menu.md#checking-a-page-in-the-game) uses two developer-mode functions.
+An ordinary mod can [register and test pages](pause-menu.md#feature-index) with `ui.pausemenu` alone.
+
+- `inspectPause()` returns a read-only `{ open, supportsPages, pages }` snapshot. `supportsPages` is
+  true when the open menu has the panes needed for page jumps. A replacement layout can keep
+  stock navigation while leaving this false. Each tab keeps its registered visibility setting
+  even when the layout cannot show it. The `InspectedPausePage` rows
+  include hidden tabs in registration order within each gap. Each row has `key`, `owner`, `id`,
+  `label`, `visible`, `active` and `footer`. During a turn, `active` follows the visible page body
+  and changes when the incoming page replaces it. Stock tabs have a null owner. Each registered footer
+  action has `label`, `button` (a shortcut or null), `visible` and `enabled`. The game supplies Back
+  separately. Reading the snapshot leaves the current selection unchanged.
+- `selectPausePage(key)` requests a jump using a row's opaque `key`. A `true` result means the menu
+  accepted the selection. The animation can still be in progress. A closed menu, unsupported layout, busy transition,
+  hidden page or stale key returns `false`. Read a new snapshot after a mod reload.
 
 ## Testing it
 

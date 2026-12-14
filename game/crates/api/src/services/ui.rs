@@ -4,13 +4,13 @@
 //! [`Msg`]s, the events back to each mod's `onEvents` at its next frame. With no sink (a host with no UI thread) every
 //! commit is `NotAvailableError` and nothing here runs a frame.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use game_sites::MainThread;
 use game_ui::core::{Msg, WorldPlace};
-use game_ui::events::{Event, Payload};
+use game_ui::events::{Event, Kind, Payload};
 use game_ui::ops::{Surface, WorldAt};
 use game_ui::shadow::{Grants, Shadow};
 use game_ui::style::{Computed, Inherited, Resolver, Theme};
@@ -66,6 +66,10 @@ pub struct UiMod {
     pub serial: u32,
     /// Its tree as far as checking a batch needs.
     pub shadow: Shadow,
+    /// Only mods that mounted a pause body can have its input waiting in the UI queue.
+    mounted_pause: bool,
+    /// The pause list that received a pickup and still needs its release.
+    pause_grab: Option<u32>,
     /// Its styles, for `measure`.
     styles: Resolver,
     on_events: Option<CallbackId>,
@@ -88,6 +92,21 @@ pub struct UiMod {
     world_sent: HashMap<u32, Option<WorldPlace>>,
     /// The player's HUD places told the UI thread, by root.
     places_sent: HashMap<u32, (Option<u8>, bool)>,
+}
+
+impl UiMod {
+    // Called after the visit check. A discarded pickup has no matching grip in the mod,
+    // and a late UI release can arrive after the grant already cleared the grip.
+    fn deliver_grab(&mut self, event: &Event) -> bool {
+        if !self.mounted_pause || !matches!(self.shadow.surface(event.node), Some(Surface::Pause { .. })) {
+            return true;
+        }
+        if matches!(event.payload, Payload::Number(-1.0)) {
+            return self.pause_grab.take_if(|node| *node == event.node).is_some();
+        }
+        self.pause_grab = Some(event.node);
+        true
+    }
 }
 
 /// A HUD root's mount's `id` and `title`.
@@ -147,6 +166,8 @@ fn mounts_read(batch: &mut serde_json::Value, hud: &mut BTreeMap<u32, HudName>) 
 #[derive(Debug, Default)]
 pub struct UiService {
     pub(crate) mods: BTreeMap<ModId, UiMod>,
+    /// Retained trees with a delivered grab to clear when pause access returns.
+    pause_resets: BTreeSet<u32>,
     next: u32,
     hud_hidden: bool,
     told_dropped: u64,
@@ -159,6 +180,12 @@ pub struct UiService {
 }
 
 impl UiService {
+    pub(super) fn pause_granted(&mut self, id: &str) {
+        if let Some(u) = self.mods.get(id).filter(|u| u.pause_grab.is_some()) {
+            self.pause_resets.insert(u.serial);
+        }
+    }
+
     /// A mod's UI, when it has one (tests).
     #[must_use]
     pub fn mod_ui(&self, id: &ModId) -> Option<&UiMod> {
@@ -232,6 +259,7 @@ impl Services {
             window: self.holds_p(id, Permission::UiWindow),
             settings: self.holds_p(id, Permission::UiSettings),
             world: self.holds_p(id, Permission::GfxWorld),
+            pause: self.holds_p(id, Permission::UiPausemenu),
         }
     }
 
@@ -283,7 +311,7 @@ impl Services {
             return Err(format!("{id} is no engine tree's id ({}...)", ENGINE_PREFIX));
         }
         self.ui_made(main, id).map_err(|e| e.to_string())?;
-        let grants = Grants { hud: false, window: false, settings: true, world: false };
+        let grants = Grants { hud: false, window: false, settings: true, world: false, pause: false };
         self.ui_commit_text(id, grants, text, &[], &mut |_| false)
     }
 
@@ -323,6 +351,18 @@ impl Services {
         if let Some(bad) = close_ons(&batch).find(|a| !action(a)) {
             return Err(format!("closeOn {bad:?} is not one of the mod's keybind settings (its actions)"));
         }
+        if grants.pause {
+            for page in batch.as_array().into_iter().flatten().filter_map(|op| {
+                if op.get(0)?.as_str()? != "mount" || op.get(2)?.as_str()? != "pause" {
+                    return None;
+                }
+                op.get(3)?.get("id")?.as_str()
+            }) {
+                if !game_core::menus::pause_pages::owns_page(id.as_str(), page) {
+                    return Err(format!("pause page {page:?} must be registered by {id} before mounting"));
+                }
+            }
+        }
         let (serial, changes) = {
             let mut g = self.ui.borrow_mut();
             let Some(u) = g.mods.get_mut(id) else { return Err("the mod has no UI".into()) };
@@ -334,6 +374,7 @@ impl Services {
                 match ch {
                     game_ui::ops::Change::Style(sid, def) => u.styles.define(*sid, Arc::clone(def)),
                     game_ui::ops::Change::Unstyle(sid) => u.styles.undefine(*sid),
+                    game_ui::ops::Change::Mount(_, Surface::Pause { .. }) => u.mounted_pause = true,
                     game_ui::ops::Change::Reset => u.styles.clear(),
                     _ => {}
                 }
@@ -343,6 +384,10 @@ impl Services {
                 u.shadow.mounts().filter(|(_, s)| matches!(s, Surface::Hud { .. })).map(|(i, _)| i).collect();
             hud.retain(|i, _| shown.contains(i));
             u.hud = hud;
+            u.pause_grab = u.pause_grab.filter(|&node| {
+                matches!(u.shadow.surface(node), Some(Surface::Pause { .. }))
+                    && u.shadow.props(node).is_some_and(|p| p.want & game_ui::ops::want::GRAB != 0)
+            });
             u.world_sent.retain(|i, _| u.shadow.props(*i).is_some());
             u.places_sent.retain(|i, _| shown.contains(i));
             (u.serial, c)
@@ -533,6 +578,15 @@ impl Services {
         Ok((f64::from(w), f64::from(h)))
     }
 
+    /// An initial caption width in native canvas units, before the game lays out its tab text.
+    pub(super) fn pause_caption_width(&self, label: &str) -> f32 {
+        use game_ui::text::{Measurer, TextFont, TextStyle};
+        let style = TextStyle { size: 60.0, font: TextFont::Game, wrap: false, ..TextStyle::default() };
+        let mut ui = self.ui.borrow_mut();
+        let measurer = ui.measurer.get_or_insert_with(Measurer::new);
+        measurer.measure(label, &style, None).0
+    }
+
     /// The nodes of a mod's UI that are live now, and the ops of its batches kept so far (`inspect()`'s).
     #[must_use]
     pub fn ui_numbers(&self, id: &ModId) -> (usize, u64) {
@@ -666,6 +720,16 @@ impl Services {
         }
     }
 
+    // Test runners can mount their own UI. Flush and deliver their events after the mods'
+    // without adding the runner to the load order used by other services.
+    fn ui_order(&self) -> Rc<Vec<ModId>> {
+        let mut order = Rc::clone(&self.load_order.borrow());
+        if let Some(runner) = self.perms.borrow().runner_id() {
+            Rc::make_mut(&mut order).push(ModId::new(runner));
+        }
+        order
+    }
+
     /// Before the `frame` event: each mod's events of the last frame to its `onEvents`, in load order.
     pub fn ui_frame_begin(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
         let Some(sink) = self.ui_sink() else { return };
@@ -681,7 +745,8 @@ impl Services {
                 g.told_dropped = dropped;
             }
         }
-        if taken.is_empty() {
+        let resets = std::mem::take(&mut self.ui.get_mut().pause_resets);
+        if taken.is_empty() && resets.is_empty() {
             return;
         }
         {
@@ -695,37 +760,67 @@ impl Services {
                 }
             }
         }
-        let order = Rc::clone(&self.load_order.borrow());
-        let calls: Vec<(ModId, CallbackId, Vec<Value>)> = {
-            let g = self.ui.borrow();
-            order
-                .iter()
-                .filter_map(|id| {
-                    let u = g.mods.get(id)?;
-                    let cb = u.on_events?;
-                    let list: Vec<Value> = taken
-                        .iter()
-                        .filter(|e| e.mod_serial == u.serial)
-                        .map(|e| {
-                            Value::List(vec![
-                                Value::Int(i64::from(e.node)),
-                                Value::String(e.kind.name().into()),
-                                payload(&e.payload),
-                            ])
-                        })
-                        .collect();
-                    (!list.is_empty()).then(|| (id.clone(), cb, list))
-                })
-                .collect()
-        };
-        for (id, cb, list) in calls {
-            scripts.call_kept(main, self, &id, cb, &[Value::List(list)], "longshot/ui events");
+        let order = self.ui_order();
+        for id in order.iter() {
+            let reset;
+            let (cb, events) = {
+                let g = self.ui.borrow();
+                let Some(u) = g.mods.get(id) else { continue };
+                let Some(cb) = u.on_events else { continue };
+                // A grant restored in the same frame cannot revive the previous body's input.
+                // Keep the mod's other surfaces live, including an independently focused Window.
+                let perms = self.perms.borrow();
+                let pause = Permission::UiPausemenu;
+                let changed = u.mounted_pause && perms.changes_to(pause).any(|(owner, _)| owner == id.as_str());
+                let granted = u.mounted_pause && perms.delivers(id.as_str(), pause);
+                let skip_body = u.mounted_pause && (!granted || changed);
+                // A restarted runner can already have input from a fresh visit. Clear the old grip first.
+                reset = u.pause_grab.filter(|_| granted && resets.contains(&u.serial)).map(|node| Event {
+                    pause_visit: None,
+                    mod_serial: u.serial,
+                    node,
+                    kind: Kind::Grab,
+                    payload: Payload::Number(-1.0),
+                });
+                let queued = taken.iter().filter(|e| e.mod_serial == u.serial).filter(|e| {
+                    !skip_body
+                        || e.kind.for_retained_tree()
+                        || !matches!(u.shadow.surface(e.node), Some(Surface::Pause { .. }))
+                });
+                let events: Vec<_> = reset.iter().chain(queued).collect();
+                (cb, events)
+            };
+            // A change handler can end the visit before the same input's submit. Dispatch each
+            // visit-bound event separately, preserving order and batching the other events as usual.
+            for batch in events.chunk_by(|a, b| a.pause_visit.is_none() && b.pause_visit.is_none()) {
+                if let Some(visit) = batch[0].pause_visit
+                    && Some(visit) != game_core::menus::pause_pages::active_visit()
+                {
+                    continue;
+                }
+                let list: Vec<_> = batch
+                    .iter()
+                    .filter(|e| {
+                        e.kind != Kind::Grab || self.ui.get_mut().mods.get_mut(id).is_some_and(|u| u.deliver_grab(e))
+                    })
+                    .map(|e| {
+                        Value::List(vec![
+                            Value::Int(i64::from(e.node)),
+                            Value::String(e.kind.name().into()),
+                            payload(&e.payload),
+                        ])
+                    })
+                    .collect();
+                if !list.is_empty() {
+                    scripts.call_kept(main, self, id, cb, &[Value::List(list)], "longshot/ui events");
+                }
+            }
         }
     }
 
     /// After the together step: each mod's `requestFlush` function once, in load order.
     pub fn ui_update_end(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
-        let order = Rc::clone(&self.load_order.borrow());
+        let order = self.ui_order();
         for id in order.iter() {
             let can_defer = self.is_system(id);
             let (cb, first) = {
@@ -979,7 +1074,7 @@ mod tests {
                         ["text", 1, "leaf"],
                         ["mount", 1, "settings", {}]
                     ]);
-                    let grants = Grants { hud: false, window: false, settings: true, world: false };
+                    let grants = Grants { hud: false, window: false, settings: true, world: false, pause: false };
                     let mut g = services.ui.borrow_mut();
                     let u = g.mods.get_mut(id).unwrap();
                     u.shadow.commit(&batch, grants, &|_| Ok(())).expect("leaf mount commits");

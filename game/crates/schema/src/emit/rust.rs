@@ -826,7 +826,7 @@ pub fn rust(s: &Schema) -> String {
 fn record(o: &mut String, s: &Schema, r: &Record, reads: bool) {
     let n = &r.name;
     doc(o, &format!("{} Since {}.", r.doc, r.since), "");
-    if r.options {
+    if r.all_optional() {
         let _ = writeln!(o, "///\n/// An options record: every field may be left out (`None`).");
         let _ = writeln!(o, "#[derive(Debug, Clone, PartialEq, Default)]");
     } else {
@@ -839,7 +839,7 @@ fn record(o: &mut String, s: &Schema, r: &Record, reads: bool) {
             let _ = write!(d, " Feature `{feat}` (null on a build without it).");
         }
         doc(o, &d, "    ");
-        let ty = if r.options { format!("Option<{}>", owned_type(&f.ty)) } else { owned_type(&f.ty) };
+        let ty = if f.optional { format!("Option<{}>", owned_type(&f.ty)) } else { owned_type(&f.ty) };
         let _ = writeln!(o, "    pub {}: {ty},", rust_ident(&f.name));
     }
     let _ = writeln!(o, "}}\n");
@@ -851,6 +851,11 @@ fn record(o: &mut String, s: &Schema, r: &Record, reads: bool) {
         );
         let _ = writeln!(o, "        let mut fields: Vec<(String, crate::value::Value)> = Vec::new();");
         for f in &r.fields {
+            if !f.optional {
+                let v = to_value(s, &f.ty, &format!("(&self.{})", rust_ident(&f.name)), "&|_| true");
+                let _ = writeln!(o, "        fields.push(({}.to_owned(), {v}));", lit(&f.name));
+                continue;
+            }
             let _ = writeln!(
                 o,
                 "        if let Some(x) = &self.{} {{\n            fields.push(({}.to_owned(), {}));\n        }}",
@@ -912,6 +917,13 @@ fn record_from_value(o: &mut String, s: &Schema, r: &Record) {
         o,
         "            return Err(crate::error::ApiError::argument(format!(\"{{what}} is not a {n} (an object of its fields)\")));\n        }};"
     );
+    if r.exclusive {
+        let names = r.fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ");
+        let _ = writeln!(
+            o,
+            "        if given.len() > 1 {{\n            return Err(crate::error::ApiError::argument(format!(\"{{what}} accepts at most one field ({names})\")));\n        }}"
+        );
+    }
     for f in &r.fields {
         let _ = writeln!(o, "        let mut f_{}: Option<{}> = None;", c_ident(&f.name), owned_type(&f.ty));
     }
@@ -989,6 +1001,14 @@ fn record_from_value(o: &mut String, s: &Schema, r: &Record) {
         s.version
     );
     if r.options {
+        for f in r.fields.iter().filter(|f| !f.optional) {
+            let var = format!("f_{}", c_ident(&f.name));
+            let _ = writeln!(
+                o,
+                "        let {var} = {var}.ok_or_else(|| crate::error::ApiError::argument(format!(\"{{what}} needs field {}\")))?;",
+                f.name
+            );
+        }
         let fields: Vec<String> =
             r.fields.iter().map(|f| format!("{}: f_{}", rust_ident(&f.name), c_ident(&f.name))).collect();
         let _ = writeln!(o, "        Ok(Self {{ {} }})", fields.join(", "));

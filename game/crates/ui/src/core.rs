@@ -14,11 +14,13 @@ use crate::atlas::{Atlas, Miss};
 use crate::doc::{ImageRef, ModDoc};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
-use crate::input::{Input, Output, PopoutAsk, button, flag, nav as navb, out, vk};
+use crate::input::{Input, Output, PauseNavigation, PopoutAsk, button, flag, nav as navb, out, vk};
 use crate::layout::{self, LayoutCx, RootLayout, TITLE_BAR, TextCache};
 use crate::nav::{self, Dir, Item};
 use crate::ops::{Action, Change, Kind, Surface, want};
 use crate::paint::{self, Hit, PaintCx, Painted};
+use crate::pause_body::PauseBody;
+use crate::pause_footer::{Footer, Spec as PauseFooter};
 use crate::style::{Direction, Theme, state};
 use crate::text::{EditOutcome, Editor, Fonts};
 use crate::widgets::{Drag, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, popup_row_at, slider_value};
@@ -131,15 +133,39 @@ pub struct WorldPlace {
     pub point: [f32; 3],
 }
 
-/// A page the renderer hosts this present (`MkwUiInput.host_*`): a mod's settings or debug root laid into a rect.
+/// A mod's settings, debug or pause page laid into a rectangle for this present.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Host {
     /// Where, pixels: left, top, right, bottom.
     pub rect: [f32; 4],
     /// Whose (its mod id).
     pub mod_id: String,
-    /// Which: 1 its settings page, 2 its debug page.
+    /// Which: 1 its settings page, 2 its debug page, 3 its pause page.
     pub surface: u32,
+    /// The mod's pause page id, if this host shows one.
+    pub pause_page: Option<u64>,
+    /// Opaque identity of the body being drawn, including during its exit.
+    pub pause_display: u64,
+    /// Visit key of the pause page accepting input this frame.
+    pub pause_input_page: Option<u64>,
+    /// Native control routing for the pause body, separate from a floating window's input.
+    pub pause_nav: Option<u32>,
+    /// A replayed editor cancellation, ignored when no page control is capturing.
+    pub pause_cancel: bool,
+    /// Binding present when Confirm was pressed. The UI resolves it after earlier navigation.
+    pub pause_confirm: Option<u64>,
+    /// Other action keys from the same controller read.
+    pub pause_shortcuts: Vec<u64>,
+    /// Only the recording's controls reach the hosted page during playback.
+    pub pause_playback: bool,
+    /// Keep the visit mounted during a drawing stall, without interactive graphics.
+    pub pause_stalled: bool,
+    /// The native pause transition's opacity (absent for other hosts).
+    pub pause_alpha: Option<f32>,
+    /// The fixed body viewport in target pixels, through which the moving pause page is visible.
+    pub pause_viewport: Option<[f32; 4]>,
+    /// Footer owned by the shared pause template.
+    pub pause_footer: Option<PauseFooter>,
     /// The host's banner, pixels (left, top, right, bottom): the page's top Tabs' titles go there.
     pub bar: Option<[f32; 4]>,
     /// A tree hosted in `mod_id`'s place while it has a root of the surface (the engine's fallback menu page,
@@ -159,8 +185,26 @@ pub struct Host {
     /// and clicked there (the Insert menu's power menu).
     pub action: Option<[f32; 4]>,
     /// The page's density: everything in it and in the banner's titles at this scale (0: 1, the full size; the Insert
-    /// menu's compact: [`COMPACT_DENSITY`]). A change of it eases.
+    /// menu's compact: [`COMPACT_DENSITY`]). Insert menu changes ease. Pause pages follow the fitted canvas immediately.
     pub density: f32,
+}
+
+impl Host {
+    /// The registered pause page's body and the current visit, if it accepts input.
+    #[must_use]
+    pub fn pause(mod_id: String, id: &str, input_page: Option<u64>) -> Self {
+        Self {
+            mod_id,
+            surface: 3,
+            pause_page: Some(crate::ops::slot_hash("", id)),
+            pause_input_page: input_page,
+            ..Self::default()
+        }
+    }
+
+    fn layout_density(&self) -> f32 {
+        if self.density > 0.0 { self.density.clamp(0.25, 4.0) } else { 1.0 }
+    }
 }
 
 /// The compact Insert menu's density: its card a quarter of the window wide is the full size's two fifths at this
@@ -310,6 +354,8 @@ pub struct Core {
     theme: Theme,
     fonts: Fonts,
     atlas: Atlas,
+    pause_footer: Footer,
+    pause_selections: Vec<pause_input::Selection>,
     texts: TextCache,
     mods: BTreeMap<u32, ModDoc>,
     roots: HashMap<Key, Root>,
@@ -317,6 +363,8 @@ pub struct Core {
     z: Vec<Key>,
     window_focus: Option<Key>,
     focus: Option<Key>,
+    /// The page control to return to when a floating window gives the game back its input.
+    pause_return_focus: Option<Key>,
     ring: bool,
     hover: Option<Key>,
     /// The tab title under the pointer, when `hover` is a Tabs.
@@ -343,6 +391,8 @@ pub struct Core {
     /// The Canvas with `onPointer` the pointer is over: told "move" as the pointer moves over it, "leave" as it goes.
     canvas_over: Option<Key>,
     press: Option<Key>,
+    /// Briefly show the pressed style when a pause page's button is confirmed by keys or a pad.
+    pause_confirm: Option<(Key, f32)>,
     editor: Option<(Key, Editor, Arc<str>)>,
     widgets: Widgets,
     events: Vec<Event>,
@@ -389,6 +439,9 @@ pub struct Core {
     hosted_bar: Option<[f32; 4]>,
     /// The host's banner action's place (`Host::action`), while it hosts a page.
     hosted_action: Option<[f32; 4]>,
+    hosted_alpha: f32,
+    pause_body: Option<PauseBody>,
+    pause_coverage: std::cell::RefCell<Option<pause_input::Coverage>>,
     /// The hosted page's density (`Host::density`).
     hosted_density: f32,
     /// Its density easing.
@@ -423,8 +476,8 @@ pub struct Core {
     again: bool,
     /// The control under the pointer, its row's included (its help is shown: [`Output::help`]).
     help_over: Option<Key>,
-    /// The control whose help was last told to the `onHelp` Boxes of its root.
-    helped: Option<Key>,
+    /// The last control reported to `onHelp`, with the pause visit that owns its clear notification.
+    helped: Option<(Key, Option<u64>)>,
     /// The Scrolls and Lists that follow their end the player scrolled away from it.
     unfollowed: std::collections::HashSet<Key>,
     /// Each Scroll's `selected` child last scrolled into view.
@@ -574,12 +627,15 @@ impl Core {
             theme: Theme::default(),
             fonts: Fonts::new(),
             atlas: Atlas::new(),
+            pause_footer: Footer::default(),
+            pause_selections: Vec::new(),
             texts: TextCache::new(),
             mods: BTreeMap::new(),
             roots: HashMap::new(),
             z: Vec::new(),
             window_focus: None,
             focus: None,
+            pause_return_focus: None,
             // (the keys' mode until the pointer moves: the menu opens by a key or a button, its hints showing)
             ring: true,
             hover: None,
@@ -595,6 +651,7 @@ impl Core {
             bar_to: 0.0,
             canvas_over: None,
             press: None,
+            pause_confirm: None,
             editor: None,
             widgets: Widgets::default(),
             events: Vec::new(),
@@ -624,6 +681,9 @@ impl Core {
             hosted: None,
             hosted_bar: None,
             hosted_action: None,
+            hosted_alpha: 1.0,
+            pause_body: None,
+            pause_coverage: std::cell::RefCell::default(),
             hosted_density: 1.0,
             dense: None,
             dense_reveal: false,
@@ -695,6 +755,9 @@ impl Core {
         let mut o = self.out.clone();
         o.copy = self.out.copy.take();
         o.map_cursor = self.out.map_cursor.take();
+        o.pause_actions = std::mem::take(&mut self.out.pause_actions);
+        o.pause_navigation = self.out.pause_navigation.take();
+        o.pause_cancelled = self.out.pause_cancelled.take();
         self.out.flags &= !(out::BACK | out::CLOSE);
         o
     }
@@ -704,16 +767,33 @@ impl Core {
         std::mem::take(&mut self.events)
     }
 
+    fn input_visit(&self, key: Key) -> Option<u64> {
+        self.pause_body.and_then(|body| body.input_page).filter(|_| self.in_pause_body(key))
+    }
+
     fn post(&mut self, mod_serial: u32, node: u32, kind: Ev, payload: Payload) {
         if self.events.len() >= crate::caps::EVENTS {
             self.dropped += 1;
             return;
         }
-        self.events.push(Event { mod_serial, node, kind, payload });
+        // A retained list needs the release to clear its grip even after a tab change.
+        // Pickups and moves stay visit-bound. The API still checks the grant for every grab.
+        let release = kind == Ev::Grab && matches!(payload, Payload::Number(-1.0));
+        let pause_visit = if kind.for_retained_tree() || release { None } else { self.input_visit((mod_serial, node)) };
+        self.events.push(Event { mod_serial, node, kind, payload, pause_visit });
     }
 
     fn props_want(&self, k: Key, w: u32) -> bool {
         self.mods.get(&k.0).and_then(|m| m.nodes.get(&k.1)).is_some_and(|n| n.props.want & w != 0)
+    }
+
+    // A batch can disable or remove a control before input runs against the last painted hits.
+    fn node_enabled(&self, k: Key) -> bool {
+        self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| !n.props.disabled)
+    }
+
+    fn hit_enabled(&self, w: Key, h: &Hit) -> bool {
+        !h.props.disabled && (self.pause_clip(w).is_none() || self.node_enabled((h.serial, h.id)))
     }
 
     fn post_if(&mut self, k: Key, w: u32, kind: Ev, payload: Payload) {
@@ -1054,6 +1134,7 @@ impl Core {
             Msg::Language(code) => {
                 // (another language: a Han letter may be drawn by another font, so every text is laid out again, #3075)
                 if self.fonts.set_language(&code) {
+                    self.pause_footer.invalidate_metrics();
                     self.texts.clear();
                     for d in self.mods.values_mut() {
                         d.all_dirty = true;
@@ -1074,6 +1155,7 @@ impl Core {
             }
             Msg::Font(bytes) => {
                 self.fonts.add(bytes);
+                self.pause_footer.invalidate_metrics();
                 self.texts.clear();
                 for d in self.mods.values_mut() {
                     d.all_dirty = true;
@@ -1459,6 +1541,7 @@ impl Core {
     /// One present: the input acted on, what changed laid out and painted; a new frame, or `None` when the last one
     /// stands.
     pub fn tick(&mut self, input: &Input, w: u32, h: u32) -> Option<Frame> {
+        self.pause_selections.clear();
         self.atlas.advance_tick();
         if [w, h] != self.size {
             self.size = [w, h];
@@ -1479,9 +1562,38 @@ impl Core {
         }
         self.pad = input.has(flag::PAD);
         let bar_moved = self.ease_hint_bar(input);
+        let previous_host = (self.hosted, self.hosted_alpha, self.pause_body);
+        let had_footer_focus = self.pause_footer.focus().is_some();
+        self.pause_footer.sync(input.host.as_ref().and_then(|h| h.pause_footer.as_ref()), &mut self.fonts);
         let hosted = self.host_page(input);
+        if self.pause_body.is_some() {
+            let covers = self.floating_covers().collect();
+            self.pause_footer.set_covers(covers);
+        }
+        // A Confirm aimed at a newly disabled or hidden footer action must not reach the body.
+        let lost_footer_focus = had_footer_focus && self.pause_footer.focus().is_none();
+        let host_changed = previous_host != (self.hosted, self.hosted_alpha, self.pause_body);
+        // Opening for input or exposing a control can change only the clip, not its layout.
+        if host_changed
+            && self.pause_body.is_some_and(|body| body.input_page.is_some())
+            && let Some(h) = hosted
+            && self.want_focus.iter().any(|w| w.0 == h)
+            && let Some(root) = self.roots.get_mut(&h)
+        {
+            root.repaint = true;
+        }
         self.pop_sync(input);
+        let pause_input = self.pause_controls(input, lost_footer_focus);
+        let input = pause_input.as_ref().unwrap_or(input);
         self.last_dt = input.dt.max(0.0);
+        if let Some((key, left)) = self.pause_confirm.as_mut() {
+            *left -= self.last_dt;
+            if *left <= 0.0 || previous_host.0.map(|h| h.0) != hosted {
+                let key = *key;
+                self.pause_confirm = None;
+                self.dirty_root_of(key);
+            }
+        }
         if bar_moved {
             // (the page's room changed: laid out again, the focus kept in view in it)
             if let Some(h) = hosted {
@@ -1545,6 +1657,7 @@ impl Core {
             early: crate::input::Typed::default(),
             ..input.clone()
         });
+        self.check_pause_captures(previous_host.2.and(previous_host.0).map(|h| h.0));
         if !input.has(flag::MENU_OPEN) || (hosted.is_some() && input.has(flag::HOSTED)) {
             for inp in early.iter().chain(std::iter::once(input)) {
                 match self.menu_keys(inp, hosted) {
@@ -1583,10 +1696,14 @@ impl Core {
         if dense && self.dense_now().is_none() {
             self.dense = None;
         }
+        let footer_changed = std::mem::take(&mut self.pause_footer.dirty);
         let shown_changed = std::mem::take(&mut self.map_cursor_moved)
             || hidden
             || clocked
             || dense
+            || host_changed
+            || footer_changed
+            || self.last.pause_overlay != input.pause_overlay
             || before.4 != after.4
             || !self.image_drops.is_empty()
             || self.images.values().any(|i| !i.uploaded);
@@ -1613,9 +1730,18 @@ impl Core {
         {
             self.reveal(f);
         }
+        let (back, footer_background) = self.pause_footer.paint_backgrounds();
+        let footer = self.pause_footer.paint(&mut self.fonts, &mut self.atlas);
+        let overlay = crate::pause_tab_preview::paint(&input.pause_overlay, &mut self.fonts, &mut self.atlas);
         let (pages, dropped_pages) = self.take_pages();
         self.events_after_paint();
-        let f = self.build_frame(w, h, &order, &fillers, hud_end, hosted, pages, dropped_pages);
+        let pause_layers = [
+            (root::PAUSE, &footer_background),
+            (root::PAUSE_BACK, &back),
+            (root::PAUSE_FOOTER, &footer),
+            (root::PAUSE_HEADER, &overlay),
+        ];
+        let f = self.build_frame(w, h, &order, &fillers, hud_end, hosted, pause_layers, pages, dropped_pages);
         self.atlas.finish_frame(&f.list, exit_pages(&self.ghosts), self.roots.values().map(|r| r.short.as_slice()));
         self.work.frames += 1;
         self.finish_output(input);
@@ -1644,6 +1770,15 @@ impl Core {
         if self.editor.is_some() || self.widgets.listening.is_some() || input.keys.is_empty() {
             return None;
         }
+        // The game resolved the page's controls. A window above it still has its ordinary window keys.
+        let hosted = if self.pause_body.is_some() {
+            if !self.pause_window_focused() {
+                return None;
+            }
+            None
+        } else {
+            hosted
+        };
         let mut nav = input.nav;
         for k in &input.keys {
             nav |= self.menu_key_nav(*k, hosted);
@@ -1672,7 +1807,8 @@ impl Core {
     /// (its reveal's spring follows the shrinking view, so nothing jumps).
     fn ease_hint_bar(&mut self, input: &Input) -> bool {
         const TAU: f32 = 0.06;
-        let hosted = input.host.is_some();
+        // A pause page has its own footer. The Insert menu's hint bar must not resize its content as it leaves.
+        let hosted = input.host.as_ref().is_some_and(|h| h.pause_page.is_none());
         let full = input.host.as_ref().map_or(0.0, |h| h.hint_bar.max(0.0));
         // (the bar shows only with something to say: the keys' or the pad's mode, a control focused)
         self.bar_to = if hosted && self.ring && self.focus.is_some() { full } else { 0.0 };
@@ -1686,7 +1822,7 @@ impl Core {
         }
         // (its density changes this tick: the room is the new layout's at once, so the page is laid out once and its
         //  picture eased, host_density)
-        let density = input.host.as_ref().map_or(1.0, |h| if h.density > 0.0 { h.density } else { 1.0 });
+        let density = input.host.as_ref().map_or(1.0, Host::layout_density);
         if self.hosted.is_some() && (density - self.hosted_density).abs() > f32::EPSILON {
             let moved = (self.bar_in - to).abs() > f32::EPSILON;
             self.bar_in = to;
@@ -1704,19 +1840,88 @@ impl Core {
         true
     }
 
+    fn passes_input(&self, k: Key) -> bool {
+        self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.pass_input)
+    }
+
+    fn pause_window_focused(&self) -> bool {
+        self.pause_body.is_some()
+            && self.window_focus.is_some_and(|w| {
+                self.z.contains(&w) && !self.passes_input(w) && !self.widgets.closed.get(&w).copied().unwrap_or(false)
+            })
+    }
+
+    fn focus_window(&mut self, w: Key) {
+        if self.pause_body.is_some() && self.hosted.is_some_and(|h| h.0 != w && self.window_focus == Some(h.0)) {
+            self.pause_return_focus = self.focus;
+            self.release_page_captures();
+        }
+        self.window_focus = Some(w);
+        // A window can open from a footer action without a pointer press to blur the footer.
+        if self.pause_footer.focus().is_some() && self.pause_window_focused() {
+            self.pause_footer.blur();
+            self.set_ring(true);
+            // A newly mounted window takes focus during paint. Show its keys style in this frame.
+            self.again = true;
+        }
+    }
+
+    // Returning keyboard focus to a page must not cancel an independent window's
+    // pointer interaction, even when the new page has a different root.
+    fn release_window_input(&mut self) {
+        self.enter(None);
+        if let Some(key) = self.press.filter(|&k| !self.pass_through_control(k)) {
+            self.press = None;
+            self.dirty_root_of(key);
+        }
+        if self.drag_target().is_none_or(|(k, _)| !self.pass_through_control(k)) {
+            self.end_drag();
+            self.reorder_cancel();
+        }
+        if self.widgets.popup.is_some_and(|p| !self.pass_through_control(p.key)) {
+            self.close_popup();
+        }
+        self.set_listening(None);
+        self.end_edit(true);
+    }
+
+    fn pass_through_control(&self, key: Key) -> bool {
+        self.z.iter().any(|&w| self.passes_input(w) && self.contains_control(w, key))
+    }
+
     /// The page the renderer hosts this tick (its root, laid into its rect), and what changes with it: its bar, the
     /// window focus, a debug page's onOpen and onClose; the menu's input is its own while it says so.
     fn host_page(&mut self, input: &Input) -> Option<Key> {
         let was_hosted = self.hosted.map(|h| h.0);
+        self.hosted_alpha = input.host.as_ref().and_then(|h| h.pause_alpha).unwrap_or(1.0);
+        let previous_page = self.pause_body.and_then(|body| body.input_page);
+        let next_body = input.host.as_ref().filter(|h| h.pause_page.is_some()).map(|h| PauseBody {
+            rect: h.rect,
+            viewport: h.pause_viewport.unwrap_or(h.rect),
+            density: h.layout_density(),
+            display: h.pause_display,
+            input_page: h.pause_input_page.filter(|_| self.hosted_alpha > 0.0),
+        });
+        // Resolve captures against the outgoing root, including its slots. A passInput
+        // window can own the pointer while this page still owns the keyboard.
+        if previous_page.is_some() && previous_page != next_body.and_then(|body| body.input_page) {
+            self.release_page_captures();
+        }
+        self.pause_body = next_body;
         self.hosted = input.host.as_ref().and_then(|h| {
-            let want = if h.surface == 2 { Surface::Debug } else { Surface::Settings };
+            let want = match h.pause_page {
+                Some(id) => Surface::Pause { id },
+                None if h.surface == 2 => Surface::Debug,
+                None => Surface::Settings,
+            };
             let root_of = |id: &str| {
                 let (s, d) = self.mods.iter().find(|(_, d)| &*d.id == id)?;
                 let r = d.roots.iter().find(|r| d.nodes.get(r).and_then(|n| n.mount) == Some(want))?;
                 Some((*s, *r))
             };
             let (s, r) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
-            let v = |i: usize| h.rect[i] / self.scale.max(1e-3);
+            let rect = self.pause_body.map_or(h.rect, |body| body.inner(self.scale));
+            let v = |i: usize| rect[i] / self.scale.max(1e-3);
             // (its bottom at the hint bar's top while the bar shows: the rows scroll above it, never under it; or the
             //  whole page moved up by it, its card with it)
             let bar = self.bar_in / self.scale.max(1e-3);
@@ -1739,7 +1944,12 @@ impl Core {
                 self.dirty_root_of(h);
             }
         }
+        if self.pause_body.is_some() && self.window_focus.is_some_and(|w| self.passes_input(w)) {
+            self.window_focus = None;
+        }
         if hosted != was_hosted {
+            self.pause_coverage.get_mut().take();
+            self.pause_return_focus = None;
             if let Some(w) = was_hosted
                 && self.window_focus == Some(w)
             {
@@ -1766,19 +1976,54 @@ impl Core {
                 self.set_ring(true);
             }
             if let Some(h) = hosted {
-                self.want_focus.retain(|w| w.0 != h);
-                self.want_focus.push((h, false));
+                if !self.pause_window_focused() {
+                    self.want_focus.retain(|w| w.0 != h);
+                    self.want_focus.push((h, false));
+                }
                 self.widgets.closed.remove(&h);
             }
             self.serial += 1;
         }
-        if let Some(h) = hosted
-            && input.has(flag::HOSTED)
-            && self.window_focus != Some(h)
-        {
-            self.window_focus = Some(h);
+        // A focused window can unmount or switch to passInput even on a footer-only page.
+        let orphaned = self.pause_body.is_some()
+            && hosted.is_none()
+            && (self.focus.is_some() || self.editor.is_some() || self.widgets.listening.is_some());
+        let returning = hosted.is_some() && self.window_focus != hosted;
+        if input.has(flag::HOSTED) && (returning || orphaned) && !self.pause_window_focused() {
+            if self.pause_body.is_some() {
+                self.release_window_input();
+            }
+            if orphaned || (self.pause_body.is_some() && hosted == was_hosted) {
+                self.restore_pause_focus();
+            } else {
+                self.window_focus = hosted;
+            }
         }
         hosted
+    }
+
+    // Both closing a window and clicking an exposed part of the page return control to the page.
+    // Restore only a control that is still exposed, or let the page choose its first one at layout.
+    fn restore_pause_focus(&mut self) {
+        self.window_focus = self.hosted.map(|h| h.0);
+        let Some(h) = self.window_focus else {
+            self.pause_return_focus = None;
+            self.set_focus(None);
+            return;
+        };
+        let target = self.pause_return_focus.take().or(self.focus).filter(|&k| {
+            self.hits_of(h).iter().any(|hit| {
+                (hit.serial, hit.id) == k && !hit.props.disabled && (hit.kind.focusable() || hit.kind == Kind::List)
+            })
+        });
+        if let Some(k) = target {
+            self.set_focus_still(k);
+        } else {
+            self.set_focus(None);
+            self.want_focus.retain(|w| w.0 != h);
+            self.want_focus.push((h, false));
+            self.dirty_root_of(h);
+        }
     }
 
     /// The windows popped out as the host shows them this present: one it shows that the player popped out is laid out
@@ -1859,8 +2104,11 @@ impl Core {
         //  as it came back was a pop-in, and the window stays open and focused, so the next Back in the game closes it)
         let focus_in = Some(key(input.focus_in)).filter(|k| input.focus_in != 0 && self.popped.contains_key(k));
         self.stray_focus = input.focus_in != 0 && focus_in.is_none();
-        if focus_in.is_some() && self.window_focus != focus_in {
-            self.window_focus = focus_in;
+        if let Some(w) = focus_in
+            && self.window_focus != focus_in
+            && (self.pause_body.is_none() || !self.passes_input(w))
+        {
+            self.focus_window(w);
             self.z.retain(|x| Some(*x) != focus_in);
             self.z.extend(focus_in);
         } else if focus_in.is_none() && self.window_focus.is_some_and(|w| self.popped.contains_key(&w)) {
@@ -1881,7 +2129,7 @@ impl Core {
     /// Where a click in the game's picture is the UI's now ([`Output::hits`]): the windows open there, as drawn, and an
     /// open dropdown's options (its list may hang past its window); not the hosted page, nor a window popped out, nor a
     /// dropdown of one.
-    fn hits_now(&self, mut hits: Vec<[f32; 4]>) -> Vec<[f32; 4]> {
+    fn window_hits(&self, mut hits: Vec<[f32; 4]>, pause: Option<Key>, holds_input: bool) -> Vec<[f32; 4]> {
         hits.clear();
         for k in &self.z {
             if !self.widgets.closed.get(k).copied().unwrap_or(false)
@@ -1892,22 +2140,11 @@ impl Core {
                 hits.push(f);
             }
         }
-        // (a window holding the input (its focus, not passInput): the whole picture, so a click that misses every window
-        //  still reaches the UI, which takes the focus away (left_press), and never the camera's capture; the host
-        //  hears this with the frame that gave the focus, not after the game frees the mouse)
-        if self
-            .window_focus
-            .is_some_and(|k| !self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.pass_input))
-        {
+        // A floating window holding the input takes outside clicks to dismiss its focus.
+        if holds_input && self.window_focus != pause {
             hits.push([f32::MIN, f32::MIN, f32::MAX, f32::MAX]);
         }
-        let popup_root = self.widgets.popup.and_then(|pp| {
-            let d = self.mods.get(&pp.key.0)?;
-            Some((pp.key.0, d.root_of(pp.key.1)))
-        });
-        if let Some(r) = self.popup_hit_at()
-            && !popup_root.is_some_and(|w| self.popped_out(w) || self.hosted.is_some_and(|h| h.0 == w))
-        {
+        if let Some(r) = self.floating_popup_hit() {
             hits.push(r);
         }
         // (the map roots' controls the pointer reaches, and the pause map itself while the built-in cursor is on: a click
@@ -2061,10 +2298,14 @@ impl Core {
 
     /// The hosted page's density now, its change eased from where the page was (a page just hosted, or left: at once).
     fn host_density(&mut self, input: &Input, was: Option<Key>) {
-        let now = match (&input.host, self.hosted) {
-            (Some(h), Some(_)) if h.density > 0.0 => h.density.clamp(0.25, 4.0),
-            _ => 1.0,
-        };
+        // The native pause animation already moves the frame. Easing its contents separately
+        // would leave them behind their hit boxes during a change of picture shape.
+        if let Some(body) = self.pause_body {
+            self.hosted_density = body.density;
+            self.dense = None;
+            return;
+        }
+        let now = input.host.as_ref().filter(|_| self.hosted.is_some()).map_or(1.0, Host::layout_density);
         if (now - self.hosted_density).abs() < f32::EPSILON {
             return;
         }
@@ -2508,12 +2749,35 @@ impl Core {
         fillers: &[(Key, Key)],
         hud_end: usize,
         hosted: Option<Key>,
+        pause_layers: [(u32, &DrawList); 4],
         pages: Vec<crate::draw::PageInfo>,
         dropped_pages: Vec<u32>,
     ) -> Frame {
         self.serial += 1;
-        let mut f = Frame { width: w, height: h, serial: self.serial, ..Frame::default() };
+        let mut f = Frame {
+            width: w,
+            height: h,
+            serial: self.serial,
+            pause_display: self.pause_body.map_or(0, |body| body.display),
+            ..Frame::default()
+        };
         f.list = DrawList::new();
+        // Snapshots draw batches in order. Match the renderer's pause passes below floating
+        // windows without changing the order in which roots are laid out and take focus.
+        self.push_pause_chrome(&mut f);
+        let pause = self.pause_body.and(hosted);
+        if let Some(page) = pause {
+            self.push_root(&mut f, &page, hosted);
+        }
+        for (kind, list) in pause_layers {
+            if !list.batches.is_empty() {
+                let first = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX);
+                f.push_list(list);
+                let count = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX) - first;
+                let rect = if kind == root::PAUSE_BACK { list.quads[0].rect } else { [0.0; 4] };
+                f.roots.push(RootGroup { kind, first, count, rect, ..RootGroup::default() });
+            }
+        }
         let mut ghosts_hud = false;
         let mut reticle = false;
         for (at, k) in order.iter().enumerate() {
@@ -2521,8 +2785,8 @@ impl Core {
                 self.push_ghosts(&mut f, true);
                 ghosts_hud = true;
             }
-            if fillers.iter().any(|x| x.0 == *k) {
-                continue; // (in its owner's group)
+            if Some(*k) == pause || fillers.iter().any(|x| x.0 == *k) {
+                continue; // Already emitted in the pause pass or in its owner's group.
             }
             // (the map cursor's reticle over the World labels and the map roots, under everything else)
             let surface = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).and_then(|n| n.mount);
@@ -2554,10 +2818,23 @@ impl Core {
         f
     }
 
+    fn push_pause_chrome(&self, frame: &mut Frame) {
+        let Some(body) = self.pause_body else { return };
+        let list = body.paint(self.hosted_alpha);
+        let first = u32::try_from(frame.list.batches.len()).unwrap_or(u32::MAX);
+        frame.push_list_in(&list, Some(crate::draw::intersect(body.rect, body.viewport)));
+        let count = u32::try_from(frame.list.batches.len()).unwrap_or(u32::MAX) - first;
+        if count > 0 {
+            frame.roots.push(RootGroup { kind: root::PAUSE, first, count, ..RootGroup::default() });
+        }
+    }
+
     /// Root `k`'s lists in the frame (its fillers' inside it) and its group, and the hosted page's bar its own.
     fn push_root(&self, f: &mut Frame, k: &Key, hosted: Option<Key>) {
         let Some(r) = self.roots.get(k) else { return };
+        let mark = f.list.marks();
         let first = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX);
+        let pause_clip = self.pause_clip(*k);
         // (the hosted page's density easing: its picture, laid out at the new density, scaled and moved from where it
         //  was, cut to the card's rect on its way)
         let easing = self.dense_now().filter(|_| Some(*k) == hosted);
@@ -2571,12 +2848,16 @@ impl Core {
             .filter(|a| *a < 0.999);
         let mut pushed = Frame::default();
         let to = if easing.is_some() || map_alpha.is_some() { &mut pushed } else { &mut *f };
-        to.push_list(&r.painted.list);
+        let push = |to: &mut Frame, list: &DrawList, clip: Option<[f32; 4]>| {
+            let view = pause_clip.map_or(clip, |view| Some(clip.map_or(view, |r| crate::draw::intersect(r, view))));
+            to.push_list_in(list, view);
+        };
+        push(to, &r.painted.list, None);
         let mut inside = Vec::new();
         self.fillers_in(*k, 0, &mut inside);
         for (fk, slot) in inside {
             if let (Some(fr), Some(sa)) = (self.roots.get(&fk), self.slot_at.get(&slot)) {
-                to.push_list_in(&fr.painted.list, Some(sa.visible));
+                push(to, &fr.painted.list, Some(sa.visible));
             }
         }
         if let Some((d, p)) = easing {
@@ -2595,6 +2876,12 @@ impl Core {
             pushed.list.transform_since(crate::draw::Marks::default(), &t);
             f.push_list(&pushed.list);
         }
+        if Some(*k) == hosted && self.hosted_alpha < 1.0 {
+            f.list.transform_since(
+                mark,
+                &Transform { about: [0.0; 2], scale: 1.0, translate: [0.0; 2], alpha: self.hosted_alpha },
+            );
+        }
         let count = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX) - first;
         let surface = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).and_then(|n| n.mount);
         let mut g = if surface == Some(Surface::World) {
@@ -2602,7 +2889,9 @@ impl Core {
         } else {
             let s = self.scale;
             RootGroup {
-                kind: if Some(*k) == hosted {
+                kind: if pause_clip.is_some() {
+                    root::PAUSE
+                } else if Some(*k) == hosted {
                     root::HOSTED
                 } else if self.popped_out(*k) {
                     root::POPOUT
@@ -2764,11 +3053,10 @@ impl Core {
         if self.scrollbar_at(w, p).is_some() {
             return c::DEFAULT;
         }
-        if self.handle_at(w, p).is_some() {
-            return c::MOVE;
-        }
-        let pressed = |h: &Hit| h.kind.focusable() || matches!(h.kind, Kind::Canvas | Kind::List);
-        if let Some(h) = self.top_hit(w, p, &|h| pressed(h) || h.props.cursor.is_some()) {
+        if let Some(h) = self.top_hit(w, p, &|h| h.pointer_target() || h.props.cursor.is_some()) {
+            if self.reorder_handle(&h) {
+                return c::MOVE;
+            }
             if let Some(own) = h.props.cursor {
                 return own;
             }
@@ -2790,24 +3078,30 @@ impl Core {
     /// The control whose help shows (the focused one, or with the pointer the one under it) told to the Boxes of its
     /// root, and of the root before, that asked (`onHelp`), when it changes.
     fn tell_help(&mut self) {
-        let now = self.help_over.filter(|_| !self.ring).or_else(|| self.window_focus.and(self.focus));
+        let now = self
+            .help_over
+            .filter(|_| !self.ring)
+            .or_else(|| self.window_focus.and(self.focus))
+            .filter(|&k| !self.pause_body.is_some_and(|body| body.input_page.is_none() && self.in_pause_body(k)))
+            .map(|k| (k, self.input_visit(k)));
         if now == self.helped {
             return;
         }
         let was = std::mem::replace(&mut self.helped, now);
-        let texts = now.and_then(|k| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1))).map(|n| {
+        let texts = now.and_then(|(k, _)| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1))).map(|n| {
             (n.props.label.as_deref().unwrap_or("").to_owned(), n.props.help.as_deref().unwrap_or("").to_owned())
         });
         let mut told = Vec::new();
-        for k in [was, now].into_iter().flatten() {
+        for (k, visit) in [was, now].into_iter().flatten() {
             let Some(d) = self.mods.get(&k.0) else { continue };
             let root = d.root_of(k.1);
             // (the root's: what shows now when it is the root now's control is in, else nothing)
-            let (label, help) = if now.is_some_and(|w| w.0 == k.0 && d.root_of(w.1) == root) {
-                texts.clone().unwrap_or_default()
-            } else {
-                Default::default()
-            };
+            let ((label, help), pause_visit) =
+                if let Some((_, active)) = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == root) {
+                    (texts.clone().unwrap_or_default(), active)
+                } else {
+                    (Default::default(), visit)
+                };
             for (id, n) in &d.nodes {
                 if n.props.want & want::HELP != 0
                     && d.root_of(*id) == root
@@ -2816,7 +3110,7 @@ impl Core {
                 {
                     told.push((k.0, *id));
                     let payload = Payload::Help(label.clone(), help.clone());
-                    self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload });
+                    self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload, pause_visit });
                 }
             }
         }
@@ -2825,13 +3119,19 @@ impl Core {
     fn finish_output(&mut self, input: &Input) {
         self.tell_help();
         let mut f = 0;
-        let over = self.window_at(input.pointer).is_some();
+        let pause = input.host.as_ref().filter(|h| h.pause_page.is_some()).and(self.hosted).map(|h| h.0);
+        let window = self.window_at(input.pointer);
+        let covered = self.pause_footer.covers(input.pointer) && !self.over_floating(window, input.pointer);
+        let over_footer = covered && self.pause_footer.hit(input.pointer);
+        let over = over_footer || window.is_some();
         if over && input.has(flag::POINTER_IN) {
             f |= out::POINTER_OVER;
         }
         if let Some(k) = self.window_focus {
-            let pass = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_some_and(|n| n.props.pass_input);
-            f |= if pass { out::PASS_INPUT } else { out::FOCUS };
+            // The game routes its own controls to a hosted pause page. Holding input here would
+            // prevent the game from receiving the tab turns and the button that closes the pause menu.
+            let pause_routes_input = pause == Some(k) && self.editor.is_none() && self.widgets.listening.is_none();
+            f |= if pause_routes_input || self.passes_input(k) { out::PASS_INPUT } else { out::FOCUS };
         }
         let mut ime = [0.0; 4];
         if let Some((k, e, _)) = &self.editor {
@@ -2878,21 +3178,54 @@ impl Core {
         let copy = self.copied.take().or_else(|| self.out.copy.take());
         f |= std::mem::take(&mut self.host_asks) | (self.out.flags & (out::BACK | out::CLOSE));
         let reuse = std::mem::take(&mut self.out.hits);
-        let hits = self.hits_now(reuse);
+        let mut hits = self.window_hits(reuse, pause, f & out::FOCUS != 0);
+        let pause_hits = self.pause_body.filter(|b| b.input_page.is_some() && !input.pause_stalled()).map(|body| {
+            let first = hits.len();
+            if let Some(frame) = pause.and_then(|k| self.window_frame(k)).or_else(|| self.blank_pause_frame()) {
+                hits.push(frame);
+            }
+            hits.extend(self.pause_footer.hit_rects());
+            crate::input::PauseHits { display: body.display, visit: body.input_page, first }
+        });
+        let pause_actions = self.pause_footer.take_presses();
+        let pause_navigation = self.out.pause_navigation.take();
+        let pause_cancelled = self.out.pause_cancelled.take();
+        let (footer_page, footer_label) = self.pause_footer.focus().unzip();
         self.out = Output {
+            pause_actions,
+            // Report the picture just painted. A newly mounted window can cover a shortcut
+            // before the next tick's controller routing sees its frame.
+            pause_covered_actions: self.pause_footer.covered_actions(self.floating_covers()),
+            pause_footer_extent: self.pause_body.and_then(|body| Some((body.display, self.pause_footer.extent()?))),
+            pause_navigation,
+            pause_cancelled,
+            pause_footer_focus: footer_page,
             flags: f,
             ime_rect: ime,
-            cursor: self.cursor_at(input),
+            cursor: if over_footer && !self.ring {
+                crate::input::cursor::POINTER
+            } else if covered {
+                crate::input::cursor::DEFAULT
+            } else {
+                self.cursor_at(input)
+            },
             copy,
             label: helped.as_ref().and_then(|p| p.label.clone()),
             help: helped.as_ref().and_then(|p| p.help.clone()),
-            focus: props.as_ref().and_then(|p| focus_name(p)),
+            focus: footer_label.map(Arc::from).or_else(|| props.as_ref().and_then(|p| focus_name(p))),
             hints: self.hints_in(),
-            focused: self.window_focus.and(self.focus).is_some(),
+            focused: footer_page.is_some() || self.window_focus.and(self.focus).is_some(),
             compacts: self.compacts,
             popouts: self.pop_asks(),
             theme_resets: self.theme_resets,
             hits,
+            pause_hits,
+            pause_capture: self
+                .editor
+                .as_ref()
+                .map(|e| e.0)
+                .or(self.widgets.listening)
+                .and_then(|k| self.input_visit(k)),
             seen: input.serial,
             // (this tick's over those no output took yet)
             map_cursor: match (self.out.map_cursor.take(), self.map_feed.take()) {
@@ -3010,7 +3343,7 @@ impl Core {
         // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
         let editing = self.editor.as_ref().map(|e| e.0);
         let focus = self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f)));
-        let press = self.press;
+        let press = self.press.or_else(|| self.pause_confirm.map(|(key, _)| key));
         let keys = if self.ring { state::KEYS } else { 0 };
         let widgets = &self.widgets;
         let state = move |id: u32| {
@@ -3246,6 +3579,28 @@ impl Core {
             r.dirty = false;
             r.repaint = false;
         }
+        if self.hosted.is_some_and(|h| h.0 == k) {
+            self.pause_coverage.get_mut().take();
+        }
+        // A passInput window leaves navigation with the page. A focused window keeps it, even
+        // when its mod mounts or refreshes the page in the same tick.
+        if (self.pause_body.is_some() && self.passes_input(k))
+            || (self.hosted.is_some_and(|h| h.0 == k) && self.pause_window_focused())
+        {
+            self.want_focus.retain(|w| w.0 != k);
+            return;
+        }
+        // Keep the focus request through the slide. A partially exposed page can show
+        // a fallback button before its requested autoFocus control enters the viewport.
+        if self.hosted.is_some_and(|h| h.0 == k) && self.pause_body.is_some_and(|body| body.input_page.is_none()) {
+            return;
+        }
+        // Auto-focus and first focus must use the same clipping as explicit navigation.
+        let visible = self.pause_clip(k).and_then(|clip| {
+            let mut hits = self.roots.get(&k)?.painted.hits.clone();
+            self.clip_pause_hits(&mut hits, clip, false, Some(k));
+            Some(hits)
+        });
         // (a tab the player switched to: its first control takes the focus once its panel shows)
         if self.window_focus == Some(k) {
             self.focus_new_tab(k);
@@ -3254,7 +3609,9 @@ impl Core {
         //  or an autoFocus control new in it while the focus is the root's (a link Back came to, a question's
         //  default): that autoFocus control takes the focus, as it would have as the window opened)
         let ours = match self.focus {
-            Some(f) => f.0 == k.0,
+            // A pause page and its windows may share a mod. Only the focused root and its
+            // eligible slot fillers below can accept automatic focus.
+            Some(f) => f.0 == k.0 && (self.pause_body.is_none() || self.window_focus == Some(k)),
             None => self.window_focus == Some(k) || self.hosted.is_some_and(|h| h.0 == k),
         };
         let lost = match self.focus {
@@ -3269,7 +3626,7 @@ impl Core {
         let joins = !ours && self.editor.is_none() && self.fills_focused_window(k);
         if (ours || joins) && !self.want_focus.iter().any(|w| w.0 == k) {
             let auto = self.roots.get(&k).and_then(|r| {
-                let hits = &r.painted.hits;
+                let hits = visible.as_deref().unwrap_or(&r.painted.hits);
                 hits.iter()
                     .find(|h| auto_of(h) && !was_auto.contains(&h.id))
                     .or_else(|| if lost { hits.iter().find(|h| auto_of(h)) } else { None })
@@ -3285,7 +3642,7 @@ impl Core {
                 self.set_focus_still(to);
             } else if lost && self.focus.is_some() {
                 let first = self.roots.get(&k).and_then(|r| {
-                    let hits = &r.painted.hits;
+                    let hits = visible.as_deref().unwrap_or(&r.painted.hits);
                     let takes =
                         |h: &&Hit| h.kind.focusable() && !h.props.disabled && h.kind != Kind::Tabs && !h.props.banner;
                     hits.iter()
@@ -3313,15 +3670,24 @@ impl Core {
                 self.want_focus.remove(i);
                 return;
             }
-            self.window_focus = Some(k);
-            let asked = self.roots.get(&k).is_some_and(|r| r.painted.hits.iter().any(auto_of));
+            let asked =
+                self.roots.get(&k).is_some_and(|r| visible.as_deref().unwrap_or(&r.painted.hits).iter().any(auto_of));
+            // Navigation can unlock before the incoming page finishes fading in.
+            if !asked
+                && visible.is_some()
+                && self.hosted_alpha < 1.0
+                && self.roots.get(&k).is_some_and(|r| r.painted.hits.iter().any(auto_of))
+            {
+                return;
+            }
+            self.focus_window(k);
             if !asked && let Some(to) = self.remembered(k) {
                 self.want_focus.remove(i);
                 self.set_focus_still(to);
                 return;
             }
             let first = self.roots.get(&k).and_then(|r| {
-                let hits = &r.painted.hits;
+                let hits = visible.as_deref().unwrap_or(&r.painted.hits);
                 hits.iter()
                     .find(|h| auto_of(h))
                     .or_else(|| {
@@ -3404,7 +3770,29 @@ impl Core {
     }
 
     fn window_frame(&self, k: Key) -> Option<[f32; 4]> {
-        Some(self.roots.get(&k)?.frame(self.scale))
+        self.pause_clip(k).or_else(|| Some(self.roots.get(&k)?.frame(self.scale)))
+    }
+
+    // An empty template has no mounted window. Give it a pointer target without making it focusable.
+    fn blank_pause_frame(&self) -> Option<[f32; 4]> {
+        let body = self.pause_body.filter(|b| self.hosted.is_none() && b.input_page.is_some())?;
+        let [l, t, r, b] = crate::draw::intersect(body.inner(self.scale), body.viewport);
+        (l < r && t < b).then_some([l, t, r, b])
+    }
+
+    fn over_pause_body(&self, window: Option<Key>, p: [f32; 2]) -> bool {
+        self.hosted.is_some_and(|(k, _)| Some(k) == window)
+            || self.blank_pause_frame().is_some_and(|frame| inside(frame, p))
+    }
+
+    /// Only the visible part of the template's body can draw or receive pointer input.
+    fn pause_clip(&self, k: Key) -> Option<[f32; 4]> {
+        let r = self.roots.get(&k)?;
+        if !matches!(r.surface, Some(Surface::Pause { .. })) {
+            return None;
+        }
+        let frame = r.frame(self.scale);
+        Some(self.pause_body.map_or(frame, |body| crate::draw::intersect(frame, body.viewport)))
     }
 
     fn window_at(&self, p: [f32; 2]) -> Option<Key> {
@@ -3413,19 +3801,24 @@ impl Core {
         if let Some(w) = self.pointer_in {
             return self.window_frame(w).is_some_and(|f| inside(f, p)).then_some(w);
         }
-        if let Some(h) = self.hosted.map(|h| h.0)
-            && self.last.has(flag::HOSTED)
-        {
-            let over = self.window_frame(h).is_some_and(|f| inside(f, p))
+        let hosted = self.hosted.map(|h| h.0).filter(|&h| {
+            self.window_frame(h).is_some_and(|f| inside(f, p))
                 || self.hosted_bar.is_some_and(|b| inside(b, p) && self.bar_of(h).is_some())
-                || self.hosted_action.is_some_and(|a| inside(a, p));
-            return over.then_some(h);
+                || self.hosted_action.is_some_and(|a| inside(a, p))
+        });
+        if self.pause_body.is_none() && self.hosted.is_some() && self.last.has(flag::HOSTED) {
+            return hosted;
         }
-        self.z.iter().rev().copied().find(|k| {
-            !self.widgets.closed.get(k).copied().unwrap_or(false)
-                && !self.popped_out(*k)
-                && self.window_frame(*k).is_some_and(|f| inside(f, p))
-        })
+        self.z
+            .iter()
+            .rev()
+            .copied()
+            .find(|k| {
+                !self.widgets.closed.get(k).copied().unwrap_or(false)
+                    && !self.popped_out(*k)
+                    && self.window_frame(*k).is_some_and(|f| inside(f, p))
+            })
+            .or(hosted.filter(|_| self.pause_body.is_some_and(|body| body.input_page.is_some())))
     }
 
     /// Whether window `w` (or the hosted page) shows control `k`, for the pointer over its open list: a control of its
@@ -3436,6 +3829,13 @@ impl Core {
         w.0 == k.0 || self.mods.get(&k.0).is_some_and(|d| self.fills(w, (k.0, d.root_of(k.1))))
     }
 
+    /// Resolve a control to its own root or a slot of the host. One mod can have several roots.
+    fn contains_control(&self, host: Key, k: Key) -> bool {
+        let Some(doc) = self.mods.get(&k.0) else { return false };
+        let root = (k.0, doc.root_of(k.1));
+        root == host || self.fills(host, root)
+    }
+
     /// Whether root `r` fills a slot of root `w`, or of a filler of its, as deep as [`Core::fillers_in`] follows them.
     fn fills(&self, w: Key, r: Key) -> bool {
         let mut fillers = Vec::new();
@@ -3443,11 +3843,11 @@ impl Core {
         fillers.iter().any(|(f, _)| *f == r)
     }
 
-    /// The box node `k`'s root is drawn cut to (target px): the visible part of the slot it fills, as `push_root` cuts
-    /// a filler's list, its open dropdown's (at clip 0) too; none for a root that fills no slot.
+    /// Where a pause widget or slot filler is clipped, including its open dropdown, in target pixels.
     fn drawn_cut(&self, k: Key) -> Option<[f32; 4]> {
         let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)))?;
-        self.filler_of.get(&root).and_then(|slot| self.slot_at.get(slot)).map(|sa| sa.visible)
+        self.pause_clip(root)
+            .or_else(|| self.filler_of.get(&root).and_then(|slot| self.slot_at.get(slot)).map(|sa| sa.visible))
     }
 
     /// The open dropdown's box as the pointer meets it (target px): cut as it is drawn, so the part of a filler's list
@@ -3456,6 +3856,16 @@ impl Core {
         let (r, _) = self.popup_at()?;
         let k = self.widgets.popup?.key;
         Some(self.drawn_cut(k).map_or(r, |c| crate::draw::intersect(r, c)))
+    }
+
+    /// A dropdown can cover the page beyond the edge of its floating window.
+    fn floating_popup_hit(&self) -> Option<[f32; 4]> {
+        let k = self.widgets.popup?.key;
+        let root = (k.0, self.mods.get(&k.0)?.root_of(k.1));
+        if self.popped_out(root) || self.hosted.is_some_and(|h| h.0 == root) || self.in_pause_body(k) {
+            return None;
+        }
+        self.popup_hit_at()
     }
 
     /// Whether root `k`, a system mod's, fills a slot of the focused window's own tree (the hosted page's, while no
@@ -3493,9 +3903,14 @@ impl Core {
     /// A window's (or the hosted page's) controls, and those of its slots' fillers after their slot's, in its Scrolls
     /// and cut to its view.
     fn hits_of(&self, w: Key) -> Vec<Hit> {
+        self.control_hits(w, false)
+    }
+
+    fn control_hits(&self, w: Key, navigate: bool) -> Vec<Hit> {
         let mut out = self.roots.get(&w).map(|r| r.painted.hits.clone()).unwrap_or_default();
         let mut inside = Vec::new();
         self.fillers_in(w, 0, &mut inside);
+        let single = inside.is_empty();
         for (f, slot) in inside {
             let (Some(r), Some(sa)) = (self.roots.get(&f), self.slot_at.get(&slot)) else { continue };
             for h in &r.painted.hits {
@@ -3505,11 +3920,14 @@ impl Core {
                 out.push(h);
             }
         }
+        if let Some(clip) = self.pause_clip(w) {
+            self.clip_pause_hits(&mut out, clip, navigate, single.then_some(w));
+        }
         out
     }
 
     fn top_hit(&self, w: Key, p: [f32; 2], pred: &dyn Fn(&Hit) -> bool) -> Option<Hit> {
-        self.hits_of(w).into_iter().rev().find(|h| pred(h) && inside(h.visible, p))
+        self.hits_of(w).into_iter().rev().find(|h| inside(h.visible, p) && pred(h))
     }
 
     /// The control a click at `p` on its row's name means: the nearest enabled focusable control to the right of `p`
@@ -3520,6 +3938,11 @@ impl Core {
     }
 
     fn labelled_in<'h>(&self, hits: impl Iterator<Item = &'h Hit>, w: Key, p: [f32; 2]) -> Option<Key> {
+        // A mod page has no prescribed settings rows. Only its actual pointer targets
+        // (including any labels wrapped in a Pressable) handle a click, on release.
+        if self.pause_clip(w).is_some() {
+            return None;
+        }
         let frame = self.window_frame(w).unwrap_or_default();
         let reach = (frame[2] - frame[0]) * 0.5;
         hits.filter(|h| h.kind.focusable() && !h.props.banner)
@@ -3664,24 +4087,33 @@ impl Core {
             return None;
         }
         let h = self.hit(k)?;
-        let (view, content) =
-            self.roots.values().flat_map(|r| r.painted.extents.iter()).find(|e| e.0 == k.1).map(|e| (e.1, e.2))?;
+        let (view, content) = self.scroll_extent(k)?;
         let s = self.scale_of(k);
         let thumb = paint::scrollbar_thumb(h.visible, view[1], content[1], self.scroll_now(k), s)?;
         Some((thumb, paint::scrollbar_track(h.visible, s)))
     }
 
+    /// Find a wheel or track target at the pointer. A partially covered pause
+    /// viewport remains navigable, but only its exposed area takes the pointer.
+    fn scroll_at<T>(&self, w: Key, p: [f32; 2], target: impl Fn(Key, bool) -> Option<T>) -> Option<T> {
+        let hits = self.hits_of(w);
+        let pause = self.pause_clip(w).is_some();
+        hits.iter().rev().find_map(|h| {
+            if !matches!(h.kind, Kind::Scroll | Kind::List) || !inside(h.visible, p) {
+                return None;
+            }
+            let k = (h.serial, h.id);
+            let value = target(k, pause)?;
+            (!pause || !Self::sibling_covers_at(&hits, k, p)).then_some(value)
+        })
+    }
+
     /// The scrollbar under `p` in window `w`: its Scroll, thumb and track.
     fn scrollbar_at(&self, w: Key, p: [f32; 2]) -> Option<(Key, [f32; 4], [f32; 4])> {
-        self.hits_of(w)
-            .into_iter()
-            .filter(|h| matches!(h.kind, Kind::Scroll | Kind::List))
-            .filter_map(|h| {
-                let k = (h.serial, h.id);
-                let (thumb, track) = self.scrollbar_of(k)?;
-                inside(track, p).then_some((k, thumb, track))
-            })
-            .last()
+        self.scroll_at(w, p, |k, _| {
+            let (thumb, track) = self.scrollbar_of(k)?;
+            inside(track, p).then_some((k, thumb, track))
+        })
     }
 
     /// The offset that puts a scrollbar's thumb's top at `y` (target px).
@@ -3747,10 +4179,14 @@ impl Core {
         self.widgets.easing.get(&k).map_or(now, |e| e.rest(now))
     }
 
+    fn scroll_extent(&self, k: Key) -> Option<([f32; 2], [f32; 2])> {
+        let root = (k.0, self.mods.get(&k.0)?.root_of(k.1));
+        self.roots.get(&root)?.painted.extents.iter().find(|e| e.0 == k.1).map(|e| (e.1, e.2))
+    }
+
     /// The most a Scroll or List scrolls (its content past its view; unbounded before it was painted).
     fn scroll_most(&self, k: Key) -> f32 {
-        let ext = self.roots.values().flat_map(|r| r.painted.extents.iter()).find(|e| e.0 == k.1).map(|e| (e.1, e.2));
-        ext.map_or(f32::INFINITY, |(view, content)| (content[1] - view[1]).max(0.0))
+        self.scroll_extent(k).map_or(f32::INFINITY, |(view, content)| (content[1] - view[1]).max(0.0))
     }
 
     /// A Scroll's or List's offset sprung to `to` (virtual px), keeping the velocity it has: a new target while it moves
@@ -3868,7 +4304,7 @@ impl Core {
     fn canvas_pointer(&mut self, inp: &Input, over_window: Option<Key>) {
         let p = inp.pointer;
         let now = over_window.filter(|_| inp.has(flag::POINTER_IN)).and_then(|w| {
-            self.top_hit(w, p, &|h| h.kind.focusable() || matches!(h.kind, Kind::Canvas | Kind::List))
+            self.top_hit(w, p, &Hit::pointer_target)
                 .filter(|h| h.kind == Kind::Canvas && h.props.want & want::POINTER != 0)
         });
         let key = now.as_ref().map(|h| (h.serial, h.id));
@@ -3899,10 +4335,51 @@ impl Core {
         self.canvas_over = key;
     }
 
+    fn pause_wheel(&mut self, input: &Input) {
+        if input.wheel[1] != 0.0
+            && !self.pause_window_focused()
+            && self.widgets.popup.is_none()
+            && self.widgets.drag.is_none()
+            && self.widgets.listening.is_none()
+            && self.editor.is_none()
+            && let Some(visit) = self.pause_body.and_then(|body| body.input_page)
+        {
+            // pause_controls may have already handed Back to the game on this tick.
+            self.out.pause_navigation.get_or_insert((visit, PauseNavigation::Turn(input.wheel[1] < 0.0)));
+        }
+    }
+
+    fn footer_pointer_free(&self) -> bool {
+        self.widgets.drag.is_none() && self.widgets.listening.is_none() && self.press.is_none()
+    }
+
+    fn begin_footer_click(&mut self) {
+        self.reorder_cancel_keys();
+        self.close_popup();
+        self.end_edit(true);
+        if self.window_focus != self.hosted.map(|h| h.0) {
+            self.restore_pause_focus();
+        }
+    }
+
+    /// Click a registered action in the test runner, where the native footer has no hit rectangles.
+    #[cfg(feature = "reference")]
+    pub fn click_pause_footer(&mut self, visit: u64, key: u64) {
+        if self.pause_body.and_then(|body| body.input_page) != Some(visit) || !self.footer_pointer_free() {
+            return;
+        }
+        self.pause_footer.blur();
+        self.set_ring(false);
+        self.begin_footer_click();
+        self.pause_footer.shortcut(visit, key);
+    }
+
     /// The player's input this tick: the pointer (hover, drags, presses, the wheel), then the keys and the controller
     /// for the window with the focus.
     fn input(&mut self, inp: &Input) {
         let p = inp.pointer;
+        // pause_controls chose the recipient before the pointer could transfer focus.
+        let pause_owner = self.pause_body.map(|_| self.window_focus);
         // (the pointer hides the focus ring, the keys and controller show it)
         //  A key in the same tick wins; a pointer moved less than a few px (a mouse on the desk jittering) is no switch.
         let back = self.theme_way_back(inp);
@@ -3925,11 +4402,13 @@ impl Core {
         } else {
             self.ring
         };
-        self.set_ring(ring);
+        self.set_ring(ring && self.pause_footer.focus().is_none());
         self.pointer_at = p;
         // (a Keybind that listened before this tick takes a mouse button pressed now as its key, and the click does
         //  nothing else; the click that started it is never its key: it began in an earlier tick's pointer)
         if let Some(k) = self.widgets.listening
+            // During playback any live clicks left by pause_controls belong to independent windows.
+            && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
             && let Some(name) =
                 key_names::MOUSE.iter().find(|(b, _)| inp.pressed & b != 0).and_then(|(_, code)| key_name(*code))
         {
@@ -3938,15 +4417,64 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
+        let window = self.window_at(p);
+        let wp = inp.wheel_point();
+        let wheel_window = if wp == p { window } else { self.window_at(wp) };
+        let over_floating = self.over_floating(window, p);
+        let wheel_floating = inp.wheel != [0.0; 2] && self.over_floating(wheel_window, wp);
+        let over_footer = inp.has(flag::POINTER_IN) && !over_floating && self.pause_footer.hit(p);
+        if inp.pressed & button::RIGHT != 0
+            && inp.has(flag::POINTER_IN)
+            && !over_floating
+            && !self.pause_window_focused()
+            && self.pointer_in.is_none()
+            // Disabled actions still own their rectangle and receive the page's Back gesture.
+            && (self.pause_footer.hit_rects().any(|r| inside(r, p)) || self.over_pause_body(window, p))
+            && let Some(visit) = self.pause_body.and_then(|body| body.input_page)
+        {
+            self.out.pause_navigation.get_or_insert((visit, PauseNavigation::Back));
+            return;
+        }
+        let click_footer = over_footer && inp.pressed & button::LEFT != 0;
+        let wheel_footer = inp.wheel != [0.0; 2] && !wheel_floating && self.pause_footer.hit(wp);
+        // A disabled prompt still masks any scrollable body content behind it.
+        let wheel_window =
+            wheel_window.filter(|_| inp.wheel == [0.0; 2] || wheel_floating || !self.pause_footer.covers(wp));
+        // A live click or drag in a passInput window can overlap a recorded key.
+        // Keep processing the pointer even if the footer consumes that key.
+        let recorded_footer = inp.pause_playback()
+            && !self.pause_window_focused()
+            && !self.popup_has_focus()
+            && self.pause_footer.navigate(inp.nav);
+        let route_footer = !inp.pause_pointer_isolated()
+            && (click_footer || (!self.pause_window_focused() && !self.popup_has_focus()))
+            && self.footer_pointer_free()
+            && (self.editor.is_none() || click_footer);
+        if !route_footer || over_floating {
+            self.pause_footer.cancel_pointer();
+        }
+        if route_footer && self.pause_footer.input(inp, over_footer) {
+            if let Some(visit) = self.pause_footer.back_visit.take() {
+                self.out.pause_navigation.get_or_insert((visit, PauseNavigation::Back));
+            }
+            self.set_ring(ring && self.pause_footer.focus().is_none());
+            if click_footer {
+                self.begin_footer_click();
+            }
+            return;
+        }
         let (took_press, took_wheel, took_back) = self.popup_input(inp);
         // (the pointer: hover, drags, presses)
-        let over_window = self.window_at(p);
+        let over_window = window.filter(|_| {
+            over_floating || ((!inp.pause_pointer_isolated() || inp.pointer_in != 0) && !self.pause_footer.covers(p))
+        });
         let over_popup = self.popup_hit_at().is_some_and(|r| inside(r, p))
-            && self.widgets.popup.is_some_and(|pk| over_window.is_none_or(|w| self.shows(w, pk.key)));
+            && self.widgets.popup.is_some_and(|pk| self.popup_exposed(pk.key, over_window, p));
         // (on the game's picture, under no window and with the Insert menu shut: a map root's control (a Pressable, a
         //  Canvas hearing the pointer), else the pause map's cursor)
         let on_picture = over_window.is_none()
             && !over_popup
+            && !over_footer
             && inp.has(flag::POINTER_IN)
             && !inp.has(flag::MENU_OPEN)
             && inp.pointer_in == 0;
@@ -3992,19 +4520,23 @@ impl Core {
         }
         self.hover = hover;
         self.help_over = self.help_at(inp, over_window);
-        self.canvas_pointer(inp, over_window);
+        self.canvas_pointer(inp, over_window.filter(|_| !over_popup));
         // (the wheel scrolls what it turned over: a move or a press since, in this present or one the thread took with it,
         //  does not carry it elsewhere; looked up before this present's press, which may raise another window over it)
-        let wp = inp.wheel_point();
-        let wheel_window = if wp == p { over_window } else { self.window_at(wp) };
-        let wheel_to = if inp.wheel[1] != 0.0 && !took_wheel {
+        let wheel_to = if inp.wheel[1] != 0.0 && !took_wheel && !wheel_footer {
+            // A fitting view on a pause page leaves the wheel to its parent or the tab strip.
             wheel_window
-                .and_then(|w| self.top_hit(w, wp, &|h| matches!(h.kind, Kind::Scroll | Kind::List)))
-                .map(|h| (h.serial, h.id))
+                .and_then(|w| self.scroll_at(w, wp, |k, pause| (!pause || self.scroll_most(k) > 0.0).then_some(k)))
         } else {
             None
         };
-        self.drag_to(p);
+        if self.pause_drag_blocked(p, over_floating) {
+            self.reorder_cancel();
+            self.end_drag();
+            self.press = None;
+        } else {
+            self.drag_to(p);
+        }
         // (the pause map under no window and no mod's control: the built-in map cursor's pointer, wheel and click)
         self.feed_map_cursor(inp, on_picture && map_top.is_none(), took_press, took_wheel || wheel_to.is_some());
         if inp.pressed & button::LEFT != 0 && !took_press {
@@ -4014,18 +4546,33 @@ impl Core {
             }
         }
         if inp.released & button::LEFT != 0 {
-            self.left_release(p);
+            self.left_release(p, over_footer);
         }
         if let Some(k) = wheel_to {
             self.scroll_by(k, -inp.wheel[1]);
+        } else if !took_wheel
+            && !wheel_floating
+            && (wheel_footer || (!self.pause_footer.covers(wp) && self.over_pause_body(wheel_window, wp)))
+        {
+            self.pause_wheel(inp);
         }
-        // (the keys and the controller: only for the window with the focus)
-        let Some(w) = self.window_focus else { return };
-        if took_back {
+        if recorded_footer || pause_owner.is_some_and(|owner| owner != self.window_focus) {
+            self.set_ring(ring && self.pause_footer.focus().is_none());
             return;
         }
-        let pass = self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).is_some_and(|n| n.props.pass_input);
-        if pass {
+        // (the keys and the controller: only for the window with the focus)
+        let Some(w) = self.window_focus else {
+            if !took_back && inp.nav & navb::DOWN != 0 {
+                self.pause_footer.enter();
+            }
+            return;
+        };
+        if took_back
+            || (self.pause_body.is_some_and(|body| body.input_page.is_none()) && self.hosted.is_some_and(|h| h.0 == w))
+        {
+            return;
+        }
+        if self.passes_input(w) {
             return;
         }
         if let Some(k) = self.widgets.listening {
@@ -4080,16 +4627,7 @@ impl Core {
             None
         };
         let inp = repeated.as_ref().unwrap_or(inp);
-        if !inp.repeat_keys.is_empty()
-            && !took_press
-            && self.widgets.popup.is_some_and(|pk| {
-                self.mods.get(&pk.key.0).is_some_and(|d| {
-                    let root = (pk.key.0, d.root_of(pk.key.1));
-                    root == w || self.fills(w, root)
-                })
-            })
-            && self.popup_nav(inp.nav)
-        {
+        if !inp.repeat_keys.is_empty() && !took_press && self.popup_has_focus() && self.popup_nav(inp.nav) {
             return;
         }
         // (a reorderable list's item grabbed, or held: its keys are the hold's)
@@ -4137,9 +4675,44 @@ impl Core {
         if root != hosted && !self.fills(hosted, root) {
             return screen;
         }
+        // The card is in screen units. Only the dropdown's rows and margins use its root's density.
         let s = self.scale;
         let card = [x * s, y * s, (x + w) * s, (y + h) * s];
         self.drawn_cut(k).map_or(card, |c| crate::draw::intersect(card, c))
+    }
+
+    // A passInput window can open a dropdown with the pointer while the page keeps the keys.
+    fn popup_has_focus(&self) -> bool {
+        let (Some(pk), Some(w)) = (self.widgets.popup, self.window_focus) else { return false };
+        self.contains_control(w, pk.key)
+    }
+
+    // Resolve Back on the same tick and with the same focus as nav_input.
+    // A row can stay mounted when another window takes focus or its control is clipped.
+    fn pause_back_focus(&self) -> Option<u64> {
+        let visit = self.pause_body?.input_page?;
+        let page = self.hosted?.0;
+        if self.window_focus != Some(page) || self.pause_footer.focus().is_some() {
+            return None;
+        }
+        if self.widgets.popup.is_some_and(|p| self.in_pause_body(p.key)) {
+            return Some(visit);
+        }
+        let row = self.entered?;
+        let key = self.focus?;
+        (self.enter_row(key) == Some(row)
+            && self.hits_of(page).iter().any(|h| (h.serial, h.id) == key && !h.props.disabled))
+        .then_some(visit)
+    }
+
+    // A window's list can hang beyond its frame over the page. A list in the page itself stays below
+    // both the footer and floating windows. Hover, clicks and the wheel must agree on this ordering.
+    fn popup_exposed(&self, key: Key, window: Option<Key>, point: [f32; 2]) -> bool {
+        if self.in_pause_body(key) {
+            !self.over_floating(window, point) && !self.pause_footer.covers(point)
+        } else {
+            window.is_none_or(|w| self.pause_body.and(self.hosted).is_some_and(|h| h.0 == w) || self.shows(w, key))
+        }
     }
 
     /// The open dropdown takes the input it is for: a click on an option chooses it and closes it, a click elsewhere
@@ -4148,6 +4721,9 @@ impl Core {
     /// the other keys and buttons close it and go on. Whether it took the press, the wheel and the keys.
     fn popup_input(&mut self, inp: &Input) -> (bool, bool, bool) {
         let Some(pk) = self.widgets.popup else { return (false, false, false) };
+        if inp.pause_pointer_isolated() && self.in_pause_body(pk.key) {
+            return (false, false, self.popup_has_focus() && self.popup_nav(inp.nav));
+        }
         let Some((r, row)) = self.popup_at().filter(|_| self.hit(pk.key).is_some_and(|h| !h.props.disabled)) else {
             self.close_popup();
             return (false, false, false);
@@ -4158,11 +4734,10 @@ impl Core {
         // (its list is its own root's top: where another mod's window is over it, the window has the pointer; the
         //  window it is shown in, its slots' fillers' included, does not. A filler's list is drawn cut to its slot's
         //  view, and the pointer meets only what is drawn)
-        let hit = if self.window_at(p).is_none_or(|w| self.shows(w, pk.key)) {
-            self.popup_hit_at().unwrap_or(r)
-        } else {
-            [0.0; 4]
+        let hit_at = |ui: &Self, point| {
+            if ui.popup_exposed(pk.key, ui.window_at(point), point) { ui.popup_hit_at().unwrap_or(r) } else { [0.0; 4] }
         };
+        let hit = hit_at(self, p);
         let row_at = |scroll: f32| popup_row_at(r, row, scroll, n, p).filter(|_| inside(hit, p));
         #[allow(clippy::cast_precision_loss)]
         let most = (n as f32 * POPUP_ROW - (r[3] - r[1]) / s).max(0.0);
@@ -4178,13 +4753,7 @@ impl Core {
         let mut took = (false, false, false);
         // (the wheel where it turned, as the pointer's own place is tested above)
         let wp = inp.wheel_point();
-        let wheel_hit = if wp == p {
-            hit
-        } else if self.window_at(wp).is_none_or(|w| self.shows(w, pk.key)) {
-            self.popup_hit_at().unwrap_or(r)
-        } else {
-            [0.0; 4]
-        };
+        let wheel_hit = if wp == p { hit } else { hit_at(self, wp) };
         if inp.wheel[1] != 0.0 && inside(wheel_hit, wp) {
             if let Some(pp) = self.widgets.popup.as_mut() {
                 // (as every Scroll's: a notch glides, a touchpad's fine delta follows 1:1)
@@ -4237,7 +4806,7 @@ impl Core {
             self.close_popup();
             took.0 = true;
         }
-        if inp.repeat_keys.is_empty() {
+        if inp.repeat_keys.is_empty() && (self.pause_body.is_none() || self.popup_has_focus()) {
             took.2 = self.popup_nav(inp.nav);
         }
         took
@@ -4249,6 +4818,9 @@ impl Core {
         if nav & navb::BACK != 0 {
             self.close_popup();
         } else if nav & navb::CONFIRM != 0 {
+            if !self.popup_row_exposed() {
+                return true;
+            }
             #[allow(clippy::cast_precision_loss)]
             self.post_if(pk.key, want::CHANGE, Ev::Change, Payload::Number(pk.cursor as f64));
             self.close_popup();
@@ -4424,7 +4996,9 @@ impl Core {
     fn left_press(&mut self, inp: &Input, over_window: Option<Key>) {
         let p = inp.pointer;
         // (a click anywhere ends a hold of the keys')
-        self.reorder_cancel_keys();
+        if !inp.pause_pointer_isolated() || self.reorder_held().is_none_or(|r| !self.in_pause_body(r.list)) {
+            self.reorder_cancel_keys();
+        }
         match over_window {
             Some(w) => {
                 let s = self.scale_of(w);
@@ -4434,7 +5008,15 @@ impl Core {
                     self.z.retain(|x| *x != w);
                     self.z.push(w);
                 }
-                self.window_focus = Some(w);
+                let take_focus = self.pause_body.is_none() || !self.passes_input(w);
+                let returning =
+                    self.pause_body.is_some() && self.hosted.is_some_and(|h| h.0 == w) && self.window_focus != Some(w);
+                if returning {
+                    self.release_window_input();
+                }
+                if take_focus {
+                    self.focus_window(w);
+                }
                 let frame = self.window_frame(w).unwrap_or_default();
                 let bar = [frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s];
                 let close = [frame[2] - TITLE_BAR * s, frame[1], frame[2], bar[3]];
@@ -4470,13 +5052,11 @@ impl Core {
                     self.widgets.scroll.entry(k).or_insert([0.0; 2])[1] = now;
                     self.dirty_root_of(k);
                     self.widgets.drag = Some(Drag::Scroll(k, grab, now));
-                } else if self.reorder_press(w, p) {
-                    // (a reorderable list's drag handle: its item is held)
-                } else if let Some(h) =
-                    self.top_hit(w, p, &|h| h.kind.focusable() || matches!(h.kind, Kind::Canvas | Kind::List))
-                {
+                } else if let Some(h) = self.top_hit(w, p, &Hit::pointer_target) {
                     let k = (h.serial, h.id);
-                    if h.kind == Kind::Canvas {
+                    if self.reorder_handle(&h) {
+                        self.reorder_press(w, &h, p);
+                    } else if h.kind == Kind::Canvas {
                         if h.props.want & want::POINTER != 0 {
                             let s = self.scale_of(k);
                             self.post(
@@ -4486,15 +5066,25 @@ impl Core {
                                 Payload::Pointer((p[0] - h.rect[0]) / s, (p[1] - h.rect[1]) / s, "down"),
                             );
                         }
-                    } else if !h.props.disabled {
-                        self.press_control(inp, k, &h);
+                    } else if self.hit_enabled(w, &h) {
+                        self.press_control(inp, k, &h, take_focus);
                     }
                 } else if let Some(k) = self.labelled_at(w, p) {
                     // (a click on a row's name, a Field's label: its control takes the focus, as an HTML label's; a
                     //  Pressable beside it (a checkbox) is pressed too, as a label for a checkbox does)
-                    self.set_focus(Some(k));
+                    if take_focus {
+                        self.set_focus(Some(k));
+                    }
                     if self.hit(k).is_some_and(|h| h.kind == Kind::Pressable) {
                         self.post_if(k, want::PRESS, Ev::Press, Payload::None);
+                    }
+                }
+                if returning {
+                    // A direct click chooses its control without first focusing the previous one.
+                    if self.focus.is_some_and(|key| self.in_pause_body(key)) {
+                        self.pause_return_focus = None;
+                    } else {
+                        self.restore_pause_focus();
                     }
                 }
             }
@@ -4507,12 +5097,13 @@ impl Core {
     }
 
     /// A control pressed with the pointer (`h`, not disabled): it takes the press and the focus, and what its kind does.
-    fn press_control(&mut self, inp: &Input, k: Key, h: &Hit) {
+    fn press_control(&mut self, inp: &Input, k: Key, h: &Hit, take_focus: bool) {
         let p = inp.pointer;
         let s = self.scale_of(k);
         self.press = Some(k);
         self.tab_focus = None;
-        if self.editor.as_ref().is_some_and(|e| e.0 != k) {
+        if self.editor.as_ref().is_some_and(|e| e.0 != k && !(inp.pause_pointer_isolated() && self.in_pause_body(e.0)))
+        {
             self.end_edit(true);
         }
         // (a Section's title clicked leaves the focus where it was, so nothing lights: the keys go on from there; from
@@ -4523,7 +5114,9 @@ impl Core {
             }
             return;
         }
-        self.set_focus(Some(k));
+        if take_focus {
+            self.set_focus(Some(k));
+        }
         match h.kind {
             Kind::Slider => {
                 // (a press on the thumb keeps where on it it was grabbed; elsewhere the thumb jumps under the pointer)
@@ -4542,19 +5135,18 @@ impl Core {
             Kind::Compare => self.widgets.drag = Some(Drag::Compare(k)),
             Kind::List => {
                 // (the row under the pointer selected; pressed when let go over the list)
-                let off = self.widgets.scroll.get(&k).map_or(0.0, |o| o[1]);
-                let y = (p[1] - h.rect[1]) / s + off;
+                let y = (p[1] - h.rect[1]) / h.scale + self.scroll_now(k);
                 if h.props.item_size > 0.0 && y >= 0.0 {
                     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
                     let row = (y / h.props.item_size).floor() as u32;
                     if row < h.props.count && self.widgets.selected_of(k, &h.props) != Some(row) {
-                        self.widgets.list.insert(k, (row, h.props.selected_index));
+                        self.select_list_row(k, row, h.props.selected_index);
                         self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(row)));
                         self.dirty_root_of(k);
                     }
                 }
             }
-            Kind::TextInput => {
+            Kind::TextInput if take_focus => {
                 if self.editor.is_none() {
                     self.begin_edit(k);
                 }
@@ -4563,11 +5155,16 @@ impl Core {
                     e.click(fonts, (p[0] - h.rect[0]) / s - 12.0, (p[1] - h.rect[1]) / s, inp.has(flag::SHIFT));
                 }
             }
-            Kind::Keybind => self.set_listening(Some(k)),
+            Kind::Keybind if take_focus => self.set_listening(Some(k)),
             Kind::Choice => {
                 let step = match h.choice_part(p[0]) {
                     Some(paint::FieldPart::Left) => -1,
                     Some(paint::FieldPart::Right) => 1,
+                    _ if inp.pause_pointer_isolated()
+                        && self.widgets.popup.is_some_and(|p| self.in_pause_body(p.key)) =>
+                    {
+                        return;
+                    }
                     _ => return self.open_popup(k, h),
                 };
                 self.post_if(
@@ -4606,13 +5203,18 @@ impl Core {
     }
 
     /// The left button let go: a press over its control, a drag's end.
-    fn left_release(&mut self, p: [f32; 2]) {
-        if let Some(k) = self.press.take() {
-            let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
-            let still = self.hit(k).is_some_and(|h| match root.and_then(|r| self.map_click_rects(r, h.visible)) {
-                Some(rs) => crate::map::in_rects(&rs, p),
-                None => inside(h.visible, p),
-            });
+    fn left_release(&mut self, p: [f32; 2], over_footer: bool) {
+        // A release over an overlapping action cancels a body click. Always finish active drags.
+        if let Some(k) = self.press.take().filter(|_| !over_footer) {
+            let still = if self.in_pause_body(k) {
+                self.pause_release_exposed(k, p)
+            } else {
+                let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
+                self.hit(k).is_some_and(|h| match root.and_then(|r| self.map_click_rects(r, h.visible)) {
+                    Some(rs) => crate::map::in_rects(&rs, p),
+                    None => inside(h.visible, p),
+                })
+            };
             let kind = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| n.kind);
             if still && kind == Some(Kind::Pressable) {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::None);
@@ -4661,7 +5263,7 @@ impl Core {
     /// A Keybind waiting (`k`) takes the first key (the modifiers too: the renderer sends them while it listens,
     /// [`out::LISTENS`]); Back stops it, Delete clears it (its value `""`: no key).
     fn listen_key(&mut self, k: Key, inp: &Input) {
-        if inp.nav & navb::BACK != 0 {
+        if self.cancel_capture(k, inp) {
             self.set_listening(None);
             self.dirty_root_of(k);
             return;
@@ -4677,7 +5279,7 @@ impl Core {
 
     /// A text being typed (`k`) takes the keys and the text.
     fn edit_keys(&mut self, k: Key, inp: &Input) {
-        if inp.nav & navb::BACK != 0 {
+        if self.cancel_capture(k, inp) {
             self.end_edit(false);
             return;
         }
@@ -4730,7 +5332,13 @@ impl Core {
 
     /// The controller's and the keys' navigation in window `w`: Back, the control with the focus, Tabs, the focus moved.
     fn nav_input(&mut self, w: Key, inp: &Input) {
-        let hits = self.hits_of(w);
+        let page_key = inp.keys.contains(&vk::PRIOR) || inp.keys.contains(&vk::NEXT);
+        if inp.nav == 0 && !page_key {
+            return;
+        }
+        let navigate =
+            (page_key || nav_dir(inp.nav).is_some()) && inp.nav & (navb::BACK | navb::CONFIRM | navb::RESET) == 0;
+        let hits = self.control_hits(w, navigate);
         let cur = self.focus.and_then(|f| hits.iter().find(|h| (h.serial, h.id) == f)).cloned();
         // (this window's focus in the row entered: one entered in another window leaves Back to this one)
         if inp.nav & navb::BACK != 0
@@ -4744,7 +5352,7 @@ impl Core {
             if self.hosted.is_some_and(|h| h.0 == w) {
                 // (the hosted page: its "@back" or "@no" control pressed, else the host goes back)
                 let to = ["@back", "@no"].iter().find_map(|fk| {
-                    hits.iter().find(|h| h.props.focus_key.as_deref() == Some(*fk) && !h.props.disabled)
+                    hits.iter().find(|h| h.props.focus_key.as_deref() == Some(*fk) && self.hit_enabled(w, h))
                 });
                 match to {
                     Some(h) => {
@@ -4762,7 +5370,8 @@ impl Core {
             return;
         }
         if let Some(h) = &cur
-            && (self.nav_entered(w, &hits, h, inp) || self.nav_control(w, inp, h, h.rtl))
+            && (self.pause_clip(w).is_none() || (self.hit_enabled(w, h) && crate::draw::nonempty(h.visible)))
+            && (self.nav_entered(w, &hits, h, inp) || self.nav_control(w, inp, h, &hits))
         {
             return;
         }
@@ -4982,7 +5591,7 @@ impl Core {
             Kind::List => along,
             _ => false,
         };
-        if own && self.nav_control(w, inp, h, h.rtl) {
+        if own && self.nav_control(w, inp, h, hits) {
             return true;
         }
         let controls = self.entered_controls(hits, row);
@@ -4996,8 +5605,7 @@ impl Core {
     }
 
     /// The navigation of the control with the focus (`h`): a value stepped, a confirm or a reset. True when it took it.
-    fn nav_control(&mut self, w: Key, inp: &Input, h: &Hit, rtl: bool) -> bool {
-        let s = self.scale_of((h.serial, h.id));
+    fn nav_control(&mut self, w: Key, inp: &Input, h: &Hit, hits: &[Hit]) -> bool {
         let lr = |b: u32| -> i32 {
             let d = if b & navb::LEFT != 0 {
                 -1
@@ -5006,7 +5614,7 @@ impl Core {
             } else {
                 0
             };
-            if rtl { -d } else { d }
+            if h.rtl { -d } else { d }
         };
         let k = (h.serial, h.id);
         let p = Arc::clone(&h.props);
@@ -5052,20 +5660,20 @@ impl Core {
                 self.choose_tab(k, h, next, false);
                 return true;
             }
-            Kind::List if inp.nav & (navb::UP | navb::DOWN) != 0 => {
+            Kind::List if h.scale > 0.0 && inp.nav & (navb::UP | navb::DOWN) != 0 => {
                 let step = if inp.nav & navb::UP != 0 { -1 } else { 1 };
                 let sel = self.widgets.selected_of(k, &p);
                 if let Some(n) = nav::list_step(sel, p.count, step) {
-                    self.widgets.list.insert(k, (n, p.selected_index));
+                    self.select_list_row(k, n, p.selected_index);
                     self.post_if(k, want::CHANGE, Ev::Change, Payload::Number(f64::from(n)));
                     // (the item reached scrolled into view, whether it is rendered yet or not)
-                    let view = h.rect[3] - h.rect[1];
+                    let view = (h.rect[3] - h.rect[1]) / h.scale;
                     #[allow(clippy::cast_precision_loss)]
-                    let top = n as f32 * p.item_size * s;
-                    let off = self.scroll_target(k) * s;
-                    let d = nav::reveal_delta(top, p.item_size * s, off, view) / s;
+                    let top = n as f32 * p.item_size;
+                    let off = self.scroll_target(k);
+                    let d = nav::reveal_delta(top, p.item_size, off, view);
                     if d != 0.0 {
-                        self.ease_scroll(k, self.scroll_target(k) + d);
+                        self.ease_scroll(k, off + d);
                     }
                     self.dirty_root_of(k);
                     return true;
@@ -5076,6 +5684,14 @@ impl Core {
         if inp.nav & navb::CONFIRM != 0 {
             match h.kind {
                 Kind::Pressable => {
+                    if self.pause_clip(w).is_some() {
+                        if let Some((before, _)) = self.pause_confirm.replace((k, 0.12))
+                            && before != k
+                        {
+                            self.dirty_root_of(before);
+                        }
+                        self.dirty_root_of(k);
+                    }
                     self.post_if(k, want::PRESS, Ev::Press, Payload::None);
                     // (a hosted page's "@close" control: pressed, then the host closes, as Back closes it)
                     let fk = p.focus_key.as_deref().unwrap_or("");
@@ -5084,7 +5700,9 @@ impl Core {
                     }
                 }
                 Kind::List => {
-                    if let Some(n) = self.widgets.selected_of(k, &p) {
+                    if let Some(n) = self.widgets.selected_of(k, &p)
+                        && self.list_row_exposed(hits, h, n)
+                    {
                         self.post_if(k, want::PRESS, Ev::Press, Payload::Number(f64::from(n)));
                     }
                 }
@@ -5120,6 +5738,10 @@ impl Core {
         let side = |h: &Hit| h.is_search() && h.props.focus_key.as_deref().is_some_and(|k| k.ends_with(":keys"));
         let focusable: Vec<&Hit> =
             hits.iter().filter(|h| h.takes_focus() && !h.props.banner).filter(|h| !(into_search && side(h))).collect();
+        let on_page = self.hosted.map(|h| h.0) == self.window_focus;
+        if on_page && self.pause_body.is_some() && focusable.is_empty() && self.scroll_pause_text(hits, dir) {
+            return;
+        }
         let items: Vec<Item> = focusable
             .iter()
             // (a control scrolled out of its Scroll's view is reached too, and the focus reveals it, so Down walks
@@ -5169,6 +5791,8 @@ impl Core {
         if let Some((_, k, row)) = nav::nav_focus(&items, at, dir).and_then(|i| stops.get(i)) {
             let first = row.and_then(|r| self.entered_controls(hits, r).first().map(|h| (h.serial, h.id)));
             self.set_focus(first.or(Some(*k)));
+        } else if dir == Dir::Down && on_page && self.pause_footer.enter() {
+            self.set_ring(false);
         }
     }
 
@@ -5180,7 +5804,14 @@ impl Core {
             return;
         }
         if h.props.selected_index.is_none() {
-            self.widgets.tab.insert(k, t);
+            let previous = self.widgets.tab.insert(k, t);
+            if self.in_pause_body(k) {
+                self.pause_selections.push(pause_input::Selection::Tab {
+                    key: k,
+                    previous,
+                    offset: self.widgets.tab_off.get(&k).copied(),
+                });
+            }
             self.dirty_root_of(k);
         }
         self.tab_focus = to_panel.then_some((k, t));
@@ -5308,6 +5939,7 @@ impl Core {
                     Some(Surface::Window { .. }) => "window",
                     Some(Surface::Settings) => "settings",
                     Some(Surface::Debug) => "debug",
+                    Some(Surface::Pause { .. }) => "pause",
                     Some(Surface::World) => "world",
                     Some(Surface::Slot { .. }) => "slot",
                     Some(Surface::Map { .. }) => "map",
@@ -5406,8 +6038,7 @@ impl Core {
             Ev::Reset => want::RESET,
             _ => return false,
         };
-        let disabled = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).is_none_or(|n| n.props.disabled);
-        if disabled || !self.props_want(k, w) {
+        if !self.node_enabled(k) || !self.props_want(k, w) {
             return false;
         }
         self.post(k.0, k.1, kind, payload);
@@ -5482,6 +6113,14 @@ impl Core {
             .flat_map(|i| (0..=9u8).map(move |j| [w * f32::from(i) / 16.0, h * f32::from(j) / 9.0]))
             .map(|p| [p[0].clamp(1.0, (w - 1.0).max(1.0)), p[1].clamp(1.0, (h - 1.0).max(1.0))])
             .find(|p| self.window_at(*p).is_none() && hosted.is_none_or(|f| !inside(f, *p)))
+    }
+
+    /// The pause root of a direct test action, even when that page is inactive.
+    #[must_use]
+    pub fn pause_root_of(&self, k: Key) -> Option<Key> {
+        let doc = self.mods.get(&k.0)?;
+        let root = doc.root_of(k.1);
+        matches!(doc.nodes.get(&root)?.mount, Some(Surface::Pause { .. })).then_some((k.0, root))
     }
 
     /// The page the renderer hosts now (its root), for the tests.
@@ -5566,6 +6205,7 @@ impl Core {
     }
 }
 
+mod pause_input;
 mod reorder;
 
 #[cfg(test)]

@@ -40,6 +40,8 @@
      {"f":F,"cmd":"focus","screen":"0x...","button":"0x..."}, {"f":F,"cmd":"itemkey","screen":"0x...","key":"..."}
          the menu mouse's focus change, or Items page choice, on that screen, given again on the screen's first update
          in frame F (a focus only to one of that screen's buttons then, an item only one of Key Items')
+     {"f":F,"cmd":"tab","page":"system"}
+         a pause tab on the live pause screen, by destination alone (routes: stock names only)
      {"f":F,"cmd":"frames","count":C,"reads":R,"read":N}
          C game frames from frame F, each of R controller reads, the first of them read N since the start
      {"f":F,"cmd":"view","n":M,"i":I,"yaw":Y,"pitch":P,"w":"<hex>"}
@@ -119,11 +121,18 @@ typedef struct {
     uint64_t flight;    /* (the flight cheat's packed stick and climb, nn_hid.c flight_input; 0 without it) */
     uint64_t axes;      /* (the free camera cheat's packed sticks, free_camera_axes) */
     int32_t height;     /* (the free camera's height: R up, L down) */
+    int32_t pause_cancel;   /* on disk: 1 after the pad. Playback may also deliver a skipped cancel before it. */
+    int32_t reorder;   /* Ctrl+Space held, independent of the player's normal Space binding */
 } MoviePad;
+
+/* A repeated read shares the first read's menu decision even when the pad on tape is unchanged
+   across several frames. The tape always holds the pad before menu routing. */
+enum { MOVIE_MERGE, MOVIE_PLAY_PAD, MOVIE_REPEAT_PAD };
+enum { MOVIE_CANCEL_BEFORE = 2 };   /* delivery only, never stored on tape */
 
 static inline int movie_pad_same(const MoviePad *a, const MoviePad *b) {
     return a->bits == b->bits && !memcmp(a->stick, b->stick, sizeof a->stick) && a->flight == b->flight &&
-           a->axes == b->axes && a->height == b->height;
+           a->axes == b->axes && a->height == b->height && a->pause_cancel == b->pause_cancel && a->reorder == b->reorder;
 }
 
 /* (NpadButton bits 0..15 as host/nn_hid.c's B_ names them; others as b<n>) */
@@ -150,8 +159,9 @@ static inline int movie_pad_line(char *out, size_t cap, uint32_t f, uint32_t fra
         snprintf(cheats, sizeof cheats, ",\"fl\":\"0x%llx\",\"fc\":\"0x%llx\",\"fh\":%d", (unsigned long long)p->flight,
                  (unsigned long long)p->axes, (int)p->height);
     const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"pad\",\"frames\":%u,\"bits\":\"0x%llx\",\"buttons\":\"%s\",\"lx\":%d,"
-                           "\"ly\":%d,\"rx\":%d,\"ry\":%d%s}\n", f, frames, (unsigned long long)p->bits, names, (int)p->stick[0],
-                           (int)p->stick[1], (int)p->stick[2], (int)p->stick[3], cheats);
+                           "\"ly\":%d,\"rx\":%d,\"ry\":%d%s%s%s}\n", f, frames, (unsigned long long)p->bits, names, (int)p->stick[0],
+                           (int)p->stick[1], (int)p->stick[2], (int)p->stick[3], cheats, p->pause_cancel ? ",\"cancel\":1" : "",
+                           p->reorder ? ",\"reorder\":1" : "");
     return n > 0 && (size_t)n < cap ? n : 0;
 }
 
@@ -197,7 +207,7 @@ typedef struct {
 static inline int movie_rec_step(MovieRun *r, uint32_t f, const MoviePad *p, MovieRun *done) {
     if (r->open && f >= r->f && f - r->f >= r->frames) {
         const uint32_t elapsed = f - r->f;
-        if (elapsed < MOVIE_RUN_MAX && movie_pad_same(&r->pad, p)) {
+        if (elapsed < MOVIE_RUN_MAX && !p->pause_cancel && movie_pad_same(&r->pad, p)) {
             r->frames = elapsed + 1;
             return 0;
         }
@@ -207,6 +217,21 @@ static inline int movie_rec_step(MovieRun *r, uint32_t f, const MoviePad *p, Mov
     if (ended) *done = *r;
     r->pad = *p, r->f = f, r->frames = 1, r->open = 1;
     return ended;
+}
+
+/* An editor owns Back outside the pad merge. Attach its cancellation to the latest
+   sampled frame, splitting off the unchanged prefix of an open run when necessary. */
+static inline int movie_rec_cancel(MovieRun *r, MovieRun *prefix) {
+    if (!r->open || r->pad.pause_cancel) return 0;
+    const int split = r->frames > 1;
+    if (split) {
+        *prefix = *r;
+        prefix->frames--;
+        r->f += prefix->frames;
+        r->frames = 1;
+    }
+    r->pad.pause_cancel = 1;
+    return split;
 }
 
 /* ---- the game's frames: their reads, run-length ---- */
@@ -401,9 +426,18 @@ typedef struct {
     char key[64];
 } MovieMenu;
 
+/* Older recordings used itemkey with a tab: prefix and a transient screen address. */
+static inline int movie_pause_tab(const MovieMenu *m) {
+    return m->kind == 2 && !strncmp(m->key, "tab:", 4);
+}
+
 static inline int movie_menu_line(char *out, size_t cap, const MovieMenu *m) {
     char key[64];
     movie_clean(m->key, key, sizeof key);
+    if (movie_pause_tab(m)) {
+        const int n = snprintf(out, cap, "{\"f\":%u,\"cmd\":\"tab\",\"page\":\"%s\"}\n", m->f, key + 4);
+        return n > 0 && (size_t)n < cap ? n : 0;
+    }
     const int n = m->kind == 1 ?
         snprintf(out, cap, "{\"f\":%u,\"cmd\":\"focus\",\"screen\":\"0x%llx\",\"button\":\"0x%llx\"}\n", m->f,
                  (unsigned long long)m->screen, (unsigned long long)m->button) :
@@ -568,6 +602,16 @@ static inline const char *movie_json_at(const char *line, const char *key) {
     return p;
 }
 
+/* Optional pad flags are whole tokens. strtoll alone also accepts the 1 in 1.5. */
+static inline int movie_pad_flag(const char *line, const char *key, int32_t *value) {
+    const char *p = movie_json_at(line, key);
+    if (!p) return 1;
+    if (*p != '0' && *p != '1') return 0;
+    *value = *p++ - '0';
+    while (*p == ' ' || *p == '\t') p++;
+    return *p == ',' || *p == '}';
+}
+
 static inline int movie_json_long(const char *line, const char *key, long long *v) {
     const char *p = movie_json_at(line, key);
     if (!p) return 0;
@@ -672,6 +716,8 @@ static inline int movie_parse_line(MovieTape *t, const char *line) {
         movie_json_hex(line, "fl", &e.pad.flight);
         movie_json_hex(line, "fc", &e.pad.axes);
         if (movie_json_long(line, "fh", &h)) e.pad.height = (int32_t)(h < -1 ? -1 : h > 1 ? 1 : h);
+        if (!movie_pad_flag(line, "cancel", &e.pad.pause_cancel) || !movie_pad_flag(line, "reorder", &e.pad.reorder))
+            return -1;
         if (t->ne && e.f < t->e[t->ne - 1].f + t->e[t->ne - 1].frames) return -1;   /* (runs in order, not overlapping) */
         if (!movie_push((void **)&t->e, &t->ne, &t->cap_e, sizeof e, &e)) return -1;
         if (e.f + e.frames > t->end) t->end = e.f + e.frames;
@@ -757,14 +803,19 @@ static inline int movie_parse_line(MovieTape *t, const char *line) {
         if (t->nframes && m.n < t->frames[t->nframes - 1].n + t->frames[t->nframes - 1].count) return -1;
         return movie_push((void **)&t->frames, &t->nframes, &t->cap_frames, sizeof m, &m) ? 1 : -1;
     }
-    if (!strcmp(text, "focus") || !strcmp(text, "itemkey")) {
+    if (!strcmp(text, "focus") || !strcmp(text, "itemkey") || !strcmp(text, "tab")) {
         MovieMenu m;
         memset(&m, 0, sizeof m);
         m.kind = !strcmp(text, "focus") ? 1 : 2;
         m.f = (uint32_t)f;
-        if (!movie_json_hex(line, "screen", &m.screen)) return -1;
-        if (m.kind == 1 ? !movie_json_hex(line, "button", &m.button) : !movie_json_text(line, "key", m.key, sizeof m.key))
-            return -1;
+        if (!strcmp(text, "tab")) {
+            memcpy(m.key, "tab:", 4);
+            if (!movie_json_text(line, "page", m.key + 4, sizeof m.key - 4) || !m.key[4]) return -1;
+        } else {
+            if (!movie_json_hex(line, "screen", &m.screen)) return -1;
+            if (m.kind == 1 ? !movie_json_hex(line, "button", &m.button) : !movie_json_text(line, "key", m.key, sizeof m.key))
+                return -1;
+        }
         if (t->nmenu && m.f < t->menu[t->nmenu - 1].f) return -1;
         return movie_push((void **)&t->menu, &t->nmenu, &t->cap_menu, sizeof m, &m) ? 1 : -1;
     }
@@ -799,13 +850,24 @@ static inline int movie_parse_line(MovieTape *t, const char *line) {
     return 1;
 }
 
+/* Look between distinct reads before advancing the tape cursor. Several cancels
+   with no intervening pad have the same effect as one on the active editor. */
+static inline int movie_missed_cancel(const MovieTape *t, int64_t previous, uint32_t next) {
+    if (previous < 0 || previous >= (int64_t)next - 1) return 0;
+    for (size_t i = t->cursor; i < t->ne && t->e[i].f < next; i++)
+        if (t->e[i].f > previous && t->e[i].pad.pause_cancel) return 1;
+    return 0;
+}
+
 /* frame f's pad (frames come in order: a cursor); 0 once f is past the recording's end */
 static inline int movie_tape_pad(MovieTape *t, uint32_t f, MoviePad *out) {
     if (f >= t->end) return 0;
     if (t->cursor >= t->ne || t->e[t->cursor].f > f) t->cursor = 0;
     while (t->cursor < t->ne && t->e[t->cursor].f + t->e[t->cursor].frames <= f) t->cursor++;
-    if (t->cursor < t->ne && t->e[t->cursor].f <= f) *out = t->e[t->cursor].pad;
-    else memset(out, 0, sizeof *out);   /* (a gap: a neutral pad) */
+    if (t->cursor < t->ne && t->e[t->cursor].f <= f) {
+        *out = t->e[t->cursor].pad;
+        if (f != t->e[t->cursor].f) out->pause_cancel = 0;
+    } else memset(out, 0, sizeof *out);   /* (a gap: a neutral pad) */
     return 1;
 }
 
@@ -1017,13 +1079,13 @@ static inline int movie_tape_frame_reads(const MovieTape *t, uint32_t n, uint32_
 }
 
 /* the next menu event for this screen at frame f, once each; events of earlier frames left untaken are counted in *missed */
-static inline const MovieMenu *movie_tape_menu(MovieTape *t, uint32_t f, uint64_t screen, uint32_t *missed) {
+static inline const MovieMenu *movie_tape_menu(MovieTape *t, uint32_t f, uint64_t screen, int pause, uint32_t *missed) {
     while (t->menu_cursor < t->nmenu && t->menu[t->menu_cursor].f < f) {
         if (!t->menu[t->menu_cursor].used) (*missed)++, t->menu[t->menu_cursor].used = 1;
         t->menu_cursor++;
     }
     for (size_t i = t->menu_cursor; i < t->nmenu && t->menu[i].f == f; i++)
-        if (!t->menu[i].used && t->menu[i].screen == screen) {
+        if (!t->menu[i].used && (movie_pause_tab(&t->menu[i]) ? pause : t->menu[i].screen == screen)) {
             t->menu[i].used = 1;
             return &t->menu[i];
         }

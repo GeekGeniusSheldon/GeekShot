@@ -52,6 +52,9 @@ after a save.
 
 ## paused
 
+For a single [pause page](pause-menu.md#when-a-page-becomes-active), use `page.isActive()`,
+`page.onEnter.on(listener)` and `page.onExit.on(listener)`. Changing tabs can leave `paused` unchanged.
+
 `paused` tells when the game is paused and when it runs again: `{ frame, paused, game, mod }`. `game` is the game's own
 pause (its pause menu and the screens inside it, or its game over screen), `mod` a mod's [`pause()`](camera.md) (this
 mod's or another's), `paused` either. It is told the first frame either changes, so opening the pause menu during a

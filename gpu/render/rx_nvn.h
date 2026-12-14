@@ -194,6 +194,9 @@ typedef struct { int32_t face, value_mask, mask, ref, which; } nvn_p_stencil;   
 typedef struct { float factor, units, clamp; } nvn_p_poly_offset;
 typedef struct { int32_t prim, first, count, base_instance, instances; } nvn_p_draw;
 typedef struct { int32_t prim, itype, count, base_vertex, base_instance, instances; uint64_t ibuf; } nvn_p_draw_idx;
+/* Only the native pause header's draws carry the displayed page's identity. The extra word is host-only. */
+typedef struct { nvn_p_draw draw; uint64_t page; } nvn_p_pause_draw;
+typedef struct { nvn_p_draw_idx draw; uint64_t page; } nvn_p_pause_draw_idx;
 typedef struct { int32_t x, y, z, pad; } nvn_p_dispatch;
 typedef struct { const nvn_dpool *pool; } nvn_p_set_pool;
 typedef struct { uint64_t buf; const nvn_tex *tex; nvn_view view; uint8_t has_view; NVNcopyRegion r; int32_t flags; } nvn_p_copy_bt;   /* buffer <-> texture */

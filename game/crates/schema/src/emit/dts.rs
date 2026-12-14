@@ -596,6 +596,26 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
             o += &format!("{ind}export interface {} {{}}\n\n", r.name);
             continue;
         }
+        if r.exclusive {
+            // Each alternative accepts one optional field and excludes the others,
+            // including when the argument is a variable rather than an object literal.
+            o += &format!("{ind}export type {} =\n", r.name);
+            for choice in &r.fields {
+                let fields: Vec<_> = r
+                    .fields
+                    .iter()
+                    .map(|f| {
+                        let ty = if f.name == choice.name { ts_type(&f.ty, None) } else { "never".into() };
+                        format!("readonly {}?: {ty}", f.name)
+                    })
+                    .collect();
+                o += &ts_doc(&wrap(&choice.doc, 104), &inner);
+                o += &format!("{inner}| {{ {} }}\n", fields.join("; "));
+            }
+            o.pop();
+            o += ";\n\n";
+            continue;
+        }
         o += &format!("{ind}export interface {} {{\n", r.name);
         for f in &r.fields {
             let mut lines = wrap(&f.doc, 108);
@@ -609,7 +629,7 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
             o += &format!(
                 "{ind}  readonly {}{}: {};\n",
                 f.name,
-                if r.options { "?" } else { "" },
+                if f.optional { "?" } else { "" },
                 ts_type(&f.ty, f.feature.as_deref())
             );
         }

@@ -546,6 +546,18 @@ int main() {
     win::button_event(win::hwnd,WM_RBUTTONUP,0,MAKELPARAM(40,50));
     CHECK(win::hos_mouse_pointer(&out) && out.released==HOS_MOUSE_RIGHT);
     pressed=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!pressed);
+    // An uncovered point still belongs to the native menu.
+    win::button_event(win::hwnd,WM_RBUTTONDOWN,0,MAKELPARAM(400,300));
+    win::button_event(win::hwnd,WM_RBUTTONUP,0,MAKELPARAM(400,300));
+    CHECK(win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel)==1 && pressed==HOS_MOUSE_RIGHT);
+    CHECK(!win::hos_mouse_pointer(&out) || (!out.pressed && !out.released));
+    CHECK(win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel)==1 && !pressed);
+    win::menu_open = 1;
+    win::button_event(win::hwnd,WM_RBUTTONDOWN,0,MAKELPARAM(40,50));
+    win::button_event(win::hwnd,WM_RBUTTONUP,0,MAKELPARAM(40,50));
+    CHECK(win::hos_mouse_pointer(&out) && out.pressed==HOS_MOUSE_RIGHT && out.released==HOS_MOUSE_RIGHT);
+    CHECK(!win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel) && !pressed);
+    win::menu_open = 0;
     win::wheel_event(win::hwnd,MAKEWPARAM(0,120));   // (at the cursor's point, over the window)
     CHECK(win::hos_mouse_pointer(&out) && out.wheel==1);
     wheel=0;win::hos_mouse_game_pointer(&gx,&gy,&gw,&gh,&pressed,&wheel);CHECK(!wheel);

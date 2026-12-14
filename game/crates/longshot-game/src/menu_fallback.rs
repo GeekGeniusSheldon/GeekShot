@@ -626,6 +626,7 @@ mod tests {
         let quit = built.actions.iter().find(|(_, a)| **a == Action::AskQuit).map(|(n, _)| *n).expect("Quit");
         // (the player presses Quit: the event reaches the fallback at the next frame, and it asks)
         sink.post.lock().unwrap_or_else(PoisonError::into_inner).push(game_ui::events::Event {
+            pause_visit: None,
             mod_serial: serial,
             node: quit,
             kind: Kind::Press,
@@ -644,7 +645,7 @@ mod tests {
             mods_on: vec!["local/a".into()],
             ..Facts::default()
         };
-        let grants = game_ui::shadow::Grants { hud: false, window: false, settings: true, world: false };
+        let grants = game_ui::shadow::Grants { hud: false, window: false, settings: true, world: false, pause: false };
         for b in [build(&f, false, true), build(&f, true, false)] {
             let batch: serde_json::Value = serde_json::from_str(&b.ops).expect("JSON");
             game_ui::shadow::Shadow::default().commit(&batch, grants, &|_| Ok(())).expect("kept whole");

@@ -40,6 +40,14 @@ static VkResult vkQueueSubmit2(VkQueue, int, const VkSubmitInfo2*, VkFence) {
     driver_calls++;
     return script[std::min(script_at++, 7)];
 }
+namespace ui {
+static int publications = 0;
+static bool accepted = false;
+void pause_body_submitted(const VkSubmitInfo2&, bool ok) {
+    publications++;
+    accepted = ok;
+}
+}  // namespace ui
 // (vk_replay.cpp's device_lost never returns: it writes the report and ends the process. Here it throws, so the test sees it)
 struct DeviceLost { std::string why; };
 static int lost_calls = 0;
@@ -59,8 +67,11 @@ static VkResult run(std::initializer_list<VkResult> answers) {
     for (VkResult r : answers) script[i++] = r;
     for (; i < 8; i++) script[i] = VK_SUCCESS;
     script_at = 0, waits = 0, told = 0, driver_calls = 0, lost_calls = 0;
+    ui::publications = 0;
     VkSubmitInfo2 si{};
-    return submit_or_retry(si, nullptr);
+    const VkResult result = submit_or_retry(si, nullptr);
+    expect(ui::publications == 1 && ui::accepted == (result == VK_SUCCESS), "only the final submit result reaches the painter");
+    return result;
 }
 
 static int run_case(const char* m) {

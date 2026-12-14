@@ -1,12 +1,13 @@
-# game.pauseMenu: a mod's button on the game's pause menu, on its System page below Title Screen
-# (api::services::pause_menu over game_core::pause_buttons, whose sites put it there). A nested namespace of `game`.
+# game.pauseMenu covers System buttons, registered tabs and their footer actions.
 
 [namespace]
 name = "game.pauseMenu"
 since = "0.1"
-doc = """The game's pause menu: `addButton` puts a button of the mod's on its System page, below Title Screen, drawn \
-and moved to like the game's own, and its `pressed` says the player chose it. The page has room for 2 such buttons, \
-all mods together."""
+doc = """For a tab with automatic body and footer cleanup, use `createPausePage` from `longshot/ui`. \
+Mount the kit's `PauseMenu` component to declare actions alongside the page contents. \
+The native calls are `addPage` and `addFooterButton`. All forms use `ui.pausemenu`. \
+The separate `addButton` limit of two buttons across all mods applies only to the System page. \
+Check availability with `longshot.has("game.pauseMenu.addPage")` and `longshot.has("game.pauseMenu.addFooterButton")` separately."""
 
 [[function]]
 name = "addButton"
@@ -21,3 +22,47 @@ open."""
 params = [{ name = "options", type = "PauseMenuButtonOptions", doc = "The button's text." }]
 returns = { type = "PauseMenuButton", doc = "The button, live until it is released or the mod stops." }
 throws = ["LimitError"]
+
+[[function]]
+name = "addPage"
+since = "0.1"
+permission = "ui.pausemenu"
+contexts = ["mod"]
+doc = """Register a tab as the mod starts. Keep this handle when the menu closes. Use `isActive()`, \
+`onEnter.on(listener)` and `onExit.on(listener)` to track the visible body. Change the caption with \
+`setLabel(text)` and hide or restore the tab with `setVisible(visible)`. \
+Each page starts with a dark translucent body and the \
+native Back prompt. To fill the body, use `mount(content, { surface: "pause", id })` from `longshot/ui` once \
+with the same mod and page id. The game fits the page to the current picture, scales and clips widgets and input \
+together, and supplies tab navigation, sounds, transitions and stock 3D preview fades. \
+Use the mount's `update()` to replace content. Unmount it before releasing this native handle. \
+The `createPausePage` helper handles both operations on release."""
+params = [
+  { name = "options", type = "PauseMenuPageOptions", doc = "The page id and its tab caption." },
+  { name = "placement", type = "PauseMenuPagePlacement", optional = true, doc = "Use before or after to choose a stock tab. The default is after System." },
+]
+returns = { type = "PauseMenuPage", doc = "The registration, live until release or mod stop." }
+throws = ["ArgumentError", "LimitError", "NotAvailableError"]
+
+[[function]]
+name = "addFooterButton"
+since = "0.1"
+permission = "ui.pausemenu"
+contexts = ["mod"]
+doc = """Adds a footer action to a registered page. Back stays at the bottom right and uses the player's \
+general binding. The native footer background fits the widest visible row and grows upward as rows wrap. \
+There is no fixed count per row. \
+Actions fill each row from right to left in registration order, using the width of each label and optional shortcut icon \
+with the game's usual spacing. An action that doesn't fit starts a row above, aligned with the right edge of Back. \
+Extra rows cover the body and block input underneath them. Arrows switch groups when there's no room for another row. \
+Optional A, X, Y, ZL and ZR shortcuts can each be used once on a page. A confirms the focused footer action, \
+confirms an open dropdown or drops a row held with the keyboard or controller. Otherwise the A shortcut takes \
+precedence over confirming a body widget. \
+Use `pressed.on(listener)` for input and `setLabel`, `setVisible` and `setEnabled` to update the action. \
+The listener can open a separate window or overlay using the permission for that surface."""
+params = [
+  { name = "page", type = "PauseMenuPage", doc = "A page registered by this mod." },
+  { name = "options", type = "PauseMenuFooterOptions", doc = "The action's label and optional shortcut." },
+]
+returns = { type = "PauseMenuFooterButton", doc = "The action, removed when released or when its page ends." }
+throws = ["ArgumentError", "LimitError", "NotAvailableError", "StaleHandleError"]

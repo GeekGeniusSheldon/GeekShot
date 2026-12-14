@@ -30,6 +30,7 @@
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #include "vk_rt.h"
 #include "vk_temporal.h"
@@ -389,6 +390,7 @@ VkResult submit_or_retry(const VkSubmitInfo2& si_in, VkFence fence) {
             return last = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(dev.queue, 1, &si, fence);
         },
         [&](int tried) { submit_give_back(tried, last); }, [] { return submit_retry_on(); });
+    ui::pause_body_submitted(si, res == VK_SUCCESS);
     if (res != VK_SUCCESS) failed_submit_epoch.fetch_add(1, std::memory_order_release);
     if (tries > 1) {
         static std::atomic<int> told{0};
@@ -2782,6 +2784,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
             if (s.render_enabled && !s.raster_discard) {
                 da.prim = d.prim, da.first = d.first, da.count = d.count;
                 da.base_instance = d.base_instance, da.instances = d.instances;
+                if (avail == sizeof(nvn_p_pause_draw)) da.pause_body = payload<nvn_p_pause_draw>(a, avail).page;
                 draw(cmd, s, da);
             }
             s.samples_passed += 16;
@@ -2795,6 +2798,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                 da.prim = d.prim, da.indexed = true, da.itype = d.itype, da.count = d.count;
                 da.base_vertex = d.base_vertex, da.base_instance = d.base_instance, da.instances = d.instances;
                 da.ibuf = d.ibuf;
+                if (avail == sizeof(nvn_p_pause_draw_idx)) da.pause_body = payload<nvn_p_pause_draw_idx>(a, avail).page;
                 draw(cmd, s, da);
             }
             s.samples_passed += 16;
@@ -6380,6 +6384,31 @@ std::deque<ShotAsk> shot_asks;   // (shot_ask_mu)
 size_t shot_outstanding = 0;   // (shot_ask_mu: queued, in readback, or with a PNG writer)
 size_t shot_writers = 0;       // (shot_ask_mu: at most two copied pixel sets outside GPU readback)
 struct { bool on, annotated; uint64_t value, submit_epoch; int64_t present; ShotAsk ask; } shot_asked{};   // (replay_mu: the one being read back)
+// One choice for all the native draws that feed this present (replay_mu). A late ask waits for a clean scene.
+enum class PauseLayer { None, Pending, Scene, Overlay, TimedOverlay };
+PauseLayer pause_layer = PauseLayer::None;
+uint64_t pause_marker = 0;   // display visit recorded with the first native pause draw (replay_mu)
+thread_local uint64_t present_pause_display = 0;   // visit already in the picture, zero for presenter fallback
+
+const char* shot_directory() {
+    static const char* dir = getenv("RX_VK_SHOTS");
+    return dir;
+}
+
+// Before the first native pause draw, or at present if there was none. Sample the file trigger
+// just once so a change between draw and readback cannot put the pause body into a clean shot.
+bool timed_shot_due(int64_t at) {
+    if (pause_layer != PauseLayer::None) return pause_layer == PauseLayer::TimedOverlay;
+    if (!shot_directory()) return false;
+    static const int every = getenv("RX_VK_SHOT_EVERY") ? std::max(1, atoi(getenv("RX_VK_SHOT_EVERY"))) : 300;
+    static const int64_t from = getenv("RX_VK_SHOT_FROM") ? atoll(getenv("RX_VK_SHOT_FROM")) : -1;
+    static const int64_t to = getenv("RX_VK_SHOT_TO") ? atoll(getenv("RX_VK_SHOT_TO")) : -1;
+    if (at % every == 0 || (at >= from && at <= to)) return true;
+    static const char* go = getenv("RX_VK_SHOT_GO");
+    struct stat sb;
+    return go && stat(go, &sb) == 0;
+}
+
 uint32_t ask_w = 0, ask_h = 0;   // (replay_mu: the size ask_image and ask_buf were made at)
 VkImage ask_image = VK_NULL_HANDLE;
 VmaAllocation ask_image_alloc = nullptr, ask_buf_alloc = nullptr;
@@ -6491,7 +6520,11 @@ bool shot_ask_init(uint32_t w, uint32_t h, bool pair) {
 /// (do_present, replay_mu) the copy of this present for the first shot asked for before it, unless one is being read back
 void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh, const int crop[4], uint64_t value,
                      std::unique_lock<std::mutex>& ui_lock) {
-    if (shot_asked.on || !src) return;
+    const auto layer = std::exchange(pause_layer, PauseLayer::None);
+    // A discarded or unmarked header draw can leave a live page without a native layer.
+    // The presenter checks this frame's header and page before drawing the fallback.
+    present_pause_display = layer == PauseLayer::Scene ? pause_marker : 0;
+    if (layer == PauseLayer::Scene || shot_asked.on || !src) return;
     ShotAsk a;
     {
         std::lock_guard lk(shot_ask_mu);
@@ -6515,9 +6548,17 @@ void shot_ask_record(VkCommandBuffer cmd, VkImage src, uint32_t sw, uint32_t sh,
     vkCmdCopyImageToBuffer(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ask_buf, 1, &c);
     capture_host_read_barrier(cmd, ask_buf, (VkDeviceSize)w * h * 4);
     if (a.pair_done) {
+        // A held present can reuse a completed logical value. Keep the capture
+        // vertices and both readbacks until a signal covers this recording.
+        value = std::max(value, vk_retirement_value());
         shot_asked.submit_epoch = failed_submit_epoch.load(std::memory_order_acquire);
         image_barrier(cmd, ask_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        if (!record_test_capture(cmd, ask_image, ask_view, w, h)) {
+        // A windowed pair uses the preceding UI tick. Lend it this picture's marker only
+        // while it annotates the clean copy, then leave the window free to restore the body.
+        present_pause_display = layer == PauseLayer::None ? 0 : pause_marker;
+        const bool annotated = record_test_capture(cmd, ask_image, ask_view, w, h);
+        present_pause_display = 0;
+        if (!annotated) {
             // The clean buffer was submitted too. Keep it owned until its
             // timeline value completes, and return a failed pair from take().
             shot_asked.annotated = false;
@@ -6605,7 +6646,7 @@ thread_local int64_t present_shown_at = 0, present_shown_wait = 0;
 // included): the game's own thread's wait in its present, handed to the present pacer with the frame (present_hand_off)
 thread_local int64_t present_drain_wait = 0;
 struct PresentShownScope {   // (do_present's: present_shown_* cleared on each of its returns)
-    ~PresentShownScope() { present_shown_at = present_shown_wait = 0; }
+    ~PresentShownScope() { present_shown_at = present_shown_wait = 0; present_pause_display = 0; }
 };
 struct PendingShot {
     bool on = false;
@@ -6872,8 +6913,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         static const int64_t at = getenv("RX_VK_PASS_TRACE_AT") ? atoll(getenv("RX_VK_PASS_TRACE_AT")) : 0;
         if (at && ++seen % at == 0) pass_traces_log(texture_frame_no() - 1, texture_frame_no());
     }
-    static const char* shots = getenv("RX_VK_SHOTS");
-    static const int shot_every = getenv("RX_VK_SHOT_EVERY") ? std::max(1, atoi(getenv("RX_VK_SHOT_EVERY"))) : 300;
+    const char* shots = shot_directory();
     VkImage src = VK_NULL_HANDLE;
     VkImageView direct_view = VK_NULL_HANDLE;
     uint32_t sw = 0, sh = 0;
@@ -7004,7 +7044,6 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         }
         ts_anchor_ns = host->ticks() * 32;
         dump_present(presents);
-        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
         if (src && (dev.offscreen || shots) && offscreen_init()) {
             if (dev.offscreen) {
                 image_barrier(r.cmd, off_image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -7021,16 +7060,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
                     blit_crop(r.cmd, src, sw, sh, crop, off_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
                               dev.swap_extent.width, dev.swap_extent.height);
             }
-            // (RX_VK_SHOT_FROM / _TO: every present in that range too)
-            static const int64_t shot_from = getenv("RX_VK_SHOT_FROM") ? atoll(getenv("RX_VK_SHOT_FROM")) : -1;
-            static const int64_t shot_to = getenv("RX_VK_SHOT_TO") ? atoll(getenv("RX_VK_SHOT_TO")) : -1;
-            shot = shots && (presents % shot_every == 0 || (presents >= shot_from && presents <= shot_to));
-            // (RX_VK_SHOT_GO=<file>: every present while that file is there too, a test's run of frames)
-            static const char* shot_go = getenv("RX_VK_SHOT_GO");
-            if (shots && shot_go && !shot) {
-                struct stat sb;
-                shot = stat(shot_go, &sb) == 0;
-            }
+            shot = timed_shot_due(presents);
             // (RX_VK_SHOT_MENU=1, a debug aid: without a window neither the Insert menu nor the mods' UI is ticked or drawn;
             // this ticks both at each present (renderer_tick, ui_tick first) and draws into the shots what a window's present
             // draws over the game (record_overlays_image: the mods' HUDs, windows and world labels, then the menu and its page))
@@ -7075,8 +7105,25 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         std::unique_lock shot_ui_lock(present_image_mu, std::defer_lock);
+        // Only a marker ties the published surface to this picture. With none, let the
+        // presenter draw the live UI so an old surface cannot be copied into gameplay.
+        const bool pause_marked = pause_layer != PauseLayer::None;
         shot_ask_record(r.cmd, headless_fx ? headless_fx : src, headless_fx ? kShotW : sw, headless_fx ? kShotH : sh,
                         headless_fx ? nullptr : crop, value, shot_ui_lock);
+        // After any clean copies, restore the published surface or retry a missed draw before scaling,
+        // effects and SDR-to-HDR expansion. If that still fails, the window draws the current body.
+        // An inline RX_VK_SHOT_MADE recording already took the picture. Keep the presenter fallback for it too.
+        if (!present_pause_display && tex && pause_marked && !dev.offscreen && !interpolated &&
+            tex->samples == VK_SAMPLE_COUNT_1_BIT && (tex->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+            const auto at = texture_attachment(tex, t, nullptr);
+            const auto picture = present_source_rect(sw, sh, crop);
+            if (at.view && !at.blocks && record_pause_body(r.cmd, at.view, at.format, picture, value, pause_marker, true)) {
+                texture_written(tex);
+                present_pause_display = pause_marker;
+            }
+        }
+        // The headset takes the live game image too, after the clean copies and before window effects.
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
         memory_end_submission(r.cmd, r.part);
         full_barrier(r.cmd);
         submit_recording(r);   // (nothing is stopped at a present: drain)
@@ -7097,7 +7144,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         if (swapchain_framegen() < 2 && !framegen_auto_dlss_keeps()) dlss_fg_idle();
         if (interpolated) {   // (NVIDIA Reflex: the game frame's rendering is submitted; the display thread presents it later)
             reflex_game_submitted();
-            framegen_queue(value);
+            framegen_queue(value, present_pause_display);
         }
         else note_shown_frame(true);   // (the FPS counter's, as frame generation's thread counts what it shows)
         // (and the built-in interpolation's and FSR 3.1's images, off for a while: after the queue, so a set this present recorded
@@ -7398,6 +7445,24 @@ void take_output_trial_image(const nvn_tex* t, const VkImageCreateInfo& shape, V
 }
 
 int shot_ask_next(const char* path, void (*done)(void* ctx, int64_t present, int ok), void* ctx) { return shot_ask(path, -1, done, ctx); }
+
+bool pause_body_in_scene(uint64_t display) {
+    if (pause_layer != PauseLayer::None) return pause_layer == PauseLayer::Pending && pause_marker == display;
+    pause_marker = display;
+    if (timed_shot_due(presents + 1)) {
+        pause_layer = PauseLayer::TimedOverlay;
+    } else {
+        std::lock_guard lk(shot_ask_mu);
+        // presents advances before shot_ask_record. Keep the scene clean even if the UI lock later postpones a pair.
+        const bool due = !shot_asked.on && !shot_asks.empty() && shot_asks.front().after <= presents;
+        // Missing bindings, failed uploads and skipped draws leave Pending for the presenter.
+        pause_layer = due ? PauseLayer::Overlay : PauseLayer::Pending;
+    }
+    return pause_layer == PauseLayer::Pending;
+}
+
+void pause_body_recorded() { pause_layer = PauseLayer::Scene; }
+uint64_t pause_scene_display() { return present_pause_display; }
 
 // (longshot) RX_VK_FRAMELOG=<file>: every frame shown, the game's and the made ones, as they go to the screen, 320x180, while
 // <file>.go exists (scripts/flash.py framelog finds the flashes). Taken at the last step and written on a thread of its own, so
@@ -8187,7 +8252,9 @@ bool framegen_hudless_for_dlssg(VkCommandBuffer cmd, VkImageView view, uint32_t 
                                 VkFormat full_format, VkImage* image, VkImageView* out_view);
 
 void present_image(VkImage src, uint32_t sw, uint32_t sh, const int crop[4], VkImageView view, bool source_srgb,
-                   bool allow_scale, VkFormat framegen_format) {
+                   bool allow_scale, VkFormat framegen_format, uint64_t pause_display) {
+    const PresentShownScope shown_scope;
+    present_pause_display = pause_display;
     present_image_with_trial(src, sw, sh, crop, view, source_srgb, allow_scale, {}, framegen_format);
 }
 

@@ -23,9 +23,13 @@ parts = [
   {between = ["typedef struct { int n; uint64_t h[64]", "NV(nvnQueueFenceSync)"]},
   {block = "NV(nvnCommandBufferBeginRecording) {"},
   {block = "static void inline_recording(nvn_cmd *o, uint64_t h) {"},
+  {block = "NV(nvnCommandBufferCallCommands) {"},
+  {block = "NV(nvnCommandBufferCopyCommands) {"},
   {block = "static void *rec(nvn_cmd *o, uint32_t op, size_t payload) {"},
   {between = ["#define REC(o, OP, T)", "\n"]},
   {between = ["#define RECN(o, OP, T, ARR, N)", "\n"]},
+  {between = ["static _Thread_local uint64_t pause_header_frame", "/* HOS_NVN_WATCH_DRAW="]},
+  {between = ["static void draw_idx(", "NV(nvnCommandBufferDispatchCompute)"]},
   {block = "NV(nvnCommandBufferBindProgram) {"},
   {block = "static const void *bind_span(Ctx *c, int i, int n, size_t elem) {"},
   {block = "static void bind_bufs_deferred(Ctx *c, int ssbo) {"},
@@ -93,6 +97,26 @@ name = "breaks inline: if (hd.op == NOP_BIND_PROGRAM) hw -="
 replace = [["if (hd.op == NOP_BIND_PROGRAM) hw -=", "if (0) hw -="]]
 
 [[nvn_own_host.mutant]]
+name = "breaks draws: charge an extra word pair for each indexed draw"
+output = "FAIL: called draws used 160 bytes"
+replace = [["if (hd.op == NOP_BIND_PROGRAM) hw -=", "if (hd.op == NOP_DRAW_IDX) hw += 8; if (hd.op == NOP_BIND_PROGRAM) hw -="]]
+
+[[nvn_own_host.mutant]]
+name = "breaks draws: a different stack takes the marker"
+output = "FAIL: stale marker crossed stacks"
+replace = [["if (fp == header || fp == caller_frame) return pause_header_page;", "return pause_header_page;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks draws: the caller flushing a batch loses the marker"
+output = "FAIL: replayed draw 2 with the wrong payload or marker"
+replace = [["if (fp == header || fp == caller_frame)", "if (fp == header)"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks draws: an empty call takes the marker"
+output = "FAIL: empty draw consumed the marker"
+replace = [["if (!pause_header_frame || count <= 0)", "if (!pause_header_frame)"]]
+
+[[nvn_own_host.mutant]]
 name = "breaks first: const int same = queued && !resolve_deferred(p, 0);"
 replace = [["const int same = queued && !resolve_deferred(p, 0);", "const int same = !queued || !resolve_deferred(p, 0);"]]
 
@@ -136,11 +160,17 @@ replace = [["    for (const auto& kv : qstates)\n        if (names(kv.second)) r
 
 [nvn_own_replay_cases]
 source = "gpu/vk/vk_replay.cpp"
-parts = [{block = "case NOP_BIND_PROGRAM: {"}, {block = "case NOP_BIND_TEX: case NOP_BIND_SAMP: case NOP_BIND_IMG: {"}]
+parts = [{block = "case NOP_BIND_PROGRAM: {"}, {block = "case NOP_BIND_TEX: case NOP_BIND_SAMP: case NOP_BIND_IMG: {"},
+         {block = "case NOP_DRAW: {"}, {block = "case NOP_DRAW_IDX: {"}]
 
 [[nvn_own_replay_cases.mutant]]
 name = "breaks program-released: note_rebound(at);"
 replace = [["note_rebound(at);", "(void)at;"]]
+
+[[nvn_own_replay_cases.mutant]]
+name = "breaks draws: the indexed draw loses its pause marker"
+output = "FAIL: replayed draw 2 with the wrong payload or marker"
+replace = [["da.pause_body = payload<nvn_p_pause_draw_idx>(a, avail).page;", "da.pause_body = 1;"]]
 
 # (test_nvn_program_keep: a released program keeps its code for the recordings that bind it, HOS_NVN_PROG_KEEP)
 [nvn_keep_types]

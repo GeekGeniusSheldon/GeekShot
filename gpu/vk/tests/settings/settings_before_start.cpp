@@ -37,6 +37,15 @@ static LsSettings now_is, start_is;
 static const LsSettings* give_now() { return &now_is; }
 static const LsSettings* give_start() { return &start_is; }
 static const LsSettings* give_none() { return nullptr; }
+TEST_CASE("a host with the old UI frames and no pause draw markers is refused before renderer startup") {
+    MkwVkHost old{};
+    old.version = 104;
+    mkwvk::host = nullptr;
+    seen = -1;
+    CHECK(init_body(&old) == nullptr);
+    CHECK(mkwvk::host == nullptr);
+    CHECK(seen == -1);
+}
 TEST_CASE("load_global finds the host's settings applied, and still runs on a host with none yet") {
     MkwVkHost h{};
     h.version = MKWVK_API_VERSION;

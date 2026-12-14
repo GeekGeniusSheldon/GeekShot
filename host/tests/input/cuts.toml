@@ -39,9 +39,26 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {block = "static int pads_in_background("}, {block = "static int mouse_vk_slot("},
          {between = ["static int mouse_armed[5], mouse_counts[5];", "/* screen: one of the game's"]},
          {block = "static void mouse_buttons_arm_screen("}, {block = "static void mouse_buttons_arm("},
+         {between = ["static int pause_space_reserved;", "\n"]},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
          {block = "static void read_input("}]
+
+[[input_hid_read.mutant]]
+name = "Ctrl+Space also fires the normal Space binding"
+replace = [["if (vk == 0x20 && pause_space_reserved) continue;", "if (i == HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) continue;"]]
+
+[[input_hid_read.mutant]]
+name = "a held pause reorder chord disappears after the first recorded frame"
+replace = [["pause_chord_held = *reorder;", "pause_chord_held = 0;"]]
+
+[[input_hid_read.mutant]]
+name = "a text editor releases the pause chord's Space binding while the key is still down"
+replace = [["pause_space_reserved = (GetAsyncKeyState(0x20) & 0x8000) != 0;", "pause_space_reserved = key(0x20);"]]
+
+[[input_hid_read.mutant]]
+name = "Ctrl+Space also toggles a HUD shortcut bound to Space"
+replace = [["if (vk == 0x20 && pause_space_reserved) continue;", "if (i != HOS_KEY_TOGGLE_HUD && vk == 0x20 && pause_space_reserved) continue;"]]
 
 [[input_hid_read.mutant]]
 name = "the pads are read behind another window without Controller in background"
@@ -49,7 +66,35 @@ replace = [["return env ? !env_value_off(env) : menu != 0;", "return 1;"]]
 
 [input_hid_npad]
 source = "host/nn_hid.c"
-parts = [{block = "static void stick_witness("}, {block = "static void npad_states("}]
+parts = [{block = "static uint64_t pad_left_stick_way("}, {block = "static void stick_witness("}, {block = "static void npad_states("}]
+
+[[input_hid_npad.mutant]]
+name = "a mod page leaves the stick moving the parked System page"
+replace = [["if (consume_left) stick[0] = stick[1] = 0;", "if (consume_left) (void)stick;"]]
+
+[[input_hid_npad.mutant]]
+name = "a recorded reorder chord is lost on playback"
+replace = [["played ? given.reorder :", "played ? 0 :"]]
+
+[[input_hid_npad.mutant]]
+name = "a repeated read routes the same raw movie pad a second time"
+replace = [["if (played == MOVIE_REPEAT_PAD)", "if (0)"]]
+
+[[input_hid_npad.mutant]]
+name = "a repeated movie pad uses the last published HID value"
+replace = [["word = movie_word;", "word = hos_hid_given; (void)movie_word;"]]
+
+[[input_hid_npad.mutant]]
+name = "an ordinary controller read can finish after the first playback read"
+replace = [["if (connected) AcquireSRWLockExclusive(&movie_read_lock);", "if (connected && hos_input_movie_active()) AcquireSRWLockExclusive(&movie_read_lock);"]]
+
+[[input_hid_npad.mutant]]
+name = "the replay omits a cancellation captured by the pause editor"
+replace = [["played == MOVIE_PLAY_PAD ? given.pause_cancel : 0", "0"]]
+
+[[input_hid_npad.mutant]]
+name = "a cancellation from a skipped tick arrives after the new button"
+replace = [["played == MOVIE_PLAY_PAD ? given.pause_cancel : 0", "played == MOVIE_PLAY_PAD && given.pause_cancel"]]
 
 [input_glue]
 source = "host/mkw_glue.c"

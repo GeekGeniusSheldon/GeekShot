@@ -74,15 +74,43 @@ parts = [
   { block = "int shot_ask(const char* path" },
   { block = "int shot_pair(const char* path" },
   { block = "int shot_full(const char* path" },
+  { block = "bool pause_body_in_scene(" },
+  { block = "void pause_body_recorded()" },
+  { block = "uint64_t pause_scene_display()" },
   { block = "void shot_ask_record(" },
   { block = "void shot_ask_take(" },
 ]
+
+[[shot_admission.mutant]]
+name = "a paired capture loses the native visit before annotation"
+replace = [["present_pause_display = layer == PauseLayer::None ? 0 : pause_marker;", ""]]
+output = "captured_display == visit"
+
+[[shot_admission.mutant]]
+name = "a timed screenshot gets the pause pane"
+replace = [["timed_shot_due(presents + 1)", "timed_shot_due(presents)"]]
+
+[[shot_admission.mutant]]
+name = "the file trigger changes the capture after the native draw"
+replace = [["if (pause_layer != PauseLayer::None) return pause_layer == PauseLayer::TimedOverlay;", ""]]
+
+[[shot_admission.mutant]]
+name = "a mod's full screenshot gets the pause pane"
+replace = [["shot_asks.front().after <= presents", "!shot_asks.front().full && shot_asks.front().after <= presents"]]
+
+[[shot_admission.mutant]]
+name = "a late request captures a scene containing the pause pane"
+replace = [["layer == PauseLayer::Scene || shot_asked.on", "shot_asked.on"]]
 
 [[shot_admission.mutant]]
 name = "no bound on outstanding asks"
 replace = [
   ["if (shot_outstanding >= 16) return 0;", ""],
 ]
+
+[[shot_admission.mutant]]
+name = "a held present frees the paired capture before submission"
+replace = [["value = std::max(value, vk_retirement_value());", ""]]
 
 [shot_host_finished]
 source = "host/control.c"

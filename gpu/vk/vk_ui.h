@@ -26,6 +26,9 @@ void ui_tick();
 bool ui_modal();
 /// Whether the frame taken has anything to draw (record_overlays begins a painter's frame for it)
 bool ui_shown();
+/// Pause visit already in the live picture, zero for fallback. During a paired capture,
+/// the native visit expected by the clean copy, zero when the picture has no marker.
+uint64_t pause_scene_display();
 /// The frame taken drawn into dl (the painter's frame list: over the game), the game's page last, its textures' changes taken first. Call it every present the frame was taken, so no change is missed
 void ui_draw(paint::List* dl);
 void ui_draw_capture(paint::List* dl, uint32_t w, uint32_t h);

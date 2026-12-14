@@ -19,6 +19,7 @@
 //! the HUD screens' wrap, the HUD toggle's key and each movie file the game opens ([`movie_opened`]). While the mod is off, each of them leaves the game as it is.
 
 pub mod bg;
+pub mod hooks;
 pub mod hud;
 pub mod layout;
 pub mod log;

@@ -37,6 +37,10 @@ parts = [{block = "bool same("}, {block = "void List::reset("}, {block = "void L
 source = "gpu/vk/vk_paint.cpp"
 between = ["Col linear_of(", "\n    /// paint_gradient.frag"]
 
+[[paint_colours.mutant]]
+name = "a captured tint follows the window instead of the capture target"
+replace = [["if (srgb) return linear_of(c);", "if (srgb_target) return linear_of(c);"]]
+
 [paint_stage]
 source = "gpu/vk/vk_paint.cpp"
 between = ["    Vertex* vout = ", "    memcpy("]
@@ -69,12 +73,20 @@ replace = [["(pointer_still(moves) ?", "(pointer_still(moves) && inside ?"]]
 # (batch 23-24: the overlays' render pass over the window's image, and the capture's viewport)
 [uir_offscreen]
 source = "gpu/vk/vk_paint.cpp"
-between = ["struct Offscreen {", "void draw_offscreen("]
+parts = [{between = ["struct Offscreen {", "bool draw_offscreen("]}, {block = "struct PauseBody {"}]
 
 [uir_record]
 source = "gpu/vk/vk_paint.cpp"
-parts = [{block = "void layout(VkCommandBuffer cmd,"}, {block = "static bool record_target(VkCommandBuffer cmd,"},
+parts = [{block = "bool is_srgb("}, {block = "void layout(VkCommandBuffer cmd,"}, {block = "static bool record_target(VkCommandBuffer cmd,"},
          {block = "void record_to(VkCommandBuffer cmd,"}, {block = "bool record_capture(VkCommandBuffer cmd,"}, {block = "void record(VkCommandBuffer cmd,"}]
+
+[[uir_record.mutant]]
+name = "a capture advances the window's retirement clock"
+replace = [["if (live_frame || dev.offscreen) presents++;", "presents++;"]]
+
+[[uir_record.mutant]]
+name = "a UNORM capture follows the sRGB window"
+replace = [["colours.srgb = is_srgb(format);", "colours.srgb = srgb_target;"]]
 
 [uiv_paint]
 source = "gpu/vk/vk_paint.cpp"
@@ -84,6 +96,53 @@ parts = [{block = "bool same(const Vec4&"}, {block = "void List::reset("}, {bloc
 [uiv_capture]
 source = "gpu/vk/vk_ui.cpp"
 parts = [{block = "void transform_since("}, {block = "void ui_draw_capture("}]
+
+[uiv_pause]
+source = "gpu/vk/vk_ui.cpp"
+block = "void draw_pause("
+
+[[uiv_pause.mutant]]
+name = "a windowed pair annotates the new page with the last UI visit"
+replace = [["!shot || dev.offscreen || pause_scene_display() == f->pause_display", "true"]]
+output = "render\\(false\\) =="
+
+[[uiv_pause.mutant]]
+name = "an old UI list can publish its body after switching pages"
+replace = [["f->pause_display && pause_hosted.load", "pause_hosted.load"]]
+
+[[uiv_pause.mutant]]
+name = "a queued frame draws the next footer over the outgoing page"
+replace = [["page && (!scene || scene == f->pause_display)", "page"]]
+
+[[uiv_pause.mutant]]
+name = "a sparse headless shot sends its pause body to a future frame"
+replace = [["const bool publish = !shot && !dev.offscreen;", "const bool publish = !shot;"]]
+
+[[uiv_pause.mutant]]
+name = "the pause body disappears on the window's clean capture frame"
+replace = [["const bool overlay = !scene;", "const bool overlay = !publish;"]]
+
+[[uiv_pause.mutant]]
+name = "a stale pause list draws after the native header has closed"
+replace = [["if (!pause_header_shown.load(std::memory_order_relaxed)) return;", ""]]
+output = "render\\(true\\).empty"
+
+[[uiv_pause.mutant]]
+name = "the pause layer keeps the bars round the window's game picture"
+replace = [["(shot || dev.offscreen) && pic[2]", "dev.offscreen && pic[2]"]]
+
+[[uiv_pause.mutant]]
+name = "a timed headless shot keeps the bars round the game picture"
+replace = [["(shot || dev.offscreen) && pic[2]", "shot && pic[2]"]]
+
+[[uiv_pause.mutant]]
+name = "the first clip keeps the window fit when the pause body moves"
+replace = [["transform_since(dl, 0, 0, {pic[0]", "transform_since(dl, 0, 1, {pic[0]"]]
+
+[[uiv_pause.mutant]]
+name = "the captured Back fill covers its native label"
+replace = [["if (overlay && !under_back)", "if (overlay)"]]
+output = "list.VtxBuffer.Size == 4"
 
 # (batch 23-24: the painter's texture uploads and what it lets go)
 [uit_texture]
@@ -105,6 +164,85 @@ replace = [["if (!all && (presents - d.at < kFramesLater ||", "if (!all && (fals
 [uit_ring]
 source = "gpu/vk/vk_replay.cpp"
 block = "int present_slots_for("
+
+[uit_fixture]
+source = "gpu/vk/vk_paint.h"
+block = "struct PauseBinding {"
+
+[uit_pause]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "bool is_srgb("}, {block = "VkPipeline pipeline_for("}, {block = "VkPipeline image_pipeline("},
+         {between = ["struct PauseBody {", "// (the pop-out windows' pictures (popout)"]},
+         {block = "void pause_body_submitted("}, {block = "PauseBinding pause_binding("}]
+
+[[uit_pause.mutant]]
+name = "replay binds a surface from a different pause visit"
+replace = [["pause_current.display != display", "!pause_current.display"]]
+
+[[uit_pause.mutant]]
+name = "a different command publishes the body"
+replace = [["if (submit.pCommandBufferInfos[i].commandBuffer != pending) continue;", "(void)i;"]]
+
+[[uit_pause.mutant]]
+name = "the finished pause body applies alpha twice"
+replace = [["ba.srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;", "ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;"]]
+
+[[uit_pause.mutant]]
+name = "straight images are blended as if premultiplied"
+replace = [["ba.srcColorBlendFactor = premultiplied ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;", "ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;"]]
+
+[[uit_pause.mutant]]
+name = "a retired surface forgets the game's last read"
+replace = [["old.replay_read = surface.replay_read;", "old.replay_read = 0;"]]
+
+[[uit_pause.mutant]]
+name = "a generated frame overwrites a texture still held by replay"
+replace = [["if (pause_back.replay_read && vk_timeline_completed() < pause_back.replay_read) return;", ""]]
+
+[[uit_pause.mutant]]
+name = "every ten-bit scene is native PQ"
+replace = [["present_native_pq.load(std::memory_order_relaxed)", "true"]]
+
+[[uit_pause.mutant]]
+name = "a PQ image uses the new paper white in an SDR capture"
+replace = [["white = tex.pq_white;", "white = (float)settings_now().hdr_paper_white;"]]
+
+[[uit_pause.mutant]]
+name = "a cached PQ image keeps its old paper white"
+replace = [["white = target_white / tex.pq_white;", "white = 1;"]]
+
+[[uit_pause.mutant]]
+name = "an SDR image is mistaken for PQ after switching to HDR"
+replace = [["conversion = tex.srgb ? Conversion::LinearToPq : Conversion::SrgbToPq;", "return plain;"]]
+
+[[uit_pause.mutant]]
+name = "the first pipeline refusal lasts forever"
+replace = [["entry.attempt == frame_number", "entry.attempt >= 0"]]
+
+[[uit_pause.mutant]]
+name = "an HDR body leaves its text SDR"
+replace = [["plain.hdr = dev.hdr && !srgb_target;", "plain.hdr = false;"]]
+
+[[uit_pause.mutant]]
+name = "an sRGB pause surface stays linear in a UNORM scene"
+replace = [["linear_target != is_srgb(pause_current.format)", "linear_target && !is_srgb(pause_current.format)"]]
+
+[[uit_pause.mutant]]
+name = "the published pause surface forgets the Back bounds"
+replace = [[", pause_back.back = body.back", ""]]
+output = "the native Back bounds follow the sampled surface"
+
+[uit_choose]
+source = "gpu/vk/vk_paint.cpp"
+between = ["        const VkPipeline use = c.gradient", "        if (!use) continue;"]
+
+[uit_vertices]
+source = "gpu/vk/vk_paint.cpp"
+between = ["constexpr int kRing =", "// Uploaded RGBA images can outlive"]
+
+[[uit_vertices.mutant]]
+name = "the vertex ring wraps after three lists per present"
+replace = [["return slot.buffers[slot.used++];", "return slot.buffers[(slot.used++) % 3];"]]
 
 # (ui_renderer: hos_sdl.c's always-on-top ask and display_sdl.c's pop-out on-top bookkeeping)
 [ui_sdl_on_top]
@@ -134,3 +272,130 @@ block = "void List::AddConvexPolyFilled("
 name = "coincident arc endpoints fold the fill fan"
 replace = [["!same_point(pts.back(), iv(p))", "true"]]
 output = "folded == 0"
+
+[mask_paint]
+source = "gpu/vk/vk_paint.cpp"
+parts = [{block = "void List::AddImage("}, {block = "void shade_linear_uv("}]
+
+[mask_geometry]
+source = "gpu/vk/vk_ui.cpp"
+parts = [{block = "Pt lerp("}, {block = "void clip_poly("}, {block = "void box_poly("},
+         {block = "Col col_of("}, {block = "void image_poly("}]
+
+[[mask_geometry.mutant]]
+name = "a fading tab glyph keeps its full alpha"
+replace = [["* factor + 0.5f", "* (factor * 0 + 1) + 0.5f"]]
+output = "alpha == expected"
+
+[mask_quad]
+source = "gpu/vk/vk_ui.cpp"
+between = ["    case MKW_UI_QUAD_MASK:", "    case MKW_UI_QUAD_GRADIENT:"]
+
+[[mask_quad.mutant]]
+name = "a partially visible glyph crosses the prompt"
+replace = [["clip_poly(poly, fade_band);", ""]]
+output = "v.pos.x >= 19.5f"
+
+[[mask_quad.mutant]]
+name = "whole masks bypass their fade"
+replace = [["if (mask && !cut && !fade)", "if (mask && !cut)"]]
+output = "list.VtxBuffer.Size == 8"
+
+[pause_admission]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { between = ["enum class PauseLayer", "const char* shot_directory()"] },
+  { block = "bool pause_body_in_scene(" },
+  { block = "void pause_body_recorded()" },
+  { block = "uint64_t pause_scene_display()" },
+]
+
+[pause_route]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const auto layer = std::exchange(pause_layer,", "    if (layer == PauseLayer::Scene || shot_asked.on"]
+
+[[pause_route.mutant]]
+name = "a failed native insertion leaves an invisible interactive pause page"
+replace = [["present_pause_display = layer == PauseLayer::Scene ? pause_marker : 0;", "present_pause_display = layer == PauseLayer::Pending || layer == PauseLayer::Scene ? pause_marker : 0;"]]
+output = "commands == \"grade overlay\""
+
+[[pause_route.mutant]]
+name = "a missed header marker suppresses the live body"
+replace = [["present_pause_display = layer == PauseLayer::Scene ? pause_marker : 0;", "present_pause_display = layer == PauseLayer::None || layer == PauseLayer::Scene ? pause_marker : 0;"]]
+output = "commands == \\(due"
+
+[pause_record]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool record_pause_body("
+
+[[pause_record.mutant]]
+name = "the pause body races the game writes"
+replace = [['full_barrier(cmd, "before the hosted pause body");', '']]
+output = "commands == expected"
+
+[[pause_record.mutant]]
+name = "native chrome races the pause body"
+replace = [['full_barrier(cmd, "after the hosted pause body");', '']]
+output = "commands == expected"
+
+[[pause_record.mutant]]
+name = "native chrome inherits the pause body's pipeline"
+replace = [["draw_state_disturbed();", ""]]
+output = "commands == expected"
+
+[[pause_record.mutant]]
+name = "restoring the surface paints a second background over the native Back label"
+replace = [["if (after_capture && b.x < b.z", "if (false && after_capture && b.x < b.z"]]
+output = "disjoint\\(r, button\\)"
+
+[pause_insert]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    const bool insert_pause =", "\n"] },
+  { between = ["    if (insert_pause && at.n", "    // (longshot) the scene's camera"] },
+]
+
+[[pause_insert.mutant]]
+name = "replay ignores the game's pause marker"
+replace = [["d.pause_body && pause_body_in_scene(d.pause_body)", "false && d.pause_body && pause_body_in_scene(d.pause_body)"]]
+output = "commands == expected"
+
+[[pause_insert.mutant]]
+name = "a successful pause draw leaves the fallback active"
+replace = [["pause_body_recorded();", ""]]
+output = "commands == body"
+
+[pause_present]
+source = "gpu/vk/vk_replay.cpp"
+parts = [
+  { between = ["        const bool pause_marked =", "        memory_end_submission(r.cmd, r.part);"], end_first = true },
+  { block = "if (interpolated) {" },
+]
+
+[[pause_present.mutant]]
+name = "an unmarked frame retries a stale published surface"
+replace = [["const bool pause_marked = pause_layer != PauseLayer::None;", "const bool pause_marked = true;"]]
+output = "commands == \\(due"
+
+[[pause_present.mutant]]
+name = "the restored body stretches over padding outside the picture"
+replace = [["present_source_rect(sw, sh, crop)", "present_source_rect(sw, sh, nullptr)"]]
+output = "viewport.x == 16"
+
+[[pause_present.mutant]]
+name = "the frame generation thread loses the failed pause draw"
+replace = [["framegen_queue(value, present_pause_display);", "framegen_queue(value, 11);"]]
+output = "framegen_overlay"
+
+[[pause_present.mutant]]
+name = "a clean shot draws the body over the HDR output at paper white"
+replace = [["if (!present_pause_display && tex", "if (false && !present_pause_display && tex"]]
+output = "commands == expected"
+
+[[pause_present.mutant]]
+name = "the headset takes the clean picture before the body is restored"
+replace = [
+  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);", ""],
+  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);\n        if (!present_pause_display && tex"],
+]
+output = "commands == expected"

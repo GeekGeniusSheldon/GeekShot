@@ -4,7 +4,8 @@ Input recordings that tests and `dev.py ab --route` play back, so a measurement 
 route on every PC, not Link standing still after a teleport. A route is recorded by the game itself
 ([input recordings](../../docs/dev/reference/input.md#input-recordings), `HOS_INPUT_ROUTE=1`). It holds no game files
 or data: the controller, motion, the mouse camera's turns, the Debug tools' actions and rows, the loads, and Link's
-positions and the camera's angles, all as numbers. No guest memory words and no addresses. Like the play profiles in
+positions and the camera's angles, all as numbers. Stock pause tab clicks use fixed page names.
+No guest memory words and no addresses. Like the play profiles in
 `assets/profiles/`, that is why a route can be committed.
 
 ## The rules
@@ -17,7 +18,8 @@ positions and the camera's angles, all as numbers. No guest memory words and no 
   again or closing the game stops it. A playback teleports to the route's map and puts Link and the camera in its first
   pose before it plays.
 - **Checked**: `dev.py route check` (and `tests/py/test_routes.py` in CI) passes. The header is a route's (`profile`
-  `route`, a repository `save`, `from` `play`), and every line is one a route holds, with numbers or hex words only.
+  `route`, a repository `save`, `from` `play`), and only stock destinations are allowed on a `tab` line
+  (`collection`, `equipment`, `items`, `system`).
 - **One route or a change to one per pull request**, saying what it does (where it goes, how long, the loads in it) and
   how many replays of it stayed within `HOS_INPUT_SYNC_MAX` on your PC (the log's `input: playback over` lines).
 

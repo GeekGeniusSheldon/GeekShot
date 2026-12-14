@@ -33,6 +33,10 @@ static void sparse_pad_reads(void) {
     held.stick[2] = 10000;
     MoviePad released = held;
     released.bits = 0;
+    released.reorder = 1;
+    MoviePad plain = released;
+    plain.reorder = 0;
+    CHECK(!movie_pad_same(&released, &plain));
     CHECK(movie_parse_line(&t, "{\"format\":\"" MOVIE_FORMAT "\",\"fps\":60}") > 0);
     for (uint32_t f = 0; f <= 16; f += 4) {
         const MoviePad *sample = f < 12 ? &held : f < 16 ? &released : &neutral;
@@ -49,6 +53,33 @@ static void sparse_pad_reads(void) {
     CHECK(movie_rec_step(&long_hold, MOVIE_RUN_MAX + 4, &held, &done));
     CHECK(done.f == 0 && done.frames == MOVIE_RUN_MAX + 4 && movie_pad_same(&done.pad, &held));
     CHECK(long_hold.f == MOVIE_RUN_MAX + 4 && long_hold.frames == 1);
+
+    /* A cancellation is a single UI command even when a sparse sample spans several ticks. */
+    MovieRun edits = {0};
+    MovieTape captures = {0};
+    CHECK(movie_parse_line(&captures, "{\"format\":\"" MOVIE_FORMAT "\",\"fps\":60}") > 0);
+    CHECK(!movie_rec_step(&edits, 0, &neutral, &done));
+    CHECK(!movie_rec_step(&edits, 1, &neutral, &done));
+    CHECK(movie_rec_cancel(&edits, &done));
+    append_pad_run(&captures, &done);
+    CHECK(movie_rec_step(&edits, 4, &neutral, &done));
+    append_pad_run(&captures, &done);
+    append_pad_run(&captures, &edits);
+    for (uint32_t f = 0; f <= 4; f++) {
+        CHECK(movie_tape_pad(&captures, f, &got));
+        CHECK(got.bits == 0 && got.pause_cancel == (f == 1));
+    }
+    /* A skipped cancellation must precede the next pad, even when the clock
+       steps past the entire run. Repeats and ordinary reads never add it. */
+    CHECK(movie_tape_pad(&captures, 0, &got));
+    CHECK(!movie_missed_cancel(&captures, 0, 1));
+    CHECK(movie_missed_cancel(&captures, 0, 2));
+    CHECK(movie_missed_cancel(&captures, 0, 4));
+    CHECK(movie_tape_pad(&captures, 2, &got) && !got.pause_cancel);
+    CHECK(!movie_missed_cancel(&captures, 2, 2));
+    CHECK(!movie_missed_cancel(&captures, 2, 4));
+    CHECK(!movie_missed_cancel(&captures, 2, 0));
+    movie_tape_free(&captures);
 }
 
 /* a run-time playback's start pose: put at the first mark MOVIE_POSE_PUTS times, then still for MOVIE_POSE_STILL updates;
@@ -221,12 +252,23 @@ int movie_format_main(void) {
                   got[i].v[3] == (float)got[i].n * 0.125f + (c == 3 ? 100.0f : 0.0f) + 3.0f / 7.0f);
     }
     uint32_t missed = 0;
-    const MovieMenu *e = movie_tape_menu(&t, 20, 0xabc, &missed);
+    CHECK(!movie_tape_menu(&t, 20, 0xaaa, 1, &missed));   /* focus and item still require their screen */
+    const MovieMenu *e = movie_tape_menu(&t, 20, 0xabc, 0, &missed);
     CHECK(e && e->kind == 1 && e->button == 0xdef);
-    e = movie_tape_menu(&t, 20, 0xabc, &missed);
+    e = movie_tape_menu(&t, 20, 0xabc, 0, &missed);
     CHECK(e && e->kind == 2 && !strcmp(e->key, "Item_Bow"));
-    CHECK(!movie_tape_menu(&t, 20, 0xabc, &missed) && !movie_tape_menu(&t, 21, 0xabc, &missed) && !missed);
-    CHECK(!movie_tape_menu(&t, 22, 0x777, &missed) && missed == 1);   /* (21's on 0x777 was never asked for) */
+    CHECK(!movie_tape_menu(&t, 20, 0xabc, 0, &missed) && !movie_tape_menu(&t, 21, 0xabc, 0, &missed) && !missed);
+    CHECK(!movie_tape_menu(&t, 22, 0x777, 0, &missed) && missed == 1);   /* (21's on 0x777 was never asked for) */
+    /* A legacy named tab follows the live pause screen, even if another screen reused its old address. */
+    CHECK(movie_parse_line(&t, "{\"f\":23,\"cmd\":\"itemkey\",\"screen\":\"0xabc\",\"key\":\"tab:mod:123:456\"}") == 1);
+    CHECK(!movie_tape_menu(&t, 23, 0xabc, 0, &missed));
+    e = movie_tape_menu(&t, 23, 0xdef, 1, &missed);
+    CHECK(e && !strcmp(e->key, "tab:mod:123:456"));
+    CHECK(movie_menu_line(line, sizeof line, e) && !strstr(line, "screen"));
+    CHECK(movie_parse_line(&t, line) == 1);
+    e = movie_tape_menu(&t, 23, 0x111, 1, &missed);
+    CHECK(e && !strcmp(e->key, "tab:mod:123:456") && !e->screen && missed == 1);
+    CHECK(!movie_tape_menu(&t, 23, 0x111, 1, &missed));
     movie_tape_free(&t);
 
     /* a gap between runs is a neutral pad; refusals */
@@ -238,6 +280,8 @@ int movie_format_main(void) {
     CHECK(movie_tape_pad(&t, 3, &p) && p.bits == 0 && p.stick[0] == 0);
     CHECK(movie_tape_pad(&t, 5, &p) && p.bits == 1 && !movie_tape_pad(&t, 6, &p));
     CHECK(movie_parse_line(&t, "{\"f\":5,\"cmd\":\"pad\",\"frames\":1,\"bits\":\"0x1\"}") == -1);
+    CHECK(movie_parse_line(&t, "{\"f\":6,\"cmd\":\"pad\",\"frames\":1,\"bits\":\"0x0\",\"cancel\":2}") == -1);
+    CHECK(movie_parse_line(&t, "{\"f\":6,\"cmd\":\"pad\",\"frames\":1,\"bits\":\"0x0\",\"reorder\":1.5}") == -1);
     CHECK(movie_parse_line(&t, "{\"f\":9,\"cmd\":\"pad\",\"frames\":0,\"bits\":\"0x1\"}") == -1);
     CHECK(movie_parse_line(&t, "{\"f\":9,\"cmd\":\"pad\",\"frames\":2}") == -1);
     CHECK(movie_parse_line(&t, "{\"cmd\":\"pad\"}") == -1);

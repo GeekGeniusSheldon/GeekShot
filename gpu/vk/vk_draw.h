@@ -5,9 +5,17 @@
 #include <vector>
 
 #include "vk_internal.h"
+#include "vk_present_rect.h"
 #include "vk_state.h"
 
 namespace mkwvk {
+/// Reserve a clean screenshot or try inserting the body at the native marker (replay_mu).
+bool pause_body_in_scene(uint64_t display);
+/// Only a recorded draw can cancel the fallback for this present.
+void pause_body_recorded();
+/// After a clean capture or a missed marker, present can restore the published surface before output grading.
+bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
+                       uint64_t display, bool after_capture = false);
 /// Something other than the draw path pushed or bound descriptors in the recording (its next push is whole)
 void descriptors_disturbed();
 /// Something other than the draw path bound its own pipeline, layout and descriptors in the recording (a screen effect):
@@ -52,6 +60,7 @@ struct DrawArgs {
     int itype = 0;            // NVNindexType: byte, short, int
     int count = 0, first = 0, base_vertex = 0, base_instance = 0, instances = 1;
     uint64_t ibuf = 0;
+    uint64_t pause_body = 0;   // displayed page at the native header draw, zero on ordinary draws
     // indirect: arguments at indirect (stride, up to max), their count at count_addr (or 0)
     uint64_t indirect = 0, count_addr = 0;
     int max = 0, stride = 0;

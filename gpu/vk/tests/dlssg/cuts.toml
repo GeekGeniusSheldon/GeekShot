@@ -35,7 +35,14 @@ block = "[[noreturn]] void replay_fatal(const char* why) {"
 
 [hold_decls]
 source = "gpu/vk/vk_replay.cpp"
-between = ["// (longshot) The present do_present makes on this thread", "struct PendingShot {"]
+parts = [
+  { between = ["thread_local uint64_t present_pause_display =", "\n"] },
+  { between = ["// (longshot) The present do_present makes on this thread", "struct PendingShot {"] },
+]
+
+[[hold_decls.mutant]]
+name = "a rendered frame leaves the next present suppressing its pause body"
+replace = [["present_shown_wait = 0; present_pause_display = 0;", "present_shown_wait = 0;"]]
 
 [hold_take]
 source = "gpu/vk/vk_replay.cpp"

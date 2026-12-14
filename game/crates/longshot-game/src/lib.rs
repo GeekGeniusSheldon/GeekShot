@@ -79,10 +79,8 @@ use core::ffi::c_int;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Installs the built-in mods' engine callbacks on their outcome sites (`game_core::engine::MOD_OUTCOME_SITES`,
-/// [`registry::NATIVE_ENGINE`]): nothing may set a handler there at run time, so each is installed at start after the
-/// core's, whether its mod runs or not, and reads what the mod sets while it runs. Each callback whose site this build
-/// has.
+/// Install the built-ins' outcome callbacks and the shared pause renderer before any mod starts.
+/// Optional adjustments read the state their mod publishes while it runs.
 fn install_native_engine() {
     for &(site, f) in registry::NATIVE_ENGINE.iter().flat_map(|l| l.iter()) {
         if let Some(id) = game_sites::SiteId::by_name(site) {
@@ -214,11 +212,21 @@ mod native_engine_tests {
     use super::registry::NATIVE_ENGINE;
 
     #[test]
-    fn the_mods_engine_callbacks_are_their_outcome_sites() {
+    fn pause_rendering_is_installed_before_any_optional_mod_starts() {
+        super::install_native_engine();
+        for name in game_core::menus::pause_pages::RENDER_SITES {
+            let site = game_sites::SiteId::by_name(name).unwrap();
+            assert!(game_sites::chain::owner_is_engine(site), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_mods_engine_callbacks_cover_their_outcomes_and_the_shared_pause_renderer() {
         let mut ours: Vec<&str> = NATIVE_ENGINE.iter().flat_map(|l| l.iter()).map(|(s, _)| *s).collect();
         ours.sort_unstable();
         let mut want = game_core::engine::MOD_OUTCOME_SITES.to_vec();
+        want.extend(game_core::menus::pause_pages::RENDER_SITES);
         want.sort_unstable();
-        assert_eq!(ours, want, "game_core::engine::MOD_OUTCOME_SITES");
+        assert_eq!(ours, want);
     }
 }

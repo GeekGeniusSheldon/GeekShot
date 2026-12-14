@@ -73,8 +73,8 @@ const LAYOUT_COUNT: u64 = 0x13c;
 const PANE_FLAGS: u64 = 0xa8;
 const TEXT_BOX: u32 = 2;
 const VISIBLE: u32 = 1;
-/// More than the two slots add to the layout.
-const COPY_ROOM: usize = 0x2000;
+/// Room for the expanded pause header's reusable caption panes.
+const COPY_ROOM: usize = 0x10000;
 /// A button control's part.
 const CONTROL_PART: u64 = 0x20;
 /// A button object's `CursorLoop` animation, bound by its set-up (`BUTTON_INIT`): the pulse of the glow around the
@@ -124,6 +124,7 @@ struct Button {
     label: String,
     /// Shown on the page, or hidden there ([`show`]).
     visible: bool,
+    granted: bool,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -215,7 +216,7 @@ pub fn relabel(key: u64, label: &str) {
 /// Each button's text, by its slot (a test's check: the fake game draws no pause menu).
 #[must_use]
 pub fn labels() -> Vec<String> {
-    state().buttons.iter().flatten().map(|b| b.label.clone()).collect()
+    state().buttons.iter().flatten().filter(|b| b.granted).map(|b| b.label.clone()).collect()
 }
 
 /// Puts a button of `key` (not 0) in the first free slot: false when every slot is taken.
@@ -223,7 +224,7 @@ pub fn labels() -> Vec<String> {
 pub fn add(key: u64, label: &str) -> bool {
     let mut s = state();
     let Some(free) = s.buttons.iter_mut().find(|b| b.is_none()) else { return false };
-    *free = Some(Button { key, label: cut(label), visible: true });
+    *free = Some(Button { key, label: cut(label), visible: true, granted: true });
     true
 }
 
@@ -236,9 +237,22 @@ pub fn show(key: u64, visible: bool) {
     draw(&s);
 }
 
+/// A revoked button keeps its slot and visibility preference, but no unfinished press.
+pub fn set_grant(key: u64, granted: bool) {
+    let mut s = state();
+    let Some(button) = s.buttons.iter_mut().flatten().find(|b| b.key == key) else { return };
+    button.granted = granted;
+    if let Some(slot) = s.page.keys.iter().position(|&k| k == key) {
+        s.page.ready[slot] = false;
+        s.page.deciding[slot] = false;
+        s.taken[slot] = host_sys::input::pad_menu_presses(slot as i32 + 1);
+    }
+    draw(&s);
+}
+
 /// Whether `key` is a button's, and one shown.
 fn shown(s: &State, key: u64) -> bool {
-    s.buttons.iter().flatten().any(|b| b.key == key && b.visible)
+    s.buttons.iter().flatten().any(|b| b.key == key && b.granted && b.visible)
 }
 
 /// A pane's flags written to show it or not (its visibility alone: the game reads it as it draws).
@@ -272,8 +286,11 @@ pub fn remove(key: u64) {
 }
 
 /// Where the cursor is among the buttons, as the host is told it.
-fn slot_of(s: &State) -> i32 {
+fn slot_of(s: &State, custom: bool) -> i32 {
     match s.page.cursor.iter().position(|&on| on) {
+        // A registered page parks the native cursor on System. Keep tracking A
+        // across the handoff without giving it to the hidden button.
+        Some(_) if custom => 0,
         // (a button taken away keeps its A from the game while the page still shows it: choosing it would lock the page)
         Some(i) => i as i32 + 1,
         None if s.buttons.iter().any(Option::is_some) || s.page.keys.iter().any(|&k| k != 0) => 0,
@@ -283,7 +300,8 @@ fn slot_of(s: &State) -> i32 {
 
 /// The host told, under the lock (atomics: no call into the game).
 fn publish(s: &State) {
-    host_sys::input::pad_menu_button(slot_of(s));
+    let custom = s.page.cursor.contains(&true) && crate::menus::pause_pages::custom_controls_active();
+    host_sys::input::pad_menu_button(slot_of(s, custom));
 }
 
 /// What a press does to the button the game draws: its effects, as the game's own buttons have them.
@@ -433,7 +451,7 @@ fn effects_step(s: &mut State) -> Vec<Effect> {
 
 /// The edited copy of the layout at `at`, or 0 when it is not the layout known. The copies are kept by what the layout
 /// holds: another loaded where an earlier one was gets its own, and the same one again the copy made before.
-fn edited(at: u64) -> u64 {
+fn edited(at: u64, add: fn(&[u8], u64) -> Option<Vec<u8>>) -> u64 {
     let mut head = [0u8; 12];
     if !mem::read_bytes(at, 0, &mut head) {
         return 0;
@@ -456,19 +474,17 @@ fn edited(at: u64) -> u64 {
         return copy;
     }
     // (checked before any memory is taken, which is never given back; the copy's pointers are to the copy's own)
-    let copy = layout::add_slots(&offsets, 0)
+    let copy = add(&offsets, 0)
         .filter(|new| new.len() <= size + COPY_ROOM)
-        .and_then(|_| {
-            let to = host_sys::mem::sys_alloc((size + COPY_ROOM) as u64, 0x100)?;
+        .and_then(|probe| {
+            let to = host_sys::mem::sys_alloc(probe.len() as u64, 0x100)?;
             layout::rebase(&mut old, at, to);
-            let new = layout::add_slots(&old, to)?;
+            let new = add(&old, to)?;
             mem::write_bytes(to, 0, &new).then_some(to)
         })
         .unwrap_or(0);
     if copy == 0 {
-        host_sys::log::warn(
-            "pause menu: its System page's layout is not the one known: the mods' buttons are not shown",
-        );
+        host_sys::log::warn("pause menu: no extension for this native layout");
     }
     state().layouts.push((hash, copy));
     copy
@@ -485,7 +501,7 @@ fn memory() -> Option<u64> {
     if kept != 0 {
         return Some(kept);
     }
-    let m = host_sys::mem::sys_alloc(SLOT_BYTES * SLOTS as u64, 16)?;
+    let m = host_sys::mem::sys_alloc(SLOT_BYTES * (SLOTS + layout::TAB_NAMES.len()) as u64, 16)?;
     for (slot, name) in layout::NAMES.iter().enumerate() {
         mem::write_bytes(m + SLOT_BYTES * slot as u64, NAME_AT, name.as_bytes()).then_some(())?;
         mem::write_bytes(m + SLOT_BYTES * slot as u64, SOUND_AT, DECIDE_SOUND).then_some(())?;
@@ -494,22 +510,24 @@ fn memory() -> Option<u64> {
     Some(m)
 }
 
-/// The label given to each text box of the part (the text and its shadow).
-fn set_label(c: &mut impl Caller, part: u64, at: u64, label: &str) -> Result<(), GameCallError> {
+fn label_record(at: u64, label: &str) -> Option<u64> {
     let mut text = [0u8; LABEL_MAX + 1];
-    text[..label.len()].copy_from_slice(label.as_bytes());
+    text.get_mut(..label.len())?.copy_from_slice(label.as_bytes());
     let record = at + RECORD_AT;
-    if !(mem::write_bytes(at, TEXT_AT, &text)
+    (mem::write_bytes(at, TEXT_AT, &text)
         && mem::write::<u64>(record, 0, at + TEXT_AT)
         && mem::write::<u32>(record, 8, label.len() as u32)
         && mem::write::<u64>(record, 16, u64::MAX))
-    {
-        return Ok(());
-    }
+    .then_some(record)
+}
+
+/// The label given to each text box of the part (the text and its shadow).
+fn set_label(c: &mut impl Caller, part: u64, at: u64, label: &str) -> Result<(), GameCallError> {
     let tree = call1(c, PART_LAYOUT, "a part's layout", &[part + PART_BODY])?;
     if tree == 0 {
         return Ok(());
     }
+    let Some(record) = label_record(at, label) else { return Ok(()) };
     let panes = mem::read::<u16>(tree, LAYOUT_COUNT).unwrap_or(0).min(64);
     for i in 0..panes {
         let pane = call1(c, LAYOUT_PANE, "a layout's pane", &[tree, u64::from(i)])?;
@@ -518,6 +536,17 @@ fn set_label(c: &mut impl Caller, part: u64, at: u64, label: &str) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// The tab already knows its visible Plus text pane. A failed write must leave the slot unbound.
+pub(crate) fn set_tab_label(c: &mut impl Caller, pane: u64, slot: usize, label: &str) -> Result<bool, GameCallError> {
+    if !mem::read::<u32>(pane, PANE_FLAGS).is_some_and(|f| (f >> 22) & 0xf == TEXT_BOX) {
+        return Ok(false);
+    }
+    let Some(base) = memory() else { return Ok(false) };
+    let Some(record) = label_record(base + (SLOTS + slot) as u64 * SLOT_BYTES, label) else { return Ok(false) };
+    call1(c, SET_TEXT, "a tab's text", &[pane, record, 0])?;
+    Ok(true)
 }
 
 /// Shows each taken slot of the page and makes its button. A slot with none stays as the layout has it: hidden.
@@ -580,8 +609,14 @@ pub(crate) fn on_layout(cx: &mut SiteCx<'_, '_>) -> i32 {
     let g = cx.guest();
     let (data, name) = (g.x(0), g.x(25));
     let mut b = [0u8; 16];
-    if data != 0 && mem::read_bytes(name, 0, &mut b) && &b == b"PaSystemMenu_00\0" {
-        let copy = edited(data);
+    if data != 0 && mem::read_bytes(name, 0, &mut b) {
+        let copy = if &b == b"PaSystemMenu_00\0" {
+            edited(data, layout::add_slots)
+        } else if b.starts_with(b"MenuOverlay_00\0") {
+            edited(data, layout::add_tabs)
+        } else {
+            0
+        };
         if copy != 0 {
             g.set_x(0, copy);
         }
@@ -592,6 +627,7 @@ pub(crate) fn on_layout(cx: &mut SiteCx<'_, '_>) -> i32 {
 /// `pauseButtons.screen` (entry): the pause screen (x0) being set up.
 pub(crate) fn on_screen(cx: &mut SiteCx<'_, '_>) -> i32 {
     let screen = cx.guest().x(0);
+    crate::menus::pause_scene_started(screen);
     let mut s = state();
     s.page = Page { screen, ..Page::default() };
     // (a press made before this page is not this page's)
@@ -680,6 +716,7 @@ fn relabel_page(c: &mut impl Caller) -> Result<(), GameCallError> {
 /// `pauseButtons.gone` (entry): a screen (x0) being destroyed.
 pub(crate) fn on_gone(cx: &mut SiteCx<'_, '_>) -> i32 {
     let screen = cx.guest().x(0);
+    crate::menus::pause_scene_gone(screen);
     let mut s = state();
     if screen != 0 && screen == s.page.screen {
         s.page = Page::default();
@@ -695,12 +732,9 @@ mod tests {
 
     use super::*;
 
-    /// The tests share the module's one state.
-    static ONE: Mutex<()> = Mutex::new(());
-
     /// Two buttons, keys 5 and 6, on a page's parts 0x10 and 0x20.
     fn two_on_a_page() -> std::sync::MutexGuard<'static, ()> {
-        let one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+        let one = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         host_sys::fake::reset();
         {
             let mut s = state();
@@ -712,6 +746,15 @@ mod tests {
         assert!(add(6, &"é".repeat(40)));
         state().page = Page { screen: 7, parts: [0x10, 0x20], keys: [5, 6], ..Page::default() };
         one
+    }
+
+    #[test]
+    fn a_parked_system_cursor_does_not_take_a_from_the_pause_body() {
+        let _one = two_on_a_page();
+        note(0x10, true);
+        let s = state();
+        assert_eq!(slot_of(&s, true), 0);
+        assert_eq!(slot_of(&s, false), 1);
     }
 
     #[test]
@@ -892,6 +935,25 @@ mod tests {
         assert_eq!(frame(false), [5], "given as it ended");
         assert!(frame(false).is_empty(), "once");
         assert!(effects_step(&mut state()).is_empty(), "once");
+    }
+
+    #[test]
+    fn revoking_a_system_button_cancels_decide_and_input_while_suspended() {
+        let _one = two_on_a_page();
+        a_button_to_press();
+        assert!(host_sys::fake::press_menu_button());
+        assert_eq!(effects_step(&mut state()).len(), 1);
+        set_grant(5, false);
+        show(5, true);
+        assert!(!shown(&state(), 5));
+        assert!(shown(&state(), 6));
+        decide_ends();
+        assert!(host_sys::fake::press_menu_button());
+        set_grant(5, true);
+        assert!(effects_step(&mut state()).is_empty());
+        assert!(frame(false).is_empty());
+        assert!(host_sys::fake::press_menu_button());
+        assert_eq!(frame(false), [5]);
     }
 
     #[test]

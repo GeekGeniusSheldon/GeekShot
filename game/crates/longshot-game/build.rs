@@ -17,7 +17,7 @@ struct Found {
     json: PathBuf,
     /// Its crate's name in Rust, `sysmod_<name>` with `_` for `-`; `None` for declarations alone.
     krate: Option<String>,
-    /// Its `src/hooks.rs` has `ENGINE_CALLBACKS` (engine callbacks on its outcome sites).
+    /// Its `src/hooks.rs` has `ENGINE_CALLBACKS` (callbacks installed at startup).
     engine: bool,
 }
 
@@ -214,7 +214,7 @@ fn render(found: &[Found]) -> String {
         .collect();
     let _ = writeln!(
         o,
-        "/// The built-in mods' engine callbacks on their outcome sites (each crate's `hooks::ENGINE_CALLBACKS`).\n\
+        "/// The built-in mods' engine callbacks (each crate's `hooks::ENGINE_CALLBACKS`).\n\
          pub static NATIVE_ENGINE: [&[(&str, game_sites::SiteFn)]; {}] = [{}];",
         engine.len(),
         engine.join(", ")

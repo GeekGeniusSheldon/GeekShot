@@ -473,6 +473,11 @@ impl Perms {
         self.follow();
     }
 
+    /// The live test runner, if any. Its UI has its own owner outside the mods' load order.
+    pub(crate) fn runner_id(&self) -> Option<&str> {
+        self.runners.keys().next().map(String::as_str)
+    }
+
     /// The runner's setup calls the game (`true`) or no longer: whether it did before.
     pub fn runner_setup(&mut self, runner: &str, on: bool) -> bool {
         let Some(r) = self.runners.get_mut(runner) else { return false };
@@ -797,6 +802,22 @@ impl Perms {
         }
         self.follow();
         out
+    }
+
+    /// Runners with their own controls whose grants follow this mod's, including on stop and restart.
+    pub(crate) fn followers<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        self.runners.iter().filter_map(move |(runner, r)| (r.of == id).then_some(runner.as_str()))
+    }
+
+    /// Applied changes in order, for surfaces that must update before the first script event of this frame.
+    /// A runner owns its own controls but follows its mod's grants. Include each switch, even if a later
+    /// one in this frame restores the grant, so withdrawing it cancels pending input.
+    pub(crate) fn changes_to(&self, permission: Permission) -> impl Iterator<Item = (&str, bool)> {
+        let changes = self.changed.iter().filter(move |(_, name, _)| *name == ManifestPermission::Plain(permission));
+        changes.flat_map(move |(id, _, on)| {
+            let followers = self.followers(id).map(move |runner| (runner, *on));
+            std::iter::once((id.as_str(), *on)).chain(followers)
+        })
     }
 
     /// `permissions.changed`, each running mod's own, after `update` and `settings.changed`: (mod, its payload).

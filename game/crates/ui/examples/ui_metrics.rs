@@ -11,6 +11,7 @@
 //!   most and its largest upload, the repacks, and an unchanged present's CPU time (skipped, and said so, when no
 //!   system font has the ideographs);
 //! - `nav`: the controller's Down and Right over a 20 x 10 grid of controls: a step's CPU time;
+//! - `pause_grid`: a stationary pointer over the same grid on a registered pause page;
 //! - `pictures`: CJK and Arabic lines drawn by the reference renderer into `<folder>/ui_cjk_arabic.png`.
 //!
 //! The system's fonts are read for CJK and Arabic (Noto CJK, Noto Sans Arabic, or Windows' own): with none, their
@@ -19,12 +20,12 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use game_ui::core::{Core, Msg};
-use game_ui::input::{Input, nav};
+use game_ui::core::{Core, Host, Msg};
+use game_ui::input::{Input, flag, nav};
 use game_ui::shadow::{Grants, Shadow};
 use serde_json::{Value, json};
 
-const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true };
+const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true, pause: true };
 
 struct Ui {
     core: Core,
@@ -275,12 +276,16 @@ fn short_scan() {
     );
 }
 
-fn nav_grid() {
+fn grid(pause: bool) -> Ui {
     let mut u = Ui::new(1920, 1080);
     let mut ops = vec![
         json!(["style", 1, {"flexDirection": "row", "flexWrap": "wrap", "gap": 8, "size": {"width": 1400}}]),
         json!(["style", 2, {"size": {"width": 60, "height": 40}, "focus": {"background": "$accent"}}]),
-        json!(["create", 1, "Window", {"title": "Grid", "width": 1460}]),
+        if pause {
+            json!(["create", 1, "Box", null])
+        } else {
+            json!(["create", 1, "Window", {"title": "Grid", "width": 1460}])
+        },
         json!(["create", 2, "Box", {"style": 1}]),
         json!(["insert", 1, 2, 0]),
     ];
@@ -288,8 +293,17 @@ fn nav_grid() {
         ops.push(json!(["create", 10 + k, "Pressable", {"style": 2}]));
         ops.push(json!(["insert", 2, 10 + k, 0]));
     }
-    ops.push(json!(["mount", 1, "window", {"focus": true}]));
+    ops.push(if pause {
+        json!(["mount", 1, "pause", {"id": "grid"}])
+    } else {
+        json!(["mount", 1, "window", {"focus": true}])
+    });
     u.commit(&Value::Array(ops));
+    u
+}
+
+fn nav_grid() {
+    let mut u = grid(false);
     u.tick(&Input::default());
     u.tick(&Input::default());
     let mut d = 0;
@@ -299,6 +313,27 @@ fn nav_grid() {
         u.tick(&Input { nav: dir, ..Input::default() });
     });
     println!("{}", json!({"measure": "nav", "controls": 200, "step_present_us": step, "focused": u.core.focused().1}));
+}
+
+fn pause_grid() {
+    let mut u = grid(true);
+    let mut input = Input {
+        flags: flag::HOSTED | flag::POINTER_IN,
+        host: Some(Host { rect: [120.0, 110.0, 1800.0, 970.0], ..Host::pause("metrics".into(), "grid", Some(1)) }),
+        dt: 1.0 / 60.0,
+        ..Input::default()
+    };
+    u.tick(&input);
+    let target = (1, 209);
+    input.pointer = u.core.middle_of(target).expect("the last cell of the grid");
+    for _ in 0..10 {
+        u.tick(&input);
+    }
+    assert_eq!(u.core.hovered(), Some(target));
+    let idle = time(1000, || {
+        u.tick(&input);
+    });
+    println!("{}", json!({"measure": "pause_grid", "controls": 200, "idle_present_us": idle}));
 }
 
 fn pictures(dir: &str) {
@@ -331,6 +366,7 @@ fn main() {
     let dir = std::env::args().nth(1).unwrap_or_else(|| ".".into());
     idle_and_menu();
     nav_grid();
+    pause_grid();
     cjk_4k();
     atlas_repack();
     short_scan();

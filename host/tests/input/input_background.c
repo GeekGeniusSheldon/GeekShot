@@ -67,8 +67,9 @@ typedef long LONG;   /* (the note layer's words: production gets it from windows
 static int key_bind[HOS_KEY_N][2], pad_raw_now;   /* (the keys-only controls after the Switch's buttons) */
 typedef int SRWLOCK;   /* (host/nn_hid.c guards the pad table with these since #1990) */
 #define SRWLOCK_INIT 0
-static void AcquireSRWLockExclusive(SRWLOCK *p) { (void)p; }   /* (hos_hid_tap's) */
-static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; }
+static int locks_held;
+static void AcquireSRWLockExclusive(SRWLOCK *p) { (void)p; locks_held++; }
+static void ReleaseSRWLockExclusive(SRWLOCK *p) { (void)p; locks_held--; }
 static int pad_bind[HOS_KEY_N][2] = { [HOS_KEY_TOGGLE_HUD] = {-1, -1}, [HOS_KEY_SPRINT] = {-1, -1} };
 static LONG hud_bind_generation;
 static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_snapshot_active;
@@ -96,10 +97,19 @@ int hos_control_input(uint64_t *buttons, int32_t stick[4]) {
         if (bridge_stick[i]) stick[i] = bridge_stick[i];
     return bridge_active;
 }
-/* (no recording and no playback here: every read is the player's, and each one is offered to the recording once) */
-static int movie_begins, movie_ends;
-int hos_input_movie_begin(MoviePad *given) { (void)given; movie_begins++; return 0; }
-void hos_input_movie_end(const MoviePad *p) { (void)p; movie_ends++; CHECK(movie_ends == movie_begins); }
+static int movie_begins, movie_ends, movie_read, movie_active;
+static MoviePad movie_pad;
+int hos_input_movie_active(void) {
+    /* A live read must join the same handoff before it decides the movie is off. */
+    CHECK(locks_held > 0);
+    return movie_active;
+}
+int hos_input_movie_begin(MoviePad *given) {
+    if (movie_read) *given = movie_pad;
+    else movie_begins++;
+    return movie_read;
+}
+void hos_input_movie_end(const MoviePad *p) { movie_pad = *p; movie_ends++; CHECK(movie_ends == movie_begins); }
 static void *at(uint64_t address) { CHECK(address <= 512 - 8); return memory + address; }
 #define GP(a) at(a)
 static void *hos_guest_range(uint64_t a, uint64_t n) { return a <= 512 && n <= 512 - a ? memory + a : NULL; }
@@ -261,7 +271,23 @@ static int game_setting_get(const char *key) { (void)key; return 0; }
 static void game_setting_set(const char *key, int value) { (void)key; (void)value; }
 static void hos_pad_hook(int connected, uint64_t *buttons, int32_t stick[4]) { (void)connected; (void)buttons; (void)stick; }
 static void oc_track(uint64_t word) { (void)word; }
-static void game_menu_input(uint64_t buttons) { (void)buttons; }
+static uint64_t menu_consumed;
+static int menu_reads;
+static int menu_cancels;
+static uint64_t menu_direction;
+static int menu_stick, menu_reorder;
+static int game_pause_page_interactive(void) { return menu_stick; }
+typedef struct { uint64_t buttons; int consume_left; } GameMenuInput;
+static GameMenuInput game_menu_input(uint64_t buttons, int playback, int cancel, uint64_t left, int reorder) {
+    CHECK(locks_held > 0);
+    CHECK(playback == (movie_read == MOVIE_PLAY_PAD));
+    CHECK(!cancel || playback);
+    menu_cancels += cancel;
+    menu_reads++;
+    menu_direction = left;
+    menu_reorder = reorder;
+    return (GameMenuInput){buttons & ~menu_consumed, menu_stick};
+}
 #include <math.h>
 #include "host/stick_filter.h"
 #include "host/kmap_down.h"
@@ -277,6 +303,7 @@ static void packet4(uint64_t buttons, int32_t lx, int32_t ly, int32_t rx, int32_
     G32(16) = NPAD_NO1;
     memset(memory + 64, 0xa5, 2 * STATE_SIZE + 8);
     npad_states(&context);
+    CHECK(locks_held == 0);
     CHECK(context.x[0] == 2);
     CHECK(!input_snapshot_active);   /* (the report done, the copy is let go) */
     expected_sampling++;
@@ -317,8 +344,115 @@ static void stick_directions_case(void) {
         bridge_buttons = a | 1ULL << dpad[k];
         packet4(bridge_buttons, 0, 32767, 0, 0);
     }
+    /* A hosted pause page consumes Confirm. The state and the reported buttons must both still carry Back. */
+    movie_active = 1;
+    menu_consumed = a;
+    menu_stick = 1;
+    bridge_stick[2] = 12345;
+    bridge_buttons = a | 1ULL << B_B;
+    packet4(1ULL << B_B, 0, 0, 12345, 0);
+    CHECK(menu_direction == (1ULL << B_UP));
+    CHECK(movie_pad.stick[1] == 32767);
+    CHECK(hos_hid_given == (1ULL << B_B));
+    /* A second read in the recording must repeat the first filtered answer even after the menu changes.
+       Playback starts the next frame with the same unfiltered buttons and a fresh routing decision. */
+    CHECK(movie_pad.bits == bridge_buttons);
+    const int first = menu_reads;
+    hos_hid_given = 0;   /* a repeat must use the movie's cached answer */
+    movie_read = MOVIE_REPEAT_PAD;
+    menu_consumed = 0;
+    menu_stick = 0;
+    packet4(1ULL << B_B, 0, 0, 12345, 0);
+    CHECK(hos_hid_given == (1ULL << B_B));
+    CHECK(menu_reads == first);
+    movie_read = MOVIE_PLAY_PAD;
+    movie_pad.pause_cancel = 1;
+    movie_pad.reorder = 1;
+    packet4(bridge_buttons, 0, 32767, 12345, 0);
+    CHECK(menu_reorder);
+    movie_read = MOVIE_REPEAT_PAD;
+    menu_consumed = a;
+    packet4(bridge_buttons, 0, 32767, 12345, 0);
+    CHECK(menu_reads == first + 1);
+    CHECK(menu_cancels == 1);
+    movie_read = MOVIE_PLAY_PAD;
+    movie_pad.pause_cancel = MOVIE_CANCEL_BEFORE;
+    packet4(1ULL << B_B, 0, 32767, 12345, 0);
+    CHECK(menu_cancels == 1 + MOVIE_CANCEL_BEFORE);
+    movie_read = MOVIE_MERGE;
+    movie_active = 0;
+    menu_consumed = 0;
     memset(bridge_stick, 0, sizeof bridge_stick);
     bridge_buttons = 0, bridge_active = 0;
+    key_bind[B_X][1] = 0x20;
+    held_keys[0x11] = held_keys[0x20] = 1;
+    packet(1ULL << B_X, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+    movie_active = menu_stick = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && movie_pad.reorder);
+    /* A replay that skipped the first frame still samples the held chord. */
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && movie_pad.reorder);
+    movie_read = MOVIE_PLAY_PAD;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder);
+    movie_read = MOVIE_MERGE;
+    movie_active = 0;
+    held_keys[0x11] = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x11] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);   /* Space never came up */
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+
+    /* A text field takes the keyboard with both keys held. Giving focus
+       back cannot restart the chord, even before Ctrl comes up. */
+    held_keys[0x11] = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder);
+    menu_open = 1;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 1;
+    held_keys[0x11] = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    menu_open = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder);
+    held_keys[0x20] = menu_stick = 0;
+    packet(0, 0, 0, 0);
+    held_keys[0x20] = 1;
+    packet(1ULL << B_X, 0, 0, 0);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+
+    /* A second HUD binding on Space must respect a page's chord even after Ctrl comes up. */
+    hud_on_mouse = 1;
+    key_bind[HOS_KEY_TOGGLE_HUD][1] = 0x20;
+    packet(0, 0, 0, 0);
+    const int toggles = hud_toggles;
+    menu_stick = held_keys[0x11] = held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(menu_reorder && hud_toggles == toggles);
+    held_keys[0x11] = menu_stick = 0;
+    packet(0, 0, 0, 0);
+    CHECK(!menu_reorder && hud_toggles == toggles);
+    held_keys[0x20] = 0;
+    packet(0, 0, 0, 0);
+    held_keys[0x20] = 1;
+    packet(0, 0, 0, 0);
+    CHECK(hud_toggles == toggles + 1);
+    held_keys[0x20] = hud_on_mouse = key_bind[HOS_KEY_TOGGLE_HUD][1] = 0;
+    hud_toggles = toggles;
     packet(0, 0, 0, 0);
 }
 

@@ -324,6 +324,12 @@ typedef struct GameBinds {
     uint8_t sprint_toggle;
 } GameBinds;
 
+// The native buttons and whether the pause body owns the left stick for this read.
+typedef struct GameMenuInput {
+    uint64_t buttons;
+    int consume_left;
+} GameMenuInput;
+
 // `GameSettingRow` of `game.h`.
 typedef struct GameSettingRow {
     const char *key;
@@ -1100,10 +1106,13 @@ int game_note_kind(void);
 // game reads, and whether the game listens on the microphone now ([`game_core::ocarina::notes`]). The input thread.
 void game_ocarina_notes(uint64_t held, int mic);
 
-// The buttons the game reads, each controller read (`host/nn_hid.c` `npad_states`): the presses that close the panel of
-// Key Items, Threads of Time and the Map drop a page turn the mouse's wheel has waiting
-// ([`game_core::menus::buttons`]). The input thread.
-void game_menu_input(uint64_t buttons);
+// Check a keyboard chord before the host translates Space to its ordinary controller binding.
+int game_pause_page_interactive(void);
+
+// On the input thread, cancel pending wheel turns when a panel closes and route pause controls to
+// the active page. A playback cancellation can precede this pad, follow it, or both.
+// The stick direction uses the corresponding D-pad bit without changing the native button word.
+struct GameMenuInput game_menu_input(uint64_t buttons, int playback, int pause_cancel, uint64_t left, int reorder);
 
 // The host's `GetSystemTick` was called (`host/hos_thread.c`), returning to `lr` with `x19` as the caller left it:
 // the game side finds its graphics module at that module's frame-end clock read, for the real-time step. Any game

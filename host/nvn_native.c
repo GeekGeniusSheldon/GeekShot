@@ -2295,6 +2295,9 @@ static void inline_recording(nvn_cmd *o, uint64_t h) {
         memcpy(&hd, r->cur + at, sizeof hd);
         if (hd.size < 8) break;
         if (hd.op == NOP_BIND_PROGRAM) hw -= hd.size - (8 + sizeof(nvn_p_bind_program));
+        if ((hd.op == NOP_DRAW && hd.size == sizeof hd + sizeof(nvn_p_pause_draw)) ||
+            (hd.op == NOP_DRAW_IDX && hd.size == sizeof hd + sizeof(nvn_p_pause_draw_idx)))
+            hw -= sizeof(uint64_t);   /* the host's page marker */
         at += hd.size;
     }
     r->cur += n;
@@ -2767,13 +2770,47 @@ NV(nvnCommandBufferSetPrimitiveRestart) {
     nvn_p_restart *r = REC(CB(P(0)), NOP_PRIMITIVE_RESTART, nvn_p_restart);
     r->enable = BOOL(1), r->index = I(2);
 }
+static _Thread_local uint64_t pause_header_frame, pause_header_caller, pause_header_page;
+
+void hos_nvn_pause_body_before(uint64_t frame, uint64_t page) {
+    pause_header_frame = frame;
+    pause_header_page = page;
+    pause_header_caller = frame && !(frame & 7) && hos_mem_region(frame, 8) ? G64(frame) : 0;
+}
+static uint64_t take_pause_body(Ctx *c, int count) {
+    if (!pause_header_frame || count <= 0) return 0;
+    // The picture can return to the layout renderer before it emits its batched NVN draw.
+    const uint64_t header = pause_header_frame, caller_frame = pause_header_caller;
+    pause_header_frame = 0;
+    uint64_t fp = c->x[29], lo = 0, len = 0;
+    hos_ctx_stack(c, &lo, &len);
+    for (int i = 0; i < 8 && fp && !(fp & 7) && len >= 16 && fp >= lo && fp - lo <= len - 16; ++i) {
+        if (fp == header || fp == caller_frame) return pause_header_page;
+        if (fp > caller_frame && fp > header) break;
+        if (!hos_mem_region(fp, 8)) break;
+        const uint64_t caller = G64(fp);
+        if (caller <= fp) break;
+        fp = caller;
+    }
+    return 0;
+}
+
+static nvn_p_draw *array_draw(Ctx *c) {
+    nvn_cmd *o = CB(P(0));
+    const uint64_t page = take_pause_body(c, I(3));
+    if (!page) return REC(o, NOP_DRAW, nvn_p_draw);
+    nvn_p_pause_draw *r = REC(o, NOP_DRAW, nvn_p_pause_draw);
+    r->page = page;
+    hw_fix(o, o->last_rec - sizeof r->page);
+    return &r->draw;
+}
 NV(nvnCommandBufferDrawArrays) {
-    nvn_p_draw *r = REC(CB(P(0)), NOP_DRAW, nvn_p_draw);
+    nvn_p_draw *r = array_draw(c);
     r->prim = I(1), r->first = I(2), r->count = I(3), r->instances = 1;
 }
 NV(nvnCommandBufferDrawArraysInstanced) {
     if (I(5) <= 0) return;   /* no instances: nothing */
-    nvn_p_draw *r = REC(CB(P(0)), NOP_DRAW, nvn_p_draw);
+    nvn_p_draw *r = array_draw(c);
     r->prim = I(1), r->first = I(2), r->count = I(3), r->base_instance = I(4), r->instances = I(5);
 }
 /* HOS_NVN_WATCH_DRAW=<index count> (debugging): who records indexed draws of that size (the first 60, call chains);
@@ -2799,7 +2836,13 @@ static void watch_draw(Ctx *c, int count) {
 static void draw_idx(Ctx *c, int base_vertex, int base_instance, int instances, uint64_t hw) {
     nvn_cmd *o = CB(P(0));
     watch_draw(c, I(3));
-    nvn_p_draw_idx *r = REC(o, NOP_DRAW_IDX, nvn_p_draw_idx);
+    const uint64_t page = take_pause_body(c, I(3));
+    nvn_p_draw_idx *r;
+    if (page) {
+        nvn_p_pause_draw_idx *marked = REC(o, NOP_DRAW_IDX, nvn_p_pause_draw_idx);
+        marked->page = page;
+        r = &marked->draw;
+    } else r = REC(o, NOP_DRAW_IDX, nvn_p_draw_idx);
     r->prim = I(1), r->itype = I(2), r->count = I(3), r->ibuf = U64(4);
     r->base_vertex = base_vertex, r->base_instance = base_instance, r->instances = instances;
     hw_fix(o, hw);

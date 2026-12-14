@@ -74,8 +74,14 @@ function fakeMods(game: FakeGame): void {
 
 export default {
   "cost: opened with many mods, read again, each tab and mod switched to, under the ceilings": async (game, assert) => {
+    game.devMode = true;
     fakeMods(game);
+    game.addMod("test/pause-cost");
+    game.enterMap("test-field");
     await game.frames(2);
+    game.menu.openPause({ owner: "test/pause-cost", id: "page-0" });
+    assert.equal(game.menu.pausePages.length, 20);
+    assert.equal(game.menu.pauseFooter.length, 40);
     const steps: string[] = [];
     let switchMost = 0;
     const switched = (what: string, ms: number) => {
@@ -96,8 +102,18 @@ export default {
     const steady = medianSince(game, from);
     // (each tab, and back to Mods; then other mods beside the table)
     const tabs = game.ui.find({ kind: "Tabs" });
-    for (const [i, name] of [[1, "log"], [2, "frame"], [0, "mods"]] as const)
-      switched(name, await least(game, 6, () => game.ui.change(tabs, i), () => game.ui.change(tabs, (i + 1) % 3)));
+    for (const [i, name] of [[1, "log"], [2, "frame"], [3, "pause"], [0, "mods"]] as const) {
+      switched(name, await least(game, 6, () => game.ui.change(tabs, i), () => game.ui.change(tabs, (i + 1) % 4)));
+      if (i === 3) {
+        assert.equal(game.ui.find({ kind: "List", focusKey: "pause-pages" }).props?.selected, 4);
+        assert.ok(game.ui.findAll({ kind: "List" }).some(list => game.ui.text(list).includes("Inspect entry 0")));
+        // The middle frame is usually idle. Include a live snapshot in every sample at 4 Hz.
+        let refresh = Infinity;
+        for (let k = 0; k < SAMPLES; k++)
+          refresh = Math.min(refresh, await cost(game, 18, () => {}));
+        switched("pause refresh", refresh);
+      }
+    }
     game.ui.change(tabs, 1);
     await game.frames(6);
     from = game.scriptTime.frames.length;

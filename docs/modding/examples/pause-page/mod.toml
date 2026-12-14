@@ -1,0 +1,13 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/pause-page-test"
+name = "Pause page test"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+permissions = ["ui.pausemenu"]
+requires = ["game.pauseMenu.addPage"]
+
+[game]
+builds = ["*"]

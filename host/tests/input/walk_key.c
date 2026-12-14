@@ -147,6 +147,7 @@ static int mouse_stick(int32_t *x, int32_t *y, int pointing) {
     *x = mouse_right[0], *y = mouse_right[1];
     return 1;
 }
+int game_pause_page_interactive(void) { return 0; }
 #include "cut/walk_read_input.inc"
 
 static int fails;
@@ -155,7 +156,9 @@ static uint64_t buttons;
 static int32_t st[4];
 static void poll(void) {
     uint64_t taps = 0;
-    read_input(&buttons, &taps, st);
+    int reorder = 0;
+    read_input(&buttons, &taps, st, &reorder);
+    CHECK(!reorder);
     CHECK(oc_consumed_pads == 0);   /* the inactive note layer must not consume the controller while walking */
     /* Sprint's Toggle as the controls left it (on by default: it does nothing with the Sprint row off, as here); no
        exclusive input in these cases */

@@ -55,7 +55,9 @@ static void say(const char* step, const std::string& what) { said[step] = what; 
 static std::string n3(int a, long long b, long long c) { return std::to_string(a) + " " + std::to_string(b) + " " + std::to_string(c); }
 static void run_presents() {
     async = true;
+    present_pause_display = 11;
     render_thread_present(Job{1000, 250});
+    CHECK(present_pause_display == 0);
     say("render", n3(holds, held_at, held_wait));
     say("elsewhere", std::to_string(elsewhere));
     async = false;

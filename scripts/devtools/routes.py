@@ -8,8 +8,8 @@
 
 A route is recorded by the game itself (host/input_movie.c, HOS_INPUT_ROUTE=1) from a repository save's load: the
 controller, motion, the mouse camera's turns, the Debug tools' actions and rows, the loads (anchors), Link's positions
-and the camera's angles, as numbers. Nothing in it is read from the game's files or memory words: no guest words (the
-camera's state block, its inputs), no addresses (the menu mouse's screens and buttons), no texts but the format's. That
+and the camera's angles, as numbers, plus stock pause tab names. A route holds no guest words (the camera's state
+block, its inputs), no addresses (the menu mouse's screens and buttons), no texts but the format's. That
 is what `check` holds it to, as tests/py/test_routes.py does in CI, so a route can be committed like a play profile.
 """
 import argparse
@@ -37,7 +37,8 @@ HEADER_TEXT = {"format": re.compile(r"^ls-input-recording/2$"), "source": re.com
                "map": re.compile(r"^[0-9A-Za-z_-]{0,48}$"), "age": re.compile(r"^(child|adult|)$"),
                "profile": re.compile(r"^(route|full)$"), "save": re.compile(r"^[a-z0-9-]*$")}
 LINES = {
-    "pad": {"f", "cmd", "frames", "bits", "buttons", "lx", "ly", "rx", "ry", "fl", "fc", "fh"},
+    "pad": {"f", "cmd", "frames", "bits", "buttons", "lx", "ly", "rx", "ry", "fl", "fc", "fh", "cancel", "reorder"},
+    "tab": {"f", "cmd", "page"},
     "cam": {"f", "cmd", "n", "i", "native", "free", "held", "dyaw", "dpitch"},
     "gyro": {"f", "cmd", "c", "i", "live", "top", "upto"},
     "motion": {"f", "cmd", "n", "dt", "v"},
@@ -48,7 +49,7 @@ LINES = {
     "option": {"f", "cmd", "id", "v"},
     "anchor": {"f", "cmd", "n", "gap"},
 }
-TEXT = {"bits", "buttons", "fl", "fc"}   # (the only strings a line may hold besides cmd: hex words and button names)
+TEXT = {"bits", "buttons", "fl", "fc"}   # Hex words and button names. Stock pause tab names are checked separately.
 HEX = re.compile(r"^0x[0-9a-f]{1,16}$")
 BUTTONS = re.compile(r"^([A-Z]{1,5}|b[0-9]{1,2})(\+([A-Z]{1,5}|b[0-9]{1,2}))*$|^$")
 SAVE_NAME = re.compile(r"^[a-z0-9-]+$")
@@ -105,6 +106,7 @@ def check_lines(lines, saves=SAVES):
                 problems.append("the header: %s is not what the game writes there" % k)
         elif k in HEADER and not number(v):
             problems.append("the header: %s is not a number" % k)
+    last_tab_frame = 0
     for n, text in enumerate(lines[1:], 2):
         if not text.strip():
             continue
@@ -120,8 +122,23 @@ def check_lines(lines, saves=SAVES):
         extra = set(e) - LINES[cmd]
         if extra:
             problems.append("line %d (%s): fields a route does not hold: %s" % (n, cmd, ", ".join(sorted(extra))))
+        if cmd == "tab":
+            if e.get("page") not in ("collection", "equipment", "items", "system"):
+                problems.append("line %d (tab): page must name a stock pause tab" % n)
+            frame = e.get("f")
+            if type(frame) is not int or not 0 <= frame <= 0x7fffffff:
+                problems.append("line %d (tab): invalid frame" % n)
+            elif frame < last_tab_frame:
+                problems.append("line %d (tab): frame %d is before the previous tab frame %d" % (n, frame, last_tab_frame))
+            else:
+                last_tab_frame = frame
+            continue
         for k, v in e.items():
             if k == "cmd":
+                continue
+            if cmd == "pad" and k in ("cancel", "reorder"):
+                if type(v) is not int or v not in (0, 1):
+                    problems.append("line %d (pad): %s must be the integer 0 or 1" % (n, k))
                 continue
             if k in TEXT:
                 ok = isinstance(v, str) and (BUTTONS.match(v) if k == "buttons" else HEX.match(v))

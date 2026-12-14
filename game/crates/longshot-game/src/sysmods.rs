@@ -28,6 +28,11 @@ pub extern "C" fn game_minimap_input(buttons: u64, enabled: c_int, mode: c_int, 
     buttons
 }
 
+/// Whether the pause UI needs the widescreen mod's letterbox correction.
+pub(crate) fn pause_letterbox() -> bool {
+    sysmod_widescreen::state::pause_letterbox()
+}
+
 // ---- Sprint and Walk (host/nn_hid.c) ----
 
 /// One read of the controllers (`host/nn_hid.c`'s, on its thread): the buttons the game gets, with Sprint's dash held,

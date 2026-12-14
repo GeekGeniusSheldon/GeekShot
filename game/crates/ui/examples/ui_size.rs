@@ -17,7 +17,7 @@ fn main() {
         ["create", 3, "Canvas", null], ["draw", 3, [["circle", 10, 10, 8, "$accent", null, 2]]],
         ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]
     ]);
-    let all = Grants { hud: true, window: true, settings: true, world: true };
+    let all = Grants { hud: true, window: true, settings: true, world: true, pause: true };
     let changes = Shadow::default().commit(&batch, all, &|_| Ok(())).unwrap_or_default();
     let mut core = Core::new();
     core.apply(Msg::Batch { mod_serial: 1, id: Arc::from("size"), name: Arc::from("size"), changes });

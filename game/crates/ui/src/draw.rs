@@ -13,7 +13,7 @@
 //! encodes them for its target (sRGB, or scaled to the paper white's nits for HDR).
 
 /// `MKW_UI_VERSION`: the layout of every struct below.
-pub const VERSION: u32 = 16;
+pub const VERSION: u32 = 17;
 
 /// A quad's kind (`MKW_UI_QUAD_*`).
 pub mod quad {
@@ -56,6 +56,14 @@ pub mod root {
     /// A window popped out (`Input::popouts`): drawn into its own system window, its batches in that window's pixels
     /// (its top-left at 0, 0), never over the game's picture.
     pub const POPOUT: u32 = 5;
+    /// The registered pause page's body, clipped to the native menu template.
+    pub const PAUSE: u32 = 6;
+    /// The shared pause footer, drawn after the body.
+    pub const PAUSE_FOOTER: u32 = 7;
+    /// Passive pause artwork and overflow captions, visible only with the native pause header.
+    pub const PAUSE_HEADER: u32 = 8;
+    /// Only the background behind the native Back label. Its bounds in UI pixels are in `RootGroup::rect`.
+    pub const PAUSE_BACK: u32 = 9;
 }
 
 /// `MkwUiRoot` (88 bytes): one root's batches (and its slots' fillers'), and how the renderer places them.
@@ -119,8 +127,8 @@ pub struct Quad {
     pub border_color: [f32; 4],
     /// Its corners' radii, pixels: top-left, top-right, bottom-right, bottom-left.
     pub radii: [f32; 4],
-    /// Its border's widths, pixels, inside its box: left, top, right, bottom (SHAPE; 0 none). The fill's edge is the
-    /// rounded rect inset by them, its radii [`inner_radii`].
+    /// SHAPE's border widths (left, top, right, bottom), whose inset gives the fill's edge.
+    /// MASK and IMAGE use the first and third entries as the opaque and transparent X of an optional opacity fade.
     pub border: [f32; 4],
     /// A shadow's sigma, pixels (SHADOW).
     pub blur: f32,
@@ -285,6 +293,8 @@ pub struct FrameC {
     pub nroots: u32,
     /// The root groups: every batch in one, in order.
     pub roots: *const RootGroup,
+    /// The displayed pause visit, zero when this frame's pause roots are stale or absent.
+    pub pause_display: u64,
 }
 
 /// A texture a quad or a mesh samples.
@@ -506,7 +516,13 @@ impl DrawList {
         for q in self.quads.iter_mut().skip(m.quads) {
             q.rect = t.rect(q.rect);
             q.radii = q.radii.map(|r| r * s);
-            q.border = q.border.map(|b| b * s);
+            if q.kind == quad::SHAPE {
+                q.border = q.border.map(|b| b * s);
+            } else if matches!(q.kind, quad::MASK | quad::IMAGE) && q.border[0] != q.border[2] {
+                // A texture's fade endpoints are positions, so they move with the quad.
+                q.border[0] = t.point([q.border[0], 0.0])[0];
+                q.border[2] = t.point([q.border[2], 0.0])[0];
+            }
             q.blur *= s;
             q.color = t.color(q.color);
             q.border_color = t.color(q.border_color);
@@ -544,6 +560,46 @@ pub fn intersect(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let r = a[2].min(b[2]).max(l);
     let bt = a[3].min(b[3]).max(t);
     [l, t, r, bt]
+}
+
+pub(crate) fn nonempty([l, t, r, b]: [f32; 4]) -> bool {
+    l < r && t < b
+}
+
+// Subtract each covering rectangle from the remaining visible pieces. Usually there
+// is no intersection, or one prompt covers the entire control. Neither needs storage.
+pub(crate) fn uncovered(rect: [f32; 4], covers: impl Iterator<Item = [f32; 4]>) -> bool {
+    if !nonempty(rect) {
+        return false;
+    }
+    let mut pieces = Vec::new();
+    for cover in covers {
+        let overlap = intersect(rect, cover);
+        if !nonempty(overlap) {
+            continue;
+        }
+        if overlap == rect {
+            return false;
+        }
+        if pieces.is_empty() {
+            pieces.push(rect);
+        }
+        for i in (0..pieces.len()).rev() {
+            let [l, t, r, b] = pieces[i];
+            let cut = intersect(pieces[i], cover);
+            if !nonempty(cut) {
+                continue;
+            }
+            pieces.swap_remove(i);
+            let [x, y, u, v] = cut;
+            pieces
+                .extend([[l, t, r, y], [l, v, r, b], [l, y, x, v], [u, y, r, v]].into_iter().filter(|r| nonempty(*r)));
+        }
+        if pieces.is_empty() {
+            return false;
+        }
+    }
+    true
 }
 
 /// A page of the atlas as a frame has it: what [`Page`] says, with its dirty texels by value.
@@ -593,6 +649,8 @@ pub struct Frame {
     pub serial: u64,
     /// The lists are those of the last frame taken.
     pub same: bool,
+    /// The pause visit that produced the body and footer groups.
+    pub pause_display: u64,
     /// Every root's list, one after another.
     pub list: DrawList,
     /// The pages live, with their dirty rects.
@@ -669,6 +727,12 @@ impl Frame {
     /// The C view of it: valid while `self` lives and is not changed.
     #[must_use]
     pub fn view(&self) -> FrameView {
+        self.view_for_pause(self.pause_display)
+    }
+
+    /// Make a view for the current display, even if the UI thread is still painting it.
+    #[must_use]
+    pub fn view_for_pause(&self, display: u64) -> FrameView {
         let n = |len: usize| u32::try_from(len).unwrap_or(u32::MAX);
         let pages: Vec<Page> = self
             .pages
@@ -721,6 +785,7 @@ impl Frame {
             ndropped_images: n(self.dropped_images.len()),
             nroots: n(self.roots.len()),
             roots: self.roots.as_ptr(),
+            pause_display: if self.pause_display == display { display } else { 0 },
         };
         FrameView { c, _pages: pages, _images: images }
     }
@@ -738,7 +803,8 @@ mod tests {
         assert_eq!(size_of::<Batch>(), 20);
         assert_eq!(size_of::<Page>(), 48);
         assert_eq!(size_of::<Image>(), 24);
-        assert_eq!(size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8);
+        assert_eq!(size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8 + 8);
+        assert_eq!(std::mem::offset_of!(FrameC, pause_display), 144);
         assert_eq!(std::mem::offset_of!(FrameC, roots), 136);
         assert_eq!(size_of::<RootGroup>(), 88);
         assert_eq!(size_of::<crate::input::InputC>(), 160);

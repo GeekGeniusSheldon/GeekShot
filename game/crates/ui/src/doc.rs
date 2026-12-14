@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn the_ui_threads_tree_follows_the_main_threads() {
         let mut s = Shadow::default();
-        let all = Grants { hud: true, window: true, settings: true, world: true };
+        let all = Grants { hud: true, window: true, settings: true, world: true, pause: true };
         let ch = s
             .commit(
                 &json!([

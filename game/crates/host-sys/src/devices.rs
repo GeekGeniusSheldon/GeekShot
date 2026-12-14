@@ -477,6 +477,17 @@ pub fn window_quit() {
     }
 }
 
+/// Insert this displayed page's body before the native picture drawing in this guest frame.
+pub fn mark_pause_header_draw(frame: u64, page: u64) {
+    #[cfg(not(feature = "fake"))]
+    // SAFETY: the host checks the frame address against this thread's guest stack before walking it.
+    unsafe {
+        crate::ffi::hos_nvn_pause_body_before(frame, page);
+    }
+    #[cfg(feature = "fake")]
+    let _ = (frame, page);
+}
+
 /// (the stand-in host) The devices a test gives, and what was asked of them: each thread's own.
 #[cfg(feature = "fake")]
 pub mod fake {

@@ -917,6 +917,14 @@
       setGameLang(code) { call("menuSetGameLang", String(code)); return menu; },
       /** The texts of the buttons the mods put on the pause menu, in the page's order */
       get pauseButtons() { return call("menuPauseButtons"); },
+      get pausePages() { return call("menuPausePages"); },
+      get activePage() { return call("menuActivePage"); },
+      openPause(page = "items") { call("menuOpenPause", page); return menu; },
+      selectPage(page) { call("menuSelectPage", page); return menu; },
+      closePause() { call("menuClosePause"); return menu; },
+      get pauseFooter() { return call("menuPauseFooter"); },
+      pressFooter(index) { call("menuPressFooter", index); return menu; },
+      pressFooterButton(button) { call("menuPressFooterButton", button); return menu; },
       open(on = true) { call("menuOpen", !!on); return menu; },
       /** What the renderer answers the Output resolution's preview: { take, seconds (-1 waiting, positive shown, -2
        *  ended, 0 refused), keep }; the game then starts at 1280x720, docked, so a change to 1024x576 previews */

@@ -113,7 +113,7 @@ impl Default for InputService {
     }
 }
 
-const PAD_BUTTONS: [PadButton; 16] = [
+pub(super) const PAD_BUTTONS: [PadButton; 16] = [
     PadButton::A,
     PadButton::B,
     PadButton::X,
@@ -132,7 +132,7 @@ const PAD_BUTTONS: [PadButton; 16] = [
     PadButton::DpadDown,
 ];
 
-fn button_index(b: PadButton) -> u32 {
+pub(super) fn button_index(b: PadButton) -> u32 {
     PAD_BUTTONS.iter().position(|x| *x == b).map_or(0, |i| i as u32)
 }
 

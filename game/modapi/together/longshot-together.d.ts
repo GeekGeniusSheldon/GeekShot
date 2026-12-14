@@ -266,6 +266,38 @@ declare module "longshot/mods" {
   /** (mods.inspect) Every mod's state and costs, from the counters the game keeps anyway. The same frozen object for
    *  the rest of a frame. */
   export function inspect(): ModsSnapshot;
+  /** One tab and its registered actions in the built-in developer inspector. */
+  export interface InspectedPausePage {
+    /** A selection token for this registration. Re-read it after a mod reload. */
+    readonly key: string;
+    readonly id: string;
+    /** Null for a stock tab. A mod's local id is unique within its owner. */
+    readonly owner: string | null;
+    readonly label: string;
+    /** The registration's visibility setting, independent of the active layout. */
+    readonly visible: boolean;
+    /** True for the visible body. During a turn this changes when the new page appears. */
+    readonly active: boolean;
+    /** Added actions in registration order. Back is supplied separately by the game. */
+    readonly footer: readonly {
+      readonly label: string;
+      readonly button: import("longshot").PauseMenuFooterShortcut | null;
+      readonly enabled: boolean;
+      readonly visible: boolean;
+    }[];
+  }
+  /** System mods in developer mode with mods.inspect. Lists the tabs in order, including hidden registrations
+   *  and hidden or disabled actions. Accessing the snapshot leaves the current selection unchanged. */
+  export function inspectPause(): {
+    readonly open: boolean;
+    /** The open layout supports page jumps. A turn in progress can still delay a jump. */
+    readonly supportsPages: boolean;
+    readonly pages: readonly InspectedPausePage[];
+  };
+  /** System mods in developer mode with mods.control. Pass a key from inspectPause(). Returns true when the
+   *  selection is accepted, before the animation finishes. Returns false for a closed or unsupported menu,
+   *  a busy transition, a hidden tab or a stale key. */
+  export function selectPausePage(key: string): boolean;
   /** (mods.inspect) A mod's last 50 lines. */
   export function logs(id: string): readonly ModLogLine[];
   /** (mods.control) A mod stopped by its faults, or whose entry failed, started again at the next frame: false when it

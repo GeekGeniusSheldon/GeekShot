@@ -43,12 +43,40 @@ pub extern "C" fn game_ocarina_notes(held: u64, mic: c_int) {
     game_core::ocarina::notes(held, mic != 0);
 }
 
-/// The buttons the game reads, each controller read (`host/nn_hid.c` `npad_states`): the presses that close the panel of
-/// Key Items, Threads of Time and the Map drop a page turn the mouse's wheel has waiting
-/// ([`game_core::menus::buttons`]). The input thread.
+/// Check a keyboard chord before the host translates Space to its ordinary controller binding.
 #[unsafe(no_mangle)]
-pub extern "C" fn game_menu_input(buttons: u64) {
+pub extern "C" fn game_pause_page_interactive() -> c_int {
+    c_int::from(game_core::menus::pause_pages::active_visit().is_some())
+}
+
+/// The native buttons and whether the pause body owns the left stick for this read.
+#[repr(C)]
+pub struct GameMenuInput {
+    buttons: u64,
+    consume_left: c_int,
+}
+
+/// On the input thread, cancel pending wheel turns when a panel closes and route pause controls to
+/// the active page. A playback cancellation can precede this pad, follow it, or both.
+/// The stick direction uses the corresponding D-pad bit without changing the native button word.
+#[unsafe(no_mangle)]
+pub extern "C" fn game_menu_input(
+    buttons: u64,
+    playback: c_int,
+    pause_cancel: c_int,
+    left: u64,
+    reorder: c_int,
+) -> GameMenuInput {
     game_core::menus::buttons(buttons);
+    let (buttons, consumed) = game_core::menus::pause_pages::filter_buttons(
+        buttons,
+        playback != 0,
+        pause_cancel,
+        left,
+        reorder != 0,
+        crate::menu_input::has_ui_ticks(),
+    );
+    GameMenuInput { buttons, consume_left: c_int::from(consumed) }
 }
 
 // ---- the frame (host/nn_vi.c, host/hos_thread.c) ----

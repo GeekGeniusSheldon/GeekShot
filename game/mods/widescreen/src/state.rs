@@ -62,6 +62,19 @@ pub fn ui_scales() -> (f32, f32) {
     (f32::from_bits(QX.load(Ordering::Relaxed)), f32::from_bits(QY.load(Ordering::Relaxed)))
 }
 
+/// The Equipment scene is rendered behind the pause panes and fills a 4:3
+/// picture. Keep the margins black throughout page turns, including captures.
+#[must_use]
+pub fn pause_letterbox() -> bool {
+    RUNNING.load(Ordering::Acquire) && four_three(picture::out_word())
+}
+
+fn four_three(size: u64) -> bool {
+    let (w, h) = (size & u64::from(u32::MAX), size >> 32);
+    // The picture width is aligned to eight pixels, including on capped outputs.
+    h != 0 && (3 * w).abs_diff(4 * h) < 3 * 8
+}
+
 /// Whether the panes remake their transforms now.
 #[must_use]
 pub(crate) fn forced() -> bool {
@@ -93,6 +106,8 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
     picture::set_keep_mask(out.keep_mask);
     QX.store(out.qx.to_bits(), Ordering::Relaxed);
     QY.store(out.qy.to_bits(), Ordering::Relaxed);
+    let menu_scale = if out.keep_mask & picture::KEEP_COMMON == 0 { [out.qx, out.qy] } else { [1.0; 2] };
+    game_core::menus::pause_pages::set_menu_projection(menu_scale);
     if let Some(line) = out.line {
         crate::log::say(line);
     }
@@ -140,6 +155,7 @@ pub(crate) fn release() {
     picture::set_keep_mask(picture::KEEP_ALL);
     game_core::menus::set_system_overlay_units(1.0);
     game_core::menus::set_tab_spread(1.0);
+    game_core::menus::pause_pages::set_menu_projection([1.0; 2]);
     QX.store(0, Ordering::Relaxed);
     QY.store(0, Ordering::Relaxed);
 }
@@ -147,6 +163,17 @@ pub(crate) fn release() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pause_letterboxing_uses_the_game_picture_only_at_four_three() {
+        use crate::wide::size_words;
+        for (w, h) in [(1920, 1440), (1200, 900), (1368, 1024)] {
+            assert!(four_three(size_words(w, h)));
+        }
+        for (w, h) in [(0, 0), (1280, 1024), (1440, 900), (1920, 1080), (3440, 1440)] {
+            assert!(!four_three(size_words(w, h)));
+        }
+    }
 
     #[test]
     fn the_title_screen_s_movies_are_told_by_their_files() {

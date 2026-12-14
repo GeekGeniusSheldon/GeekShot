@@ -7,7 +7,7 @@
 #include "vk_host.h"
 #include <algorithm>
 #include <regex>
-static_assert(MKW_UI_VERSION == 16u, "draw.rs VERSION");
+static_assert(MKW_UI_VERSION == 17u, "draw.rs VERSION");
 extern "C" int ui_on_top_run(void);
 
 static std::string from_to(const std::string& s, const std::string& a, const std::string& b) {
@@ -18,15 +18,15 @@ static std::string from_to(const std::string& s, const std::string& a, const std
 TEST_CASE("ui_draw.h's numbers are draw.rs's") {
     const std::string draw = read_repo_file("game/crates/ui/src/draw.rs"), header = read_repo_file("gpu/vk/ui_draw.h");
     src_has_all(draw, {"size_of::<Quad>(), 112", "size_of::<Vertex>(), 24", "size_of::<Clip>(), 48", "size_of::<Batch>(), 20",
-                       "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 16;",
-                       "size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8"});
-    src_has_all(header, {"sizeof(MkwUiFrame) == 144", "#define MKW_UI_QUAD_SHAPE 0u", "#define MKW_UI_QUAD_SHADOW 1u",
+                       "size_of::<Page>(), 48", "size_of::<Image>(), 24", "pub const VERSION: u32 = 17;",
+                       "size_of::<FrameC>(), 24 + 9 * 8 + 10 * 4 + 8 + 8", "offset_of!(FrameC, pause_display), 144"});
+    src_has_all(header, {"sizeof(MkwUiFrame) == 152", "#define MKW_UI_QUAD_SHAPE 0u", "#define MKW_UI_QUAD_SHADOW 1u",
                          "#define MKW_UI_QUAD_MASK 2u", "#define MKW_UI_QUAD_IMAGE 3u", "#define MKW_UI_QUAD_GRADIENT 4u"});
 }
 
 TEST_CASE("the draw's wiring") {
     const std::string ui = read_repo_file("gpu/vk/vk_ui.cpp");
-    const std::string tick = src_block(ui, "void ui_tick() {"), draw = src_block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {");
+    const std::string tick = src_block(ui, "void ui_tick() {"), draw = src_block(ui, "static void draw_ui(paint::List* dl, const Vec4* shot) {");
     for (const std::string* body : {&tick, &draw}) {   // (nothing with a host that has no UI: the first line)
         const size_t nl = body->find('\n') + 1;
         CHECK(body->substr(body->find_first_not_of(" ", nl), 13) == "if (!usable()");
@@ -118,12 +118,13 @@ TEST_CASE("the pop-out windows") {
     src_has_all(src_block(ui, "void ui_tick() {"), {"!dev.offscreen && host->version >= 99 && host->popouts",
         "if (pop_host && host->popouts_able()) in.flags |= MKW_UI_IN_POPOUTS;", "in.pointer_in = pop_ptr->key;",
         "in.focus_in = pop_focus ? pop_focus->key : 0;"});
-    const std::string draw = src_block(ui, "static void draw_ui(paint::List* dl, bool draw_popouts) {");
+    const std::string draw = src_block(ui, "static void draw_ui(paint::List* dl, const Vec4* shot) {");
     const size_t pop = src_at(draw, "if (g.kind == MKW_UI_ROOT_POPOUT) {");
     CHECK(pop < draw.find("draw_batches(dl, f, g.first, g.count);"));
     CHECK(src_has(draw.substr(pop, 120), "if (draw_popouts) draw_popout(f, g);"));
-    CHECK(src_has(ui, "draw_ui(dl, true);"));
-    CHECK(src_has(src_block(ui, "void ui_draw_capture("), "draw_ui(dl, false);"));
+    CHECK(src_has(draw, "const bool draw_popouts = !shot;"));
+    CHECK(src_has(ui, "draw_ui(dl, nullptr);"));
+    CHECK(src_has(src_block(ui, "void ui_draw_capture("), "draw_ui(dl, &shot);"));
     const std::string paint = read_repo_file("gpu/vk/vk_paint.cpp");
     src_has_all(paint, {"constexpr int kPopReads = kPresentSlotsMax + 1;", "reads[kPopReads];",
                         "r->at = presents, r->w = p.w, r->h = p.h, r->fence = pop_fence;"});

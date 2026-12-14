@@ -41,6 +41,12 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Layout, range and expiry notifications belong to the retained tree across pause visits.
+    #[must_use]
+    pub fn for_retained_tree(self) -> bool {
+        matches!(self, Self::Layout | Self::Range | Self::Expire)
+    }
+
     /// Its name as the reconciler gets it.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -94,6 +100,8 @@ pub enum Payload {
 /// One event for a mod's node.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
+    /// Visit that accepted this pause body input. Delayed presses cannot cross a tab change or revocation.
+    pub pause_visit: Option<u64>,
     /// The mod's UI's serial.
     pub mod_serial: u32,
     /// The mod's node id.

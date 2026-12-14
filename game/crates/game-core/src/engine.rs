@@ -12,7 +12,8 @@
 //! set at start: nothing is set there at run time. A built-in mod's outcome site (Voice language's
 //! `options.voiceWritten`, Camera centering's `camera.followYaw`, each in its mod's `sites.toml`) has its engine
 //! callback in the mod's crate, installed by `longshot-game` at start right after these ([`MOD_OUTCOME_SITES`] lists
-//! them). The system mods' other sites (text speed, Damage taken, sprint, widescreen, Skip title, shadows) are not
+//! them). The shared pause renderer uses the same startup path even when Widescreen is off.
+//! The system mods' other sites (text speed, Damage taken, sprint, widescreen, Skip title, shadows) are not
 //! installed here: each mod handles its own through
 //! the API. `camera.lens` is the core's: its callback applies the mods' field-of-view factors (`longshot/camera`'s
 //! `setFovScale`, the Field of view mod's setting among them) and serves the mods' cameras.

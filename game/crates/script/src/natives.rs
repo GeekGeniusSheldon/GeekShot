@@ -171,6 +171,8 @@ pub static NATIVES: &[NativeSpec] = &[
     ui(NativeGroup::Ui, "frameCpuMs", 0, frame_cpu_ms),
     // (the inspector and the loader's switches, a system mod's: api::services::inspect)
     tg("inspect", 0, false, inspect),
+    tg("inspectPause", 0, false, inspect_pause),
+    tg("selectPausePage", 1, false, select_pause_page),
     tg("logs", 1, false, logs),
     tg("restart", 1, false, restart),
     tg("setEnabled", 2, false, set_enabled),
@@ -274,6 +276,14 @@ fn ui_measure(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Va
 /// `inspect()`: every mod the loader has a row of, with its numbers (one frozen value a frame).
 fn inspect(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
     s.inspect_value(cx)
+}
+
+fn inspect_pause(s: &Services, cx: &mut CallCx<'_>, _args: &[Value]) -> ApiResult<Value> {
+    s.inspect_pause(cx)
+}
+
+fn select_pause_page(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    s.inspect_select_pause_page(cx, args)
 }
 
 /// `logs(id)`: a mod's last lines.
@@ -953,6 +963,8 @@ mod tests {
         assert_eq!(ui_commit(&s, &mut cx, &[Value::Int(1)]).map_err(|e| e.class), Err(ErrorClass::Argument));
         // (a player's mod never holds mods.inspect or mods.control)
         assert_eq!(inspect(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert_eq!(inspect_pause(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
+        assert_eq!(select_pause_page(&s, &mut cx, &[]).map_err(|e| e.class), Err(ErrorClass::Permission));
         let id = [Value::String("me/b".into())];
         assert_eq!(restart(&s, &mut cx, &id).map_err(|e| e.class), Err(ErrorClass::Permission));
         assert_eq!(reload(&s, &mut cx, &id).map_err(|e| e.class), Err(ErrorClass::Permission));

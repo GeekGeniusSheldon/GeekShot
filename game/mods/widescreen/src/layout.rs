@@ -207,6 +207,8 @@ pub const REC_OUT: u64 = 8;
 pub const REC_MTX: u64 = 0x40;
 /// The record's size across.
 pub const REC_SIZE: Field<f32> = Field::new(0xb0);
+/// The record's size up and down.
+pub const REC_HEIGHT: Field<f32> = Field::new(0xb4);
 /// The record's texture count (its low 3 bits).
 pub const REC_TEXTURES: Field<u32> = Field::new(0x630);
 /// Each texture's corner coordinates (top left, top right, bottom left, bottom right; u, v each: 8 floats), by
@@ -226,7 +228,7 @@ pub const BG_DRAW: GameFn = GameFn(0x8155_0720);
 /// The HUD screens' update (0x802f1380, which the builder wraps in `hos_gameplay_hud_screen`): the screen (x0).
 pub const HUD_SCREEN_REG: usize = 0;
 /// The screen's canvas projections: two 4x4 float matrices from `screen + 0x1b8 + 8`, the second flipping up.
-pub const HUD_PROJECTION: u64 = 0x1b8 + 8;
+pub const HUD_PROJECTION: u64 = game_core::layout::menus::SCREEN_PROJECTION;
 /// The four floats of the projections whose zero collapses a draw: across and up of each (by the float's index).
 pub const HUD_PROJECTION_SCALES: [u64; 4] = [0, 5, 16, 21];
 /// The gameplay HUD's screens, by vtable: UIPlayerStatusScreen (hearts, magic, items), PlayerStatus3D_00 (the dive

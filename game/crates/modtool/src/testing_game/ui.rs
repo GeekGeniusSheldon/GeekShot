@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use api::services::ui::UiSink;
+use game_core::menus::pause_pages;
 use game_ui::core::{Core, Host, Msg};
 use game_ui::draw::Frame;
 use game_ui::events::{Event, Kind as Ev, Payload};
@@ -21,6 +22,9 @@ pub const SIZE: [u32; 2] = [1920, 1080];
 //  its sink all run)
 thread_local! {
     static INNER: RefCell<Inner> = RefCell::new(Inner::default());
+    // Simulate a present finishing just after the script thread drained its events.
+    #[cfg(test)]
+    pub(super) static DELAY_NEXT_PRESS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct Inner {
@@ -132,7 +136,13 @@ impl UiSink for FakeUi {
     }
 
     fn take_events(&self) -> (Vec<Event>, u64) {
-        with(|g| (std::mem::take(&mut g.events), 0))
+        with(|g| {
+            #[cfg(test)]
+            if g.events.iter().any(|e| e.kind == Ev::Press) && DELAY_NEXT_PRESS.replace(false) {
+                return (Vec::new(), 0);
+            }
+            (std::mem::take(&mut g.events), 0)
+        })
     }
 }
 
@@ -142,12 +152,40 @@ fn draw(g: &mut Inner, f: Frame) {
 }
 
 impl FakeUi {
-    fn tick(&self, input: &Input) {
+    pub(super) fn click_pause_footer(&self, visit: u64, key: u64) {
+        // A test can chain openPause().pressFooter() before the first frame hosts the page.
+        self.tick(&Input::default());
+        with(|g| g.core.click_pause_footer(visit, key));
+        self.tick(&Input::default());
+    }
+
+    pub(super) fn tick(&self, input: &Input) {
         with(|g| {
             let mut input = input.clone();
+            let page =
+                (g.host.is_none() && pause_pages::active_page().is_some()).then(pause_pages::hosted_page).flatten();
+            let visit = page.as_ref().filter(|p| p.interactive).map(|p| p.visit);
+            let presses = pause_pages::OverlayState::Visible.page_press(visit);
             if let Some(h) = &g.host {
                 input.flags |= flag::MENU_OPEN | flag::HOSTED;
                 input.host = Some(h.clone());
+            } else if let Some(page) = page {
+                // The fake has no native panes. Give the active body a fixed viewport at 1920 x 1080.
+                input.flags |= flag::HOSTED;
+                let mut pause_nav = 0;
+                if presses.buttons & (1 << host_sys::input::HID_BITS[0]) != 0 {
+                    pause_nav |= nav::CONFIRM;
+                }
+                if presses.reorder {
+                    pause_nav |= nav::REORDER;
+                }
+                input.host = Some(Host {
+                    rect: [0.0, 108.0, 1920.0, 1012.5],
+                    pause_nav: (pause_nav != 0).then_some(input.nav | pause_nav),
+                    pause_confirm: presses.confirm,
+                    pause_shortcuts: presses.shortcuts,
+                    ..Host::pause(page.owner, &page.id, page.interactive.then_some(page.visit))
+                });
             }
             if input.flags & flag::POINTER_IN != 0 {
                 g.pointer = Some(input.pointer);
@@ -156,10 +194,14 @@ impl FakeUi {
                 draw(g, f);
             }
             // (compact: the setting flipped, the menu's page laid out so from the next present, as the game's)
-            let first = g.core.output();
-            let asks = first.compacts;
+            let output = g.core.output();
+            pause_pages::set_covered_actions(&output.pause_covered_actions);
+            for &(visit, key) in &output.pause_actions {
+                pause_pages::activate_footer_action(visit, key);
+            }
+            let asks = output.compacts;
             // (the pause map's pointer, wheel and click no mod's control took: the built-in cursor's, as the game feeds it)
-            if let Some(m) = first.map_cursor {
+            if let Some(m) = output.map_cursor {
                 game_core::map::cursor_input(m.mouse, m.wheel, m.click);
             }
             if asks.wrapping_sub(g.compacts) % 2 == 1 {
@@ -167,7 +209,7 @@ impl FakeUi {
             }
             g.compacts = asks;
             // (the way back from a mod's theme: Modern dark, as the game sets the Menu theme)
-            let resets = g.core.output().theme_resets;
+            let resets = output.theme_resets;
             if resets != g.theme_resets {
                 g.theme_resets = resets;
                 g.core.apply(Msg::Theme(0));
@@ -179,7 +221,7 @@ impl FakeUi {
             let ev = g.core.take_events();
             g.events.extend(ev);
             // (a focused window takes the player's input from the game, as in the game; passInput leaves it)
-            host_sys::fake::set_ui_focus(g.core.output().flags & game_ui::input::out::FOCUS != 0);
+            host_sys::fake::set_ui_focus(output.flags & game_ui::input::out::FOCUS != 0);
         });
     }
 
@@ -310,7 +352,7 @@ impl FakeUi {
             // (the player presses on one node, drags to another's middle and lets go: { target, onto })
             // (the player moves the item a node is in to another place of its list, drawn or not: { target, to })
             "reorder" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let to = a["to"].as_u64().and_then(|v| usize::try_from(v).ok());
                 let to = to.ok_or("game.ui.reorder(target, to): a place, from 0")?;
                 if !with(|g| g.core.reorder_now(key, to)) {
@@ -329,7 +371,7 @@ impl FakeUi {
             }
             // (a control given a value by the player at once: { target, value })
             "change" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let payload = match &a["value"] {
                     J::String(t) => Payload::Text(t.clone()),
                     v => Payload::Number(v.as_f64().ok_or("game.ui.change(target, value): a number or a text")?),
@@ -343,7 +385,7 @@ impl FakeUi {
             // (a control acted on by the player at once: pressed, its text submitted (a change first), its default
             //  asked for)
             "activate" | "submit" | "reset" => {
-                let key = self.target(&a["target"])?;
+                let key = self.direct_target(&a["target"])?;
                 let ok = with(|g| match op {
                     "activate" => g.core.act(key, Ev::Press, Payload::None),
                     "reset" => g.core.act(key, Ev::Reset, Payload::None),
@@ -674,6 +716,19 @@ impl FakeUi {
             }
         };
         found.and_then(key).ok_or_else(|| format!("game.ui: no window {a}"))
+    }
+
+    // Direct test actions can address scrolled-out controls, but only on the active page.
+    // A test may have just selected it without waiting for the next frame to host its visit.
+    fn direct_target(&self, a: &J) -> Result<(u32, u32), String> {
+        let key = self.target(a)?;
+        if let Some(root) = with(|g| g.core.pause_root_of(key)) {
+            self.tick(&Input::default());
+            if with(|g| g.core.hosted()) != Some(root) {
+                return Err("game.ui: control belongs to an inactive pause page".into());
+            }
+        }
+        Ok(key)
     }
 
     fn target(&self, a: &J) -> Result<(u32, u32), String> {

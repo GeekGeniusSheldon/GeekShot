@@ -18,13 +18,17 @@ use crate::input::{Input, Output};
 struct Shared {
     /// The main thread's messages ([`UiThread::send`]), applied at the next tick.
     msgs: Vec<Msg>,
-    /// The presents not ticked yet, each with its own messages: one as a rule (a later one absorbs it, its messages
-    /// after the earlier one's), two where both turned the wheel at two points.
+    /// Pending presents, normally merged except for distinct wheel targets and ordered pause inputs.
     input: std::collections::VecDeque<Present>,
     /// The newest finished frame, not yet taken.
     done: Option<Frame>,
     events: Vec<Event>,
     out: Output,
+    /// Input source of the newest present, including while the previous tick is in flight.
+    pause_playback: bool,
+    /// Retiring a visit or starting playback invalidates work already in flight.
+    pause_visit: Option<u64>,
+    pause_epoch: u64,
     stop: bool,
     dropped: u64,
 }
@@ -86,6 +90,9 @@ impl UiThread {
             let mut g = lock(mx);
             hand_in(&mut g, msgs, input, width, height);
             let mut out = g.out.clone();
+            out.pause_actions = std::mem::take(&mut g.out.pause_actions);
+            out.pause_navigation = g.out.pause_navigation.take();
+            out.pause_cancelled = g.out.pause_cancelled.take();
             out.copy = g.out.copy.take(); // (a copy asked for once)
             out.map_cursor = g.out.map_cursor.take(); // (the map cursor fed once)
             (g.done.take(), out)
@@ -124,18 +131,68 @@ struct Present {
     msgs: Vec<Msg>,
 }
 
+// Keep layout notifications and independent windows' events when a visit ends or playback starts.
+fn discard_pause_commands(out: &mut Output, events: &mut Vec<Event>) {
+    out.pause_actions.clear();
+    out.pause_navigation = None;
+    out.pause_cancelled = None;
+    events.retain(|event| event.pause_visit.is_none());
+}
+
+// Leave pending actions in order until the presenter takes them. An in-flight
+// tick belongs to the epoch in which it was taken, even if playback has ended.
+fn collect_pause_output(g: &mut Shared, epoch: u64, out: &mut Output, events: &mut Vec<Event>) {
+    if g.pause_epoch != epoch {
+        discard_pause_commands(out, events);
+    }
+    g.out.pause_actions.append(&mut out.pause_actions);
+    out.pause_actions = std::mem::take(&mut g.out.pause_actions);
+    out.pause_cancelled = out.pause_cancelled.or(g.out.pause_cancelled.take());
+    // Keep an earlier unclaimed Back ahead of any later wheel gesture on this visit.
+    if let Some((visit, command)) = g.out.pause_navigation.take()
+        && (out.pause_navigation.is_none()
+            || (matches!(command, crate::input::PauseNavigation::ControllerBack | crate::input::PauseNavigation::Back)
+                && out.pause_navigation.is_some_and(|(next, _)| next == visit)))
+    {
+        out.pause_navigation = Some((visit, command));
+    }
+}
+
 /// A present's messages and input given to the thread, under one lock: a present the thread has not taken yet keeps
 /// its presses and moves in this one, not dropped, and its messages before this one's.
 fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32) {
+    let starting = input.pause_playback() && !g.pause_playback;
+    g.pause_playback = input.pause_playback();
+    let visit = input.pause_visit();
+    let retiring = g.pause_visit.is_some() && visit != g.pause_visit;
+    g.pause_visit = visit;
     let mut p = Present { input, width, height, msgs };
-    // (wheels at two points are two ticks, each with its own present's messages: each scrolls what it turned over)
-    if g.input.back().is_some_and(|earlier| !p.input.wheels_apart(&earlier.input))
+    // Keep distinct pause commands and releases with their own visit, just like wheel events at different points.
+    if g.input.back().is_some_and(|earlier| p.input.can_absorb(&earlier.input))
         && let Some(earlier) = g.input.pop_back()
     {
         p.input.absorb(earlier.input);
         let mut all = earlier.msgs;
         all.append(&mut p.msgs);
         p.msgs = all;
+    }
+    if starting || retiring {
+        g.pause_epoch = g.pause_epoch.wrapping_add(1);
+        discard_pause_commands(&mut g.out, &mut g.events);
+        // More than one press may be waiting. Leave each frame's messages and
+        // independent windows intact, but filter its live page input before tick.
+        for earlier in &mut g.input {
+            if let Some(host) = earlier.input.host.as_mut().filter(|h| h.pause_page.is_some()) {
+                // Only the worker can tell which pointer events belong to windows.
+                // Suspend the old page while it processes those events.
+                host.pause_stalled |= retiring;
+                host.pause_playback |= starting;
+                host.pause_nav = Some(0);
+                host.pause_cancel = false;
+                host.pause_confirm = None;
+                host.pause_shortcuts.clear();
+            }
+        }
     }
     g.input.push_back(p);
 }
@@ -153,7 +210,7 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
     let mut core = Core::new();
     let (mx, cv) = &**shared;
     loop {
-        let (msgs, input) = {
+        let ((msgs, input), epoch) = {
             let mut g = lock(mx);
             while !g.stop && g.msgs.is_empty() && g.input.is_empty() {
                 g = cv.wait(g).unwrap_or_else(PoisonError::into_inner);
@@ -161,15 +218,18 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
             if g.stop {
                 return;
             }
-            take_work(&mut g)
+            (take_work(&mut g), g.pause_epoch)
         };
         for m in msgs {
             core.apply(m);
         }
         let Some((input, w, h)) = input else { continue };
+        let focus = core.pause_focus();
         let frame = core.tick(&input, w, h);
-        let events = core.take_events();
+        let mut events = core.take_events();
+        let mut out = core.output();
         let mut g = lock(mx);
+        collect_pause_output(&mut g, epoch, &mut out, &mut events);
         if let Some(f) = frame {
             // (a frame not taken yet is replaced: what it said changed of the textures is carried into the new one)
             if let Some(old) = g.done.take() {
@@ -186,7 +246,6 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
             g.events.extend(events);
         }
         g.dropped += std::mem::take(&mut core.dropped);
-        let mut out = core.output();
         if out.copy.is_none() {
             out.copy = g.out.copy.take(); // (one not taken yet by a present is kept)
         }
@@ -196,6 +255,13 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
             (a, b) => b.or(a),
         };
         g.out = out;
+        let superseded = epoch != g.pause_epoch;
+        drop(g);
+        // A discarded Down may already have moved a selection on a retained
+        // page. Restore it before another visit or playback can confirm it.
+        if superseded && let Some(before) = focus {
+            core.undo_pause_focus(before);
+        }
     }
 }
 
@@ -315,6 +381,33 @@ mod tests {
     fn frame(serial: u64, pages: Vec<PageInfo>, images: Vec<ImageInfo>) -> Frame {
         Frame { serial, pages, images, ..Frame::default() }
     }
+    #[test]
+    fn a_held_pause_frame_only_draws_for_its_visible_visit() {
+        use crate::core::{Core, Host};
+        use crate::input::Input;
+
+        let mut core = Core::new();
+        let input = |display| Input {
+            host: Some(Host {
+                rect: [100.0, 100.0, 640.0, 400.0],
+                pause_display: display,
+                ..Host::pause("mod".into(), "test", None)
+            }),
+            ..Input::default()
+        };
+        let mut held = core.tick(&input(11), 800, 600);
+        let outgoing = held.as_ref().unwrap();
+        assert_eq!(outgoing.view_for_pause(11).c.pause_display, 11);
+        let serial = outgoing.serial;
+        hand_over(&mut held, None, Some(serial));
+        let delayed = held.as_ref().unwrap();
+        assert!(delayed.same);
+        assert_eq!(delayed.view_for_pause(12).c.pause_display, 0);
+        assert_eq!(delayed.view_for_pause(0).c.pause_display, 0);
+        // Even reopening the same page at the same size must refresh the frame.
+        hand_over(&mut held, core.tick(&input(12), 800, 600), Some(serial));
+        assert_eq!(held.unwrap().view_for_pause(12).c.pause_display, 12);
+    }
     fn fresh_ids(f: &Frame) -> (Vec<u32>, Vec<u32>) {
         (
             f.pages.iter().filter(|p| p.fresh).map(|p| p.id).collect(),
@@ -414,6 +507,291 @@ mod tests {
         assert_eq!(later.pressed, 1);
         assert_eq!((later.keys.as_slice(), later.text.as_str()), (&[1u16, 2][..], "ab"), "in their order");
         assert_eq!((later.wheel, later.dt, later.pointer), ([0.0, 1.0], 0.75, [5.0, 6.0]), "the pointer the newest");
+    }
+
+    #[test]
+    fn pending_pause_pointer_edges_keep_their_own_position_and_footer_snapshot() {
+        use crate::core::Host;
+        use crate::input::{Input, button};
+
+        let frame = |pointer, pressed, released| Input {
+            host: Some(Host::pause("test".into(), "one", Some(7))),
+            pointer,
+            pressed,
+            released,
+            ..Input::default()
+        };
+        let body = [100.0, 100.0];
+        let footer = [450.0, 680.0];
+        for start in [body, footer] {
+            let mut shared = Shared::default();
+            let mut down = frame(start, button::LEFT, 0);
+            down.serial = 10;
+            hand_in(&mut shared, vec![], down, 640, 720);
+            hand_in(&mut shared, vec![], frame(footer, 0, button::LEFT), 640, 720);
+            hand_in(&mut shared, vec![], frame(body, 0, 0), 640, 720);
+            let (down, ..) = take_work(&mut shared).1.unwrap();
+            assert_eq!((down.serial, down.pointer, down.pressed, down.released), (10, start, button::LEFT, 0));
+            let (up, ..) = take_work(&mut shared).1.unwrap();
+            assert_eq!((up.pointer, up.pressed, up.released), (footer, 0, button::LEFT));
+        }
+    }
+
+    #[test]
+    fn playback_boundaries_drop_queued_live_commands_and_drain_the_last_tape_press() {
+        use crate::core::Host;
+        use crate::input::{Input, nav};
+
+        let mut g = Shared::default();
+        let send = |g: &mut Shared, playing, buttons| {
+            let host = Host {
+                pause_nav: Some(buttons),
+                pause_playback: playing,
+                ..Host::pause("test".into(), "one", Some(7))
+            };
+            hand_in(g, vec![], Input { host: Some(host), ..Input::default() }, 640, 480);
+        };
+        send(&mut g, false, nav::DOWN);
+        send(&mut g, false, nav::DOWN);
+        send(&mut g, true, nav::CONFIRM);
+        g.out.pause_actions.push((7, 42));
+        send(&mut g, false, nav::UP);
+        assert_eq!(g.out.pause_actions, [(7, 42)], "the first live present can collect a completed action");
+        let mut commands = Vec::new();
+        while let Some((input, ..)) = take_work(&mut g).1 {
+            let host = input.host.unwrap();
+            if let Some(nav) = host.pause_nav.filter(|&n| n != 0) {
+                commands.push((host.pause_playback, nav));
+            }
+        }
+        assert_eq!(commands, [(true, nav::CONFIRM), (false, nav::UP)]);
+    }
+
+    #[test]
+    fn pending_back_survives_a_later_wheel_on_the_same_visit() {
+        use crate::input::{Output, PauseNavigation};
+
+        for back in [PauseNavigation::Back, PauseNavigation::ControllerBack] {
+            let mut g = Shared::default();
+            g.out.pause_navigation = Some((7, back));
+            let mut out = Output { pause_navigation: Some((7, PauseNavigation::Turn(true))), ..Output::default() };
+            super::collect_pause_output(&mut g, 0, &mut out, &mut Vec::new());
+            assert_eq!(out.pause_navigation, Some((7, back)));
+            g.out = out;
+            let next = Some((8, PauseNavigation::Turn(false)));
+            let mut out = Output { pause_navigation: next, ..Output::default() };
+            super::collect_pause_output(&mut g, 0, &mut out, &mut Vec::new());
+            assert_eq!(out.pause_navigation, next);
+        }
+    }
+
+    #[test]
+    fn a_tick_in_flight_can_finish_after_playback_ends_but_not_across_a_new_start() {
+        use crate::core::Host;
+        use crate::events::{Event, Kind, Payload};
+        use crate::input::{Input, Output, PauseNavigation};
+
+        let mut g = Shared::default();
+        let frame = |playing| Input {
+            host: Some(Host { pause_playback: playing, ..Host::pause("test".into(), "one", Some(7)) }),
+            ..Input::default()
+        };
+        for (playing, accepted) in [(true, false), (false, true)] {
+            let epoch = g.pause_epoch;
+            let mut out = Output {
+                pause_actions: vec![(7, 42), (7, 42)],
+                pause_navigation: Some((7, PauseNavigation::ControllerBack)),
+                pause_cancelled: Some(7),
+                ..Output::default()
+            };
+            let mut events =
+                vec![Event { mod_serial: 1, node: 2, pause_visit: Some(7), kind: Kind::Press, payload: Payload::None }];
+            hand_in(&mut g, vec![], frame(playing), 640, 480);
+            super::collect_pause_output(&mut g, epoch, &mut out, &mut events);
+            assert_eq!(out.pause_actions.len(), if accepted { 2 } else { 0 });
+            assert_eq!(out.pause_navigation.is_some(), accepted);
+            assert_eq!(out.pause_cancelled.is_some(), accepted);
+            assert_eq!(!events.is_empty(), accepted);
+        }
+    }
+
+    #[test]
+    fn covering_a_visit_cancels_both_queued_and_in_flight_navigation() {
+        use crate::core::Host;
+        use crate::input::{Input, Output, button, nav};
+
+        let mut g = Shared::default();
+        let down = Input {
+            host: Some(Host { pause_nav: Some(nav::DOWN), ..Host::pause("test".into(), "one", Some(7)) }),
+            ..Input::default()
+        };
+        hand_in(&mut g, vec![], down.clone(), 640, 480);
+        let epoch = g.pause_epoch;
+        let _ = take_work(&mut g);
+        hand_in(&mut g, vec![], down.clone(), 640, 480);
+        hand_in(&mut g, vec![], Input { pressed: button::LEFT, ..down }, 640, 480);
+        hand_in(&mut g, vec![], Input::default(), 640, 480);
+        assert_ne!(g.pause_epoch, epoch, "undo the in-flight selection before the page returns");
+        let mut out = Output { pause_actions: vec![(7, 42)], ..Output::default() };
+        super::collect_pause_output(&mut g, epoch, &mut out, &mut vec![]);
+        assert!(out.pause_actions.is_empty());
+        for pressed in [0, button::LEFT] {
+            let (pending, ..) = take_work(&mut g).1.unwrap();
+            assert_eq!(pending.pressed, pressed, "the window can still receive its own click");
+            assert!(pending.pause_pointer_isolated());
+            assert_eq!(pending.host.unwrap().pause_nav, Some(0));
+        }
+    }
+
+    #[test]
+    fn playback_discards_pending_live_page_input_but_keeps_window_events() {
+        use crate::core::Host;
+        use crate::events::{Event, Kind, Payload};
+        use crate::input::{Input, PauseNavigation, nav};
+
+        let host = Host::pause("test".into(), "one", Some(7));
+        let mut shared = Shared::default();
+        let live = Host { pause_nav: Some(nav::CONFIRM), ..host.clone() };
+        hand_in(&mut shared, vec![], Input { host: Some(live), pressed: 1, ..Input::default() }, 640, 480);
+        shared.out.pause_actions.push((7, 42));
+        shared.out.pause_navigation = Some((7, PauseNavigation::Back));
+        for pause_visit in [Some(7), None] {
+            shared.events.push(Event {
+                mod_serial: 1,
+                node: 2,
+                pause_visit,
+                kind: Kind::Press,
+                payload: Payload::None,
+            });
+        }
+        let tape = Host { pause_playback: true, pause_nav: Some(nav::DOWN), ..host };
+        hand_in(&mut shared, vec![], Input { host: Some(tape), ..Input::default() }, 640, 480);
+        // The worker alone knows whether the pointer pressed an independent window.
+        let (pending, ..) = take_work(&mut shared).1.unwrap();
+        assert_eq!(pending.pressed, 1);
+        assert!(pending.pause_playback());
+        assert_eq!(pending.host.unwrap().pause_nav, Some(0));
+        let (input, _, _) = take_work(&mut shared).1.unwrap();
+        assert_eq!(input.pressed, 0);
+        assert_eq!(input.host.unwrap().pause_nav, Some(nav::DOWN));
+        assert!(shared.out.pause_actions.is_empty());
+        assert!(shared.out.pause_navigation.is_none());
+        assert_eq!(shared.events.len(), 1);
+        assert_eq!(shared.events[0].pause_visit, None);
+    }
+
+    #[test]
+    fn a_merged_present_keeps_pause_controls_only_for_the_same_page() {
+        use crate::core::Host;
+        use crate::input::{Input, nav};
+
+        let frame = |key, buttons| Input {
+            host: Some(Host {
+                pause_page: Some(17),
+                pause_input_page: Some(key),
+                pause_nav: Some(buttons),
+                ..Host::default()
+            }),
+            ..Input::default()
+        };
+        let mut later = frame(3, 0);
+        later.absorb(Input { pressed: 1, wheel: [0.0, -1.0], ..frame(3, nav::CONFIRM) });
+        assert_eq!(later.host.as_ref().unwrap().pause_nav, Some(nav::CONFIRM));
+        assert_eq!((later.pressed, later.wheel), (1, [0.0, -1.0]));
+        let mut next = frame(4, 0);
+        later.nav = nav::CONFIRM;
+        later.text = "old".into();
+        next.pressed = 2;
+        next.absorb(later);
+        assert_eq!((next.pressed, next.wheel), (2, [0.0; 2]), "only the new page's click remains");
+        assert_eq!(next.early.nav, 0);
+        assert!(next.early.text.is_empty());
+        assert_eq!(next.host.unwrap().pause_nav, Some(0), "a new registration owns its own controls");
+        let mut window = Input { pointer_in: 42, ..frame(4, 0) };
+        window.absorb(Input { pointer_in: 42, pressed: 1, ..frame(3, 0) });
+        assert_eq!(window.pressed, 1, "an independent window keeps its click");
+    }
+
+    #[test]
+    fn retiring_a_pause_visit_preserves_queued_typing_in_a_focused_window() {
+        use crate::core::{Core, Host, Msg};
+        use crate::events::{Kind, Payload};
+        use crate::input::{Input, flag, nav};
+        use crate::shadow::{Grants, Shadow};
+
+        let batch = serde_json::json!([
+            ["style", 1, {"size": {"width": 140, "height": 40}}],
+            ["create", 1, "Window", {"title": "Notes", "width": 240, "height": 160}],
+            ["create", 2, "TextInput", {"style": 1, "autoFocus": true, "onChange": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]
+        ]);
+        let grants = Grants { window: true, ..Grants::default() };
+        let changes = Shadow::default().commit(&batch, grants, &|_| Ok(())).unwrap();
+        let mut core = Core::new();
+        core.apply(Msg::Batch { mod_serial: 1, id: Arc::from("notes"), name: Arc::from("Notes"), changes });
+        let frame = Input {
+            flags: flag::HOSTED,
+            host: Some(Host {
+                rect: [100.0, 100.0, 900.0, 670.0],
+                pause_nav: Some(0),
+                ..Host::pause("test".into(), "one", Some(7))
+            }),
+            ..Input::default()
+        };
+        let _ = core.tick(&frame, 1920, 1080);
+        let _ = core.tick(&Input { nav: nav::CONFIRM, ..frame.clone() }, 1920, 1080);
+        let mut shared = Shared::default();
+        hand_in(&mut shared, vec![], Input { text: "a".into(), ..frame }, 1920, 1080);
+        hand_in(&mut shared, vec![], Input { text: "b".into(), ..Input::default() }, 1920, 1080);
+        while let Some((input, w, h)) = take_work(&mut shared).1 {
+            let _ = core.tick(&input, w, h);
+        }
+        let events = core.take_events();
+        let last = events.iter().rev().find(|e| e.kind == Kind::Change).unwrap();
+        assert_eq!(last.pause_visit, None);
+        assert_eq!(last.payload, Payload::Text("ab".into()));
+    }
+
+    #[test]
+    fn queued_pause_presses_move_twice_before_confirming() {
+        use crate::core::{Core, Host, Msg};
+        use crate::events::Kind;
+        use crate::input::{Input, flag, nav};
+        use crate::shadow::{Grants, Shadow};
+
+        let batch = serde_json::json!([
+            ["style", 1, {"flexDirection": "column"}], ["style", 2, {"size": {"width": 200, "height": 50}}],
+            ["create", 1, "Box", {"style": 1}],
+            ["create", 2, "Pressable", {"style": 2, "onPress": true, "autoFocus": true}],
+            ["create", 3, "Pressable", {"style": 2, "onPress": true}],
+            ["create", 4, "Pressable", {"style": 2, "onPress": true}],
+            ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 4, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]);
+        let grants = Grants { pause: true, ..Grants::default() };
+        let changes = Shadow::default().commit(&batch, grants, &|_| Ok(())).unwrap();
+        let mut core = Core::new();
+        core.apply(Msg::Batch { mod_serial: 1, id: Arc::from("test"), name: Arc::from("Test"), changes });
+        let frame = |buttons| Input {
+            flags: flag::HOSTED,
+            host: Some(Host {
+                rect: [100.0, 100.0, 900.0, 670.0],
+                pause_nav: Some(buttons),
+                pause_playback: true,
+                ..Host::pause("test".into(), "test", Some(7))
+            }),
+            ..Input::default()
+        };
+        let _ = core.tick(&frame(0), 1920, 1080);
+        let mut shared = Shared::default();
+        for buttons in [nav::DOWN, 0, nav::DOWN, nav::CONFIRM] {
+            hand_in(&mut shared, vec![], frame(buttons), 1920, 1080);
+        }
+        while let Some((input, w, h)) = take_work(&mut shared).1 {
+            let _ = core.tick(&input, w, h);
+        }
+        let pressed: Vec<_> =
+            core.take_events().into_iter().filter(|e| e.kind == Kind::Press).map(|e| e.node).collect();
+        assert_eq!(pressed, [4]);
     }
 
     /// Two presents not taken yet that both turned the wheel at two points are two ticks, each scrolling what it turned

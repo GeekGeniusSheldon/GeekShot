@@ -12,6 +12,9 @@ import {
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
 
+// The runtime binds this component to the enclosing page without exposing its native handle.
+export { PauseMenu } from "longshot/ui";
+
 // Choices and sliders sit directly on their row. Editors and bindings have their own edge.
 const INPUT = {
   flexDirection: "row", alignItems: "center", size: { width: "100%" }, minSize: { width: 0, height: "$row" },

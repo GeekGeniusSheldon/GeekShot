@@ -24,12 +24,7 @@ sites = [
   "wide.savePicture",
   "ui.calcDirty",
   "ui.paneDirty",
-  "ui.paneNoParent",
-  "ui.paneParent",
-  "ui.panePlaced",
   "ui.paneSize",
-  "ui.pictureConstants",
-  "ui.pictureDraw",
   "ui.layoutBuilt",
   "ui.listSetup",
 ]

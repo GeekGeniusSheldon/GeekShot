@@ -55,6 +55,7 @@ api = { path = "../api", default-features = false }
 schema.workspace = true
 
 [dev-dependencies]
+game-core = { workspace = true, features = ["fake"] }
 game-ui = { workspace = true, features = ["reference"] }
 host-sys = { workspace = true, features = ["fake"] }
 guest = { workspace = true, features = ["fake"] }

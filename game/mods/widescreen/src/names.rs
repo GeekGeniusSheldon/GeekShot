@@ -7,6 +7,11 @@
 
 use game_core::layout::map::{self as lm, panes as lmp};
 
+use game_core::menus::pause_pages::{PanePlacement, STOCK_PAGES};
+
+#[cfg(test)]
+use game_core::menus::pause_pages::PageId;
+
 /// How a layout is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LayoutKind {
@@ -56,6 +61,8 @@ pub enum Rule {
     Spread,
     /// A tab's highlight: drawn as much wider as its tab's place is spread ([`Rule::Spread`]).
     SpreadWide,
+    /// A Plus-menu highlight whose width comes from the tab layout when mod tabs are present.
+    PauseHighlight,
     /// Kept beside the map on the map page.
     KeepTab,
     /// In a layout drawn over the whole picture while the menus are in the middle 16:9 (the system overlay, kept whole
@@ -153,10 +160,6 @@ impl Names for TextNames<'_> {
 
 /// Layouts placed by code from the world.
 pub const WORLD_LAYOUTS: [&str; 3] = ["PlayerStatus3D_00", "Pointer_00", "BalloonMessage_00"];
-/// The pause menu's pages.
-pub const PAGE_LAYOUTS: [&str; 3] = ["PaCollectMenu_00", "PaItemMenu_00", "PaEquipmentMenu_00"];
-/// Pages with a canvas of their own.
-pub const CANVAS_LAYOUTS: [&str; 1] = ["PaSystemMenu_00"];
 /// Layouts of screens kept whole (the item wheel's background, the event fade): nothing in them moves or widens (the
 /// item wheel's background widened to 5160 units mapped its capture over 3840 / 5160 of the screen).
 pub const WHOLE_LAYOUTS: [&str; 2] = ["ShortCutBG_00", "EventFade_00"];
@@ -198,49 +201,14 @@ pub const RULES: &[(&str, &str, Rule)] = &[
     ("PlusMenu_00", "N_3DFade_00", Rule::Keep),
     ("PlusMenu_00", "C_3DFade_00", Rule::Keep),
     ("PlusMenu_00", "C_3DFade_01", Rule::Keep),
-    ("PlusMenu_00", "P_3DFade_01", Rule::Keep),
-    ("PlusMenu_00", "P_3DFade_02", Rule::Keep),
-    ("PlusMenu_00", "P_InfoBg_00", Rule::Grow),
-    ("PlusMenu_00", "P_InfoBg_01", Rule::Grow),
-    ("PlusMenu_00", "P_InfoBg_02", Rule::Grow),
-    ("PlusMenu_00", "P_InfoBg_03", Rule::Right),
-    ("PlusMenu_00", "P_MenuBgAmiibo_00", Rule::Left),
-    ("PlusMenu_00", "P_MenuBgArrow_00", Rule::Left),
-    ("PlusMenu_00", "P_SystemBg_00", Rule::Left),
-    // (the menus' header, the pause menu's and the panel's: its tabs and L and R signs spread over it, each tab's
-    // highlight as much wider)
-    ("MenuOverlay_00", "Pa_Category_00", Rule::Spread),
-    ("MenuOverlay_00", "Pa_Category_01", Rule::Spread),
-    ("MenuOverlay_00", "Pa_Category_02", Rule::Spread),
-    ("MenuOverlay_00", "Pa_Category_03", Rule::Spread),
+    // (the menus' header: the L and R signs spread along with the registered tabs, each highlight as much wider)
     ("MenuOverlay_00", "T_BtnL_00", Rule::Spread),
     ("MenuOverlay_00", "T_BtnR_00", Rule::Spread),
-    ("PaMenuCategory_00", "P_PlusMenuBg_00", Rule::SpreadWide),
+    // Both layers follow Back even when a wrapped footer spans the original canvas.
+    ("MenuOverlay_00", "W_GuideBg_00", Rule::Right),
+    ("MenuOverlay_00", "W_GuideBg_01", Rule::Right),
+    ("PaMenuCategory_00", "P_PlusMenuBg_00", Rule::PauseHighlight),
     ("PaMenuCategory_00", "P_MinusMenuBg_00", Rule::SpreadWide),
-    ("PaCollectMenu_00", "N_ItemAll_00", Rule::Right),
-    ("PaCollectMenu_00", "N_Arrow_00", Rule::Right),
-    ("PaItemMenu_00", "N_ItemAll_00", Rule::Left),
-    ("PaItemMenu_00", "N_Arrow_00", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_HeadEquip_00", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_HeadEquip_01", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_HeadEquip_02", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_HeadEquip_03", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_FootEquip_00", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_FootEquip_01", Rule::Left),
-    ("PaEquipmentMenu_00", "P_AmiiboIcon_00", Rule::Left),
-    ("PaEquipmentMenu_00", "N_Arrow_00", Rule::Left),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_00", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_01", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_02", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_03", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_04", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_05", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_06", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_07", Rule::Right),
-    ("PaEquipmentMenu_00", "Pa_Epuipment_08", Rule::Right),
-    ("PaEquipmentMenu_00", "N_Arrow_01", Rule::Right),
-    // (the System page's controls sheet, right of the centre: kept whole)
-    ("PaSystemMenu_00", "Pa_SystemController_00", Rule::Keep),
     // (the item quick select's carousel: its items scroll through the whole canvas, kept together)
     ("PaShortCutSlideList_00", "N_SlideList_00", Rule::KeepWide),
     // (an illustrated board, kept whole; a backdrop to the screen's width)
@@ -282,12 +250,11 @@ impl Class {
     /// A pane's class from its layout's name and its own (`classify`).
     #[must_use]
     pub fn of(n: &impl Names) -> Class {
+        let pause_page = STOCK_PAGES.iter().find(|page| n.layout_is(page.layout));
         let lkind = if any(n, &WORLD_LAYOUTS) {
             LayoutKind::World
-        } else if any(n, &PAGE_LAYOUTS) {
-            LayoutKind::Page
-        } else if any(n, &CANVAS_LAYOUTS) {
-            LayoutKind::Canvas
+        } else if let Some(page) = pause_page {
+            if page.own_canvas { LayoutKind::Canvas } else { LayoutKind::Page }
         } else if any(n, &WHOLE_LAYOUTS) {
             LayoutKind::Whole
         } else if any(n, &HELD_LAYOUTS) {
@@ -310,11 +277,31 @@ impl Class {
         } else {
             None
         };
-        let rule = RULES
-            .iter()
-            .rev()
-            .find(|(layout, pane, _)| n.layout_is(layout) && n.pane_is(pane))
-            .map_or(Rule::None, |&(_, _, r)| r);
+        let placement = if n.layout_is("PlusMenu_00") {
+            STOCK_PAGES.iter().find_map(|page| page.outer_placement(|name| n.pane_is(name)))
+        } else {
+            pause_page.and_then(|page| page.content_placement(|name| n.pane_is(name)))
+        };
+        let rule = if n.layout_is("MenuOverlay_00")
+            && (STOCK_PAGES.iter().any(|page| n.pane_is(page.tab_pane))
+                || game_core::menus::pause_pages::is_reusable_tab(|name| n.pane_is(name)))
+        {
+            Rule::Spread
+        } else if let Some(placement) = placement {
+            match placement {
+                PanePlacement::Native => Rule::None,
+                PanePlacement::Left => Rule::Left,
+                PanePlacement::Right => Rule::Right,
+                PanePlacement::Grow => Rule::Grow,
+                PanePlacement::Keep => Rule::Keep,
+            }
+        } else {
+            RULES
+                .iter()
+                .rev()
+                .find(|(layout, pane, _)| n.layout_is(layout) && n.pane_is(pane))
+                .map_or(Rule::None, |&(_, _, r)| r)
+        };
         Class {
             lkind,
             rule,
@@ -366,6 +353,16 @@ mod tests {
         assert_eq!(of("MessageDialog_00", "x").lkind, LayoutKind::Held);
         assert!(of("SystemOverlay_00", "x").overlay);
         assert_eq!(of("Something_00", "x"), Class::default());
+    }
+
+    #[test]
+    fn every_stock_pause_page_has_a_spreading_tab_and_a_page_layout() {
+        for page in STOCK_PAGES {
+            assert_eq!(of("MenuOverlay_00", page.tab_pane).rule, Rule::Spread);
+            let kind = if page.id == PageId::System { LayoutKind::Canvas } else { LayoutKind::Page };
+            assert_eq!(of(page.layout, "RootPane").lkind, kind);
+        }
+        assert_eq!(of("MenuOverlay_00", "Pa_Category_04").rule, Rule::None);
     }
 
     #[test]

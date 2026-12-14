@@ -106,6 +106,87 @@ a busy PC moves the ceiling with the mod's time and a real 2x slowdown still fai
 of its open page under 1 ms and a tab or page switched to under 3 ms. `game.optimized` is false in a debug build of the fake game, whose script engine runs several times slower than the release's (cpuScale does not see that): hold a ceiling only when it is true, and log the numbers either way. `game.watched` says what the game reads every frame for the running mods, `{ flags, items }`: how many flags `flagChanged` and `flagsChanged` have it read (all mods together), and whether it compares the save's places (the items' watch, on while a running mod listens to `items.checked`, `checksReset` or `granted` and holds `items.read`, or holds `items.grant`): what a mod costs the game's frame while it only waits. `mod test --echo` prints what a test file logs
 too, as `[test info]` lines: a cost test's numbers.
 
+### Pause pages
+
+Use `game.menu` in a `fake: true` test. Let the mod register its pages on the first frame.
+This test runs against the [blank Test page](examples/pause-page/) with no other mod pages.
+
+```ts
+import type { Tests } from "longshot/testing";
+
+export default {
+  "Test sits between Equipment and Items and has only Back": {
+    fake: true,
+    run: async (game, assert) => {
+      game.enterMap("test-field");
+      await game.frames(1);
+      const menu = game.menu;
+      const tab = { owner: "local/pause-page-test", id: "test", label: "Test" };
+      assert.deepEqual(menu.pausePages, ["collection", "equipment", tab, "items", "system"]);
+      menu.openPause().selectPage({ id: "test" });
+      await game.frames(1);
+      assert.deepEqual(menu.activePage, tab);
+      assert.deepEqual(menu.pauseFooter, []);
+      menu.closePause();
+      await game.frames(1);
+      assert.equal(menu.activePage, null);
+    },
+  },
+} satisfies Tests;
+```
+
+| Member of `game.menu` | What it does |
+|---|---|
+| `pausePages` | Lists visible tabs in navigation order. Each `FakePausePage` is a lowercase stock name or `{ owner, id, label }`. |
+| `openPause(page?)` | Opens a fresh menu on Items by default. A `FakePauseTarget` can be a stock name or `{ id, owner? }`. The default owner is the mod under test. |
+| `selectPage(page)` | Jumps to a visible tab in the open menu. Pass a row from `pausePages` to target its exact owner. |
+| `activePage` | Returns the current tab, or `null` when closed. |
+| `pauseFooter` | Lists visible mod actions as `{ label, button, enabled }` starting next to Back. A missing shortcut gives `button: null`. Disabled actions stay in the list. Back itself is excluded. |
+| `pressFooter(index)` | Clicks the action at that zero-based index in `pauseFooter`. A valid click cancels a held row, closes a dropdown and finishes text editing. Disabled or missing actions do nothing. |
+| `pressFooterButton(button)` | Presses and releases `"a"`, `"x"`, `"y"`, `"zl"` or `"zr"`. Hidden and disabled actions ignore input. |
+| `closePause()` | Closes the menu and discards pending presses. |
+| `pauseButtons` | Lists the labels added by `pauseMenu.addButton()` on the stock System page. |
+
+Fake turns finish immediately, including Inspector jumps and returns to a stock tab when a page
+is hidden or released. Reading `activePage` only reports the selection. Advance a frame after each
+change whose events you want to observe.
+
+After `openPause` or `selectPage`, use `await game.frames(1)` to lay out the selected body,
+then use `game.ui.layout(node)` or `game.ui.click(node)`. Only the selected owner's body is
+drawn, even when two mods use the same local page id. Direct actions such as
+`game.ui.activate(node)` reject controls on inactive pages. The fake uses a fixed
+1920 × 1080 viewport. Check the native header, footer placement and transitions in the game.
+
+With a body dropdown open, `game.menu.pressFooterButton("a")` confirms its selection.
+Advance two frames to observe the change handler. A subsequent press can trigger the
+page's A shortcut once the dropdown closes.
+
+With a `ReorderList` row focused, `game.menu.pressFooterButton("y")` picks up or drops
+the row unless a visible, enabled footer action reserves Y.
+
+If a test registers its own page, pass its row from `pausePages` to `openPause` or `selectPage`.
+The runner can mount a body with `page.mount(...)` and test it through `game.ui` just like the
+mod's body. Advance a frame after clicking to deliver the event to the runner.
+
+The runner follows the mod's optional `ui.pausemenu` grant.
+Calling `game.revoke("ui.pausemenu")` cancels pending presses for both owners, even if you call
+`game.grant("ui.pausemenu")` before advancing a frame. Restoring access leaves the page unselected.
+Mounted bodies still receive pending `onLayout` and `onRange` notifications.
+The runner also loses inherited access on `game.turnOff()` and follows the mod's grants again
+on `game.turnOn()`. If a runner-owned list had a row grabbed, advance a frame after restoring
+access to receive one `onGrab(-1)`. The cancelled move stays discarded.
+A new game started with `game.fresh()` has no cached pause screen.
+
+To test a cached screen, open a page, then call `game.setGamePaused(false)` followed by
+`await game.frames(1)`. Repeat with `true` to reopen the same page. Expect one `onExit` and one
+`onEnter`. Pending input from the earlier visit expires even when the same body stays mounted.
+If a footer listener leaves and reopens its page, the remaining presses from that visit expire too.
+The [JSX tests](examples/pause-page/test/actions.test.tsx) mount `PauseMenu`, update actions and verify
+shortcut cleanup. Advance the fake game after a render before inspecting the footer.
+See the [complete tests](examples/pause-page/test/page.test.ts) for cancellation, release
+and reusing an id across mods. Check animations, sounds and hit targets
+[in the running game](pause-menu.md#checking-a-page-in-the-game).
+
 ### The fake game is strict: a fault fails `frames()`
 
 When your mod throws in the fake game (in a listener, a timer, its entry, a callback the API calls), the

@@ -345,6 +345,8 @@ pub trait CallHost {
     fn keep(&mut self, cb: CallbackId);
     /// Lets a kept callback go: it is never called again.
     fn release(&mut self, cb: CallbackId);
+    /// Retire event listeners of child handles that end when their parent is released.
+    fn release_handle_events(&mut self, _children: &[crate::value::Handle]) {}
     /// `bytes` counted against the calling mod's heap, `None` when they do not fit: what a service keeps of the call
     /// past it (a call's arguments, an event's data), given back when the charge is dropped.
     fn charge(&mut self, bytes: usize) -> Option<HeapCharge>;

@@ -25,7 +25,7 @@ struct Texture { Format format; };
 bool srgb_target;
 static_assert((kAlphaMask >> kAlphaShift) == 255);
 
-static void check(bool hdr, bool srgb, float white) {
+static void check(bool hdr, bool srgb, float white, bool capture = false) {
     CAPTURE(hdr);
     CAPTURE(srgb);
     CAPTURE(white);
@@ -43,8 +43,9 @@ static void check(bool hdr, bool srgb, float white) {
               tinted = rgba(242, 227, 198, 128);
     quad(nullptr, neutral), quad(&image, neutral), quad(&image, faded), quad(&image, near_white), quad(&mask, neutral);
     quad(&image, tinted), quad(nullptr, faded);
-    srgb_target = srgb;
+    srgb_target = srgb || capture;
     Colours colours;
+    colours.srgb = srgb;
     colours.hdr = hdr;
     colours.white = white;
     std::vector<Vertex> vertices(list.VtxBuffer.Size);
@@ -67,4 +68,8 @@ static void check(bool hdr, bool srgb, float white) {
 TEST_CASE("image tints at SDR and HDR paper white") {
     check(false, false, 200), check(false, true, 200);
     for (float white : {80.f, 200.f, 400.f}) check(true, false, white);
+}
+
+TEST_CASE("a UNORM screenshot keeps its sRGB colour bytes even in an sRGB-only window") {
+    check(false, false, 200, true);
 }

@@ -7,6 +7,7 @@
 //
 // Pipelines persist in a VkPipelineCache in the game folder's cache/ (longshot_vk_pipelines.bin).
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <iterator>
 #include <tuple>
@@ -68,6 +69,7 @@
 #include "reshade/fx_runtime.h"
 #include "vk_sharpen.h"    // (longshot: the Sharpness row over the upscaled scene, sharpen_run)
 #include "vk_effects.h"    // (longshot: script mods' screen effects at the gameplay upscale, fx_run)
+#include "vk_paint.h"        // (hosted pause body, under the native overlay)
 #include "vk_world_layer.h"   // (longshot: script mods' world layer on the gameplay upscale's picture, world_layer_run)
 #include "vk_fsr3fi.h"     // (frames_wanted)
 #include "vk_fsr3.h"          // (AMD FSR 3.1 in the gameplay upscale's place)
@@ -12192,6 +12194,69 @@ static bool fallback_list_held(uint64_t list) {
     return false;
 }
 
+// The painter records its own presents directly. Keep the game's draw and both barriers on this recorder.
+bool record_pause_body(VkCommandBuffer cmd, VkImageView view, VkFormat format, PresentSourceRect picture, uint64_t value,
+                       uint64_t display, bool after_capture) {
+    const auto [ox, oy, w, h] = picture;
+    if (!w || !h) return false;
+    const auto body = ui::pause_binding(format, value, display);
+    if (!body.pipe) return false;
+    const paint::Vec2 uv0 = body.uv0, uv1 = body.uv1;
+    constexpr paint::Col white = 0xffffffffu;
+    const paint::Vertex quad[] = {
+        {{0, 0}, uv0, white}, {{1, 0}, {uv1.x, uv0.y}, white}, {{1, 1}, uv1, white},
+        {{0, 0}, uv0, white}, {{1, 1}, uv1, white}, {{0, 1}, {uv0.x, uv1.y}, white},
+    };
+    const BufferRef data = stream_copy(quad, sizeof quad);
+    if (!data) return false;
+
+    end_pass(cmd);
+    full_barrier(cmd, "before the hosted pause body");
+    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color.imageView = view, color.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    rendering.renderArea = {{(int32_t)ox, (int32_t)oy}, {w, h}};
+    rendering.layerCount = 1, rendering.colorAttachmentCount = 1, rendering.pColorAttachments = &color;
+    vkCmdBeginRendering(cmd, &rendering);
+    const VkViewport vp{(float)ox, (float)oy, (float)w, (float)h, 0, 1};
+    const float transform[] = {2, 2, -1, -1};
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, body.pipe);
+    vkCmdBindVertexBuffers2(cmd, 0, 1, &data.buffer, &data.offset, nullptr, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, body.layout, 0, 1, &body.set, 0, nullptr);
+    vkCmdSetViewport(cmd, 0, 1, &vp);
+    vkCmdPushConstants(cmd, body.layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof transform, transform);
+    vkCmdPushConstants(cmd, body.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 16, sizeof body.white, &body.white);
+    auto draw_rect = [&](uint32_t x, uint32_t y, uint32_t end_x, uint32_t end_y) {
+        if (x >= end_x || y >= end_y) return;
+        const VkRect2D scissor{{(int32_t)(ox + x), (int32_t)(oy + y)}, {end_x - x, end_y - y}};
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        vkCmdDraw(cmd, 6, 1, 0, 0);
+    };
+    const auto& b = body.back;
+    if (after_capture && b.x < b.z && b.y < b.w) {
+        // The native label is already in the clean picture. Restore everything outside its button exactly once.
+        const auto left = (uint32_t)(std::clamp(b.x, 0.0f, 1.0f) * w);
+        const auto top = (uint32_t)(std::clamp(b.y, 0.0f, 1.0f) * h);
+        const auto right = (uint32_t)std::ceil(std::clamp(b.z, 0.0f, 1.0f) * w);
+        const auto bottom = (uint32_t)std::ceil(std::clamp(b.w, 0.0f, 1.0f) * h);
+        draw_rect(0, 0, w, top);
+        draw_rect(0, bottom, w, h);
+        draw_rect(0, top, left, bottom);
+        draw_rect(right, top, w, bottom);
+    } else {
+        draw_rect(0, 0, w, h);
+    }
+    vkCmdEndRendering(cmd);
+    full_barrier(cmd, "after the hosted pause body");
+    draw_state_disturbed();
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true, std::memory_order_relaxed)) {
+        logf("vk: pause body: drawn under the native overlay (%u x %u, format %d)", w, h, (int)format);
+    }
+    return true;
+}
+
 /// (longshot) The scene's takers besides the upscalers, frame generation and ReShade's depth: the mods' world layer and World
 /// roots' depth, their screen effects that sample the depth, the Sharpness row's depth. Each needs this frame's scene
 /// (temporal_note_scene_draw) at a size the upscale's picture comes from (temporal_note_picture), with the game's own
@@ -12232,6 +12297,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                                  (uint64_t)(conv_ret || mesh_conv_buf != VK_NULL_HANDLE));
         }
     }
+    // Reserve the fallback before any early return, including unsupported native targets.
+    const bool insert_pause = d.pause_body && pause_body_in_scene(d.pause_body);
     VkPrimitiveTopology topo = kMeshDrawTopology;
     if (!d.mesh && !topology(d.prim, topo)) {
         static int logged[32];
@@ -12244,6 +12311,11 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     }
     Targets at = bare_targets(s, targets(s));
     if (!at.width || !at.height) SKIP_HERE();
+    if (insert_pause && at.n && at.color[0] && at.color_view[0] && !at.has_block_images && at.samples == VK_SAMPLE_COUNT_1_BIT
+        && record_pause_body(cmd, at.color_view[0], at.color_format[0], {0, 0, at.width, at.height}, rec_value, d.pause_body)) {
+        texture_written(at.color[0]);
+        pause_body_recorded();
+    }
     // (longshot) the scene's camera and depth for the temporal upscalers: NVIDIA DLSS and AMD FSR 4 (vk_temporal.cpp) and AMD
     // FSR 3.1 (vk_fsr3_inputs.cpp). The vertex stage's uniform buffer 3 (NVN's binding 0)
     static const bool kEnvTemporalOrFg =

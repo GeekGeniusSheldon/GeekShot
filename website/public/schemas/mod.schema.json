@@ -799,7 +799,7 @@
           },
           {
             "const": "ui.pausemenu",
-            "description": "Can add a button to the game's pause menu"
+            "description": "Can add pages and buttons to the game's pause menu"
           },
           {
             "const": "ui.titlemenu",
@@ -1049,7 +1049,7 @@
           },
           {
             "const": "ui.pausemenu",
-            "description": "Can add a button to the game's pause menu"
+            "description": "Can add pages and buttons to the game's pause menu"
           },
           {
             "const": "ui.titlemenu",

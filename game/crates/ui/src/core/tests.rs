@@ -5,7 +5,7 @@ use crate::input::Popout;
 use crate::input::nav as navb;
 use crate::shadow::{Grants, Shadow};
 
-const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true };
+const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true, pause: true };
 
 struct Ui {
     core: Core,
@@ -659,6 +659,7 @@ fn the_hosted_page_takes_the_menus_input_and_says_back_it_did_not_take() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = |nav| Input { flags: flag::MENU_OPEN | flag::HOSTED, nav, host: host.clone(), ..Input::default() };
     let f = u.tick(&menu(0)).expect("a frame");
@@ -669,6 +670,734 @@ fn the_hosted_page_takes_the_menus_input_and_says_back_it_did_not_take() {
     u.tick(&menu(navb::BACK));
     assert!(u.core.output().flags & out::BACK != 0, "no @back control: the menu goes back");
     assert!(u.core.output().flags & out::BACK == 0, "said once");
+}
+
+#[test]
+fn a_pause_page_keeps_widget_focus_and_leaves_the_game_in_control() {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 9, {"size": {"width": 140, "height": 46}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"onPress": true, "autoFocus": true, "style": 9}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]]));
+    let host = Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 3,
+        pause_page: Some(crate::ops::slot_hash("", "test")),
+        pause_input_page: Some(7),
+        ..Host::default()
+    };
+    let mut frame = Input { flags: flag::HOSTED, host: Some(host), ..Input::default() };
+    u.tick(&frame);
+    u.tick(&frame);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
+    let output = u.core.output();
+    assert_eq!(output.flags & (out::FOCUS | out::PASS_INPUT), out::PASS_INPUT);
+    assert_eq!(output.hits, vec![u.core.window_frame((1, 1)).unwrap()], "the UI owns the page body only");
+    let button = middle(u.core.hit((1, 2)).unwrap().rect);
+    click(&mut u, &frame, button);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+    frame.nav = navb::CONFIRM;
+    u.tick(&frame);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+    assert_eq!(u.core.output().flags & (out::FOCUS | out::PASS_INPUT), out::PASS_INPUT);
+}
+
+#[test]
+fn pause_widgets_and_their_hits_follow_the_fitted_body_without_easing() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"padding": 20, "flexDirection": "column"}],
+        ["style", 2, {"size": {"width": 200, "height": 60}, "background": "#ff0088"}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Pressable", {"style": 2, "onPress": true}],
+        ["create", 3, "Choice", {"style": 2, "options": ["A", "B", "C"], "value": 0, "onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            mod_id: "test".into(),
+            surface: 3,
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    // The target stays 1920 × 1080 while the fitted picture changes and the page moves.
+    for (left, density) in [(100.0, 1.0), (200.0, 0.75), (200.0, 0.5)] {
+        let host = input.host.as_mut().unwrap();
+        host.rect = [left, 100.0, left + 900.0, 700.0];
+        host.density = density;
+        let frame = u.tick(&input).expect("the page follows the new fit on its first frame");
+        let inset = 3.0 * density;
+        assert_eq!(frame.list.quads[0].border, [0.0; 4]);
+        let inner = [left + inset, 100.0 + inset, left + 900.0 - inset, 700.0 - inset];
+        assert_eq!(u.core.output().hits, [inner]);
+        let x = inner[0] + 20.0 * density;
+        let y = inner[1] + 20.0 * density;
+        let button = [x, y, x + 200.0 * density, y + 60.0 * density];
+        assert_eq!(u.core.hit((1, 2)).unwrap().rect, button);
+        assert!(frame.list.quads.iter().any(|q| q.rect == button));
+        assert!(u.core.dense.is_none());
+    }
+
+    click(&mut u, &input, [330.0, 125.0]); // Inside the previous size only.
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &input, [305.0, 125.0]);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+
+    let choice = u.core.hit((1, 3)).unwrap().rect;
+    click(&mut u, &input, middle(choice));
+    let (_, popup, row) = u.core.dropdown().expect("the scaled choice opens");
+    assert_eq!(row, POPUP_ROW * 0.5);
+    assert_eq!([popup[0], popup[2]], [choice[0], choice[2]]);
+    click(&mut u, &input, [popup[0] + 10.0, popup[1] + row * 2.5]);
+    assert!(
+        u.core
+            .take_events()
+            .iter()
+            .any(|e| { e.node == 3 && e.kind == Ev::Change && e.payload == Payload::Number(2.0) })
+    );
+}
+
+#[test]
+fn a_pause_page_ignores_insert_menu_shortcuts() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 140, "height": 46}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 700.0],
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            pause_nav: Some(0),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    u.tick(&input);
+    u.tick(&input);
+    input.keys.push(0x20); // Space was already handled by the game's bindings.
+    u.tick(&input);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    input.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&input);
+    assert_eq!(u.core.take_events().iter().filter(|e| e.kind == Ev::Press).count(), 1);
+    input.host.as_mut().unwrap().pause_nav = Some(0);
+    let button = middle(u.core.hit((1, 2)).unwrap().rect);
+    input.pointer = button;
+    input.flags |= flag::POINTER_IN;
+    u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..input.clone() });
+    input.host.as_mut().unwrap().pause_input_page = None;
+    u.tick(&Input { released: button::LEFT, ..input.clone() });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press), "a held click ends with the page");
+    click(&mut u, &input, button);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press), "a departing body is passive");
+}
+
+#[test]
+fn a_pause_button_without_an_action_still_shows_its_press() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}, "background": "#100e0d66"}],
+        ["style", 2, {"size": {"width": 140, "height": 46}, "press": {"background": "#ff0000"}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Pressable", {"style": 2, "autoFocus": true}],
+        ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 700.0],
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    let initial = u.tick(&input).expect("the page opens");
+    let background = initial.list.quads.first().expect("a translucent body fill");
+    assert_eq!(background.rect, [100.0, 100.0, 900.0, 700.0]);
+    assert!((background.color[3] - 0.4).abs() < 0.001);
+    u.tick(&input);
+    input.nav = navb::CONFIRM;
+    let pressed = u.tick(&input).expect("confirm paints the pressed style");
+    assert!(pressed.list.quads.iter().any(|q| q.color == [1.0, 0.0, 0.0, 1.0]));
+    assert!(!u.core.take_events().iter().any(|ev| ev.kind == Ev::Press));
+    input.nav = 0;
+    input.dt = 0.13;
+    let released = u.tick(&input).expect("the button returns to its resting style");
+    assert!(!released.list.quads.iter().any(|q| q.color == [1.0, 0.0, 0.0, 1.0]));
+}
+
+#[test]
+fn a_pause_page_cannot_draw_a_translated_widget_outside_its_body() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"background": "#ff0088", "size": {"width": 900, "height": 700},
+                     "translate": {"x": -60, "y": -80}}],
+        ["create", 1, "Box", null], ["create", 2, "Box", {"style": 1}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 650.0],
+            mod_id: "test".into(),
+            surface: 3,
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    let frame = u.tick(&input).expect("a new frame");
+    let body = [100.0, 100.0, 900.0, 650.0];
+    assert_eq!(frame.roots[0].kind, root::PAUSE);
+    assert!(!frame.list.batches.is_empty());
+    for batch in frame.list.batches {
+        let clip = frame.list.clips[batch.clip as usize].rect;
+        assert_eq!(crate::draw::intersect(clip, body), clip, "every batch is clipped to the body");
+    }
+    let host = input.host.as_mut().unwrap();
+    host.pause_viewport = Some(body);
+    host.rect[1] -= 50.0;
+    host.rect[3] -= 50.0;
+    let frame = u.tick(&input).expect("a new frame while the body moves");
+    let visible = [100.0, 100.0, 900.0, 600.0];
+    let inner = crate::draw::intersect(u.core.pause_body.unwrap().inner(u.core.scale), visible);
+    assert_eq!(u.core.output().hits, [inner]);
+    for batch in frame.list.batches {
+        let clip = frame.list.clips[batch.clip as usize].rect;
+        assert_eq!(crate::draw::intersect(clip, visible), clip, "the page stays below the header as it moves");
+    }
+}
+
+#[test]
+fn a_blank_pause_body_owns_wheel_input_without_a_focusable_root() {
+    let mut u = Ui::new();
+    let mut input = Input {
+        flags: flag::HOSTED | flag::POINTER_IN,
+        pointer: [500.0, 300.0],
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 650.0],
+            pause_viewport: Some([150.0, 140.0, 850.0, 600.0]),
+            surface: 3,
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    u.tick(&input);
+    // SDL sends wheel events only in the hit rectangles published by the UI.
+    let out = u.core.output();
+    assert_eq!(out.hits, [[150.0, 140.0, 850.0, 600.0]]);
+    assert_eq!(u.core.window_focus, None);
+    input.wheel = [0.0, -1.0];
+    u.tick(&input);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(true))));
+    input.host.as_mut().unwrap().pause_nav = Some(navb::BACK);
+    u.tick(&input);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::ControllerBack)));
+    input.host.as_mut().unwrap().pause_nav = None;
+    input.wheel_at = Some([120.0, 120.0]);
+    u.tick(&input);
+    assert_eq!(u.core.output().pause_navigation, None);
+    input.host.as_mut().unwrap().pause_input_page = None;
+    input.wheel_at = None;
+    u.tick(&input);
+    let inactive = u.core.output();
+    assert!(inactive.hits.is_empty());
+    assert_eq!(inactive.pause_navigation, None);
+}
+
+#[test]
+fn right_click_on_pause_goes_back_unless_a_window_owns_it() {
+    let mut u = Ui::new();
+    let input = Input { pointer: [500.0, 300.0], ..overlapping_pause_footer() };
+    let right = Input { pressed: button::RIGHT, released: button::RIGHT, ..input.clone() };
+    u.tick(&input);
+    u.tick(&right);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Back)));
+    assert_eq!(u.core.output().pause_navigation, None);
+    u.commit(json!([["create", 100, "Box", null], ["mount", 100, "pause", {"id": "test"}]]));
+    u.tick(&input);
+    u.tick(&right);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Back)));
+
+    u.commit(json!([
+        ["create", 1, "Window", {"title": "Controls", "x": 350, "y": 200, "width": 360, "height": 180}],
+        ["style", 91, {"size": {"width": 200, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]
+    ]));
+    u.tick(&input);
+    let pointer = middle(u.core.hit((1, 2)).unwrap().rect);
+    u.tick(&Input { pointer, ..right.clone() });
+    assert_eq!(u.core.output().pause_navigation, None);
+    u.tick(&Input { nav: navb::CONFIRM, ..input });
+    assert_ne!(u.core.output().flags & out::LISTENS, 0);
+    u.tick(&Input { pointer, ..right });
+    assert_eq!(changes(&mut u), [Payload::Text("MouseRight".into())]);
+    assert_eq!(u.core.output().pause_navigation, None);
+}
+
+#[test]
+fn wheel_over_the_exposed_pause_body_waits_for_the_focused_window_to_close() {
+    let mut u = Ui::new();
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.commit(json!([
+        ["create", 1, "Window", {"title": "Controls", "x": 350, "y": 200, "width": 360, "height": 180}],
+        ["mount", 1, "window", {"focus": true}]
+    ]));
+    u.tick(&frame);
+    let wheel = Input { pointer: [180.0, 500.0], wheel: [0.0, -1.0], ..frame.clone() };
+    assert!(u.core.pause_window_focused());
+    assert_eq!(u.core.window_at(wheel.pointer), None);
+    u.tick(&wheel);
+    assert_eq!(u.core.output().pause_navigation, None);
+    u.tick(&Input { nav: navb::BACK, ..frame.clone() });
+    u.tick(&frame);
+    u.tick(&wheel);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(true))));
+}
+
+#[test]
+fn the_pause_wheel_turns_tabs_outside_scrollable_content() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["style", 2, {"size": {"width": 200, "height": 150}}],
+        ["style", 3, {"size": {"width": "100%", "height": 600}, "flexShrink": 0}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Scroll", {"style": 2}],
+        ["create", 3, "Box", {"style": 3}],
+        ["insert", 2, 3, 0],
+        ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let input = Input {
+        flags: flag::HOSTED | flag::POINTER_IN,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 650.0],
+            surface: 3,
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    u.tick(&input);
+    let at = [500.0, 300.0];
+    let over_body = Input { pointer: at, wheel: [0.0, -1.0], ..input.clone() };
+    u.tick(&over_body);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(true))));
+    assert_eq!(u.core.output().pause_navigation, None, "the same notch turns only once");
+
+    u.tick(&Input { wheel: [0.0, 1.0], ..over_body.clone() });
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(false))));
+
+    let list = middle(u.core.hit((1, 2)).unwrap().rect);
+    u.tick(&Input { wheel_at: Some(list), ..over_body.clone() });
+    assert_eq!(u.core.output().pause_navigation, None, "the inner scroller owns this notch");
+    assert!(u.core.scroll_of((1, 2)).1 > 0.0);
+    u.tick(&Input { wheel_at: Some([50.0, 50.0]), ..over_body });
+    assert_eq!(u.core.output().pause_navigation, None, "the tab strip and margins use native routing");
+}
+
+#[test]
+fn pause_text_scroll_uses_directions_before_yielding_to_the_footer() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 200, "height": 120}}],
+        ["style", 2, {"size": {"height": 360}, "flexShrink": 0}],
+        ["create", 1, "Box", null], ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "Text", {"style": 2}], ["text", 3, "A long journal entry"],
+        ["insert", 2, 3, 0], ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    let direction = |nav| {
+        let mut i = frame.clone();
+        i.host.as_mut().unwrap().pause_nav = Some(nav);
+        i.dt = 1.0;
+        i
+    };
+    u.tick(&frame);
+    let view = (1, 2);
+    let most = u.core.scroll_most(view);
+    assert!(most > 120.0);
+    u.tick(&direction(navb::DOWN));
+    let to = u.core.scroll_of(view).1;
+    assert!(to > 0.0 && to <= 120.0);
+    assert_eq!(u.core.output().pause_footer_focus, None);
+    u.tick(&direction(navb::UP));
+    assert_eq!(u.core.scroll_of(view).1, 0.0);
+    for _ in 0..10 {
+        if u.core.scroll_of(view).1 >= most {
+            break;
+        }
+        u.tick(&direction(navb::DOWN));
+        assert_eq!(u.core.output().pause_footer_focus, None);
+    }
+    assert_eq!(u.core.scroll_of(view).1, most);
+    u.tick(&direction(navb::DOWN));
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    u.tick(&direction(navb::UP));
+    u.tick(&direction(navb::UP));
+    assert!(u.core.scroll_of(view).1 < most);
+}
+
+#[test]
+fn pause_wheel_skips_a_view_with_no_vertical_overflow() {
+    for kind in ["Scroll", "List"] {
+        let mut u = Ui::new();
+        let props = if kind == "List" { json!({"style": 1, "itemSize": 40, "count": 3}) } else { json!({"style": 1}) };
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 240, "height": 120}}],
+            ["create", 1, "Box", null], ["create", 2, kind, props],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        // Node ids are local to each mod. The same id in a floating window has content to scroll.
+        let window = json!([
+            ["style", 1, {"size": {"width": 240, "height": 120}}],
+            ["create", 1, "Window", {"x": 500, "y": 120, "passInput": true}],
+            ["create", 2, "List", {"style": 1, "itemSize": 40, "count": 10}],
+            ["insert", 1, 2, 0], ["mount", 1, "window", null]
+        ]);
+        commit_mod(&mut u, &mut Shadow::default(), 2, window);
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        assert_eq!(u.core.scroll_most((1, 2)), 0.0);
+        assert!(u.core.scroll_most((2, 2)) > 0.0);
+        let pointer = middle(u.core.hit((1, 2)).unwrap().visible);
+        u.tick(&Input { pointer, wheel: [0.0, -1.0], ..frame });
+        assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(true))), "{kind}");
+        assert_eq!(u.core.scroll_of((1, 2)), (0.0, 0.0));
+    }
+}
+
+#[test]
+fn a_pause_capture_can_separate_the_native_back_background_from_other_prompts() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"background": "#ff0088", "size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = overlapping_pause_footer();
+    for with_action in [true, false] {
+        let host = input.host.as_mut().unwrap();
+        let spec = host.pause_footer.as_mut().unwrap();
+        if !with_action {
+            spec.actions = Arc::from([]);
+        }
+        let frame = u.tick(&input).unwrap();
+        let mut backs = frame.roots.iter().filter(|r| r.kind == root::PAUSE_BACK);
+        let back = backs.next().expect("Back can be skipped independently when its native label was captured");
+        assert!(backs.next().is_none());
+        assert_eq!(back.count, 1);
+        let batch = frame.list.batches[back.first as usize];
+        assert_eq!((batch.kind, batch.count), (crate::draw::batch::QUADS, 1));
+        assert_eq!(back.rect, frame.list.quads[batch.first as usize].rect);
+        assert_eq!(back.rect, [765.0, 671.8, 830.0, 698.2]);
+        assert!(back.rect[1] > u.core.pause_body.unwrap().rect[3]);
+        assert_eq!(u.core.pause_footer.hit_rects().count(), usize::from(with_action));
+    }
+}
+
+#[test]
+fn the_pause_footer_wraps_above_back_and_renders_after_the_body() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"background": "#ff0088", "size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 672.0],
+            mod_id: "test".into(),
+            surface: 3,
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(1),
+            pause_viewport: Some([100.0, 100.0, 900.0, 672.0]),
+            pause_footer: Some(crate::pause_footer::Spec {
+                page: 1,
+                band: [150.0, 670.0, 830.0, 700.0],
+                back: [765.0, 830.0],
+                background: None,
+                pointer_back: false,
+                top_limit: 100.0,
+                entry_gap: 9.0,
+                style: crate::pause_footer::GuideStyle::default(),
+                icon_font: None,
+                actions: (0..14)
+                    .map(|id| crate::pause_footer::Action {
+                        id,
+                        label: format!("Action {id}"),
+                        enabled: true,
+                        hint: None,
+                    })
+                    .collect(),
+                alpha: 1.0,
+                interactive: true,
+            }),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    let frame = u.tick(&input).expect("a new frame");
+    let [chrome, body, background, back, footer] = frame.roots.as_slice() else {
+        panic!("expected separate body, button backgrounds and captions");
+    };
+    assert_eq!(
+        (chrome.kind, body.kind, background.kind, back.kind, footer.kind),
+        (root::PAUSE, root::PAUSE, root::PAUSE, root::PAUSE_BACK, root::PAUSE_FOOTER)
+    );
+    assert_eq!(chrome.first + chrome.count, body.first);
+    assert_eq!(body.first + body.count, background.first);
+    assert_eq!(background.first + background.count, back.first);
+    assert_eq!(back.first + back.count, footer.first);
+    let buttons = &frame.list.batches[background.first as usize];
+    assert_eq!(buttons.kind, crate::draw::batch::QUADS);
+    assert_eq!(buttons.count, 14, "each action gets a background independent of Back");
+    let action_quad = frame.list.quads[buttons.first as usize];
+    let back_quad = frame.list.quads[frame.list.batches[back.first as usize].first as usize];
+    assert_eq!(back_quad.color, action_quad.color);
+    assert_eq!(back_quad.radii, action_quad.radii);
+    assert_eq!(back_quad.border, action_quad.border);
+    assert_eq!(back_quad.border_color, action_quad.border_color);
+    let hits = u.core.output().hits;
+    let body_bottom = u.core.pause_body.unwrap().inner(u.core.scale)[3];
+    assert_eq!(hits[0][3], body_bottom, "the body reaches its content inset");
+    let wrapped = hits[1..].iter().position(|r| r[1] < 670.0).unwrap();
+    assert!(wrapped > 4, "short actions can share the bottom row with Back");
+    assert_eq!(hits[1][2], 762.0, "a gap before native Back");
+    assert_eq!(hits[1 + wrapped][2], 830.0, "the next row aligns with Back");
+    let body_batches = &frame.list.batches[body.first as usize..(body.first + body.count) as usize];
+    assert!(
+        body_batches.iter().any(|b| {
+            let clip = frame.list.clips[b.clip as usize].rect;
+            clip[0] <= 150.0 && clip[1] <= 640.0 && clip[2] >= 830.0 && clip[3] == body_bottom
+        }),
+        "the body draws its full bounds under the native footer"
+    );
+
+    u.tick(&Input {
+        flags: input.flags | flag::POINTER_IN,
+        pressed: button::LEFT,
+        released: button::LEFT,
+        pointer: [790.0, 655.0],
+        ..input
+    });
+    assert_eq!(u.core.output().pause_actions, [(1, wrapped as u64)], "the overlapping footer takes the click");
+}
+
+#[test]
+fn a_pause_page_repaints_each_opacity_change_without_a_widget_update() {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"background": "#ffffff", "size": {"width": 200, "height": 80}}],
+        ["create", 1, "Box", {"style": 1}], ["mount", 1, "pause", {"id": "test"}]]));
+    let host = Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 3,
+        pause_page: Some(crate::ops::slot_hash("", "test")),
+        pause_alpha: Some(0.0),
+        ..Host::default()
+    };
+    let mut input = Input { flags: flag::HOSTED, host: Some(host), ..Input::default() };
+    for alpha in [0.0, 0.25, 1.0, 0.5, 0.0] {
+        input.host.as_mut().unwrap().pause_alpha = Some(alpha);
+        let frame = u.tick(&input).expect("a new frame for the native fade");
+        let background = frame.list.quads.last().expect("the page's widget");
+        if alpha > 0.0 {
+            let pane = &frame.list.quads[0];
+            assert_eq!(pane.color, crate::style::rgba8(16, 14, 13, 102).map(|c| c * alpha));
+            assert_eq!(pane.border, [0.0; 4]);
+        }
+        assert_eq!(background.color[3], alpha);
+    }
+}
+
+#[test]
+fn an_unmounted_pause_body_has_the_shared_frame() {
+    let mut u = Ui::new();
+    let mut input = Input {
+        flags: flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 650.0],
+            surface: 3,
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    let frame = u.tick(&input).expect("an empty pause page still has its frame");
+    assert_eq!(frame.roots.len(), 1);
+    assert_eq!(frame.roots[0].kind, root::PAUSE);
+    let chrome = &frame.list.quads[0];
+    assert_eq!(chrome.rect, [100.0, 100.0, 900.0, 650.0]);
+    assert_eq!(chrome.color, crate::style::rgba8(16, 14, 13, 102));
+    assert_eq!(chrome.border_color, [0.0; 4]);
+    assert_eq!(chrome.border, [0.0; 4]);
+    assert_eq!(u.core.output().focus, None);
+    input.host.as_mut().unwrap().density = 0.75;
+    let resized = u.tick(&input).expect("a density change also repaints an empty page");
+    assert_eq!(resized.list.quads[0].border, [0.0; 4]);
+    assert_eq!(u.core.pause_body.unwrap().inner(1.0), [102.25, 102.25, 897.75, 647.75]);
+    assert_eq!(resized.list.quads[0].rect, chrome.rect);
+    input.host = None;
+    let closed = u.tick(&input).expect("closing redraws the frame");
+    assert!(closed.roots.is_empty());
+}
+
+#[test]
+fn a_window_opened_over_a_pause_page_keeps_pointer_and_controller_focus() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 200, "height": 50}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Pressable", {"style": 1, "label": "First", "onPress": true}],
+        ["create", 3, "Pressable", {"style": 1, "label": "Read", "onPress": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut input = Input {
+        flags: flag::HOSTED | flag::POINTER_IN,
+        host: Some(Host {
+            rect: [100.0, 100.0, 1200.0, 850.0],
+            surface: 3,
+            mod_id: "test".into(),
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            pause_nav: Some(0),
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    u.tick(&input);
+    u.core.set_focus(Some((1, 3)));
+    u.commit(json!([
+        ["create", 10, "Window", {"title": "Details", "x": 200, "y": 250, "width": 360, "height": 180}],
+        ["create", 11, "Pressable", {"style": 1, "focusKey": "details", "label": "Details", "autoFocus": true, "onPress": true}],
+        ["insert", 10, 11, 0],
+        ["mount", 10, "window", {"focus": true}]
+    ]));
+    u.tick(&input);
+    assert_eq!(u.core.window_focus, Some((1, 10)));
+    let pointer = middle(u.core.hit((1, 11)).expect("the window's button").rect);
+    u.tick(&Input { pointer, pressed: button::LEFT, released: button::LEFT, ..input.clone() });
+    assert_eq!(u.core.window_focus, Some((1, 10)));
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    // The same mod refreshes the body while its window owns the keys.
+    u.commit(json!([
+        ["create", 4, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["insert", 1, 4, 0]
+    ]));
+    u.tick(&input);
+    assert_eq!(u.core.focused(), (Some((1, 10)), Some((1, 11))));
+    u.tick(&Input { nav: navb::CONFIRM, ..input.clone() });
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    u.tick(&Input { nav: navb::BACK, ..input.clone() });
+    u.tick(&input);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 3))));
+    assert_eq!(u.core.output().focus.as_deref(), Some("Read"));
+    input.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&input);
+    assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_body_and_focused_window_can_open_together() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"title": "Journal", "x": 400, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", {"focus": true}]
+    ]));
+    let mut input = overlapping_pause_footer();
+    input.host.as_mut().unwrap().pause_nav = Some(0);
+    u.tick(&input);
+    assert_eq!(u.core.focused(), (Some((1, 10)), Some((1, 11))));
+    u.tick(&Input { nav: navb::CONFIRM, ..input.clone() });
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    u.tick(&Input { nav: navb::BACK, ..input.clone() });
+    u.tick(&input);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
+}
+
+#[test]
+fn a_window_above_pause_keeps_its_own_tab_keys() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 100, "Box", null], ["mount", 100, "pause", {"id": "test"}]]));
+    let input = overlapping_pause_footer();
+    u.tick(&input);
+    tabbed(&mut u);
+    u.tick(&input);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 10))));
+    for (key, node) in [(0x45, 10), (vk::END, 20), (vk::HOME, 10)] {
+        u.tick(&Input { keys: vec![key], ..input.clone() });
+        u.tick(&input);
+        assert_eq!(u.core.focused().1, Some((1, node)), "key {key}");
+    }
+}
+
+#[test]
+fn a_dropdown_outside_its_window_takes_clicks_and_wheel_above_another_mods_pause_body() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["style", 2, {"size": {"width": 600, "height": 1400}, "flexShrink": 0}],
+        ["create", 1, "Box", {"style": 1}], ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "Box", {"style": 2}], ["insert", 1, 2, 0], ["insert", 2, 3, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let input = overlapping_pause_footer();
+    u.tick(&input);
+    let options = (0..30).map(|i| i.to_string()).collect::<Vec<_>>();
+    let mut other = Shadow::default();
+    let window = json!([
+        ["create", 1, "Window", {"title": "Details", "x": 150, "y": 130}],
+        ["style", 90, {"size": {"width": 300, "height": 40}}],
+        ["create", 2, "Choice", {"style": 90, "options": options, "value": 0, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]
+    ]);
+    commit_mod(&mut u, &mut other, 2, window);
+    u.tick(&input);
+    let choice = middle(u.core.hit((2, 2)).unwrap().rect);
+    click(&mut u, &input, choice);
+    let (list, row) = u.core.popup_at().expect("open list");
+    let point = [(list[0] + list[2]) / 2.0, list[1] + 2.5 * row];
+    assert!(point[1] > u.core.window_frame((2, 1)).unwrap()[3]);
+    assert!(inside(u.core.hit((1, 2)).unwrap().visible, point));
+    u.tick(&Input { wheel_at: Some(point), wheel: [0.0, -0.1], ..input.clone() });
+    assert!(u.core.widgets.popup.unwrap().scroll > 0.0);
+    assert_eq!(u.core.scroll_of((1, 2)), (0.0, 0.0));
+    click(&mut u, &input, point);
+    assert!(
+        u.core
+            .take_events()
+            .iter()
+            .any(|e| { e.mod_serial == 2 && e.node == 2 && e.kind == Ev::Change && e.payload == Payload::Number(2.0) })
+    );
 }
 
 /// The Insert menu's page clicked, then the menu closed: the page is gone from the frame, not left over the game as a
@@ -689,6 +1418,7 @@ fn the_hosted_page_clicked_is_gone_from_the_frame_when_the_menu_closes() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = |pressed, released| Input {
         flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
@@ -727,6 +1457,7 @@ fn the_hosted_pages_top_tabs_are_drawn_in_its_hosts_banner_and_clicked_there() {
             lift: false,
             action: None,
             density: 1.0,
+            ..Host::default()
         })
     };
     let menu = |bar, pressed, released| Input {
@@ -773,6 +1504,7 @@ fn the_hosted_pages_banner_tabs_move_by_the_tab_keys() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = |nav| Input { flags: flag::MENU_OPEN | flag::HOSTED, nav, host: host.clone(), ..Input::default() };
     u.tick(&menu(0));
@@ -1035,6 +1767,7 @@ fn the_hint_bar_shrinks_the_hosted_pages_room_and_the_focus_stays_clear_of_it() 
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = |nav, dt, pointer: [f32; 2]| Input {
         flags: flag::MENU_OPEN | flag::HOSTED,
@@ -1288,6 +2021,7 @@ fn the_fallback_page_is_hosted_in_the_mods_place_while_it_has_one() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host, ..Input::default() };
     u.tick(&menu);
@@ -1318,6 +2052,7 @@ fn an_unhosted_screen_shows_only_in_a_tick_that_hosts_no_page() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host, ..Input::default() };
     u.tick(&menu);
@@ -2075,6 +2810,7 @@ fn a_click_at_the_hosted_pages_top_is_its_rows_and_opens_its_dropdown() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let at = |p: [f32; 2], pressed, released| Input {
         flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
@@ -2171,6 +2907,7 @@ fn mods_tab(u: &mut Ui, page: Value, c: ChoiceAt) -> (Key, impl Fn([f32; 2], u32
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let at = move |p: [f32; 2], pressed, released| Input {
         flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
@@ -3350,6 +4087,7 @@ fn a_page_opened_by_a_key_or_a_button_shows_its_focus_though_the_pointer_jumped_
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = |pointer| Input {
         flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
@@ -4355,6 +5093,7 @@ fn a_hosted_pages_dropdown_stays_in_its_card_above_the_hint_bar_with_the_pointer
                 lift: false,
                 action: None,
                 density: 1.0,
+                ..Host::default()
             });
             let at = |p: [f32; 2], nav: u32, pressed, released| Input {
                 flags: flag::MENU_OPEN | flag::HOSTED | if keys { 0 } else { flag::POINTER_IN },
@@ -4506,6 +5245,7 @@ fn a_slots_filler_inside_a_scroll_scrolls_to_the_focus() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu =
         |nav| Input { flags: flag::MENU_OPEN | flag::HOSTED, nav, dt: 0.5, host: host.clone(), ..Input::default() };
@@ -4963,6 +5703,7 @@ fn the_menus_tab_titles_keep_their_page_while_other_text_fills_the_atlas() {
         lift: false,
         action: None,
         density: 1.0,
+        ..Host::default()
     });
     let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host, ..Input::default() };
     let mut gpu = PageCopies::default();
@@ -5631,4 +6372,1777 @@ fn the_hosts_capture_and_the_uis_press_agree_for_a_click_away_from_where_the_rec
         let should = click_at == inner;
         assert_eq!(pressed, should, "made at {made_at:?}, click at {click_at:?}");
     }
+}
+
+/// The action wraps above Back, overlapping the bottom of the hosted page.
+#[test]
+fn pause_clipped_controls_cannot_claim_focus_or_a_click_on_their_row() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 60, "height": 60}, "overflow": "hidden", "flexDirection":"row"}],
+        ["style", 2, {"size": {"width": 80, "height": 45}, "flexShrink": 0}],
+        ["create", 1, "Box", null], ["create", 2, "Box", {"style": 1}],
+        ["create", 3, "Box", {"style": 2}],
+        ["create", 4, "Pressable", {"style": 2, "onPress": true, "autoFocus": true}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&frame);
+    let p = middle(u.core.hit((1, 4)).unwrap().rect);
+    assert_ne!(u.core.focus, Some((1, 4)));
+    click(&mut u, &frame, p);
+    click(&mut u, &frame, [p[0] - 90.0, p[1]]);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_viewport_clipping_cancels_active_input_but_keeps_the_exposed_part_live() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 140, "height": 46}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "onPress": true, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&frame);
+    let [x, y] = middle(u.core.hit((1, 2)).unwrap().rect);
+    let p = [x, y - 5.0];
+    u.tick(&Input { pointer: p, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    frame.host.as_mut().unwrap().pause_viewport = Some([100.0, y, 900.0, 670.0]);
+    u.tick(&Input { pointer: p, released: button::LEFT, ..frame.clone() });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &frame, [x, y + 5.0]);
+    assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    frame.host.as_mut().unwrap().pause_viewport = Some([100.0, y + 60.0, 900.0, 670.0]);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_covered_autofocus_and_keyboard_confirm_go_to_the_visible_control() {
+    let mut u = Ui::new();
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let [x, y] = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    frame.host.as_mut().unwrap().rect = [x - 8.0, y - 78.0, x + 70.0, y + 15.0];
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 10, "height": 70}}],
+        ["style", 2, {"size": {"width": 10, "height": 10}}],
+        ["style", 3, {"flexDirection": "column"}],
+        ["create", 1, "Box", {"style": 3}], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["create", 3, "Pressable", {"style": 2, "onPress":true, "autoFocus":true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    u.tick(&frame);
+    u.tick(&frame);
+    assert_eq!(u.core.focus, Some((1, 2)));
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    let pressed: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+    assert_eq!(pressed, [2]);
+}
+
+#[test]
+fn pause_scrolling_can_reveal_a_control_but_confirm_waits_until_it_shows() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 60}, "flexShrink": 0}],
+        ["create", 1, "Box", null], ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["create", 4, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    assert_eq!(u.core.focus, Some((1, 4)));
+    let confirm = Input { nav: navb::CONFIRM, dt: 0.0, ..frame.clone() };
+    u.tick(&confirm);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    u.tick(&Input { dt: 1.0, ..frame });
+    u.tick(&confirm);
+    assert!(u.core.take_events().iter().any(|e| e.node == 4 && e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_confirm_checks_the_selected_list_row_within_the_visible_list() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 100, "height": 120}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "List", {"style": 1, "autoFocus": true, "onPress": true, "itemSize": 40, "count": 3, "selected": 0}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let top = u.core.hit((1, 2)).unwrap().rect[1];
+    frame.host.as_mut().unwrap().pause_viewport = Some([100.0, top + 41.0, 900.0, 670.0]);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+}
+
+#[test]
+fn scaled_pause_list_rows_match_their_painted_positions() {
+    for (parent, list) in [(0.5, 1.0), (1.0, 2.0)] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"scale": parent}],
+            ["style", 2, {"size": {"width": 120, "height": 120}, "scale": list}],
+            ["create", 1, "Box", {"style": 1}],
+            ["create", 2, "List", {"style": 2, "autoFocus": true, "onPress": true,
+                "count": 5, "itemSize": 40, "selected": 2}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let mut frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let [left, top, right, bottom] = u.core.hit((1, 2)).unwrap().rect;
+        let row = (bottom - top) / 3.0;
+        u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+        assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press && e.payload == Payload::Number(2.0)));
+
+        // The third row is covered between pressing it and releasing over the second row.
+        let x = f32::midpoint(left, right);
+        let second = [x, top + 1.5 * row];
+        u.tick(&Input { pointer: [x, top + 2.5 * row], pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        frame.host.as_mut().unwrap().pause_viewport = Some([100.0, 100.0, 900.0, top + 2.0 * row - 1.0]);
+        u.tick(&Input { pointer: second, released: button::LEFT, ..frame.clone() });
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+        u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+        click(&mut u, &frame, second);
+        assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press && e.payload == Payload::Number(1.0)));
+
+        frame.host.as_mut().unwrap().pause_viewport = None;
+        let down = Input { nav: navb::DOWN, ..frame };
+        u.tick(&down);
+        assert_eq!(u.core.scroll_target((1, 2)), 0.0);
+        u.tick(&down);
+        assert_eq!(u.core.scroll_target((1, 2)), 40.0);
+    }
+}
+
+#[test]
+fn pause_controls_stop_listening_when_the_page_is_hidden() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120,"height":40}}],
+        ["create", 1, "Box", null], ["create", 2, "Keybind", {"style": 1, "onChange": true, "autoFocus":true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert_eq!(u.core.widgets.listening, Some((1, 2)));
+    let mut delayed = u.core.output();
+    delayed.retain_pause_hits(0, None);
+    assert_eq!(delayed.flags & (out::FOCUS | out::LISTENS), 0);
+    frame.host.as_mut().unwrap().pause_alpha = Some(0.0);
+    u.tick(&Input { pressed: button::LEFT, ..frame });
+    assert_eq!(u.core.widgets.listening, None);
+    assert!(u.core.output().hits.is_empty());
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Change));
+}
+
+#[test]
+fn a_fading_mounted_page_has_no_hit_box_before_it_accepts_input() {
+    let (mut u, mut frame) = pause_with_window(false, "Pressable");
+    let host = frame.host.as_mut().unwrap();
+    host.pause_alpha = Some(0.4);
+    host.pause_input_page = None;
+    u.tick(&frame);
+    assert_eq!(u.core.output().hits, [u.core.window_frame((1, 10)).unwrap()]);
+}
+
+#[test]
+fn removing_pause_content_releases_its_input_without_a_tab_change() {
+    for (kind, capture) in [("Keybind", out::LISTENS), ("TextInput", out::TEXT)] {
+        for unmount in [false, true] {
+            let mut u = Ui::new();
+            u.commit(json!([
+                ["style", 1, {"size": {"width": 160, "height": 50}}],
+                ["create", 1, "Box", null], ["create", 2, "Box", null],
+                ["create", 3, kind, {"style": 1, "onChange": true, "autoFocus": true}],
+                ["insert", 2, 3, 0], ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+            ]));
+            let frame = overlapping_pause_footer();
+            u.tick(&frame);
+            u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+            assert_ne!(u.core.output().flags & capture, 0, "{kind} takes input");
+            u.commit(if unmount { json!([["unmount", 1], ["remove", 1]]) } else { json!([["remove", 2]]) });
+            u.tick(&frame);
+            assert_eq!(u.core.output().flags & (capture | out::FOCUS), 0, "{kind}, unmount = {unmount}");
+            let action = middle(u.core.pause_footer.hit_rects().next().unwrap());
+            click(&mut u, &frame, action);
+            assert_eq!(u.core.output().pause_actions, [(7, 8)], "the footer gets the first click");
+        }
+    }
+}
+
+#[test]
+fn pause_scrolling_yields_to_a_sibling_button_only_where_it_covers_the_view() {
+    for height in [120, 60] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 200, "height": 120}}],
+            ["style", 2, {"size": {"width": 200, "height": 480}, "flexShrink": 0}],
+            ["style", 3, {"size": {"width": 200, "height": height}, "translate": {"x": 0, "y": -120}}],
+            ["style", 4, {"flexDirection": "column"}],
+            ["create", 1, "Box", {"style": 4}], ["create", 2, "Scroll", {"style": 1}],
+            ["create", 3, "Pressable", {"style": 2, "onPress": true}],
+            ["create", 4, "Pressable", {"style": 3, "onPress": true, "autoFocus": true}],
+            ["insert", 2, 3, 0], ["insert", 1, 2, 0], ["insert", 1, 4, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let view = (1, 2);
+        assert!(u.core.scroll_most(view) > 120.0);
+        let visible = u.core.hit(view).unwrap().visible;
+        let track = paint::scrollbar_track(visible, u.core.scale_of(view));
+        let at = |fraction| [middle(track)[0], track[1] + (track[3] - track[1]) * fraction];
+        let covered = at(0.4);
+        let button = u.core.hit((1, 4)).unwrap().visible;
+        assert!(inside(button, covered));
+        click(&mut u, &frame, covered);
+        assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press && e.node == 4));
+        u.tick(&Input { pointer: covered, wheel: [0.0, -1.0], ..frame.clone() });
+        assert_eq!(u.core.scroll_of(view), (0.0, 0.0));
+        if height == 120 {
+            assert!(!u.core.control_hits((1, 1), true).iter().any(|h| h.id == 2));
+        } else {
+            // A scroller's own button does not cover its scrollbar or take its wheel.
+            let exposed = at(0.8);
+            assert!(!inside(button, exposed));
+            u.tick(&Input { pointer: exposed, wheel: [0.0, -1.0], ..frame.clone() });
+            assert!(u.core.scroll_of(view).1 > 0.0);
+            u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+            let before = u.core.scroll_of(view);
+            assert!(before.0 > 0.0);
+            u.tick(&Input { pointer: covered, buttons: button::LEFT, ..frame });
+            assert_eq!(u.core.scroll_of(view), before, "the covered part cancels a thumb drag");
+        }
+    }
+}
+
+#[test]
+fn a_pause_list_cannot_confirm_a_row_hidden_by_a_sibling() {
+    for rows in [1, 2] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 120, "height": rows * 50}}],
+            ["style", 2, {"size": {"width": 120, "height": 50}, "translate": {"x": 0, "y": -50 * rows}}],
+            ["style", 3, {"flexDirection": "column"}],
+            ["create", 1, "Box", {"style": 3}],
+            ["create", 2, "List", {"style": 1, "autoFocus": true, "onPress": true,
+                "count": rows, "itemSize": 50, "selected": 0, "first": rows - 1}],
+            ["create", 3, "Pressable", {"style": 2, "onPress": true}],
+            ["create", 4, "Pressable", {"onPress": true}], ["insert", 2, 4, 0],
+            ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let confirm = Input { nav: navb::CONFIRM, ..frame.clone() };
+        u.tick(&confirm);
+        let pressed: Vec<_> =
+            u.core.take_events().into_iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+        if rows == 1 {
+            assert_eq!(pressed, [3], "only the button can take focus");
+        } else {
+            assert!(pressed.is_empty(), "the list is exposed but its selected row is not");
+            u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+            u.tick(&confirm);
+            assert!(
+                u.core
+                    .take_events()
+                    .iter()
+                    .any(|e| { e.kind == Ev::Press && e.node == 2 && e.payload == Payload::Number(1.0) })
+            );
+            // The last row's own button leaves the list navigable and still takes pointer clicks.
+            let button = middle(u.core.hit((1, 4)).unwrap().rect);
+            click(&mut u, &frame, button);
+            assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press && e.node == 4));
+        }
+    }
+}
+
+#[test]
+fn pause_only_the_frontmost_of_two_stacked_buttons_is_actionable() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["style", 2, {"size": {"width": 120, "height": 50}, "translate":{"x":0,"y":-50}}],
+        ["style", 3, {"flexDirection": "column"}],
+        ["create", 1, "Box", {"style":3}],
+        ["create", 2, "Pressable", {"style":1, "autoFocus":true, "onPress":true}],
+        ["create", 3, "Pressable", {"style":2, "onPress":true}],
+        ["insert",1,2,0], ["insert",1,3,0], ["mount",1,"pause",{"id":"test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&frame);
+    let front = u.core.hit((1, 3)).unwrap().visible;
+    assert_eq!(front, u.core.hit((1, 2)).unwrap().visible);
+    assert_eq!(u.core.focus, Some((1, 3)));
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    click(&mut u, &frame, middle(front));
+    let pressed: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+    assert_eq!(pressed, [3, 3]);
+}
+
+#[test]
+fn a_pause_canvas_takes_the_covered_part_of_a_drag_handle() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"flexDirection":"column"}],
+        ["style", 2, {"size":{"width":120,"height":50}}],
+        ["style", 3, {"size":{"width":60,"height":50},"translate":{"x":0,"y":-100}}],
+        ["create", 1, "Box", {"style":1}],
+        ["create", 2, "Box", {"style":1,"onReorder":true,"onGrab":true}],
+        ["create", 3, "Box", {"style":2,"part":"handle"}],
+        ["create", 4, "Box", {"style":2,"part":"handle"}],
+        ["create", 5, "Canvas", {"style":3,"onPointer":true}],
+        ["insert",1,2,0], ["insert",2,3,0], ["insert",2,4,0], ["insert",1,5,0],
+        ["mount",1,"pause",{"id":"test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let handle = u.core.hit((1, 3)).unwrap().visible;
+    let canvas = u.core.hit((1, 5)).unwrap().visible;
+    let covered = middle(canvas);
+    let exposed = [(canvas[2] + handle[2]) * 0.5, covered[1]];
+    assert!(inside(handle, covered) && inside(handle, exposed) && !inside(canvas, exposed));
+    click(&mut u, &frame, covered);
+    let events = u.core.take_events();
+    assert!(events.iter().any(|e| e.node == 5 && matches!(e.payload, Payload::Pointer(_, _, "down"))));
+    assert!(!events.iter().any(|e| matches!(e.kind, Ev::Grab | Ev::Reorder)));
+    u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame });
+    assert_eq!(moves(&mut u), [held(0)]);
+}
+
+#[test]
+fn a_pause_drag_cannot_change_a_value_under_a_sibling_button() {
+    for (kind, props) in [
+        ("Compare", json!({"style": 1, "value": 0, "onChange": true})),
+        ("Slider", json!({"style": 1, "value": 0, "max": 10, "onChange": true, "commitOnRelease": true})),
+    ] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 200, "height": 60}}],
+            ["style", 2, {"size": {"width": 100, "height": 60}, "translate": {"x": 100, "y": -60}}],
+            ["style", 3, {"flexDirection": "column"}],
+            ["create", 1, "Box", {"style": 3}],
+            ["create", 2, kind, props],
+            ["create", 3, "Pressable", {"style": 2, "onPress": true}],
+            ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let control = u.core.hit((1, 2)).unwrap().visible;
+        let button = u.core.hit((1, 3)).unwrap().visible;
+        let covered = middle(button);
+        let exposed = [(control[0] + button[0]) * 0.5, covered[1]];
+        assert!(inside(control, covered) && inside(control, exposed) && !inside(button, exposed));
+        u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        assert!(u.core.widgets.drag.is_some(), "{kind} takes the drag");
+        u.tick(&Input { pointer: covered, released: button::LEFT, ..frame });
+        assert!(!u.core.widgets.pending.contains_key(&(1, 2)));
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Change || e.kind == Ev::Press), "{kind}");
+    }
+}
+
+#[test]
+fn a_pause_button_disabled_before_repaint_ignores_release_and_confirm() {
+    for release in [false, true] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 160, "height": 50}}],
+            ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let pointer = middle(u.core.hit((1, 2)).unwrap().visible);
+        assert_eq!(u.core.focus, Some((1, 2)));
+        if release {
+            u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+            assert_eq!(u.core.press, Some((1, 2)));
+        }
+        u.commit(json!([["set", 2, {"style": 1, "onPress": true, "disabled": true}]]));
+        u.tick(&if release {
+            Input { pointer, released: button::LEFT, ..frame }
+        } else {
+            Input { nav: navb::CONFIRM, ..frame }
+        });
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press), "release = {release}");
+    }
+}
+
+#[test]
+fn a_superseded_live_tick_cannot_steer_the_first_recorded_confirm() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 180, "height": 50}}],
+        ["style", 2, {"flexDirection": "column"}],
+        ["create", 1, "Box", {"style": 2}],
+        ["create", 2, "Pressable", {"style": 1, "onPress": true, "autoFocus": true}],
+        ["create", 3, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    for (next, expected) in [(Some((1, 3)), 2), (None, 3)] {
+        let before = u.core.pause_focus().unwrap();
+        u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+        if let Some(key) = next {
+            assert_eq!(u.core.focus, Some(key));
+        } else {
+            assert_eq!(u.core.pause_footer.focus_key(), Some(8));
+        }
+        u.core.undo_pause_focus(before);
+        assert!(u.core.pause_footer.focus_key().is_none());
+        frame.host.as_mut().unwrap().pause_playback = true;
+        frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+        u.tick(&frame);
+        let nodes: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+        assert_eq!(nodes, [expected]);
+        if next.is_some() {
+            frame.host.as_mut().unwrap().pause_playback = false;
+            frame.host.as_mut().unwrap().pause_nav = None;
+            u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+        }
+    }
+}
+
+#[test]
+fn a_superseded_tick_restores_the_selected_list_row_and_uncontrolled_tab() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 200, "height": 120}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "List", {"style": 1, "autoFocus": true, "onPress": true, "onChange": true,
+            "itemSize": 40, "count": 3, "selected": 0}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    for row in [0, 1] {
+        let before = u.core.pause_focus().unwrap();
+        u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+        assert_eq!(changes(&mut u), [Payload::Number(f64::from(row + 1))]);
+        u.core.undo_pause_focus(before);
+        frame.host.as_mut().unwrap().pause_playback = true;
+        frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+        u.tick(&frame);
+        assert!(
+            u.core
+                .take_events()
+                .iter()
+                .any(|e| { e.node == 2 && e.kind == Ev::Press && e.payload == Payload::Number(f64::from(row)) })
+        );
+        frame.host.as_mut().unwrap().pause_playback = false;
+        frame.host.as_mut().unwrap().pause_nav = None;
+        u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+        u.core.take_events();
+    }
+
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 300, "height": 80}}],
+        ["create", 1, "Box", null], ["create", 2, "Tabs", {"style": 1, "titles": ["A", "B"], "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    u.tick(&frame);
+    u.core.set_focus(Some((1, 2)));
+    let before = u.core.pause_focus().unwrap();
+    u.tick(&Input { nav: navb::RIGHT, ..frame.clone() });
+    assert_eq!(changes(&mut u), [Payload::Number(1.0)]);
+    u.core.undo_pause_focus(before);
+    frame.host.as_mut().unwrap().pause_playback = true;
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::RIGHT);
+    u.tick(&frame);
+    assert_eq!(changes(&mut u), [Payload::Number(1.0)]);
+}
+
+#[test]
+fn bound_confirm_follows_earlier_focus_changes_without_reading_worker_output() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 180, "height": 50}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Choice", {"style": 1, "options": ["One", "Two"], "value": 0, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    let footer = frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap();
+    let mut actions = footer.actions.to_vec();
+    actions.push(crate::pause_footer::Action { id: 9, label: "Read".into(), enabled: true, hint: None });
+    footer.actions = actions.into();
+    let mut send = |u: &mut Ui, buttons, binding| {
+        let host = frame.host.as_mut().unwrap();
+        host.pause_nav = Some(buttons);
+        host.pause_confirm = binding;
+        u.tick(&frame);
+    };
+    send(&mut u, 0, None);
+    send(&mut u, navb::DOWN, None);
+    send(&mut u, navb::CONFIRM, Some(9));
+    assert_eq!(u.core.output().pause_actions, [(7, 8)], "the newly focused button wins over the shortcut");
+    send(&mut u, navb::UP, None);
+    send(&mut u, navb::CONFIRM, Some(9));
+    assert_eq!(u.core.output().pause_actions, [(7, 9)], "Up returned to the body");
+    send(&mut u, navb::CONFIRM, None);
+    assert!(u.core.widgets.popup.is_some());
+    send(&mut u, navb::BACK, None);
+    assert!(u.core.widgets.popup.is_none());
+    assert_eq!(u.core.output().pause_navigation, None);
+    send(&mut u, navb::BACK, None);
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::ControllerBack)));
+}
+
+#[test]
+fn a_pause_focus_row_keeps_back_until_its_dropdown_and_then_the_row_have_closed() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 180, "height": 50}}],
+        ["create", 1, "Box", {"focusRow": true, "focusEnter": true}],
+        ["create", 2, "Choice", {"style": 1, "options": ["One", "Two"], "value": 0, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    let mut go = |nav| {
+        u.tick(&Input { nav, ..frame.clone() });
+        let out = u.core.output();
+        (u.core.pause_back_focus(), out.flags & out::DROPDOWN != 0, u.core.entered().is_some())
+    };
+    assert_eq!(go(0), (None, false, false));
+    assert_eq!(go(navb::CONFIRM), (Some(7), false, true), "the row owns Back");
+    assert_eq!(go(navb::CONFIRM), (Some(7), true, true), "the dropdown opens");
+    assert_eq!(go(navb::BACK), (Some(7), false, true), "only the dropdown closes");
+    assert_eq!(go(navb::BACK), (None, false, false), "the next Back belongs to the game");
+}
+
+#[test]
+fn a_pause_focus_row_cannot_keep_back_across_visits() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 180, "height": 50}}],
+        ["create", 1, "Box", {"focusRow": true, "focusEnter": true}],
+        ["create", 2, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert_eq!(u.core.entered(), Some((1, 1)));
+    frame.host.as_mut().unwrap().pause_input_page = Some(8);
+    u.tick(&frame);
+    assert_eq!(u.core.entered(), None);
+    assert_eq!(u.core.pause_back_focus(), None);
+}
+
+#[test]
+fn live_back_cancels_the_pause_capture_without_a_game_pad_read() {
+    for (kind, capture) in [("Keybind", out::LISTENS), ("TextInput", out::TEXT)] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 160, "height": 50}}],
+            ["create", 1, "Box", null],
+            ["create", 2, kind, {"style": 1, "onChange": true, "autoFocus": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let mut frame = overlapping_pause_footer();
+        u.tick(&frame);
+        for keys in [vec![], vec![vk::ESCAPE]] {
+            frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+            u.tick(&frame);
+            let mut delayed = u.core.output();
+            delayed.retain_pause_hits(0, Some(7));
+            assert_ne!(delayed.flags & capture, 0, "a stall keeps the same editor");
+            delayed.retain_pause_hits(0, Some(8));
+            assert_eq!(delayed.flags & (out::FOCUS | capture), 0, "the next visit cannot own the edit");
+            assert_eq!(delayed.ime_rect, [0.0; 4]);
+            frame.host.as_mut().unwrap().pause_nav = Some(0);
+            let nav = if keys.is_empty() { navb::BACK } else { 0 };
+            u.tick(&Input { nav, keys, ..frame.clone() });
+            let result = u.core.output();
+            assert_eq!(result.flags & capture, 0, "{kind}");
+            assert_eq!(result.pause_navigation, None);
+            assert_eq!(result.pause_cancelled, Some(7));
+        }
+        let host = frame.host.as_mut().unwrap();
+        host.pause_playback = true;
+        host.pause_nav = Some(navb::CONFIRM);
+        u.tick(&frame);
+        assert_ne!(u.core.output().flags & capture, 0);
+        frame.host.as_mut().unwrap().pause_nav = Some(0);
+        u.tick(&Input { nav: navb::BACK, keys: vec![vk::ESCAPE], ..frame.clone() });
+        assert_ne!(u.core.output().flags & capture, 0, "live Back cannot interrupt playback");
+        frame.host.as_mut().unwrap().pause_cancel = true;
+        u.tick(&frame);
+        let result = u.core.output();
+        assert_eq!(result.flags & capture, 0);
+        assert_eq!(result.pause_cancelled, None);
+        u.tick(&frame);
+        assert_eq!(u.core.output().pause_navigation, None, "a missing capture must not close the menu");
+        if kind == "Keybind" {
+            assert!(changes(&mut u).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_pause_footer_cover_prevents_picking_up_or_dropping_a_row() {
+    let mut u = Ui::new();
+    let mut covered = overlapping_pause_footer();
+    u.tick(&covered);
+    let button = u.core.pause_footer.hit_rects().next().unwrap();
+    let [x, y] = middle(button);
+    covered.host.as_mut().unwrap().rect = [x - 8.0, y - 8.0, x + 70.0, y + 50.0];
+    let mut exposed = covered.clone();
+    exposed.host.as_mut().unwrap().pause_footer.as_mut().unwrap().actions = Arc::from([]);
+    u.commit(json!([
+        ["style", 1, {"flexDirection": "column"}],
+        ["style", 2, {"size": {"width": 10, "height": 10}}],
+        ["create", 1, "Box", null], ["create", 2, "Box", {"style": 1, "onReorder": true, "onGrab": true}],
+        ["create", 3, "Pressable", {"style": 2, "autoFocus": true}],
+        ["create", 4, "Pressable", {"style": 2}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    u.tick(&exposed);
+    let row = u.core.hit((1, 3)).unwrap().visible;
+    assert_eq!(crate::draw::intersect(row, button), row);
+    assert_eq!(u.core.focus, Some((1, 3)));
+    u.tick(&Input { nav: navb::REORDER, ..covered.clone() });
+    assert!(moves(&mut u).is_empty());
+    u.tick(&Input { nav: navb::REORDER, ..exposed.clone() });
+    assert_eq!(moves(&mut u), [held(0)]);
+    u.tick(&Input { nav: navb::DOWN, ..exposed.clone() });
+    u.tick(&Input { nav: navb::CONFIRM, ..covered });
+    assert_eq!(moves(&mut u), [held(-1)], "cancel the hold without committing the move");
+    u.commit(json!([["set", 3, {"style": 2, "disabled": true}]]));
+    u.tick(&Input { flags: exposed.flags | flag::CTRL, keys: vec![0x20], ..exposed });
+    assert!(moves(&mut u).is_empty());
+}
+
+fn pause_reorder_list() -> (Ui, Input) {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"flexDirection": "column", "size": {"width": 260}}],
+        ["style", 2, {"size": {"width": 200, "height": 40}}],
+        ["create", 1, "Box", null], ["create", 2, "Box", {"style": 1, "onReorder": true, "onGrab": true}],
+        ["create", 3, "Pressable", {"style": 2, "autoFocus": true}],
+        ["create", 4, "Pressable", {"style": 2}],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0],
+        ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    (u, frame)
+}
+
+#[test]
+fn leaving_a_pause_page_clears_the_retained_grip_without_committing_the_move() {
+    let (mut u, mut frame) = pause_reorder_list();
+    u.tick(&Input { nav: navb::REORDER, ..frame.clone() });
+    let grab = u.core.take_events().into_iter().find(|e| e.kind == Ev::Grab).unwrap();
+    assert_eq!(grab.pause_visit, Some(7));
+    assert_eq!((grab.kind, grab.payload), held(0));
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    frame.host.as_mut().unwrap().pause_input_page = None;
+    u.tick(&frame);
+    let mut events = u.core.take_events().into_iter().filter(|e| matches!(e.kind, Ev::Grab | Ev::Reorder));
+    let release = events.next().unwrap();
+    assert_eq!(release.pause_visit, None, "the release must survive retirement of visit 7");
+    assert_eq!((release.kind, release.payload), held(-1));
+    assert!(events.next().is_none());
+}
+
+#[test]
+fn clicking_a_pause_footer_action_puts_back_a_row_held_with_the_keys() {
+    let (mut u, mut frame) = pause_reorder_list();
+    u.tick(&Input { nav: navb::REORDER, ..frame.clone() });
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    let action = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    click(&mut u, &frame, action);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    assert_eq!(moves(&mut u), [held(0), held(-1)]);
+
+    let host = frame.host.as_mut().unwrap();
+    host.pause_nav = Some(navb::CONFIRM);
+    host.pause_confirm = Some(8);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    assert!(moves(&mut u).is_empty());
+}
+
+#[test]
+fn confirm_drops_a_held_pause_row_before_the_footer_shortcut() {
+    let (mut u, mut frame) = pause_reorder_list();
+    for nav in [navb::REORDER, navb::DOWN, navb::CONFIRM] {
+        let host = frame.host.as_mut().unwrap();
+        host.pause_nav = Some(nav);
+        host.pause_confirm = (nav == navb::CONFIRM).then_some(8);
+        u.tick(&frame);
+    }
+    assert!(u.core.output().pause_actions.is_empty());
+    assert_eq!(moves(&mut u), [held(0), placed(0, 1), held(-1)]);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)], "the next Confirm uses the shortcut again");
+}
+
+#[test]
+fn a_dropped_pause_row_no_longer_takes_back_while_settling() {
+    let (mut u, mut frame) = pause_reorder_list();
+    u.tick(&Input { flags: frame.flags | flag::CTRL, keys: vec![0x20], ..frame.clone() });
+    assert!(u.core.widgets.reorder.as_ref().is_some_and(|r| r.released.is_none()));
+    for nav in [navb::DOWN, navb::CONFIRM, navb::BACK] {
+        frame.host.as_mut().unwrap().pause_nav = Some(nav);
+        u.tick(&frame);
+    }
+    assert!(u.core.widgets.reorder.as_ref().is_some_and(|r| r.released.is_some()));
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::ControllerBack)));
+}
+
+#[test]
+fn a_pause_keybind_disabled_before_repaint_rejects_the_next_key() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 160, "height": 50}}],
+        ["create", 1, "Box", null], ["create", 2, "Keybind", {"style": 1, "onChange": true, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert_eq!(u.core.widgets.listening, Some((1, 2)));
+    u.commit(json!([["set", 2, {"style": 1, "onChange": true, "disabled": true}]]));
+    u.tick(&Input { keys: vec![0x10], ..frame });
+    assert_eq!(u.core.widgets.listening, None);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Change));
+}
+
+#[test]
+fn a_pause_slider_released_behind_a_footer_button_discards_its_pending_change() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Slider", {"style": 1, "min":0, "max":10, "value":0, "step":1,
+            "commitOnRelease":true, "onChange":true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let exposed = middle(u.core.hit((1, 2)).unwrap().visible);
+    let covered = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    assert!(u.core.widgets.pending.contains_key(&(1, 2)));
+    u.tick(&Input { pointer: covered, released: button::LEFT, ..frame.clone() });
+    assert_eq!(u.core.widgets.drag, None);
+    assert!(!u.core.widgets.pending.contains_key(&(1, 2)));
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Change));
+    assert!(u.core.output().pause_actions.is_empty());
+}
+
+fn overlapping_pause_footer() -> Input {
+    Input {
+        flags: flag::HOSTED | flag::POINTER_IN,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 670.0],
+            mod_id: "test".into(),
+            surface: 3,
+            pause_page: Some(crate::ops::slot_hash("", "test")),
+            pause_input_page: Some(7),
+            pause_footer: Some(crate::pause_footer::Spec {
+                page: 7,
+                band: [750.0, 670.0, 830.0, 700.0],
+                back: [765.0, 830.0],
+                background: None,
+                pointer_back: false,
+                entry_gap: 9.0,
+                top_limit: 100.0,
+                style: crate::pause_footer::GuideStyle::default(),
+                icon_font: None,
+                actions: Arc::from([crate::pause_footer::Action {
+                    id: 8,
+                    label: "Details".into(),
+                    enabled: true,
+                    hint: None,
+                }]),
+                alpha: 1.0,
+                interactive: true,
+            }),
+            ..Host::default()
+        }),
+        ..Input::default()
+    }
+}
+
+#[test]
+fn a_merged_release_belongs_only_to_the_canvas_visit_that_received_it() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 200, "height": 100}}],
+        ["create", 1, "Box", null], ["create", 2, "Canvas", {"style": 1, "onPointer": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    frame.pointer = middle(u.core.hit((1, 2)).unwrap().visible);
+    let release = Input { released: button::LEFT, ..frame.clone() };
+    frame.host.as_mut().unwrap().pause_input_page = Some(8);
+    assert!(!frame.can_absorb(&release), "end the old capture in its own tick");
+    frame.absorb(release);
+    u.tick(&frame);
+    let up = |u: &mut Ui| u.core.take_events().into_iter().any(|e| matches!(e.payload, Payload::Pointer(_, _, "up")));
+    assert!(!up(&mut u));
+    u.tick(&Input { released: button::LEFT, ..frame });
+    assert!(up(&mut u));
+}
+
+#[test]
+fn a_host_without_native_mouse_menus_claims_back_even_on_an_empty_template() {
+    let mut u = Ui::new();
+    let mut frame = overlapping_pause_footer();
+    let back = [798.0, 685.0];
+    u.tick(&frame);
+    assert!(!u.core.output().hits.iter().any(|&r| inside(r, back)));
+    frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap().pointer_back = true;
+    u.tick(&frame);
+    assert!(u.core.output().hits.iter().any(|&r| inside(r, back)), "the host must suppress the mouse binding");
+    click(&mut u, &frame, back);
+    let output = u.core.output();
+    assert_eq!(output.pause_navigation, Some((7, PauseNavigation::Back)));
+    assert!(output.pause_actions.is_empty());
+}
+
+#[test]
+fn pause_hits_track_repaint_and_cover_changes_with_a_stationary_pointer() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["style", 2, {"margin": {"left": 300}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let rect = u.core.hit((1, 2)).unwrap().visible;
+    frame.pointer = middle(rect);
+    let under_pointer = |u: &Ui| u.core.top_hit((1, 1), frame.pointer, &Hit::pointer_target).map(|h| h.id);
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), Some(2));
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), Some(2));
+    u.commit(json!([["set", 2, {"style": [1, 2]}]]));
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), None);
+    u.commit(json!([["set", 2, {"style": 1}]]));
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), Some(2));
+    u.commit(json!([
+        ["create", 10, "Window", {"x": rect[0], "y": rect[1], "width": 280, "height": 160}],
+        ["mount", 10, "window", null]
+    ]));
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), None);
+    u.commit(json!([["unmount", 10]]));
+    u.tick(&frame);
+    assert_eq!(under_pointer(&u), Some(2));
+}
+
+#[test]
+fn pause_blank_space_never_presses_a_nearby_button() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}, "margin": {"left": 300}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let rect = u.core.hit((1, 2)).unwrap().visible;
+    let pointer = [rect[0] - 100.0, middle(rect)[1]];
+    assert_eq!(u.core.window_at(pointer), Some((1, 1)));
+    click(&mut u, &frame, pointer);
+    u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    let action = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    u.tick(&Input { pointer: action, released: button::LEFT, ..frame.clone() });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &frame, middle(rect));
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_help_belongs_to_the_visit_but_window_help_is_independent() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", {"onHelp": true}],
+        ["create", 2, "Pressable", {"style": 1, "help": "Page"}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.commit(json!([
+        ["create", 10, "Window", {"title": "Notes", "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "help": "Window"}],
+        ["create", 12, "Box", {"onHelp": true}],
+        ["insert", 10, 11, 0], ["insert", 10, 12, 0], ["mount", 10, "window", {"focus": true}]
+    ]));
+    u.tick(&frame);
+    u.tick(&Input::default());
+    let helps: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Help).collect();
+    assert!(helps.iter().any(|e| e.node == 1 && e.pause_visit == Some(7)));
+    assert!(helps.iter().any(|e| e.node == 12 && e.pause_visit.is_none()));
+}
+
+#[test]
+fn pause_window_autofocus_requires_the_window_to_take_focus() {
+    check_pause_window_focus(false);
+}
+
+#[test]
+fn pause_footer_click_restores_the_control_focused_before_the_window_opened() {
+    check_pause_window_focus(true);
+}
+
+fn pause_with_window(focus: bool, kind: &str) -> (Ui, Input) {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["style", 2, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 2}],
+        ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["create", 3, "Pressable", {"style": 1, "onPress": true, "onFocus": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.core.set_focus(Some((1, 3)));
+    let child = if kind == "Pressable" {
+        json!(["create", 11, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}])
+    } else {
+        json!(["create", 11, kind, {"style": 1, "autoFocus": true, "onChange": true}])
+    };
+    u.commit(json!([
+        ["create", 10, "Window", {"title": "Notes", "x": 450, "y": 260, "width": 240, "height": 160}],
+        child,
+        ["insert", 10, 11, 0], ["mount", 10, "window", {"focus": focus}]
+    ]));
+    u.tick(&frame);
+    u.core.take_events();
+    (u, frame)
+}
+
+fn check_pause_window_focus(focus: bool) {
+    let (mut u, frame) = pause_with_window(focus, "Pressable");
+    if focus {
+        assert_eq!(u.core.focused(), (Some((1, 10)), Some((1, 11))));
+        let action = middle(u.core.pause_footer.hit_rects().next().unwrap());
+        click(&mut u, &frame, action);
+        assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    }
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 3))), "window focus request {focus}");
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_blank_body_click_returns_focus_and_ends_the_windows_edit() {
+    let (mut u, frame) = pause_with_window(true, "TextInput");
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert!(u.core.editor.is_some());
+    let mut delayed = u.core.output();
+    delayed.retain_pause_hits(0, None);
+    assert_eq!(delayed.flags & (out::TEXT | out::FOCUS), out::TEXT | out::FOCUS);
+    let pointer = [170.0, 520.0];
+    assert_eq!(u.core.window_at(pointer), Some((1, 1)));
+    assert!(u.core.top_hit((1, 1), pointer, &Hit::pointer_target).is_none());
+    click(&mut u, &frame, pointer);
+    u.tick(&Input { text: "ignored".into(), ..frame.clone() });
+    assert!(!u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Change));
+    assert!(u.core.editor.is_none());
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 3))));
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+}
+
+#[test]
+fn pause_return_after_a_window_unmounts_or_passes_input_releases_its_captures() {
+    for (kind, capture) in [("TextInput", out::TEXT), ("Keybind", out::LISTENS)] {
+        for (unmount, body) in [(false, true), (true, true), (false, false), (true, false)] {
+            let (mut u, frame) = pause_with_window(true, kind);
+            if !body {
+                u.commit(json!([["unmount", 1]]));
+                u.tick(&frame);
+                assert!(u.core.hosted.is_none());
+            }
+            u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+            assert_ne!(u.core.output().flags & capture, 0, "{kind} takes the keys");
+            u.commit(if unmount { json!([["unmount", 10]]) } else { json!([["set", 10, {"passInput": true}]]) });
+            u.tick(&frame);
+            assert_eq!(u.core.output().flags & capture, 0, "{kind}, unmount {unmount}, body {body}");
+            if body {
+                assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 3))));
+                u.tick(&Input { nav: navb::CONFIRM, ..frame });
+                assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+            } else {
+                assert_eq!(u.core.focused(), (None, None));
+                u.tick(&Input { nav: navb::DOWN, ..frame });
+                assert_eq!(u.core.output().pause_footer_focus, Some(7));
+            }
+        }
+    }
+}
+
+#[test]
+fn pause_body_click_on_a_control_takes_precedence_over_the_return_focus() {
+    let (mut u, frame) = pause_with_window(true, "Pressable");
+    let pointer = middle(u.core.hit((1, 2)).unwrap().visible);
+    click(&mut u, &frame, pointer);
+    assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
+    let events = u.core.take_events();
+    assert!(events.iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+    assert!(!events.iter().any(|e| e.node == 3 && e.kind == Ev::Focus));
+}
+
+#[test]
+fn a_window_opened_from_the_pause_footer_shows_its_own_focus() {
+    let mut u = Ui::new();
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    u.tick(&Input { nav: navb::CONFIRM, ..frame.clone() });
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    u.commit(json!([
+        ["create", 10, "Window", {"title": "Journal", "width": 300}],
+        ["style", 1, {"size": {"width": 120, "height": 50}, "keys": {"size": {"width": 180, "height": 50}}}],
+        ["create", 11, "Pressable", {"style": 1, "label": "Read", "autoFocus": true, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", {"focus": true}]
+    ]));
+    frame.host.as_mut().unwrap().pause_nav = Some(0);
+    u.tick(&frame);
+    let output = u.core.output();
+    assert_eq!(output.pause_footer_focus, None);
+    assert_eq!(output.focus.as_deref(), Some("Read"));
+    assert_eq!(u.core.layout_of(1, 11).unwrap()[2], 180.0, "the first frame shows the keys' style");
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    assert!(!u.core.pointer_mode(), "the window's focus ring is visible");
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    assert!(u.core.output().pause_actions.is_empty());
+}
+
+#[test]
+fn a_pass_input_window_leaves_pause_navigation_with_the_page() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"title": "Overlay", "passInput": true, "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let pointer = middle(u.core.hit((1, 11)).unwrap().rect);
+    click(&mut u, &frame, pointer);
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::DOWN);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+}
+
+#[test]
+fn a_pass_input_dropdown_leaves_pause_navigation_with_the_page() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 260, "height": 50}}],
+        ["create", 1, "Box", null], ["create", 3, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"title": "Overlay", "passInput": true, "x": 450, "y": 260}],
+        ["create", 2, "Choice", {"style": 1, "options": ["One", "Two"], "value": 0, "onChange": true}],
+        ["insert", 10, 2, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { pointer: [180.0, 500.0], wheel: [0.0, 1.0], ..frame.clone() });
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Turn(false))));
+    let pointer = middle(u.core.hit((1, 2)).unwrap().rect);
+    click(&mut u, &frame, pointer);
+    assert!(u.core.widgets.popup.is_some());
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::DOWN);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    assert!(changes(&mut u).is_empty());
+
+    frame.host.as_mut().unwrap().pause_nav = Some(0);
+    let (r, row) = u.core.popup_at().unwrap();
+    click(&mut u, &frame, [f32::midpoint(r[0], r[2]), r[1] + 1.5 * row]);
+    assert_eq!(changes(&mut u), [Payload::Number(1.0)]);
+}
+
+#[test]
+fn pause_confirm_skips_a_button_covered_by_a_pass_input_dropdown() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 260, "height": 50}}],
+        ["style", 2, {"size": {"width": 70, "height": 20}}],
+        ["create", 1, "Box", null], ["create", 3, "Pressable", {"style": 2, "onPress": true}],
+        ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"title": "Overlay", "passInput": true, "x": 450, "y": 200}],
+        ["create", 2, "Choice", {"style": 1, "options": ["One", "Two", "Three"], "value": 0}],
+        ["insert", 10, 2, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let pointer = middle(u.core.hit((1, 2)).unwrap().rect);
+    click(&mut u, &frame, pointer);
+    let (popup, row) = u.core.popup_at().unwrap();
+    frame.host.as_mut().unwrap().rect = [popup[0], popup[1] + row, 900.0, 670.0];
+    u.tick(&frame);
+    let button = u.core.hit((1, 3)).unwrap().visible;
+    assert_eq!(button, crate::draw::intersect(button, popup));
+    assert!(button[1] > u.core.window_frame((1, 10)).unwrap()[3]);
+    assert_eq!(u.core.focus, Some((1, 3)));
+    let confirm = Input { nav: navb::CONFIRM, ..frame.clone() };
+    u.tick(&confirm);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &frame, middle(popup));
+    u.tick(&confirm);
+    assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+}
+
+#[test]
+fn right_click_over_a_disabled_bottom_row_action_still_goes_back() {
+    let mut u = Ui::new();
+    let mut frame = overlapping_pause_footer();
+    let footer = frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap();
+    footer.band[0] = 100.0;
+    Arc::make_mut(&mut footer.actions)[0].enabled = false;
+    u.tick(&frame);
+    let pointer = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    assert!(pointer[1] > u.core.pause_body.unwrap().rect[3]);
+    click(&mut u, &frame, pointer);
+    let out = u.core.output();
+    assert!(out.pause_actions.is_empty());
+    assert_eq!(out.pause_navigation, None);
+    u.tick(&Input { pointer, pressed: button::RIGHT, released: button::RIGHT, ..frame });
+    assert_eq!(u.core.output().pause_navigation, Some((7, PauseNavigation::Back)));
+}
+
+#[test]
+fn the_native_panel_blocks_the_body_beside_a_short_row_until_it_shrinks() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "List", {"style": 1, "count": 100, "itemSize": 40, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    let host = frame.host.as_mut().unwrap();
+    host.pause_display = 42;
+    host.pause_footer.as_mut().unwrap().background = Some([704.0, 902.0]);
+    u.tick(&frame);
+    let (display, [_, rows]) = u.core.output().pause_footer_extent.unwrap();
+    assert_eq!((display, rows), (42, 1.0));
+    let beside = [736.0, 655.0];
+    assert!(!u.core.pause_footer.hit(beside));
+    click(&mut u, &frame, beside);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    assert!(u.core.output().pause_actions.is_empty());
+    u.tick(&Input { pointer: beside, wheel: [0.0, -1.0], ..frame.clone() });
+    assert_eq!(u.core.scroll_of((1, 2)).1, 0.0);
+    frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap().actions = Arc::from([]);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_footer_extent, Some((42, [0.0; 2])));
+    click(&mut u, &frame, beside);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+#[test]
+fn a_disabled_pause_footer_button_still_blocks_body_clicks_and_scrolling() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "List", {"style": 1, "count": 100, "itemSize": 40, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    let footer = frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap();
+    Arc::make_mut(&mut footer.actions)[0].enabled = false;
+    u.tick(&frame);
+    let covered = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    assert!(inside(u.core.hit((1, 2)).unwrap().visible, covered));
+    click(&mut u, &frame, covered);
+    let output = u.core.output();
+    assert_eq!(output.cursor, crate::input::cursor::DEFAULT);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    assert!(output.pause_actions.is_empty());
+    u.tick(&Input { pointer: covered, wheel: [0.0, -1.0], ..frame.clone() });
+    assert_eq!(u.core.scroll_of((1, 2)).1, 0.0);
+    assert_eq!(u.core.output().pause_navigation, None);
+
+    frame.host.as_mut().unwrap().pause_footer.as_mut().unwrap().actions = Arc::from([]);
+    u.tick(&frame);
+    click(&mut u, &frame, covered);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+#[test]
+fn disabling_the_focused_footer_action_does_not_redirect_confirm_to_the_body() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    assert_eq!(u.core.focus, Some((1, 2)));
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    let host = frame.host.as_mut().unwrap();
+    Arc::make_mut(&mut host.pause_footer.as_mut().unwrap().actions)[0].enabled = false;
+    host.pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    let output = u.core.output();
+    assert_eq!(output.pause_footer_focus, None);
+    assert!(output.pause_actions.is_empty());
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    u.tick(&frame);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+#[test]
+fn releasing_a_pause_body_press_on_a_footer_action_activates_neither() {
+    for kind in ["Pressable", "List"] {
+        let mut u = Ui::new();
+        let mut props = json!({"style": 1, "onPress": true});
+        if kind == "List" {
+            props["count"] = json!(15);
+            props["itemSize"] = json!(40);
+        }
+        u.commit(json!([
+            ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+            ["create", 1, "Box", {"style": 1}], ["create", 2, kind, props],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let exposed = middle(u.core.hit((1, 2)).unwrap().visible);
+        let covered = middle(u.core.pause_footer.hit_rects().next().unwrap());
+        assert!(inside(u.core.hit((1, 2)).unwrap().visible, covered));
+        u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        assert_eq!(u.core.press, Some((1, 2)));
+        u.tick(&Input { pointer: covered, released: button::LEFT, ..frame.clone() });
+        assert_eq!(u.core.press, None);
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press), "{kind}");
+        assert!(u.core.output().pause_actions.is_empty());
+        click(&mut u, &frame, exposed);
+        assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press), "{kind}");
+    }
+}
+
+#[test]
+fn pause_navigation_skips_a_control_covered_by_a_footer_action() {
+    let mut u = Ui::new();
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let button = u.core.pause_footer.hit_rects().next().unwrap();
+    let [x, y] = middle(button);
+    // Position two stacked controls so only the second is entirely behind the footer.
+    frame.host.as_mut().unwrap().rect = [x - 8.0, y - 78.0, x + 70.0, y + 15.0];
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 10, "height": 70}}],
+        ["style", 2, {"size": {"width": 10, "height": 10}}],
+        ["style", 3, {"flexDirection": "column"}],
+        ["create", 1, "Box", {"style": 3}], ["create", 2, "Pressable", {"style": 1, "autoFocus": true}],
+        ["create", 3, "Pressable", {"style": 2}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    u.tick(&frame);
+    u.tick(&frame);
+    let covered = u.core.hit((1, 3)).unwrap().visible;
+    assert_eq!(crate::draw::intersect(covered, button), covered);
+    assert_eq!(u.core.focus, Some((1, 2)));
+    u.tick(&Input { nav: navb::DOWN, ..frame });
+    assert_ne!(u.core.focus, Some((1, 3)));
+    assert_eq!(u.core.pause_footer.focus(), Some((7, "Details")));
+}
+
+/// Put an unfocused window across a pause control. Both points are inside that
+/// control, but only the second is also inside the window's button.
+fn cover_pause_control(u: &mut Ui, frame: &Input, rect: [f32; 4]) -> ([f32; 2], [f32; 2]) {
+    let [x, y] = middle(rect);
+    u.commit(json!([
+        ["style", 10, {"padding": 1}],
+        ["style", 11, {"size": {"width": 150, "height": 80}}],
+        ["create", 10, "Window", {"style": 10, "titleBar": false, "x": x, "y": y - 40.0}],
+        ["create", 11, "Pressable", {"style": 11, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    u.tick(frame);
+    let exposed = [(rect[0] + x) * 0.5, y];
+    let covered = middle(crate::draw::intersect(rect, u.core.hit((1, 11)).unwrap().visible));
+    assert!(inside(rect, covered));
+    assert_eq!(u.core.window_at(exposed), Some((1, 1)));
+    assert_eq!(u.core.window_at(covered), Some((1, 10)));
+    (exposed, covered)
+}
+
+#[test]
+fn a_focused_window_takes_input_from_an_exposed_pause_editor_or_listener() {
+    for (kind, capture) in [("Keybind", out::LISTENS), ("TextInput", out::TEXT)] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 160, "height": 50}}],
+            ["create", 1, "Box", null],
+            ["create", 2, kind, {"style": 1, "onChange": true, "autoFocus": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+        ]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let confirm = Input { nav: navb::CONFIRM, ..frame.clone() };
+        u.tick(&confirm);
+        assert_ne!(u.core.output().flags & capture, 0, "{kind} takes input");
+        u.commit(json!([
+            ["create", 10, "Window", {"x": 450, "y": 260}],
+            ["create", 11, "Pressable", {"style": 1, "onPress": true, "autoFocus": true}],
+            ["insert", 10, 11, 0], ["mount", 10, "window", {"focus":true}]
+        ]));
+        u.tick(&frame);
+        assert!(u.core.pause_window_focused());
+        assert_eq!(u.core.output().flags & capture, 0, "{kind} released input");
+        u.tick(&confirm);
+        assert!(u.core.take_events().iter().any(|e| e.kind == Ev::Press && e.node == 11));
+    }
+}
+
+#[test]
+fn pause_initial_focus_waits_for_the_incoming_page_to_accept_input() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 150, "height": 50}}],
+        ["style", 2, {"flexDirection": "row"}],
+        ["create", 1, "Box", {"style": 2}],
+        ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["create", 3, "Pressable", {"style": 1, "onPress": true, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    frame.host.as_mut().unwrap().pause_input_page = None;
+    frame.host.as_mut().unwrap().pause_viewport = Some([100.0, 100.0, 200.0, 670.0]);
+    u.tick(&frame);
+    assert_eq!(u.core.focus, None, "no focus while input belongs to the transition");
+    frame.host.as_mut().unwrap().pause_input_page = Some(7);
+    frame.host.as_mut().unwrap().pause_alpha = Some(0.8);
+    u.tick(&frame);
+    assert_eq!(u.core.focus, None, "the requested control is still sliding in");
+    frame.host.as_mut().unwrap().pause_alpha = Some(1.0);
+    frame.host.as_mut().unwrap().pause_viewport = None;
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::CONFIRM, ..frame });
+    let pressed: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Press).map(|e| e.node).collect();
+    assert_eq!(pressed, [3]);
+}
+
+#[test]
+fn a_pass_through_popout_cannot_type_into_a_pause_capture() {
+    for playback in [false, true] {
+        for (kind, capture) in [("Keybind", out::LISTENS), ("TextInput", out::TEXT)] {
+            let mut u = Ui::new();
+            u.commit(json!([
+                ["style", 1, {"size": {"width": 160, "height": 50}}],
+                ["create", 1, "Box", null],
+                ["create", 2, kind, {"style": 1, "autoFocus": true, "onChange": true}],
+                ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+                ["create", 10, "Window", {"popOut": true, "passInput": true, "title": "Notes"}],
+                ["mount", 10, "window", null]
+            ]));
+            let mut frame = overlapping_pause_footer();
+            frame.flags |= flag::POPOUTS;
+            frame.host.as_mut().unwrap().pause_playback = playback;
+            u.tick(&frame);
+            u.core.toggle_pop((1, 10));
+            let key = (1_u64 << 32) | 10;
+            frame.popouts = vec![Popout { key, scale: u.core.scale, close: false }];
+            u.tick(&frame);
+            frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+            u.tick(&frame);
+            assert_ne!(u.core.output().flags & capture, 0);
+            frame.host.as_mut().unwrap().pause_nav = Some(0);
+            frame.focus_in = key;
+            frame.keys.push(0x4b);
+            frame.text.push('k');
+            u.tick(&frame);
+            assert!(!u.core.stray_focus);
+            assert_ne!(u.core.output().flags & capture, 0);
+            assert!(changes(&mut u).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_live_window_click_cannot_bind_a_playing_pages_keybind() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", null], ["create", 2, "Keybind", {"style": 1, "onChange": true, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"title": "Overlay", "passInput": true, "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    frame.host.as_mut().unwrap().pause_playback = true;
+    u.tick(&frame);
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.widgets.listening, Some((1, 2)));
+    frame.host.as_mut().unwrap().pause_nav = Some(0);
+    let pointer = middle(u.core.hit((1, 11)).unwrap().rect);
+    click(&mut u, &frame, pointer);
+    let events = u.core.take_events();
+    assert!(events.iter().any(|e| e.kind == Ev::Press && e.node == 11));
+    assert!(!events.iter().any(|e| e.kind == Ev::Change && e.node == 2));
+}
+
+#[test]
+fn a_pause_confirm_cannot_follow_a_click_into_a_different_window() {
+    for playback in [false, true] {
+        let (mut u, mut frame) = pause_with_window(false, "Pressable");
+        let pointer = middle(u.core.hit((1, 11)).unwrap().visible);
+        let host = frame.host.as_mut().unwrap();
+        host.pause_playback = playback;
+        host.pause_nav = Some(navb::CONFIRM);
+        u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        assert_eq!(u.core.focused().0, Some((1, 10)));
+        assert!(!u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+        frame.host.as_mut().unwrap().pause_nav = Some(0);
+        u.tick(&Input { pointer, released: button::LEFT, ..frame });
+        assert_eq!(u.core.take_events().iter().filter(|e| e.node == 11 && e.kind == Ev::Press).count(), 1);
+    }
+}
+
+#[test]
+fn playback_and_page_turns_preserve_a_pass_through_windows_pointer_capture() {
+    for (kind, playback) in [("Pressable", true), ("Slider", true), ("Pressable", false), ("Slider", false)] {
+        let props = if kind == "Pressable" {
+            json!({"style": 1, "onPress": true})
+        } else {
+            json!({"style": 1, "value": 0, "max": 10, "onChange": true, "commitOnRelease": true})
+        };
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 180, "height": 50}}],
+            ["create", 1, "Box", null], ["create", 2, "Pressable", {"style": 1, "autoFocus": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+            ["create", 10, "Window", {"passInput": true, "x": 450, "y": 260}],
+            ["create", 11, kind, props],
+            ["insert", 10, 11, 0], ["mount", 10, "window", null]
+        ]));
+        let mut frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let pointer = middle(u.core.hit((1, 11)).unwrap().visible);
+        u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        assert_eq!(u.core.focused().0, Some((1, 1)));
+        if playback {
+            frame.host.as_mut().unwrap().pause_playback = true;
+        } else {
+            frame.host.as_mut().unwrap().pause_input_page = None;
+        }
+        u.tick(&Input { pointer, buttons: button::LEFT, ..frame.clone() });
+        assert_eq!(u.core.press, Some((1, 11)));
+        assert_eq!(u.core.widgets.drag.is_some(), kind == "Slider");
+        u.tick(&Input { pointer, released: button::LEFT, ..frame });
+        assert!(u.core.press.is_none() && u.core.widgets.drag.is_none());
+        let event = if kind == "Pressable" { Ev::Press } else { Ev::Change };
+        assert_eq!(u.core.take_events().iter().filter(|e| e.node == 11 && e.kind == event).count(), 1);
+    }
+}
+
+#[test]
+fn playback_releases_a_window_capture_without_pointing_at_the_page() {
+    for pass in [true, false] {
+        let mut u = Ui::new();
+        u.commit(json!([
+            ["style", 1, {"size": {"width": 180, "height": 50}}],
+            ["create", 1, "Box", null], ["create", 2, "Canvas", {"style": 1, "onPointer": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+            ["create", 10, "Window", {"title": "Overlay", "passInput": pass, "x": 450, "y": 260}],
+            ["create", 11, "Slider", {"style": 1, "min": 0, "max": 10, "value": 4, "onChange": true}],
+            ["insert", 10, 11, 0], ["mount", 10, "window", null]
+        ]));
+        let mut frame = overlapping_pause_footer();
+        frame.host.as_mut().unwrap().pause_playback = true;
+        u.tick(&frame);
+        let pointer = middle(u.core.hit((1, 11)).unwrap().rect);
+        u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+        assert!(u.core.widgets.drag.is_some());
+        let body = middle(u.core.hit((1, 2)).unwrap().visible);
+        u.tick(&Input { pointer: body, released: button::LEFT, ..frame });
+        assert!(u.core.widgets.drag.is_none() && u.core.press.is_none());
+        assert!(!u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Pointer));
+    }
+}
+
+#[test]
+fn a_delayed_pause_picture_loses_only_its_own_hit_rectangles() {
+    let (mut u, mut frame) = pause_with_window(false, "Pressable");
+    frame.host.as_mut().unwrap().pause_display = 12;
+    u.tick(&frame);
+    let shown = u.core.output();
+    let window = u.core.window_frame((1, 10)).unwrap();
+    assert!(shown.hits.len() > 2, "window, body and footer");
+    let mut same = shown.clone();
+    same.retain_pause_hits(12, Some(7));
+    assert_eq!(same.hits, shown.hits);
+    for (display, visit) in [(0, None), (0, Some(7)), (13, Some(7)), (12, Some(8))] {
+        let mut delayed = shown.clone();
+        delayed.retain_pause_hits(display, visit);
+        assert_eq!(delayed.hits, [window]);
+        assert_eq!(delayed.c().nhits, 1);
+    }
+}
+
+#[test]
+fn a_stalled_overlay_keeps_footer_focus_but_no_live_page_hits() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["mount", 1, "pause", {"id": "test"}]]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&Input { nav: navb::DOWN, ..frame.clone() });
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    let mut stalled = frame.clone();
+    stalled.host.as_mut().unwrap().pause_stalled = true;
+    stalled.host.as_mut().unwrap().pause_nav = Some(0);
+    stalled.pointer = [200.0, 200.0];
+    stalled.pressed = button::LEFT | button::RIGHT;
+    u.tick(&stalled);
+    let out = u.core.output();
+    assert!(out.hits.is_empty());
+    assert_eq!(out.pause_navigation, None);
+    assert_eq!(out.pause_footer_focus, Some(7));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+}
+
+#[test]
+fn a_live_window_press_cannot_redirect_a_recorded_footer_confirm_or_dropdown_back() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 180, "height": 50}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Choice", {"style": 1, "options": ["One", "Two"], "value": 0, "autoFocus": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"passInput": true, "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    frame.host.as_mut().unwrap().pause_playback = true;
+    u.tick(&frame);
+    let pointer = middle(u.core.hit((1, 11)).unwrap().visible);
+    let send = |u: &mut Ui, nav, pressed, buttons, released| {
+        let mut input = Input { pointer, pressed, buttons, released, ..frame.clone() };
+        input.host.as_mut().unwrap().pause_nav = Some(nav);
+        u.tick(&input);
+        u.core.output()
+    };
+    let left = button::LEFT;
+    assert_eq!(send(&mut u, navb::DOWN, 0, 0, 0).pause_footer_focus, Some(7));
+    assert_eq!(send(&mut u, 0, left, left, 0).pause_footer_focus, Some(7));
+    assert_eq!(send(&mut u, navb::CONFIRM, 0, left, 0).pause_actions, [(7, 8)]);
+    send(&mut u, navb::UP, 0, 0, left);
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    send(&mut u, navb::CONFIRM, 0, 0, 0);
+    assert!(u.core.widgets.popup.is_some());
+    send(&mut u, 0, left, left, 0);
+    assert!(u.core.widgets.popup.is_some());
+    assert_eq!(send(&mut u, navb::BACK, 0, 0, left).pause_navigation, None);
+    assert!(u.core.widgets.popup.is_none());
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+}
+
+#[test]
+fn playback_ends_a_pass_through_window_press_before_the_next_footer_confirm() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", null], ["mount", 1, "pause", {"id": "test"}],
+        ["create", 10, "Window", {"passInput": true, "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    frame.host.as_mut().unwrap().pause_playback = true;
+    u.tick(&frame);
+    let pointer = middle(u.core.hit((1, 11)).unwrap().visible);
+    u.tick(&Input { pointer, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    assert_eq!(u.core.press, Some((1, 11)));
+    u.tick(&Input { pointer: [120.0, 120.0], released: button::LEFT, ..frame.clone() });
+    assert_eq!(u.core.press, None);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::DOWN);
+    u.tick(&frame);
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+}
+
+#[test]
+fn playback_ignores_live_pause_clicks_but_routes_the_recorded_confirm() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 140, "height": 46}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "Pressable", {"style": 1, "autoFocus": true, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let mut frame = overlapping_pause_footer();
+    u.tick(&frame);
+    u.tick(&frame);
+    let body = middle(u.core.hit((1, 2)).unwrap().visible);
+    let action = middle(u.core.pause_footer.hit_rects().next().unwrap());
+    u.tick(&Input { pointer: action, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    let host = frame.host.as_mut().unwrap();
+    host.pause_playback = true;
+    host.pause_nav = Some(0);
+    u.tick(&Input { pointer: action, released: button::LEFT, ..frame.clone() });
+    assert!(u.core.output().pause_actions.is_empty());
+    click(&mut u, &frame, action);
+    assert!(u.core.output().pause_actions.is_empty());
+    click(&mut u, &frame, body);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::DOWN);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_footer_focus, Some(7));
+    frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
+    u.tick(&frame);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+    frame.host.as_mut().unwrap().pause_playback = false;
+    frame.host.as_mut().unwrap().pause_nav = Some(0);
+    click(&mut u, &frame, action);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+}
+
+#[test]
+fn controller_skips_a_pause_footer_action_fully_covered_by_a_window() {
+    for already_focused in [false, true] {
+        let mut u = Ui::new();
+        u.commit(json!([["create", 1, "Box", null], ["mount", 1, "pause", {"id": "test"}]]));
+        let frame = overlapping_pause_footer();
+        u.tick(&frame);
+        let action = u.core.pause_footer.hit_rects().next().unwrap();
+        let down = Input { nav: navb::DOWN, ..frame.clone() };
+        if already_focused {
+            u.tick(&down);
+            assert!(u.core.pause_footer.focus().is_some());
+        }
+        u.commit(json!([
+            ["style", 10, {"padding": 1}],
+            ["style", 11, {"size": {"width": 250, "height": 120}}],
+            ["create", 10, "Window", {"style": 10, "passInput":true, "titleBar": false, "x": action[0]-10.0, "y": action[1]-45.0}],
+            ["create", 11, "Box", {"style": 11}],
+            ["insert", 10, 11, 0], ["mount", 10, "window", null]
+        ]));
+        u.tick(&frame);
+        assert_eq!(crate::draw::intersect(action, u.core.window_frame((1, 10)).unwrap()), action);
+        assert_eq!(
+            u.core.output().pause_covered_actions,
+            [(7, 8)],
+            "direct shortcuts see the window on its first frame"
+        );
+        if !already_focused {
+            u.tick(&down);
+        }
+        u.tick(&Input { nav: navb::CONFIRM, ..frame });
+        assert!(u.core.output().pause_actions.is_empty());
+        assert!(u.core.pause_footer.focus().is_none());
+        assert_eq!(u.core.output().pause_covered_actions, [(7, 8)], "coverage persists across input and output reads");
+    }
+}
+
+#[test]
+fn pause_snapshot_draws_a_window_above_the_hosted_page() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}, "background": "#ff0000"}],
+        ["create", 1, "Box", {"style": 1}], ["mount", 1, "pause", {"id": "test"}],
+        ["style", 11, {"size": {"width": 180, "height": 100}, "background": "#00ff00"}],
+        ["create", 10, "Window", {"titleBar": false, "x": 300, "y": 260}],
+        ["create", 11, "Pressable", {"style": 11, "onPress": true}],
+        ["insert", 10, 11, 0], ["mount", 10, "window", null]
+    ]));
+    let frame = u.tick(&overlapping_pause_footer()).unwrap();
+    let [x, y] = middle(u.core.hit((1, 11)).unwrap().visible);
+    let image = crate::reference::render(&frame, &crate::reference::Textures::default());
+    let pixel = image.px[y as usize * image.width as usize + x as usize];
+    assert!(pixel[1] > pixel[0], "the green window covers the red page: {pixel:?}");
+}
+
+#[test]
+fn a_floating_window_blocks_pause_footer_clicks_and_releases() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let action = u.core.pause_footer.hit_rects().next().unwrap();
+    let (exposed, covered) = cover_pause_control(&mut u, &frame, action);
+    assert!(u.core.output().pause_covered_actions.is_empty(), "a partially covered button still has its shortcut");
+    u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    u.tick(&Input { pointer: covered, released: button::LEFT, ..frame.clone() });
+    assert!(u.core.output().pause_actions.is_empty(), "the release was over the window");
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &frame, covered);
+    assert!(u.core.take_events().iter().any(|e| e.node == 11 && e.kind == Ev::Press));
+    assert!(u.core.output().pause_actions.is_empty());
+    click(&mut u, &frame, exposed);
+    assert_eq!(u.core.output().pause_actions, [(7, 8)]);
+}
+
+#[test]
+fn releasing_a_pause_body_press_over_a_floating_window_cancels_the_click() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": "100%", "height": "100%"}}],
+        ["create", 1, "Box", {"style": 1}], ["create", 2, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let body = u.core.hit((1, 2)).unwrap().visible;
+    let (exposed, covered) = cover_pause_control(&mut u, &frame, body);
+    u.tick(&Input { pointer: exposed, pressed: button::LEFT, buttons: button::LEFT, ..frame.clone() });
+    assert_eq!(u.core.press, Some((1, 2)));
+    u.tick(&Input { pointer: covered, released: button::LEFT, ..frame.clone() });
+    assert_eq!(u.core.press, None);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
+    click(&mut u, &frame, exposed);
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
 }

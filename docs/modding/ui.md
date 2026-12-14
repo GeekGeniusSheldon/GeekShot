@@ -42,13 +42,14 @@ const tools = mount(
 );
 ```
 
-A HUD root, the settings page and any root that is not a `Window` or a `World` say their surface in `mount()`'s options
-(`surface: "hud"`, `"settings"`, `"slot"`, `"map"`); a `Window` is a window unless it says `"debug"` (a
+For a [pause page](#pause-page-bodies), use `createPausePage()` and pass the body to `page.mount(element)`.
+A HUD root, a settings page, a slot and a map root specify their surface in `mount()`'s options
+(`surface: "hud"`, `"settings"`, `"slot"` or `"map"`). A `Window` is a window unless it says `"debug"` (a
 [debug page](#a-debug-page)), and a `World` goes on the world. A HUD root's options: `region`, `id` and `title`
 (its name and label in the Mods tab's HUD layout, where the player may move it to another region or hide it), `anchor`
 and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and its name). A map root's: `map` (which of
 the game's map screens, [below](#the-map-surface)). Permissions are `longshot/ui`'s: `ui.hud` (a map root's too),
-`ui.window`, `ui.settings`, and `gfx.world` for a `World`.
+`ui.window`, `ui.settings`, `ui.pausemenu` for a pause page, and `gfx.world` for a `World`.
 
 ## The primitives
 
@@ -761,19 +762,37 @@ mount(element, options?): Mounted
 | `"hud"` | any node | over the game, under the Insert menu, in a cell of the screen's 3x3 grid (`region`), `anchor` across it, `margin` from the edges; hidden with the game's HUD unless `hideWithGame: false`; never takes input; 8 a mod |
 | `"world"` | a `World` | over a point of the world ([below](#world-labels-over-the-world)); 64 a mod |
 | `"window"` | a `Window` | floating (or `fullscreen`), with a title bar the game draws (none with `titleBar={false}`); input only while it has the focus ([below](#windows-and-the-games-input)); 4 a mod |
+| `"pause"` | content for the page body | one [body mount](#pause-page-bodies) per page id registered by this mod |
 | `"settings"` | any node | the mod's page, which the host lays into its place: the Insert menu's body is `system/menu`'s, a mod's page in the Mods tab is a `ModPage` of it; one a mod |
 | `"debug"` | a `Window` | the mod's debug page ([below](#a-debug-page)); one a mod |
 | `"slot"` | any node | into another mod's (or its own) `Slot`: `{ mod, name }` ([below](#slots-mods-ui-together)) |
 | `"map"` | any node | over the game's map screens while one is up: `map` `"pause"` (the default), `"minimap"` or `"both"`; its `MapAnchor`s over their spots, its `MapSide`s docked inside the pause map's edge ([below](#the-map-surface)); 8 a mod |
 
-Each needs its permission in `mod.toml`: `ui.hud` for the HUD and a map root, `gfx.world` for a World, `ui.window` for a window,
-`ui.settings` for a settings or debug page, and any of the three for a slot; without it `mount()` throws
-`PermissionError`. The handle: `update(element)`, `unmount()` (and `[Symbol.dispose]`), and for a window `open()`,
-`close()` and `isOpen` (a window starts closed: `mount(el, { open: true })` opens it at once). `{ for: seconds }`
-unmounts it after that long, playing its exit ([Animation](#animation)). Mount from the top of
-the module, a handler or an effect, not while a component renders.
+The manifest declares `ui.hud` for the HUD and map roots, `gfx.world` for a World, `ui.window` for a window,
+`ui.pausemenu` for a pause page, `ui.settings` for a settings or debug page, and any of `ui.hud`, `ui.window` or
+`ui.settings` for a slot. Without the required permission `mount()` throws
+`PermissionError`. The handle provides `update(element)`, `unmount()` and `[Symbol.dispose]`. Windows also
+use `open()`, `close()` and `isOpen`. A window starts closed unless mounted with `{ open: true }`. On surfaces
+other than `"pause"`, `{ for: seconds }` unmounts the root after that long and plays its exit
+([Animation](#animation)). Call `mount()` at module level, in a handler or in an effect, outside component rendering.
 
 `<SettingRow id>` of the kit places one of the mod's declared settings on a page as its standard row, bound to it.
+
+### Pause page bodies
+
+[Register a page](pause-menu.md#adding-a-page) with `createPausePage` from `longshot/ui`.
+Use `page.mount(element)` for the body, or omit it for a blank page. Declare footer actions with
+the kit's [`<PauseMenu actions={actions}>`](pause-menu.md#declaring-actions-in-jsx) or register
+them independently with `page.addFooterButton(options)`.
+The game supplies the frame, font, scaling, slide and fade. The body clips content and input to its
+visible area. Keep `Window`, `World` and `Slot` outside the body.
+
+The selected tab controls visibility. Keep the mount across tab changes and use `body.update(element)` to
+replace its contents. Use `page.isActive()`, `page.onEnter.on(listener)` and `page.onExit.on(listener)`
+to track the visible body. Use `page.setLabel(text)` to rename the tab and `page.setVisible(false)`
+to hide it while retaining its state. [Releasing a page](pause-menu.md#hiding-clearing-or-releasing-a-page)
+removes the mount, actions and registration. The
+[lower-level API](pause-menu.md#using-the-lower-level-api) with separate mounts remains available.
 
 ### A debug page
 

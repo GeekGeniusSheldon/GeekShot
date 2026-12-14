@@ -11,7 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define MKW_UI_VERSION 16u
+#define MKW_UI_VERSION 17u
 
 /* a quad's kind */
 #define MKW_UI_QUAD_SHAPE 0u    /* a rounded rect: its fill, and its border inside its edge (a width a side) */
@@ -59,6 +59,10 @@
 #define MKW_UI_ROOT_OVER_HOSTED 4u /* an engine screen the host draws over its hosted page (the menu's prompts) */
 #define MKW_UI_ROOT_POPOUT 5u    /* a window popped out: drawn into its own system window (its pixels, its top-left at
                                     0, 0), never over the picture */
+#define MKW_UI_ROOT_PAUSE 6u     /* a mod's pause body, clipped to the template and drawn only while the native menu hosts it */
+#define MKW_UI_ROOT_PAUSE_FOOTER 7u /* shared pause action row */
+#define MKW_UI_ROOT_PAUSE_HEADER 8u /* the native pause header's overflow caption */
+#define MKW_UI_ROOT_PAUSE_BACK 9u   /* fill beneath the native Back label, in rect */
 /* a World root's occlusion */
 #define MKW_UI_OCCLUDE_NONE 0u
 #define MKW_UI_OCCLUDE_HIDE 1u
@@ -104,7 +108,7 @@ typedef struct MkwUiQuad {
                                 by (MASK, IMAGE) */
     float border_color[4];   /* SHAPE; a GRADIENT's centre colour */
     float radii[4];          /* top-left, top-right, bottom-right, bottom-left */
-    float border[4];         /* the border's widths inside the box: left, top, right, bottom (SHAPE; 0 none) */
+    float border[4];         /* SHAPE's inset widths, or MASK/IMAGE's optional fade: opaque X [0], transparent X [2] */
     float blur;              /* sigma (SHADOW) */
     uint32_t kind;           /* MKW_UI_QUAD_* */
     uint32_t clip;           /* an index into the clips, 0 the whole target */
@@ -169,7 +173,7 @@ typedef struct MkwUiRoot {
     uint32_t pad;
 } MkwUiRoot;
 
-/* One frame (144 bytes): the renderer's from game_ui_present until its next call */
+/* One frame (152 bytes): the renderer's from game_ui_present until its next call */
 typedef struct MkwUiFrame {
     uint32_t version;         /* MKW_UI_VERSION */
     uint32_t width, height;   /* the target it was laid out for */
@@ -187,6 +191,7 @@ typedef struct MkwUiFrame {
     uint32_t nquads, nvertices, nindices, nclips, nbatches, npages, ndropped_pages, nimages, ndropped_images;
     uint32_t nroots;
     const MkwUiRoot *roots;  /* every batch in one root group, in order */
+    uint64_t pause_display;   /* (version 17) visit owning the pause body and footer, zero if absent or stale */
 } MkwUiFrame;
 
 /* One present's input (144 bytes on 64-bit). (version 14: a pop-out's navigation repeats are separate) */
@@ -276,8 +281,9 @@ MKW_UI_ASSERT(sizeof(MkwUiVertex) == 24 && sizeof(MkwUiClip) == 48 && sizeof(Mkw
 MKW_UI_ASSERT(sizeof(MkwUiPage) == 48 && offsetof(MkwUiPage, pixels) == 32 && offsetof(MkwUiPage, fresh) == 40,
                "MkwUiPage: draw.rs's Page");
 MKW_UI_ASSERT(sizeof(MkwUiImage) == 24 && offsetof(MkwUiImage, rgba) == 16, "MkwUiImage: draw.rs's Image");
-MKW_UI_ASSERT(sizeof(MkwUiFrame) == 144 && offsetof(MkwUiFrame, quads) == 24 && offsetof(MkwUiFrame, dropped_images) == 88 &&
-               offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136, "MkwUiFrame: draw.rs's FrameC");
+MKW_UI_ASSERT(sizeof(MkwUiFrame) == 152 && offsetof(MkwUiFrame, quads) == 24 && offsetof(MkwUiFrame, dropped_images) == 88 &&
+               offsetof(MkwUiFrame, nquads) == 96 && offsetof(MkwUiFrame, roots) == 136 &&
+               offsetof(MkwUiFrame, pause_display) == 144, "MkwUiFrame: draw.rs's FrameC");
 MKW_UI_ASSERT(sizeof(MkwUiRoot) == 88 && offsetof(MkwUiRoot, key) == 16 && offsetof(MkwUiRoot, pad) == 84,
                "MkwUiRoot: draw.rs's RootGroup");
 MKW_UI_ASSERT(sizeof(MkwUiInput) == 160 && offsetof(MkwUiInput, repeat_keys) == 136 && offsetof(MkwUiInput, wheel_at) == 144 &&

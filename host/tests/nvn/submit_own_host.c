@@ -133,6 +133,12 @@ static SRWLOCK cmd_lock = SRWLOCK_INIT;   /* (recording_lists': the one command 
 static uint32_t cmd_next = 2;
 static cmd_rec *cmd_slot(uint32_t s) { return s == 1 ? &host_rec : NULL; }
 static void check_handle(uint64_t h);
+static int nwatch_handles;
+static void watch_handle_called(Ctx *c, uint64_t h, const char *how) {}
+static void watch_draw(Ctx *c, int count) {}
+#define G64(p) (*(uint64_t *)(fx_mem + (p)))
+static int hos_mem_region(uint64_t a, uint64_t n) { return hos_guest_range(a, n) != NULL; }
+static void hos_ctx_stack(Ctx *c, uint64_t *lo, uint64_t *len) { *lo = 0, *len = WINDOW; }
 #include "cut/nvn_own_host.inc"
 static void check_handle(uint64_t h) {
     if (((const copy_prefix *)(uintptr_t)h - 1)->magic != COPY_MAGIC) die("command handle %#llx is not a live recording", (unsigned long long)h);
@@ -183,6 +189,50 @@ uint64_t fx_inline_hw(void) {   /* (a recording with a program bind, called by a
     const uint64_t hw0 = o->hw_used;
     inline_recording(o, called);
     return o->hw_used - hw0;
+}
+/* One marked draw of each kind, then an ordinary draw of the same kind. Replay the caller's recording. */
+const uint8_t *fx_draws(int copy, uint64_t *direct, uint64_t *inlined, uint64_t first, uint64_t second) {
+    Ctx c = {0};
+    nvn_cmd *o = (nvn_cmd *)(fx_mem + CMD_G);
+    c.x[0] = CMD_G, c.x[29] = 0x9000;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    uint64_t start = o->hw_used;
+    c.x[1] = NVN_DRAW_PRIMITIVE_TRIANGLES, c.x[2] = 0, c.x[3] = 6;
+    hos_nvn_pause_body_before(c.x[29], first);
+    n_nvnCommandBufferDrawArrays(&c, NULL);
+    c.x[5] = 2;
+    n_nvnCommandBufferDrawArraysInstanced(&c, NULL);
+    c.x[2] = NVN_INDEX_TYPE_UNSIGNED_SHORT, c.x[4] = BUFS_G;
+    G64(c.x[29]) = 0x9100;
+    hos_nvn_pause_body_before(c.x[29], second);
+    c.x[29] = 0x9100;   /* the picture returned, its caller flushes the batch */
+    n_nvnCommandBufferDrawElements(&c, NULL);
+    n_nvnCommandBufferDrawElementsBaseVertex(&c, NULL);
+    *direct = o->hw_used - start;
+    G64(LIST_G) = fx_end(o);
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    start = o->hw_used;
+    c.x[1] = 1, c.x[2] = LIST_G;
+    if (copy) n_nvnCommandBufferCopyCommands(&c, NULL);
+    else n_nvnCommandBufferCallCommands(&c, NULL);
+    *inlined = o->hw_used - start;
+    return (const uint8_t *)(uintptr_t)fx_end(o);
+}
+const uint8_t *fx_pause_stack(uint64_t page) {
+    Ctx c = {0};
+    c.x[0] = CMD_G, c.x[1] = NVN_DRAW_PRIMITIVE_TRIANGLES, c.x[3] = 6, c.x[5] = 2;
+    n_nvnCommandBufferBeginRecording(&c, NULL);
+    hos_nvn_pause_body_before(0x9000, page);
+    c.x[29] = 0x8800;   /* an unrelated stack on the same thread, without a path to the header */
+    n_nvnCommandBufferDrawArrays(&c, NULL);
+    c.x[29] = 0x9000;
+    n_nvnCommandBufferDrawArrays(&c, NULL);   /* no stale marker left */
+    hos_nvn_pause_body_before(c.x[29], page);
+    c.x[3] = 0;
+    n_nvnCommandBufferDrawArrays(&c, NULL);   /* no vertices, the next real draw still wants the marker */
+    c.x[3] = 6;
+    n_nvnCommandBufferDrawArraysInstanced(&c, NULL);
+    return (const uint8_t *)(uintptr_t)fx_end((nvn_cmd *)(fx_mem + CMD_G));
 }
 void fx_submit(uint64_t h) {   /* (the game's nvnQueueSubmitCommands of one handle) */
     Ctx c;

@@ -262,6 +262,19 @@ signature_offset = 0x24
 signature = "a9074ff4 d121c3ff"   # (stp x20, x19, [sp, #0x70]; sub sp, sp, #0x870)
 builds.e0f3ccfa = { fn = "f_802f1380" }
 
+# The pause body's pages (game_core::menus::pause_pages::carousel).
+[[site]]
+name = "pausePages.turn"
+engine = "hos_site_pause_pages_turn"
+doc = "The pause sequence is committing a category change (x0 the screen, w1 the old category, w2 the destination)"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen", "w1:u32:from", "w2:u32:target"]
+signature_offset = 0x148
+signature = "f9400108 ???????? ???????? b8296902"
+builds.e0f3ccfa = { fn = "f_832e5400", offset = 0x154 }
+
 # Mods' buttons on the pause menu's System page (game_core::pause_buttons).
 [[site]]
 name = "pauseButtons.layout"

@@ -50,6 +50,8 @@ pub enum Drag {
 pub struct Reorder {
     /// The list: the Box with `onReorder`.
     pub list: Key,
+    /// The focused control or pointer handle that took the item.
+    pub source: Key,
     /// Its children as the item was taken: a change of them ends the hold.
     pub children: Vec<u32>,
     /// Those laid out, in order: the items.

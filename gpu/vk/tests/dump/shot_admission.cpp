@@ -6,6 +6,7 @@
 #include <condition_variable>
 #include <filesystem>
 #include <utility>
+#include <sys/stat.h>
 using VkCommandBuffer = int;
 using VkImage = int;
 using VkBuffer = int;
@@ -21,6 +22,8 @@ struct PresentSourceRect { uint32_t w, h; };
 constexpr uint32_t kShotW = 2, kShotH = 2;
 static int64_t presents = 0;
 static uint64_t completed_value = 0;
+static uint64_t retirement_value = 0;
+uint64_t vk_retirement_value() { return retirement_value; }
 static std::atomic<uint64_t> failed_submit_epoch{0};
 static bool dimensions_ready = true;
 uint64_t completed() { return completed_value; }
@@ -64,7 +67,10 @@ static bool overlay_available = true;
 static uint8_t written_clean, written_marked;
 static int64_t pair_present = -1;
 static std::string pair_scene;
+uint64_t pause_scene_display();
+static uint64_t captured_display;
 static bool record_test_capture(VkCommandBuffer, VkImage, VkImageView, uint32_t, uint32_t) {
+    captured_display = pause_scene_display();
     if (!overlay_available) return false;
     image_pixel += 40;
     return true;
@@ -89,7 +95,17 @@ static int pair_done(void*, int64_t present, int status, const char* scene) {
     return 1;
 }
 bool shot_ask_init(uint32_t w, uint32_t h, bool pair);
+const char* test_getenv(std::string_view name) {
+    if (name == "RX_VK_SHOTS") return ".";
+    if (name == "RX_VK_SHOT_EVERY") return "100";
+    if (name == "RX_VK_SHOT_FROM") return "102";
+    if (name == "RX_VK_SHOT_TO") return "103";
+    if (name == "RX_VK_SHOT_GO") return "shot.go";
+    return nullptr;
+}
+#define getenv test_getenv
 #include "cut/shot_admission.inc"
+#undef getenv
 bool shot_ask_init(uint32_t w, uint32_t h, bool pair) {
     ask_w = w;
     ask_h = h;
@@ -101,33 +117,84 @@ bool shot_ask_init(uint32_t w, uint32_t h, bool pair) {
     }
     return w == 2 && h == 2;
 }
-void next_present(std::mutex& ui) {
+bool next_present(std::mutex& ui) {
     const int crop[4] = {};
     ++presents;
+    const bool timed = timed_shot_due(presents);
     std::unique_lock ui_lock(ui, std::defer_lock);
     shot_ask_record(1, 1, kShotW, kShotH, crop, static_cast<uint64_t>(presents), ui_lock);
+    return timed;
 }
-void next_present() {
+bool next_present() {
     std::mutex ui;
-    next_present(ui);
+    return next_present(ui);
+}
+void check_timer() {
+    // No bridge requests. A timed shot needs a clean scene and the window still needs the body.
+    presents = 98;
+    for (bool due : {false, true, false, true, true, false}) {
+        CHECK(pause_body_in_scene(11) == !due);
+        if (!due) pause_body_recorded();
+        CHECK(next_present() == due);
+        CHECK(pause_scene_display() == (due ? 0u : 11u));
+    }
+    // When the trigger changes between the native draw and present, the two must still agree.
+    CHECK(pause_body_in_scene(11));
+    FILE* file = std::fopen("shot.go", "wb");
+    REQUIRE(file != nullptr);
+    REQUIRE(std::fclose(file) == 0);
+    CHECK(pause_body_in_scene(11));
+    pause_body_recorded();
+    CHECK(!next_present());
+    CHECK(pause_scene_display() == 11);
+    CHECK(!pause_body_in_scene(11));
+    REQUIRE(std::filesystem::remove("shot.go"));
+    CHECK(!pause_body_in_scene(11));
+    CHECK(next_present());
+    CHECK(pause_scene_display() == 0);
+    CHECK(shot_asks.empty());
 }
 void check_pair() {
     CHECK(!shot_pair("LS-SCENE-fixture.png", -1, pair_done, nullptr));
     // A presenter that holds the UI lock must not block replay or consume the request.
     std::mutex ui;
+    // A request can arrive after this frame's native pause draw. That frame already contains the body.
+    CHECK(pause_body_in_scene(11));
     CHECK(shot_pair("marked.png", presents, pair_done, nullptr));
+    CHECK(pause_body_in_scene(11));
+    pause_body_recorded();
+    next_present(ui);
+    REQUIRE((!shot_asked.on && shot_asks.size() == 1));
+    CHECK(pause_scene_display() == 11);
+    CHECK(!pause_body_in_scene(11));
+    bool overlay = false;
     {
         std::lock_guard lock(ui);
-        std::thread replay([&] { next_present(ui); });
+        std::thread replay([&] {
+            next_present(ui);
+            overlay = pause_scene_display() == 0;
+        });
         replay.join();
     }
     CHECK((!shot_asked.on && shot_asks.size() == 1));
+    CHECK((overlay && pause_scene_display() == 11));   // only the thread presenting that clean frame
+    constexpr uint64_t visit = 0x10000000c;
+    CHECK(!pause_body_in_scene(visit));
+    // A held present reuses an already completed logical value. The next actual
+    // signal covers both the capture vertices and the two readbacks.
+    retirement_value = static_cast<uint64_t>(presents + 2);
     next_present(ui);
+    retirement_value = 0;
     const int64_t captured = presents;
+    CHECK(captured_display == visit);
+    CHECK(pause_scene_display() == 0);
     CHECK(shot_asked.on);
-    completed_value = static_cast<uint64_t>(captured - 1);
+    CHECK(pause_body_in_scene(11));
+    pause_body_recorded();
+    completed_value = static_cast<uint64_t>(captured);
     shot_ask_take();
-    CHECK((shot_asked.on && pair_present == -1));
+    REQUIRE(shot_asked.on);
+    CHECK(pair_present == -1);
     next_present(ui);
     completed_value = static_cast<uint64_t>(presents);
     shot_ask_take();
@@ -141,6 +208,7 @@ void check_pair() {
     overlay_available = false;
     CHECK(shot_pair("marked.png", presents, pair_done, nullptr));
     next_present(ui);
+    CHECK(captured_display == 0);
     CHECK((shot_asked.on && !shot_asked.annotated));
     shot_ask_take();
     CHECK((shot_asked.on && pair_present == captured));
@@ -181,6 +249,7 @@ static TempDir scratch;
 static const bool in_scratch = (std::filesystem::current_path(scratch.path), true);
 
 TEST_CASE("screenshot asks are bounded through queue, readback and write, and capacity comes back after success or failure") {
+    check_timer();
     check_pair();
     CHECK(!shot_full("", done, nullptr));
     CHECK(!shot_ask("unused.png", -1, nullptr, nullptr));
@@ -197,13 +266,17 @@ TEST_CASE("screenshot asks are bounded through queue, readback and write, and ca
     finish_writer(1);
     CHECK(shot_ask("next.png", -1, done, nullptr));
     CHECK(!shot_full("busy.png", done, nullptr));
+    REQUIRE(shot_asks.front().full);
+    CHECK(!pause_body_in_scene(11));
     next_present();
+    CHECK(pause_scene_display() == 0);
     should_write = false;
     begin_writer();
     CHECK(!shot_full("busy.png", done, nullptr));
     finish_writer(0);
     CHECK(shot_full("next.png", done, nullptr));
     CHECK(!shot_full("busy.png", done, nullptr));
+    CHECK(!pause_body_in_scene(11));
     dimensions_ready = false;
     next_present();
     CHECK((last_ok == 0 && callbacks == 3));

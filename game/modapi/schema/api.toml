@@ -55,10 +55,12 @@ js = "modapi/ui/runtime.js"
 types = "modapi/ui/longshot-ui.d.ts"
 guide = "ui.md"
 features = ["ui.surface.map", "ui.surface.minimap"]
-doc = """Custom UI (spec 11): components and hooks over the game's primitives (Box, Text, Pressable, List, Slider, \
-Window, World, Slot ...), interned styles with state blocks and the player's theme tokens, and mount() for the HUD, \
-windows, labels in the world, the settings and debug pages and other mods' slots; laid out, shaped and drawn by the \
-game in Rust. Longshot's own reconciler, in JavaScript, run in the mod's own runtime."""
+doc = """Custom UI (spec 11) includes components and hooks over the game's primitives (Box, Text, Pressable, List, \
+Slider, Window, World, Slot ...), interned styles with state blocks and the player's theme tokens. Use \
+`createPausePage(options, placement?)` to register a tab, then `page.mount(element)` for its body. Declare actions \
+beside Back with the kit's `PauseMenu` component or call `page.addFooterButton(options)`. Use `mount()` for the HUD, map overlays, windows, labels in the world, \
+settings and debug pages and other mods' slots. The game lays out, shapes and draws the UI in Rust. \
+Longshot's JavaScript reconciler runs in the mod's own runtime."""
 
 [[module]]
 name = "longshot/ui/jsx-runtime"
@@ -73,7 +75,7 @@ js = "modapi/ui/kit.tsx"
 types = "modapi/ui/longshot-ui.d.ts"
 guide = "ui.md"
 doc = """The kit, where a mod takes its controls from: Button, Checkbox, Choice, Slider, Keybind, TextInput, Tabs, \
-Row, Column, Card, Section, Badge, Progress, SettingRow and the rest, TypeScript Longshot ships over `longshot/ui`'s primitives and styles, compiled by the game at its first import."""
+Row, Column, Card, Section, Badge, Progress, SettingRow, PauseMenu and the rest, TypeScript Longshot ships over `longshot/ui`'s primitives and styles, compiled by the game at its first import."""
 
 [[module]]
 name = "longshot/storage"
@@ -181,7 +183,9 @@ features = ["mods"]
 permissions = ["mods.inspect", "mods.control"]
 doc = """Other mods (spec 9.8): their exports (`import ... from "mod:owner/name"`, or `load()` for an optional one), \
 their events, registries several mods add to, and claims. Calls between mods are asynchronous and copy their values. \
-For Longshot's own system mods only, `inspect()` and the switches of other mods (docs/modding/system-mods.md)."""
+Longshot's system mods can also use `inspect()` and the switches of other mods. In developer mode, \
+`inspectPause()` lists stock and mod tabs and `selectPausePage(key)` requests a jump in the open pause menu \
+(docs/modding/system-mods.md)."""
 
 [[module]]
 name = "longshot/net"
@@ -630,7 +634,7 @@ host = "longshot/ui's mount() on the HUD (api::services::ui)"
 [[permission]]
 name = "ui.pausemenu"
 risk = "low"
-told = "Can add a button to the game's pause menu"
+told = "Can add pages and buttons to the game's pause menu"
 since = "0.1"
 
 [[permission]]

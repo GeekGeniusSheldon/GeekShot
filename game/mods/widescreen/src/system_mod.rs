@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(m.id, "system/widescreen");
         // (gfx.seen: the ring wheel's drawing, which the menu sides follow)
         assert_eq!(m.permissions.as_ref(), ["hooks.unsafe", "gfx.seen"]);
-        assert_eq!(m.sites.len(), 24);
+        assert_eq!(m.sites.len(), HANDLERS.len());
         assert!(m.sites.iter().all(|s| s.starts_with("wide.") || s.starts_with("ui.")));
         assert_eq!(m.settings.len(), 13);
         assert_eq!(m.enabled, api::mods::Enabled::Always);

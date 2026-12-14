@@ -1,0 +1,8 @@
+# Generated packages and editor files
+*.lsmod
+node_modules/
+types/longshot.d.ts
+types/longshot-testing.d.ts
+types/longshot-env.d.ts
+types/mod.schema.json
+*.skeleton.gltf

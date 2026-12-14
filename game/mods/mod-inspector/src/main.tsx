@@ -10,13 +10,14 @@
 //   the header bar   its name and whether it reads (or is paused), Pause, and the summary: the mods' scripts' time this
 //                    frame and over a second, the mods running, their faults and their heap (and their native code's
 //                    time, with a native mod), coloured past their budgets;
-//   three tabs       Mods: every mod in a table of columns (the numbers right-aligned) that sorts by any of them, with a
+//   tabs             Mods: every mod in a table of columns (the numbers right-aligned) that sorts by any of them, with a
 //                    totals row, and beside it the mod chosen: its actions (Restart, Turn off or on, Reload a folder mod),
 //                    its numbers, its last 120 frames as a graph with the 2, 5 and 8 ms budget lines, the frame under the
 //                    mouse read out and a frame to mark (a slider: the controller's and keyboard's way to point), its
 //                    native code's time, where the time of its last slow frame went (inspect()'s lastSlow), its log.
 //                    Log: every mod's last lines together, by mod and level. Frame: every running mod's last frames
 //                    stacked, with the frame to read and each mod's share of it.
+//                    In dev mode, Pause lists the game's tabs and their footer actions and can jump to a visible tab.
 // The focus runs from the header to the tabs, the table and the mod beside it; the table has it as the window opens. Each
 // text is one line, cut with an ellipsis where its column is narrower. A graph draws at the size the game laid its Canvas
 // out at (onLayout). It remembers its tab, sort, the mod chosen and the filters (storage.global). Its setting "overlay"
@@ -30,8 +31,9 @@
 import { Box, Canvas, Icon, List, Scroll, Text, Window, mount, share, styles, useEffect, useMemo, useRef, useState } from "longshot/ui";
 import type { Draw, DrawColor, Mounted, PointerEvent, Size, StyleRef, UiNode } from "longshot/ui";
 import { Badge, Button, Choice, Column, Divider, Grid, Progress, Row, Slider, Tabs } from "longshot/ui/kit";
-import { inspect, logs, reload, restart, self, setEnabled } from "longshot/mods";
-import type { InspectedMod, ModLogLine, ModsSnapshot, SlowFrame } from "longshot/mods";
+import { inspect, inspectPause, logs, reload, restart, selectPausePage, self, setEnabled } from "longshot/mods";
+import type { InspectedMod, InspectedPausePage, ModLogLine, ModsSnapshot, SlowFrame } from "longshot/mods";
+import { enabled } from "longshot/dev";
 import { action } from "longshot/input";
 import { every } from "longshot/time";
 import { global as store } from "longshot/storage";
@@ -49,6 +51,7 @@ const LOG_LINES = 200;       // the Log tab's lines at most (the newest)
 const CHOICES = 63;          // a Choice's options at most (64), less the Log tab's "All mods"
 const OPTION = 40;           // characters of a mod's name in a Choice (an option is 128 bytes at most)
 const PAGES = ["Mods", "Log", "Frame"];
+const DEV_PAGES = [...PAGES, "Pause"];
 export const TITLE = "Mod inspector";
 
 // ---- the layout: virtual px ----
@@ -553,7 +556,7 @@ function LogLines({ lines, withMod }: { lines: readonly LogRow[]; withMod: boole
 // ---- what the window keeps: its tab, sort, the mod chosen and the filters (storage.global "view") ----
 
 export interface View {
-  page: number;              // (0 Mods, 1 Log, 2 Frame)
+  page: number;              // (0 Mods, 1 Log, 2 Frame, 3 Pause in dev mode)
   sort: string;
   desc: boolean;
   mod: string;
@@ -563,15 +566,14 @@ export interface View {
 }
 const VIEW: View = { page: 0, sort: "order", desc: false, mod: "", level: 0, logMod: "", logLevel: 0 };
 
-/** The kept view, each field checked: what an earlier or later version kept falls back to the default (0.3.0's tab of four,
- *  size, place and size choice are not read: it is fullscreen now, with three tabs) */
-export function loadView(v: Value | null): View {
+/** Restore only tabs available in this session. A saved developer tab falls back to Mods outside dev mode. */
+export function loadView(v: Value | null, pageCount = PAGES.length): View {
   const out: View = { ...VIEW };
   if (!v || typeof v !== "object" || Array.isArray(v))
     return out;
   const o = v as { readonly [key: string]: Value };
   const int = (x: Value | undefined, n: number): x is number => typeof x === "number" && Number.isInteger(x) && x >= 0 && x < n;
-  if (int(o.page, PAGES.length)) out.page = o.page;
+  if (int(o.page, pageCount)) out.page = o.page;
   if (typeof o.sort === "string" && (o.sort === "order" || COLUMN[o.sort])) out.sort = o.sort;
   if (typeof o.desc === "boolean") out.desc = o.desc;
   if (typeof o.mod === "string") out.mod = o.mod;
@@ -583,8 +585,8 @@ export function loadView(v: Value | null): View {
 
 type SetView = (patch: Partial<View>) => void;
 
-function useView(): [View, SetView] {
-  const [view, setView] = useState<View>(() => loadView(store.get("view")));
+function useView(pageCount: number): [View, SetView] {
+  const [view, setView] = useState<View>(() => loadView(store.get("view"), pageCount));
   const first = useRef(true);
   useEffect(() => {
     if (first.current)
@@ -1076,26 +1078,122 @@ function FramePage({ snap }: { snap: ModsSnapshot }): UiNode {
   );
 }
 
+// ---- Pause (dev mode) ----
+
+const PAGE_COLUMNS = ["1fr", "1fr", 120];
+const FOOTER_COLUMNS = ["1fr", 120, 120, 120];
+
+function pauseRow(page: InspectedPausePage, stockOnly: boolean): UiNode {
+  const state = page.active ? "Active" : !page.visible ? "Hidden"
+    : stockOnly && page.owner !== null ? "Unavailable" : "Visible";
+  return (
+    <Grid columns={PAGE_COLUMNS} gap={CELL_GAP} align="center" style={s.cells}>
+      <Line style={[s.small, page.active ? s.accent : s.ink]}>{page.label}</Line>
+      <Line style={[s.small, s.muted]}>{page.owner ?? "Stock"}</Line>
+      <Box><Badge tone={page.active ? "accent" : "plain"}>{state}</Badge></Box>
+    </Grid>
+  );
+}
+
+function footerRow(action: InspectedPausePage["footer"][number]): UiNode {
+  return (
+    <Grid columns={FOOTER_COLUMNS} gap={CELL_GAP} align="center" style={s.cells}>
+      <Line style={s.small}>{action.label}</Line>
+      <Line style={[s.small, s.muted]}>{action.button?.toUpperCase() ?? "None"}</Line>
+      <Line style={[s.small, action.visible ? s.ink : s.muted]}>{action.visible ? "Visible" : "Hidden"}</Line>
+      <Line style={[s.small, action.enabled ? s.ink : s.warn]}>{action.enabled ? "Enabled" : "Disabled"}</Line>
+    </Grid>
+  );
+}
+
+/** Read on the inspector's existing tick only while this panel is mounted. A key survives a reorder. */
+function PausePanel({ tick, onClose }: { tick: number; onClose: () => void }): UiNode {
+  const menu = useMemo(() => inspectPause(), [tick]);
+  const [key, choose] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const { pages } = menu;
+  const page = pages.find((p) => p.key === key) ?? pages.find((p) => p.active) ?? pages[0];
+  const stockOnly = menu.open && !menu.supportsPages;
+  const canJump = menu.supportsPages && !!page?.visible;
+  const jump = () => {
+    if (!canJump || !page)
+      return;
+    if (selectPausePage(page.key))
+      onClose();
+    else
+      setRefused(page.key);
+  };
+  const hint = !menu.open ? "Open the game's pause menu before jumping to a tab."
+    : stockOnly ? "This pause layout lacks the panes needed for page jumps."
+    : !page?.visible ? "Choose a visible tab to jump to it."
+    : refused === page.key ? "The tab is unavailable. Check the live menu and try again."
+    : "Select a tab to inspect it. Jump opens it and closes the inspector.";
+  return (
+    <Box style={s.across}>
+      <Box style={[s.table, s.pane]}>
+        <Box style={s.controls}>
+          <Line style={[s.grow, s.bold, s.accent]}>{`Pause menu · ${plural(pages.length, "tab")}`}</Line>
+          <Badge tone={menu.open ? "accent" : "plain"}>{menu.open ? "Open" : "Closed"}</Badge>
+        </Box>
+        <Grid columns={PAGE_COLUMNS} gap={CELL_GAP} align="center" style={s.headCells}>
+          {["Tab", "Owner", "State"].map((name) => <Line key={name} style={[s.small, s.bold]}>{name}</Line>)}
+        </Grid>
+        <List items={pages} itemSize={ROW} keyOf={(p) => p.key} selected={Math.max(0, pages.indexOf(page))} style={s.rows}
+          focusKey="pause-pages" help="Choose a tab to inspect its footer actions" render={(p) => pauseRow(p, stockOnly)}
+          onChange={(_i, p) => choose(p.key)} onPress={(p) => choose(p.key)} />
+        <Line style={[s.small, s.muted]}>{hint}</Line>
+      </Box>
+      <Box style={[s.table, s.pane]}>
+        {page ? (
+          <Box style={s.controls}>
+            <Column gap={4} style={s.grow}>
+              <Heading text={page.label} />
+              <Line style={[s.small, s.muted]}>{`${page.owner ?? "Stock"} · ${page.id}`}</Line>
+            </Column>
+            <Button label="Jump" style={s.button} disabled={!canJump} onPress={jump}
+              help="Close the inspector and open the selected tab">Jump</Button>
+          </Box>
+        ) : null}
+        <Divider />
+        <Heading text="Footer actions" />
+        {page?.footer.length ? (
+          <Box style={s.fill}>
+            <Line style={[s.small, s.muted]}>Back uses the player's binding in addition to these actions.</Line>
+            <Grid columns={FOOTER_COLUMNS} gap={CELL_GAP} align="center" style={s.headCells}>
+              {["Action", "Shortcut", "Visibility", "State"].map((name) => <Line key={name} style={[s.small, s.bold]}>{name}</Line>)}
+            </Grid>
+            <List key={page.key} items={page.footer} itemSize={ROW} style={s.rows} render={footerRow} />
+          </Box>
+        ) : <Line style={[s.small, s.muted]}>{page?.owner ? "Back only" : "The game supplies the stock prompts."}</Line>}
+      </Box>
+    </Box>
+  );
+}
+
 // ---- the window ----
 
 function Inspector({ onClose }: { onClose: () => void }): UiNode {
-  const [view, set] = useView();
+  const titles = enabled() ? DEV_PAGES : PAGES;
+  const [view, set] = useView(titles.length);
+  const page = view.page < titles.length ? view.page : 0;
   const [paused, setPaused] = useState(false);
   const { tick, snap, logsOf, merged } = useReads(view, paused);
   let content: UiNode;
-  if (view.page === 0)
+  if (page === 0)
     content = <ModsPage snap={snap} view={view} set={set} tick={tick} logsOf={logsOf} />;
-  else if (view.page === 1)
+  else if (page === 1)
     content = <LogPage snap={snap} view={view} set={set} tick={tick} logsOf={logsOf} merged={merged} paused={paused} />;
-  else
+  else if (page === 2)
     content = <FramePage snap={snap} />;
+  else
+    content = <PausePanel tick={tick} onClose={onClose} />;
   return (
     <Window title={TITLE} fullscreen closeOn="open" onClose={onClose}>
       <Box style={s.page}>
         <Header snap={snap} paused={paused} setPaused={setPaused} />
         {/* (only the tab shown has its content: the others cost nothing) */}
-        <Tabs titles={PAGES} selected={view.page} style={s.fill} onChange={(i) => set({ page: i })}>
-          {PAGES.map((title, i) => <Box key={title} style={s.panel}>{i === view.page ? content : null}</Box>)}
+        <Tabs titles={titles} selected={page} style={s.fill} onChange={(i) => set({ page: i })}>
+          {titles.map((title, i) => <Box key={title} style={s.panel}>{i === page ? content : null}</Box>)}
         </Tabs>
       </Box>
     </Window>

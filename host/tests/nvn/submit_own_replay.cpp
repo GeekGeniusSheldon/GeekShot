@@ -47,6 +47,8 @@ long fx_lock_waits(void);
 void fx_yield(void) { std::this_thread::yield(); }
 void fx_present(void);
 uint64_t fx_inline_hw(void);
+const uint8_t *fx_draws(int copy, uint64_t *direct, uint64_t *inlined, uint64_t first, uint64_t second);
+const uint8_t *fx_pause_stack(uint64_t page);
 extern uint64_t fx_pushed, fx_replayed;
 extern int fx_frees;
 }
@@ -70,7 +72,16 @@ struct KeptDropped {   // (HOS_NVN_PROG_KEEP's kept code: host/tests/nvn/program
     size_t programs = 0, bytes = 0, now = 0;
 };
 static KeptDropped program_kept_drop(bool (*)(uint64_t)) { return {}; }
+struct DrawArgs {
+    int prim = 0, first = 0, count = 0, base_instance = 0, instances = 0, itype = 0, base_vertex = 0;
+    uint64_t ibuf = 0;
+    bool indexed = false;
+    uint64_t pause_body = 0;
+};
 struct State {
+    bool render_enabled = true, raster_discard = false;
+    int samples_passed = 0, draws = 0;
+    DrawArgs args[4]{};
     nvn_prog prog{};
     bool has_prog = false;
     uint64_t bind_gen = 0;
@@ -78,11 +89,17 @@ struct State {
     uint64_t tex_gen[kNvnStages]{};
     NVNbufferRange bufs[2]{};   // (the fixture's: the deferred ranges as the replay found them in the record)
 };
+static void occ_take(State &, DrawArgs &) {}
+static void draw(int, State &s, const DrawArgs &d) {
+    if (s.draws < 4) s.args[s.draws] = d;
+    ++s.draws;
+}
 static State state;   // (the replay's: the default queue's state and the others')
 static std::unordered_map<uint64_t, State> qstates;
 #include "cut/nvn_own_replay_head.inc"
 static constexpr bool kReal = true;   // (apply_state<true>: the replay, not plan_run's walk ahead of it)
 static void replay(const uint8_t *p, State &s) {
+    const int cmd = 0;
     for (;;) {
         nvn_op_hdr h;
         std::memcpy(&h, p, sizeof h);
@@ -127,6 +144,30 @@ static void own(const State &s, uint64_t k, const char *which) {   // (the handl
 
 int submit_own_case(const char *k) {
     fx_open();
+    if (!std::strcmp(k, "draws")) {
+        constexpr uint64_t pages[] = {0x100000011ULL, 0, 0x200000011ULL, 0};
+        for (int copy : {0, 1}) {
+            uint64_t direct, inlined;
+            State s;
+            replay(fx_draws(copy, &direct, &inlined, pages[0], pages[2]), s);
+            // Guest accounting before the marker: 32 bytes per array draw, 48/44 for the two indexed calls, 40 inlined.
+            CHECK(direct == 2 * 32 + 48 + 44, "FAIL: direct draws used %llu bytes", (unsigned long long)direct);
+            CHECK(inlined == 2 * (32 + 40), "FAIL: %s draws used %llu bytes", copy ? "copied" : "called",
+                  (unsigned long long)inlined);
+            CHECK(s.draws == 4, "FAIL: replayed %d draws", s.draws);
+            for (int i = 0; i < 4; ++i) {
+                const auto &d = s.args[i];
+                CHECK(d.indexed == (i >= 2) && d.prim == NVN_DRAW_PRIMITIVE_TRIANGLES && d.count == 6 &&
+                      d.instances == (i == 1 ? 2 : 1) && d.base_vertex == (i == 3 ? 2 : 0) &&
+                      d.pause_body == pages[i], "FAIL: replayed draw %d with the wrong payload or marker", i);
+            }
+        }
+        State s;
+        replay(fx_pause_stack(pages[0]), s);
+        CHECK(s.draws == 4 && !s.args[0].pause_body && !s.args[1].pause_body, "FAIL: stale marker crossed stacks");
+        CHECK(!s.args[2].pause_body && s.args[3].pause_body == pages[0], "FAIL: empty draw consumed the marker");
+        return fails ? 1 : 0;
+    }
     if (!std::strcmp(k, "resubmit") || !std::strcmp(k, "held") || !std::strcmp(k, "replayed") || !std::strcmp(k, "same")) {
         const bool held = !std::strcmp(k, "held"), between = !std::strcmp(k, "replayed"), same = !std::strcmp(k, "same");
         fx_arrays(1);

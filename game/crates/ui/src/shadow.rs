@@ -24,6 +24,8 @@ pub struct Grants {
     pub settings: bool,
     /// `gfx.world`: its World roots.
     pub world: bool,
+    /// A mounted game pause page.
+    pub pause: bool,
 }
 
 impl Grants {
@@ -33,6 +35,7 @@ impl Grants {
             Surface::Window { .. } => self.window,
             Surface::Settings | Surface::Debug => self.settings,
             Surface::World => self.world,
+            Surface::Pause { .. } => self.pause,
             Surface::Slot { .. } => self.hud || self.window || self.settings,
             Surface::Screen | Surface::ScreenOverHost => false,
         }
@@ -84,6 +87,18 @@ impl Shadow {
     /// Its roots mounted and their surfaces.
     pub fn mounts(&self) -> impl Iterator<Item = (u32, Surface)> + '_ {
         self.nodes.iter().filter_map(|(id, n)| n.mount.map(|m| (*id, m)))
+    }
+
+    /// Which mounted surface owns this control's events, including those already queued.
+    #[must_use]
+    pub fn surface(&self, mut id: u32) -> Option<Surface> {
+        loop {
+            let node = self.nodes.get(&id)?;
+            if node.parent == 0 {
+                return node.mount;
+            }
+            id = node.parent;
+        }
     }
 
     /// A node's props (the main thread's World roots are placed from them).
@@ -239,6 +254,16 @@ impl Shadow {
         out
     }
 
+    fn check_pause_subtree(&self, id: u32) -> R {
+        for id in self.subtree(id) {
+            let kind = self.get(id)?.kind;
+            if matches!(kind, Kind::Window | Kind::World | Kind::Slot) {
+                return Err(format!("a {} cannot be placed inside a pause page", kind.name()));
+            }
+        }
+        Ok(())
+    }
+
     fn unlink(&mut self, id: u32, j: &mut Journal) {
         let parent = self.nodes.get(&id).map_or(0, |n| n.parent);
         self.touch(j, parent);
@@ -338,11 +363,17 @@ impl Shadow {
                 }
                 // (no cycle: parent is not id nor under it)
                 let mut up = parent;
+                let mut pause = false;
                 while up != 0 {
                     if up == id {
                         return Err(format!("node {id} would be inside itself"));
                     }
-                    up = self.nodes.get(&up).map_or(0, |n| n.parent);
+                    let node = self.get(up)?;
+                    pause |= matches!(node.mount, Some(Surface::Pause { .. }));
+                    up = node.parent;
+                }
+                if pause {
+                    self.check_pause_subtree(id)?;
                 }
                 if before != 0 {
                     if before == id {
@@ -411,12 +442,18 @@ impl Shadow {
                         "a World is mounted on the \"world\" surface, and that surface's root is a World".into()
                     );
                 }
+                if matches!(surface, Surface::Pause { .. }) {
+                    if n.kind != Kind::Box {
+                        return Err("a pause page's template root is a Box".into());
+                    }
+                    self.check_pause_subtree(id)?;
+                }
                 let count = |f: &dyn Fn(Surface) -> bool| self.mounts().filter(|(m, s)| *m != id && f(*s)).count();
                 let (most, many) = match surface {
                     Surface::Window { .. } => (caps::WINDOWS, count(&|s| matches!(s, Surface::Window { .. }))),
                     Surface::Hud { .. } => (caps::HUD_ROOTS, count(&|s| matches!(s, Surface::Hud { .. }))),
                     Surface::Settings => (1, count(&|s| s == Surface::Settings)),
-                    Surface::Debug => (1, count(&|s| s == Surface::Debug)),
+                    Surface::Debug | Surface::Pause { .. } => (1, count(&|s| s == surface)),
                     Surface::World => (caps::WORLD_ROOTS, count(&|s| s == Surface::World)),
                     Surface::Map { .. } => (caps::MAP_ROOTS, count(&|s| matches!(s, Surface::Map { .. }))),
                     Surface::Slot { .. } => (caps::SLOT_FILLS, count(&|s| matches!(s, Surface::Slot { .. }))),
@@ -477,6 +514,7 @@ fn surface_name(s: Surface) -> &'static str {
         Surface::Slot { .. } => "slot filler",
         Surface::Settings => "settings page",
         Surface::Debug => "debug page",
+        Surface::Pause { .. } => "pause page",
         Surface::Screen | Surface::ScreenOverHost => "screen",
     }
 }
@@ -486,7 +524,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true };
+    const ALL: Grants = Grants { hud: true, window: true, settings: true, world: true, pause: true };
 
     fn ok(_: &str) -> R {
         Ok(())
@@ -537,6 +575,25 @@ mod tests {
             Some((1, Surface::Map { maps: crate::map::maps::PAUSE })),
             "the pause map by default"
         );
+    }
+
+    #[test]
+    fn a_pause_page_cannot_host_another_surface_or_an_external_slot() {
+        for kind in ["Window", "World", "Slot"] {
+            let mut s = Shadow::default();
+            s.commit(&json!([["create", 1, "Box", null]]), ALL, &ok).unwrap();
+            let props = if kind == "Slot" { json!({"name": "external"}) } else { Value::Null };
+            let child = json!([["create", 2, kind, props], ["insert", 1, 2, 0]]);
+            s.commit(&child, ALL, &ok).unwrap();
+            let mount = json!([["mount", 1, "pause", {"id": "test"}]]);
+            let error = s.commit(&mount, ALL, &ok).unwrap_err();
+            assert!(error.why.contains("cannot be placed inside a pause page"));
+            s.commit(&json!([["remove", 2]]), ALL, &ok).unwrap();
+            s.commit(&mount, ALL, &ok).unwrap();
+            let error = s.commit(&child, ALL, &ok).unwrap_err();
+            assert!(error.why.contains("cannot be placed inside a pause page"));
+            assert_eq!(s.len(), 1);
+        }
     }
 
     #[test]

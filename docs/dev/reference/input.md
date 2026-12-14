@@ -265,12 +265,34 @@ same route and the same presses on every run, for tests, bug reports and `dev.py
 ([`host/input_movie.h`](../../../host/input_movie.h) the format and its logic, [`host/input_movie.c`](../../../host/input_movie.c)
 the switches, the controls and the file). It holds:
 
-- each read of controller No.1 (`npad_states`): the button word and the sticks after every source and filter (pads, keys,
-  the mouse as a stick, the script, the bridge, the toggles, the menus' filters), and the flight and free camera cheats'
-  inputs;
+- each read of controller No.1 (`npad_states`), including the button word and sticks after merging pads, keys,
+  the mouse as a stick, the script, the bridge and toggles, and the flight and free camera cheats' inputs.
+  The recording keeps the button word and stick axes before pause routing. An optional `reorder: 1`
+  marks Ctrl+Space held on a registered page, with the normal Space binding suppressed until release.
+  The page derives a direction from the recorded left stick using the Insert menu's thresholds.
+  Controller reads choose their source and publish the result under one lock. Playback routes the
+  controls once per recorded frame and reuses both the button and stick decisions for repeated reads.
+  Back or Escape handled directly by a pause editor or key binding prompt
+  adds an optional `cancel: 1` to the pad sample. Playback cancels the capture after that sample and
+  before the next press. If the clock skips the marked tick, playback cancels before the next
+  sampled pad. The marker applies once, even when the pad is held for several frames.
+  It carries no text or binding data and has no effect outside a pause capture.
 - each motion read (`GetSixAxisSensorStates`): the gyroscope's readings the game is handed;
 - each player camera update (`game_core::camera::mouse`, `game/crates/game-core`): whether the native mouse camera was on, whether
   the camera was free, whether a stick turned it, and the mouse's turn in degrees;
+- Pause tab destinations from header clicks on Windows, and from hosted navigation and the developer
+  inspector on both platforms. A `tab` line names the destination on the live pause screen. Older
+  `itemkey` lines with a `tab:` prefix also follow that screen if its address changes.
+  Stock tabs use their fixed names. Mod tabs use separate FNV-1a hashes of the mod ID and local page ID.
+  A missing, hidden or ambiguous destination counts as missed. Old numeric registration handles are
+  also missed because they can identify a different page on another run. During playback the hosted
+  body and footer receive controller presses in order and ignore live clicks. The UI resolves Confirm
+  and Back after earlier focus changes. An unclaimed Back goes to the same visit's native menu on the
+  next controller read. Independent windows can still take and finish their own clicks and drags.
+  Starting playback cancels pending live page input, including a List or Tabs selection changed by
+  an unfinished UI update. The recording starts with its own button history. When it ends, the final
+  recorded presses finish before new live presses on the same visit. A live button held across playback
+  must be released before it can count again. Routes use controller turns only.
 - the mouse in the game's menus (`game_core::menus`, `game/crates/game-core`, Windows): the focus changes and Items page choices it makes by
   calling the game (its clicks and scrolls are the controller's). A replay hands a focus only to one of the screen's
   buttons then, and an item only when it is one of Key Items'; any other is counted as not met;
@@ -319,7 +341,9 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
 - **Frames.** `f` is the game frame, by the game clock (its sixtieths of a second), in every line. The game reads the
   controller twice in most frames, from its jobs, while Link updates on another worker, so a frame has one pad:
   recording, its first read takes the input and its later reads get the same; a replay gives every read of a frame that
-  frame's pad. The reads each frame had are written down (`frames` lines), and a replay counts the frames whose count
+  frame's pad. The tape keeps the buttons before pause-menu routing. The first read routes them once and later
+  reads reuse the resulting buttons, including any synthetic shoulder turn. The reads each frame had are written
+  down (`frames` lines), and a replay counts the frames whose count
   differs. So a recorded run is not quite an unrecorded one: a frame's later reads skip the merge, and the script, the
   hold toggles and `HOS_INPUT_LIVE`'s file move on once a frame instead of at every read. At a cap above 60 or with Real
   time, several of the game's frames share one of the recording's: a recording made at 60 plays at its own speed in an
@@ -379,7 +403,12 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
   (`MovieCam.put`, `game_core::camera::mouse`): the mouse camera holds its own angles and writes them over the camera
   every update, so without that the correction was undone in the same update and the replay's camera stayed where it
   had drifted (a route's camera off by degrees, and Link walking another way, until he diverged).
-- **The host's own time-based choices.** A run that records or plays takes the OptimizeChangeBank hold
+- **The host's own time-based choices.** Pause tab cooldowns, synthetic shoulders and timed page transitions
+  follow the game clock during recording and playback. The host still uses wall time to tell whether a
+  screen was drawn recently. If drawing stalls while the pause manager still holds the menu,
+  the page keeps its focus and queued controller presses until drawing resumes. The stale picture
+  and its click targets stay hidden. Closing or covering the menu discards pending presses.
+  A run that records or plays takes the OptimizeChangeBank hold
   (`game_core::fixes::ocb_hold`) and the texture heap's compaction gap (`game_core::fixes::tex_compact`) by the game clock's time
   instead of the wall's (`hos_input_movie_time`), so they land on the same frame of a replay as of its recording. One
   that records or plays from its start has no movie pacing (`host/nn_vi.c`).
@@ -394,7 +423,7 @@ HOS_INPUT_PLAY=run.jsonl   LONGSHOT_SET=system/gameplay:game_speed=0 HOS_FIXED_T
 ### Routes
 
 A route is a recording that can be committed: `HOS_INPUT_ROUTE=1` (or the bridge's `record` with `route`) writes no guest
-words and no addresses (the camera's angles alone, no menu mouse lines) and names the repository save it starts from in
+words and no addresses (the camera's angles alone, stock tab names but no focus, item or mod keys) and names the repository save it starts from in
 its header (`HOS_INPUT_SAVE`). `dev.py route record --save <name> --name <route>` records one from a repository save into
 `assets/routes/`, from the save's load. `dev.py route record --here --name <route> [--save <name>]` (kokiri-start by
 default) records one that starts anywhere: the game starts from the save with route mode on but records nothing from
@@ -409,7 +438,7 @@ pose above). `dev.py route check` holds it to what a route may contain (as `test
 
 ls-input-recording/2: the JSON lines of mooki's [ls-workbench](https://github.com/mooki000/ls-workbench)
 (`play/pilot/inputlog.py`, its version 1) with Link's velocity in each `mark` (`vel`); a version 1 file is refused: a header, then one object a line with its frame `f` and `cmd` (`pad`, `cam`, `gyro`,
-`motion`, `focus`, `itemkey`, `frames`, `view`, `mark`, `action`, `option`, `anchor`; a replay's own recording also
+`motion`, `focus`, `itemkey`, `tab`, `frames`, `view`, `mark`, `action`, `option`, `anchor`; a replay's own recording also
 `result`). A replay passes over that format's bridge commands (`press`, `stick`, `sequence`, `live`), and refuses a
 file with a NaN or an infinity in it. A recording other than a route holds the game's memory words: it stays on the PC.
 
