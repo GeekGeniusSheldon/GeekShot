@@ -292,8 +292,11 @@ impl Ctx<'_> {
         let settings_get = ns == Some("settings") && name == "get" && contexts == ["mod", "content"];
         // (content.read in a worker too: a mod builds its data off its main script)
         let read_in_worker = ns == Some("content.read") && contexts == ["mod", "worker"];
+        // (content.read's sync forms: the content module's ordered reads, docs/modding/content.md)
+        let read_sync = ns == Some("content.read") && only("content");
         if !settings_get
             && !read_in_worker
+            && !read_sync
             && ns != Some("files")
             && !matches!(ns, Some(ROOT_NS | "log" | "content"))
             && !only("mod")

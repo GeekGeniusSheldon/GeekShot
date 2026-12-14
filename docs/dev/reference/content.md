@@ -13,6 +13,7 @@ animations are [Assets](assets.md).
 | A path's curve: the rail made of a mod's points | `game/crates/content/src/plan/curve.rs` |
 | The RomFS layers | `game/crates/content/src/layers.rs` |
 | The reader of `content.read` | `game/crates/content/src/read.rs`, `game/crates/longshot-game/src/reader.rs` |
+| The content module's sync reads: the ordered view, the read set | `game/crates/api/src/loader/view.rs`, `game/crates/api/src/services/served.rs` |
 | The checks | `cargo test -p content`, `cargo test -p api`; `game/crates/content/vectors/content.json` holds the game side and the fake game (`mod-tools/lib/fake-content.js`) to the same outputs |
 
 ## The stage
@@ -20,7 +21,8 @@ animations are [Assets](assets.md).
 A mod's content module runs once while the game starts, before the game opens its first file: the loader drives it at
 `game_init` (`content_begin`, the module run in the `content` context, `content_end`, or `content_abort` when it fails).
 Its calls declare what the mod adds into a `content::plan::Content`; the loader makes the outputs from it, and a later
-start with the same files takes the plan from the cache instead of running the module. Every mod's declarations are
+start with the same files takes the plan from the cache instead of running the module (one whose module read the
+game's data at the call: only while what it read is the same, [the ordered view](#the-ordered-view)). Every mod's declarations are
 given to the runtime's services at the first acquire phase and kept for the session, so `items.grant("owner/name:id")`,
 `actors.list` and the others resolve a mod's own names, and the declarations are features (`has()`) from then on.
 
@@ -142,6 +144,20 @@ the game's file.
 and `rails-<n>.json` (the places, placements and rails added) before `walk-<n>.json` (the placement that follows and
 is linked).
 
+**Deferred ops.** A rows, placements or rails op with `where` names no key of its own: `patch::apply` resolves it when
+the merge applies the file's patches, on the document as the ops before it (the layers above) left it, each match an op
+keyed as if written out and counted toward `patch::OPS`. So the merge reads the conflicts after the apply, from each
+patch so resolved (`Applied::resolved`, the matches that applied); `patch::conflicts` leaves an unresolved `where` op
+out. `apply::matches` keeps only each match's key and hash, at most one past the ops left, and the matches are applied
+by one op keyed in turn, its value (`PatchOp::raw`, an `Arc`) shared, so a large value times many matches is never
+copied. It matches what a keyed op reaches (the first of a key or hash), and a map without `Actors` or `Rails` has
+nothing to match. A `where` that matches nothing is logged, not counted as a failure. A relative value (`$add`, `$mul`)
+is applied by `patch::Relative::change`, which `changeActor`'s components share (`pack.rs`): an integer by a whole
+number in checked `i128` arithmetic, exact past 2^53 and clamped to the integer type's bounds, else through a double
+and rounded once (`f64::round`); a float's result that is not finite refused. The operand (`patch::Operand`) and a
+`where`'s numbers keep the whole number their text is exactly (`value::Num::whole`, read from the text, as a double
+rounds past 2^53), so a `where` compares an integer exactly (`apply::same`) and `$add` changes it by the number written.
+
 A path's points are kept at least 0.65 apart: the village tests of the hand-written rails found a walker stalling
 between points closer than its reach of one.
 
@@ -159,7 +175,9 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
   folder.
 - **Components**: the actor's pack (`Pack/Actor/<actor>.pack.zs`), the component resolved and made a document.
 - **Placements**: the map's `Dynamic` and `Static` files. A map's answer is made in parts and settles in parts; the
-  reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go.
+  reader waits while more than 8 MiB wait to be handed to the mods, and stops a read whose Promise was let go. The
+  content stage's `placementsSync` makes one answer instead (`served::placements`), at most
+  `content::read::PLACEMENTS_JSON` (8 MiB) as JSON, past it `LimitError`.
 - **Map frames** (`mapFrame`): the map screen's two lists, `Game/MapMenuInfo/MapMenuInfo.game__ui__MapMenuInfo.bgyml`
   (each place's maps, `BancName`, and their pictures, `TextureName`) and
   `Game/MapCaptureInfo/MapCaptureInfo.game__MapCaptureInfo.bgyml` (the top-down capture of each place, entry for entry:
@@ -197,6 +215,77 @@ and queues the read (at most 64 wait, all mods together); a reader thread reads 
 
 The bytes may come from a mod, so nothing in them is trusted: every offset is checked, containers nest to a fixed depth
 and a value's JSON is capped. A file read once (a table, a language's texts) is kept for the session.
+
+Which files a row, a map's placements and a map page read, and how their answers are made of them, is
+`api::services::served`, over a `Served` (a file, whether one is served, `Banc/`'s folders): the game's reader serves
+the layers, the content stage's [ordered view](#the-ordered-view) its own.
+
+## The ordered view
+
+The content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read at the call, on the thread the
+stage runs on, through the `StageReader` the stage gives the running module (`Services::content_reads`). In the game it
+is `api::loader::view::StageView`: the game's files as the merge would serve them if only the mods above the module in
+the list were on.
+
+- **The layers above.** The rows before the module's that load, each as `build_layers` reads it: its content stage's
+  outputs (`romfs/`, `patches/`) and its own `romfslite/`, `romfs/` and `patches/`. The module's own layer and the
+  later ones are never in it, so a module never reads what it declared, and no order between modules is needed beyond
+  the list's: the stage already runs them in it.
+- **A file of the view.** The top whole copy among the layers above (a layer's `romfs/` over its `romfslite/` over its
+  stage's `romfs/`, each path in any case; an asset patch where the layer has no whole copy, applied to the game's own
+  file and passed over when it does not apply), else the game's own; then the typed patches of it of that layer and
+  those after it, by layer and then by path, through the merge's applier (`content::merge::apply_patches`, what
+  `apply_quiet` applies with). A copy lower in the list wins over the patches above it, as in the merge. Made at the
+  read of a path; the last `view::RECENT` made are kept (not every file of the run: a module reading every map would
+  hold them all), and a table is indexed once and kept for the module's run. A copy that cannot be read serves nothing,
+  as in the merge (`patch_file`: its patches are not applied, the layers serve the copy). Not in the view: `romfs_ext/`
+  (IPS patches and stubs), and member files, archives several mods ship whole and new packs, which change archives the
+  sync reads do not read. `Banc/`'s folders and `RSDB/`'s tables are the game's and those the layers above add, found
+  by `served::banc_folders` and `served::table_files` over the reader's `Served::folder`, as the game's reader finds
+  them over the served layers (a new table a mod adds is read by both). A file is there where the merge serves one: a
+  whole copy, or the game's own file (an asset patch alone makes none, and one that does not apply leaves the game's);
+  a path whose asset patch serves nothing is noted itself, so a repaired patch reads otherwise.
+- **The read set.** Every file the view serves, and the `Banc/` and `RSDB/` listings, is noted with the hash of its
+  inputs (`StageView::identity`): the game's build (`Rom::game_build`, the main module's build id: a game update that
+  keeps a file's size still reads otherwise), each layer copy's and asset patch's mod, path, size and last write (its
+  bytes when the last write is not known), the game file's size, and each patch of it with its mod, path and text; a
+  folder by the build and its listing (each entry's name and kind). A file looked for and not there (a map's file in each `Banc/` folder until it is found) is
+  noted by its folder's listing, once a folder, so a module reading many maps notes some hundred folders, not each map
+  in each. The plan's key holds the `content.read` grant beside those its declarations need.
+  After the module ran, the stage keeps them in its plan (`content::plan::Content::reads`, `"reads": [{ target, view
+  }]`, the hash as 16 hex digits; at most `content::plan::READS`, past which no plan is kept). Before a kept plan with
+  reads is taken, each is hashed again over the layers above now (`StageView::changed`): one that differs runs the
+  module again, and the log names it. That reads no game file: sizes, listings and the small patch files' texts. The
+  patch folders are read once a staging pass (`view::PassPatches`, the start's stage or hot reload's), each indexed by
+  its patches' targets as it is read (`content::patch::target_of`, the target alone): a module's view reads only the
+  folders new to the pass (the outputs of a module staged in it, then shared with every module below it), and a patch
+  is parsed only when a file it changes is made, once a pass; a kept plan's check parses none.
+- **Hot reload.** `Loader::hot_layers` runs the stage again from the first changed mod down, in the list's order: each
+  changed mod's and every content module's below it, so each reads the outputs of those above it as staged anew. A
+  plan whose reads all hash the same is kept, a check of sizes, listings and patch texts. The rebuild then holds back
+  the paths the size table has no room for. When it holds any (or fails) and modules were staged anew, none of their
+  stage is published (`Inputs::edit`, `Rebuild::Staged`): the content stage as the reload found it (`hot::Staged`:
+  each staged module's `content_out`, and the whole `content_kept`; the runtime's services get declarations only
+  once published) is put back, nothing of the rebuild is published, no file either (a file that fits may be one a
+  module below read; a loose `romfs/` copy is served by its path, so one edited in place is read anew at the game's
+  next open all the same, as for any held path), and the modules wait in `Loader::content_waits`: the restart is offered (`Loader::changed`),
+  and the next reload stages them again from the first of them. Which module read or made what is not traced: any
+  held path holds all of it, so the declarations agree with what the layers serve from `modcache/` (merged
+  patch files and content outputs); a loose copy edited in place is the exception above. A mod switched on or off while the game runs is checked
+  against the read sets of the modules below it (`Loader::read_below`: each read's hash over the game with that mod's
+  layer alone and with none): one that changes a read waits for the next start (`Wait::Reads`; switched off, the
+  layers stay as they are). A module past `content::plan::READS` keeps no read set (`Content::reads_over`): it counts
+  as having read every file for a switch above it. No module runs for a switch.
+- **Checks.** `api::loader::tests` holds the view of every layer to the merged file, a reader below a changed mod run
+  again, hot reload's order with two changed mods and a reader between, a reload that holds a path publishing
+  none of its content stage (a reader that fails on the held file included), a reload that holds nothing publishing
+  it live and staging the waiting modules again, a switch that changes a read waiting, a switch above a reader past
+  the read limit waiting, a pass parsing only the patches a read needs, a plan kept while nothing it read changed nor the `content.read` grant nor the
+  game's build, a many-maps read noting each folder once, an asset patch that serves nothing not hiding a map, a pass
+  reading each patch file once, and a newer or new table of a mod above read (the new one by the game's reader too,
+  `longshot-game::reader`'s tests); `script::content` the permission; the fake game
+  (`modtool::testing_game`) the `ContextError` in the entry and the answers from `game.contentData`
+  (`api::services::host::ReaderStage`).
 
 ## What a game run has to confirm
 

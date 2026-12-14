@@ -159,11 +159,11 @@ pub extern "C" fn game_init() -> c_int {
     // (the mods' ExeFS patches built in behind switches: set as their mods are at this start)
     switches::apply(&loader, &game_dir);
     // (the mods' content modules, before the layers: their outputs are served as the mods' own files)
-    let rom = content::merge::HostRom::new();
-    runtime::content_stage(&mut loader, &rom, &saves);
+    let rom = Arc::new(content::merge::HostRom::new());
+    runtime::content_stage(&mut loader, &saves, &rom);
     loader.publish_layers(
         &content::layers::LAYERS,
-        Some(&rom),
+        Some(rom.as_ref()),
         Some((&content::restbl::HostSizes, &game_dir.join("modcache"))),
     );
     // (hot reload: the layers rebuilt while the game runs, from the same RomFS)

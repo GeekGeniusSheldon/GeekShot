@@ -56,6 +56,18 @@
 //! op's own path inside the row or placement. So two mods setting one row's field to different values conflict as two
 //! keys do.
 //!
+//! **Deferred ops.** A `set` or `remove` of `"rows"`, `"placements"` or `"rails"` may name `"where"` (a [`Select`]) in
+//! place of its key or hash: the rows, placements or rails it matches, found as the op is applied, on the file as the
+//! ops before it (this patch's, and the patches of the mods above) left it. Each match is an op of its own, keyed as if
+//! written out (the one a keyed op reaches: the first of its key or hash), and counts toward [`OPS`] (its value,
+//! once a match, toward [`WRITES`]);
+//! [`Applied::resolved`] gives the patch so, with the matches that applied, which is what [`conflicts`] compares. A map
+//! without `Actors` or `Rails` has none to match. A number of a `"where"` equals an integer by the whole number its
+//! text is exactly (`value::Num::whole`).
+//! A `set`'s value `{"$add": x}` or `{"$mul": x}` (a [`Relative`]) changes the number there, in every kind but texts,
+//! flags and flows: the number keeps its type (an integer rounded, as [`Relative::change`] says; changed by a whole `x`
+//! exactly as written, [`Operand`]).
+//!
 //! **JSON.** The file is checked by [`strict_json`] (the C's rules, limits and wording, by
 //! [`strict_json::Rules::CONTENT`]), then read once more to keep how each number was written (the `value` module).
 //! The C's reader refused a number written with 512 characters or more (taken here); a whole number past 64 bits, or `-0`, reads as
@@ -68,7 +80,9 @@ pub(crate) mod value;
 pub use apply::apply;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
+use crate::byml::Node;
 use crate::json::Json;
 use value::Value;
 
@@ -76,6 +90,11 @@ use value::Value;
 pub const MAX: usize = 1 << 20;
 /// Ops in one file, at most.
 pub const OPS: usize = 10000;
+/// Bytes the `"where"` ops of one file may write in all, at most: each `set`'s value (`value::Value::size`) times the
+/// matches it is written to. The ops written out are bounded by the file's own size ([`MAX`]); a `"where"` repeats its
+/// value for each match, so without this a large value set on thousands of matches would grow the document without
+/// bound.
+pub const WRITES: usize = 16 << 20;
 /// Arrays and objects inside each other, at most.
 pub const DEPTH: usize = 64;
 /// Parts of one path, at most.
@@ -223,8 +242,27 @@ pub struct PatchOp {
     pub link: Option<u64>,
     /// A row add's row copied.
     pub from: Option<String>,
+    /// A keyed set's or remove's `"where"`: the rows, placements or rails it changes, found as it is applied. Its key
+    /// is then `None`, its path's first part `*`.
+    pub select: Option<Select>,
+    /// A set's value as a relative change of the number there (`{"$add": x}`, `{"$mul": x}`).
+    pub relative: Option<Relative>,
     /// The value with its numbers as written, what applying reads.
-    pub(crate) raw: Option<value::Value>,
+    pub(crate) raw: Option<Arc<value::Value>>,
+}
+
+/// A `"where"`: which rows, placements or rails of the file a set or remove changes. Each one given must match.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Select {
+    /// A name, `*` standing for any run of characters: a placement's actor (`"actor"`, its `Gyaml`), a row's key
+    /// (`"key"`), a rail's `Gyaml` (`"gyaml"`).
+    pub name: Option<String>,
+    /// A path each one has (`"has"`): inside a placement's `Dynamic`, inside a row or a rail.
+    pub has: Option<Vec<String>>,
+    /// Paths (inside a placement's `Dynamic`, a row or a rail) and the value each one has there (`"params"` of a
+    /// placement, `"fields"` of a row or rail): a number by its value, text, a bool, a null, an array item for item,
+    /// an object by the keys it gives.
+    pub(crate) fields: Vec<(Vec<String>, value::Value)>,
 }
 
 impl PatchOp {
@@ -245,6 +283,8 @@ impl PatchOp {
             rail: None,
             link: None,
             from: None,
+            select: None,
+            relative: None,
             raw: None,
         }
     }
@@ -338,6 +378,35 @@ fn path_over(a: &str, b: &str) -> bool {
     b.strip_prefix(a).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// A patch file's `"target"` alone, read without the rest of [`Patch::parse`]'s work (its ops are skipped as JSON, not
+/// read nor checked): which file it changes, for an index of patches by target that parses only those a read needs.
+/// `None` when the text is no JSON object with a string `"target"`; a file with one may still be no patch.
+#[must_use]
+pub fn target_of(text: &[u8]) -> Option<String> {
+    use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
+    struct Target;
+    impl<'de> Visitor<'de> for Target {
+        type Value = Option<String>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a patch file's object")
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Option<String>, A::Error> {
+            let mut target = None;
+            while let Some(k) = map.next_key::<String>()? {
+                if k == "target" && target.is_none() {
+                    target = Some(map.next_value::<String>()?);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            Ok(target)
+        }
+    }
+    // (after the byte order mark a file may start with, as the patch itself is read: parse::without_bom)
+    let mut d = serde_json::Deserializer::from_slice(parse::without_bom(text));
+    d.deserialize_map(Target).ok().flatten()
+}
+
 /// A patch file read and let go: `Ok` when it is one.
 pub fn check(text: &[u8]) -> Result<(), PatchError> {
     Patch::parse(text).map(|_| ())
@@ -375,10 +444,30 @@ pub struct OpFailure {
 /// What applying the uses did.
 #[derive(Debug, Default)]
 pub struct Applied {
-    /// The ops applied.
+    /// The ops applied (a `"where"`'s: each match applied).
     pub applied: usize,
     /// The ops that did not apply, in order.
     pub failures: Vec<OpFailure>,
+    /// The `"where"` ops that matched nothing, as (use, op): no failure, said in the log.
+    pub unmatched: Vec<(usize, usize)>,
+    /// Each use's patch with its `"where"` ops made the ops of their matches that applied (`None`: it has none, it is
+    /// as given); its ops keep no plain-JSON `value`, only what applying and [`conflicts`] read. What [`conflicts`]
+    /// compares, by [`Applied::checked`]. Empty from an applier that takes no `"where"`.
+    pub resolved: Vec<Option<Patch>>,
+}
+
+impl Applied {
+    /// `uses` (those applied) with each patch that had a `"where"` resolved: what [`conflicts`] compares.
+    #[must_use]
+    pub fn checked<'a>(&'a self, uses: &[PatchUse<'a>]) -> Vec<PatchUse<'a>> {
+        let mut out = uses.to_vec();
+        for (u, p) in out.iter_mut().zip(&self.resolved) {
+            if let Some(p) = p {
+                u.patch = p;
+            }
+        }
+        out
+    }
 }
 
 /// A conflict between two uses: an op of a later use that writes where an op of an earlier use of another layer
@@ -397,7 +486,9 @@ pub struct Conflict {
 const CONFLICT_CHECKS: u64 = 4_000_000;
 
 /// The conflicts among `uses`, once a path and pair. Two adds at an array's end (`-`) both apply and are no conflict;
-/// the same set twice is none. Read from the ops alone, so it needs no document.
+/// the same set twice is none. A relative change (`$add`, `$mul`) below another write applies on top of it and is no
+/// conflict; a set below a relative change wins and is one. Read from the ops alone, so it needs no document: a
+/// `"where"` op is left out, and is compared once applied, by its matches ([`Applied::checked`]).
 #[must_use]
 pub fn conflicts(uses: &[PatchUse<'_>]) -> Vec<Conflict> {
     conflicts_up_to(uses, CONFLICT_CHECKS)
@@ -422,13 +513,17 @@ pub(crate) fn conflicts_up_to(uses: &[PatchUse<'_>], max: u64) -> Vec<Conflict> 
             if a.kind != b.kind || matches!((&a.file, &b.file), (Some(x), Some(y)) if x != y) {
                 continue;
             }
-            for oa in &a.ops {
-                for ob in &b.ops {
+            for oa in a.ops.iter().filter(|o| o.select.is_none()) {
+                for ob in b.ops.iter().filter(|o| o.select.is_none()) {
                     checks += 1;
                     if checks > max {
                         return out;
                     }
                     if !prefix_of(oa, ob) && !prefix_of(ob, oa) {
+                        continue;
+                    }
+                    // (a relative change below changes what the write above made: both count)
+                    if ob.relative.is_some() {
                         continue;
                     }
                     // (two appends to one array: both apply)
@@ -465,7 +560,7 @@ fn flow_conflicts(uses: &[PatchUse<'_>], max: u64, checks: &mut u64, out: &mut V
     let mut by_layer: BTreeMap<i32, Last<'_>> = BTreeMap::new();
     for (u, used) in uses.iter().enumerate().filter(|(_, x)| x.patch.kind == PatchKind::Flow) {
         for o in &used.patch.ops {
-            let Some(raw) = o.raw.as_ref().filter(|r| r.get("op").and_then(Value::as_str) == Some("params")) else {
+            let Some(raw) = o.raw.as_deref().filter(|r| r.get("op").and_then(Value::as_str) == Some("params")) else {
                 continue;
             };
             let (Some(event), Some(Value::Obj(set))) = (o.key.as_deref(), raw.get("set")) else { continue };
@@ -526,18 +621,114 @@ fn same_effect(a: &PatchOp, b: &PatchOp) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Relative {
     /// `{"$add": x}`: the value plus x.
-    Add(f64),
+    Add(Operand),
     /// `{"$mul": x}`: the value times x.
-    Mul(f64),
+    Mul(Operand),
 }
 
-/// `j` as a relative change (`{"$add": x}` or `{"$mul": x}`, a number), `None` when it is not one.
-#[must_use]
-pub fn relative(j: &Json) -> Option<Relative> {
-    let [(key, Json::Number(x))] = j.as_object()? else { return None };
+/// A relative change's number as the patch wrote it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Operand {
+    /// Its value, as a double holds it.
+    pub value: f64,
+    /// The whole number it is exactly, however it is written (`9007199254740993`, `1e3`), when it is one and fits an
+    /// `i128`: what an integer is changed by, as `value` can round it.
+    pub whole: Option<i128>,
+}
+
+impl From<f64> for Operand {
+    /// The double `x`: whole when it has no fraction (a double's whole value is exact).
+    fn from(x: f64) -> Operand {
+        Operand { value: x, whole: (x.fract() == 0.0 && x.abs() < 1e38).then_some(x as i128) }
+    }
+}
+
+impl From<i128> for Operand {
+    fn from(x: i128) -> Operand {
+        Operand { value: x as f64, whole: Some(x) }
+    }
+}
+
+/// Why [`Relative::change`] leaves a value as it was.
+const NOT_A_NUMBER: &str = "the value there is not a number ($add and $mul change numbers)";
+
+impl Relative {
+    /// The number `n` changed. It keeps its type: an integer is rounded to the nearest (half away from zero) and kept
+    /// inside its type's range (clamped to its least or greatest), exactly in integer arithmetic when `x` is a whole
+    /// number (so an int64 past 2^53 keeps its low bits, and a whole `x` past 2^53 is the one written). `Err` with the
+    /// reason when `n` is not a number, or the result would not be one: not a number, or past a float's range
+    /// (`$mul: 1e300` of a float).
+    pub fn change(self, n: &mut Node) -> Result<(), &'static str> {
+        const NO_NUMBER: &str = "the change would not make a number";
+        if matches!(n, Node::Bool(_)) {
+            return Err(NOT_A_NUMBER);
+        }
+        let (x, mul) = match self {
+            Relative::Add(x) => (x, false),
+            Relative::Mul(x) => (x, true),
+        };
+        // (an integer: its value and its type's least and greatest)
+        let int: Option<(i128, i128, i128)> = match *n {
+            Node::Int(v) => Some((v.into(), i32::MIN.into(), i32::MAX.into())),
+            Node::UInt(v) => Some((v.into(), 0, u32::MAX.into())),
+            Node::Int64(v) => Some((v.into(), i64::MIN.into(), i64::MAX.into())),
+            Node::UInt64(v) => Some((v.into(), 0, u64::MAX.into())),
+            Node::Float(_) | Node::Double(_) => None,
+            _ => return Err(NOT_A_NUMBER),
+        };
+        // (an integer changed by a whole number: exact. Past an i128 is past every type's range, on the side of the
+        // result's sign)
+        if let Some((v, lo, hi)) = int
+            && let Some(w) = x.whole
+        {
+            let r = if mul { v.checked_mul(w) } else { v.checked_add(w) };
+            let neg = if mul { (v < 0) != (w < 0) } else { w < 0 };
+            set_int(n, r.unwrap_or(if neg { i128::MIN } else { i128::MAX }).clamp(lo, hi));
+            return Ok(());
+        }
+        let v = n.as_f64().ok_or(NOT_A_NUMBER)?;
+        let r = if mul { v * x.value } else { v + x.value };
+        if !r.is_finite() {
+            return Err(NO_NUMBER);
+        }
+        match n {
+            Node::Float(f) => {
+                let r = r as f32;
+                if !r.is_finite() {
+                    return Err(NO_NUMBER);
+                }
+                *f = r;
+            }
+            Node::Double(d) => *d = r,
+            // (`round` is half away from zero, in one step; `as` saturates: past an i128 is past every type's range)
+            _ => {
+                let (_, lo, hi) = int.unwrap_or_default();
+                set_int(n, (r.round() as i128).clamp(lo, hi));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// An integer node set to `v`, which its type holds.
+fn set_int(n: &mut Node, v: i128) {
+    match n {
+        Node::Int(i) => *i = i32::try_from(v).unwrap_or_default(),
+        Node::UInt(u) => *u = u32::try_from(v).unwrap_or_default(),
+        Node::Int64(i) => *i = i64::try_from(v).unwrap_or_default(),
+        Node::UInt64(u) => *u = u64::try_from(v).unwrap_or_default(),
+        _ => {}
+    }
+}
+
+/// `v` as a relative change (`{"$add": x}` or `{"$mul": x}`, a number, kept as written), `None` when it is not one.
+pub(crate) fn relative(v: &Value) -> Option<Relative> {
+    let Value::Obj(m) = v else { return None };
+    let [(key, Value::Num(x))] = m.as_slice() else { return None };
+    let x = Operand { value: x.value, whole: x.whole };
     match key.as_str() {
-        "$add" => Some(Relative::Add(*x)),
-        "$mul" => Some(Relative::Mul(*x)),
+        "$add" => Some(Relative::Add(x)),
+        "$mul" => Some(Relative::Mul(x)),
         _ => None,
     }
 }
@@ -587,6 +778,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_patch_files_target_is_read_alone() {
+        let text = br#"{"description": "x", "ops": [{"op": "set", "path": "A", "value": [1, {"target": "no"}]}],
+            "target": "A\/b.bgyml"}"#;
+        assert_eq!(target_of(text).as_deref(), Some("A/b.bgyml"));
+        assert_eq!(target_of(br#"{"target": "a", "ops": "not ops"}"#).as_deref(), Some("a"), "the rest is not checked");
+        assert_eq!(target_of(br#"{"target": 1, "ops": []}"#), None);
+        assert_eq!(target_of(br#"{"ops": []}"#), None);
+        assert_eq!(target_of(b"[1]"), None);
+        assert_eq!(target_of(br#"{"target": "a", "ops": [}"#), None, "no JSON");
+        let bom =
+            b"\xEF\xBB\xBF{\"target\": \"A/b.bgyml\", \"ops\": [{\"op\": \"set\", \"path\": \"A\", \"value\": 1}]}";
+        assert_eq!(target_of(bom).as_deref(), Some("A/b.bgyml"), "after a byte order mark, as the patch is read");
+        assert!(check(bom).is_ok(), "the same file is a patch");
+    }
+
+    #[test]
     fn hashes_flags_as_the_game() {
         assert_eq!(flag_hash(b"PlayerStatus.Life"), 0x31ab_5580);
         assert_eq!(flag_hash(b""), 0);
@@ -607,12 +814,72 @@ mod tests {
 
     #[test]
     fn relative_changes() {
-        let j = |s: &str| crate::json::parse(s.as_bytes()).unwrap();
-        assert_eq!(relative(&j(r#"{"$add": 2}"#)), Some(Relative::Add(2.0)));
-        assert_eq!(relative(&j(r#"{"$mul": 0.5}"#)), Some(Relative::Mul(0.5)));
+        let j = |s: &str| value::read(s.as_bytes()).unwrap();
+        assert_eq!(relative(&j(r#"{"$add": 2}"#)), Some(Relative::Add(Operand::from(2.0))));
+        assert_eq!(relative(&j(r#"{"$mul": 0.5}"#)), Some(Relative::Mul(Operand::from(0.5))));
         assert_eq!(relative(&j(r#"{"$mul": "x"}"#)), None);
         assert_eq!(relative(&j(r#"{"$add": 1, "$mul": 2}"#)), None);
         assert_eq!(relative(&j("3")), None);
+        // (a whole operand past 2^53 kept as written, not as the double it rounds to)
+        let whole = |s: &str| match relative(&j(s)) {
+            Some(Relative::Add(x)) => x.whole,
+            _ => None,
+        };
+        assert_eq!(whole(r#"{"$add": -9007199254740993}"#), Some(-9_007_199_254_740_993));
+        assert_eq!(whole(r#"{"$add": -9007199254740993.0}"#), Some(-9_007_199_254_740_993));
+        assert_eq!(whole(r#"{"$add": 0.5}"#), None);
+    }
+
+    #[test]
+    fn a_relative_change_by_a_large_whole_number_is_exact() {
+        let changed = |mut n: Node, r: Relative| r.change(&mut n).map(|()| n);
+        let big: i64 = 9_007_199_254_740_993;
+        let by = |x: i128| Relative::Add(Operand::from(x));
+        assert_eq!(changed(Node::Int64(big), by(-i128::from(big))), Ok(Node::Int64(0)));
+        assert_eq!(changed(Node::UInt64(0), by(u64::MAX.into())), Ok(Node::UInt64(u64::MAX)));
+        assert_eq!(changed(Node::Int64(-1), by(u64::MAX.into())), Ok(Node::Int64(i64::MAX)), "the true bound");
+        // (past an i128: clamped on the result's side)
+        let huge = Relative::Mul(Operand::from(1e37));
+        assert_eq!(changed(Node::UInt64(1 << 62), huge), Ok(Node::UInt64(u64::MAX)));
+        assert_eq!(changed(Node::Int64(-5), huge), Ok(Node::Int64(i64::MIN)));
+        assert_eq!(changed(Node::Int(-1 << 30), Relative::Mul(Operand::from(-1e37))), Ok(Node::Int(i32::MAX)));
+    }
+
+    #[test]
+    fn a_relative_change_rounds_once() {
+        let changed = |mut n: Node, r: Relative| r.change(&mut n).map(|()| n);
+        // (0.49999999999999994 + 0.5 is 1.0 in a double: rounding by adding a half made it 1)
+        assert_eq!(changed(Node::Int(0), Relative::Add(Operand::from(0.5_f64.next_down()))), Ok(Node::Int(0)));
+        assert_eq!(changed(Node::Int(0), Relative::Add(Operand::from(-0.5))), Ok(Node::Int(-1)));
+        assert_eq!(changed(Node::Int(1), Relative::Add(Operand::from(1.5))), Ok(Node::Int(3)));
+    }
+
+    #[test]
+    fn a_relative_change_keeps_the_type_and_its_range() {
+        let changed = |mut n: Node, r: Relative| r.change(&mut n).map(|()| n);
+        // (an int rounded half away from zero, clamped to its type)
+        assert_eq!(changed(Node::Int(5), Relative::Mul(Operand::from(0.5))), Ok(Node::Int(3)));
+        assert_eq!(changed(Node::Int(-5), Relative::Mul(Operand::from(0.5))), Ok(Node::Int(-3)));
+        assert_eq!(changed(Node::Int(i32::MAX), Relative::Add(Operand::from(1.0))), Ok(Node::Int(i32::MAX)));
+        assert_eq!(changed(Node::UInt(3), Relative::Add(Operand::from(-5.0))), Ok(Node::UInt(0)));
+        // (64 bits past 2^53: exact by a whole number, the true bounds)
+        let big = (1i64 << 60) + 1;
+        assert_eq!(changed(Node::Int64(big), Relative::Add(Operand::from(2.0))), Ok(Node::Int64(big + 2)));
+        assert_eq!(changed(Node::Int64(big), Relative::Mul(Operand::from(-1.0))), Ok(Node::Int64(-big)));
+        assert_eq!(changed(Node::Int64(i64::MAX - 1), Relative::Add(Operand::from(5.0))), Ok(Node::Int64(i64::MAX)));
+        assert_eq!(changed(Node::Int64(i64::MIN + 1), Relative::Mul(Operand::from(4.0))), Ok(Node::Int64(i64::MIN)));
+        assert_eq!(
+            changed(Node::UInt64(u64::MAX - 3), Relative::Add(Operand::from(1.0))),
+            Ok(Node::UInt64(u64::MAX - 2))
+        );
+        assert_eq!(changed(Node::UInt64(u64::MAX - 3), Relative::Mul(Operand::from(2.0))), Ok(Node::UInt64(u64::MAX)));
+        assert_eq!(changed(Node::UInt64(1 << 62), Relative::Mul(Operand::from(1e200))), Ok(Node::UInt64(u64::MAX)));
+        assert_eq!(changed(Node::UInt64(7), Relative::Add(Operand::from(-1e19))), Ok(Node::UInt64(0)));
+        // (a float: past its range is no number, refused)
+        assert_eq!(changed(Node::Float(2.0), Relative::Mul(Operand::from(1.5))), Ok(Node::Float(3.0)));
+        assert!(changed(Node::Float(2.0), Relative::Mul(Operand::from(1e300))).is_err());
+        assert!(changed(Node::Double(1e300), Relative::Mul(Operand::from(1e300))).is_err());
+        assert!(changed(Node::Bool(true), Relative::Add(Operand::from(1.0))).is_err());
     }
 
     fn patch(text: &str) -> Patch {
@@ -649,6 +916,47 @@ mod tests {
         let c = patch(r#"{"target": "t.byml", "ops": [{"op": "set", "path": "Same", "value": 3.0}]}"#);
         let uses = [PatchUse { patch: &a, layer: 1 }, PatchUse { patch: &c, layer: 2 }];
         assert_eq!(conflicts(&uses).len(), 1);
+    }
+
+    #[test]
+    fn relative_changes_and_sets_in_the_lists_order() {
+        let add = patch(r#"{"target": "t", "ops": [{"op": "set", "path": "Life", "value": {"$add": 2}}]}"#);
+        let add2 = patch(r#"{"target": "t", "ops": [{"op": "set", "path": "Life", "value": {"$add": 5}}]}"#);
+        let mul = patch(r#"{"target": "t", "ops": [{"op": "set", "path": "Life", "value": {"$mul": 2}}]}"#);
+        let set = patch(r#"{"target": "t", "ops": [{"op": "set", "path": "Life", "value": 9}]}"#);
+        let pair = |a, b| conflicts(&[PatchUse { patch: a, layer: 1 }, PatchUse { patch: b, layer: 2 }]);
+        assert!(pair(&add, &add2).is_empty(), "two relatives both apply");
+        assert!(pair(&add, &mul).is_empty());
+        assert!(pair(&set, &add).is_empty(), "a relative below a set applies on top");
+        assert_eq!(pair(&add, &set), [Conflict { path: "Life".to_owned(), loser: 0, winner: 1 }], "a set below wins");
+    }
+
+    #[test]
+    fn where_ops_conflict_by_their_matches() {
+        use crate::byml::{Dict, Document};
+        let pot = |h: u64| {
+            let mut d = Dict::new();
+            d.insert("Gyaml", Node::string("Obj_Pot"));
+            d.insert("Hash", Node::UInt64(h));
+            d.insert("Translate", Node::Array(vec![Node::Float(0.0); 3]));
+            Node::Dict(d)
+        };
+        let mut actors = Dict::new();
+        actors.insert("Actors", Node::Array(vec![pot(0x1), pot(0x2)]));
+        let mut doc = Document { big_endian: false, version: 7, root: Some(Node::Dict(actors)) };
+        let all = patch(
+            r#"{"target": "m", "placements": [{"op": "set", "where": {"actor": "Obj_Pot"}, "path": "Translate/1", "value": 5}]}"#,
+        );
+        let one = patch(
+            r#"{"target": "m", "placements": [{"op": "set", "hash": "0x2", "path": "Translate/1", "value": 7}]}"#,
+        );
+        let uses = [PatchUse { patch: &all, layer: 1 }, PatchUse { patch: &one, layer: 2 }];
+        assert!(conflicts(&uses).is_empty(), "before it is applied, a where is not compared");
+        let out = apply(&mut doc, &uses);
+        assert_eq!(
+            conflicts(&out.checked(&uses)),
+            [Conflict { path: "0x0000000000000002/Translate/1".to_owned(), loser: 0, winner: 1 }]
+        );
     }
 
     #[test]

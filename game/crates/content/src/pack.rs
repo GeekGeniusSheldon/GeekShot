@@ -831,14 +831,12 @@ fn apply_one(doc: &mut Document, p: &Patch, op: &PatchOp) -> Result<(), String> 
 }
 
 /// A relative change (`{"$add": x}`, `{"$mul": x}`) made to the number at the op's path: the file's, or its parent's
-/// copied into the file first. The node keeps its type (an integer rounded to the nearest, half away from zero, and
-/// kept inside its type's range).
+/// copied into the file first. The node keeps its type ([`Relative::change`]).
 fn apply_relative(doc: &mut Document, parents: &[Document], op: &PatchOp, rel: &Relative) -> Result<(), String> {
-    let (mul, x) = match *rel {
-        Relative::Add(x) => (false, x),
-        Relative::Mul(x) => (true, x),
+    let word = match rel {
+        Relative::Add(_) => "$add",
+        Relative::Mul(_) => "$mul",
     };
-    let word = if mul { "$mul" } else { "$add" };
     let parts = &op.parts;
     if walk(doc.root.as_ref(), parts).is_none() {
         let Some(inherited) = walk_inherited(doc, parents, parts).cloned() else {
@@ -854,34 +852,7 @@ fn apply_relative(doc: &mut Document, parents: &[Document], op: &PatchOp, rel: &
         }
     }
     let n = walk_mut(doc.root.as_mut(), parts).ok_or_else(|| format!("nothing at {} to change by {word}", op.path))?;
-    let v = match *n {
-        Node::Int(v) => f64::from(v),
-        Node::UInt(v) => f64::from(v),
-        Node::Int64(v) => v as f64,
-        Node::UInt64(v) => v as f64,
-        Node::Float(v) => f64::from(v),
-        Node::Double(v) => v,
-        _ => return Err(format!("{} is not a number, so {word} does not apply", op.path)),
-    };
-    let r = if mul { v * x } else { v + x };
-    if r.is_nan() {
-        return Err(format!("{} would not be a number", op.path));
-    }
-    match n {
-        Node::Float(f) => *f = r as f32,
-        Node::Double(d) => *d = r,
-        _ => {
-            let r = if r < 0.0 { -((-r + 0.5) as i64 as f64) } else { (r + 0.5) as i64 as f64 };
-            match n {
-                Node::Int(i) => *i = r.clamp(-2_147_483_648.0, 2_147_483_647.0) as i32,
-                Node::UInt(u) => *u = r.clamp(0.0, 4_294_967_295.0) as u32,
-                Node::Int64(i) => *i = r.clamp(-9.2e18, 9.2e18) as i64,
-                Node::UInt64(u) => *u = r.clamp(0.0, 9.2e18) as u64,
-                _ => {}
-            }
-        }
-    }
-    Ok(())
+    rel.change(n).map_err(|why| format!("{}: {why}", op.path))
 }
 
 /// `p`'s ops applied to `doc` (the file or reference `what`): an op whose path goes through a Work reference (of the
@@ -911,7 +882,7 @@ fn patch_doc(b: &mut Build<'_>, doc: &mut Document, p: &Patch, what: &str, depth
             }
         }
         let Some((at, target)) = through else {
-            let rel = if matches!(op.op, OpKind::Set) { op.value.as_ref().and_then(patch::relative) } else { None };
+            let rel = op.relative;
             // an add into a list of the file's root that only a parent has (an AnimationParam's AnimationResources):
             // the parent's list copied into the file first, so the add goes into the whole list
             if matches!(op.op, OpKind::Add)

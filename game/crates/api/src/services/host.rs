@@ -723,6 +723,23 @@ pub trait ContentReader: Send + Sync {
     }
 }
 
+/// What the content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read with, at the call:
+/// the loader's ordered view in the game (`crate::loader::view`, the game's files with the changes of the mods above
+/// the running one), a fake game's data in a mod's tests ([`ReaderStage`]). On the thread the stage runs on.
+pub trait StageReader {
+    /// The read's answer, as [`ContentReader::read`] gives it: the value's JSON text, `None` for null, or why not.
+    fn read(&self, job: &ReadJob) -> Result<Option<String>, (crate::error::ErrorClass, String)>;
+}
+
+/// A [`ContentReader`] as the content module's sync reads' reader: it answers them as it answers the entry's reads.
+pub struct ReaderStage(pub Arc<dyn ContentReader>);
+
+impl StageReader for ReaderStage {
+    fn read(&self, job: &ReadJob) -> Result<Option<String>, (crate::error::ErrorClass, String)> {
+        self.0.read(job)
+    }
+}
+
 /// A mod's serial hook site reached on the game's main thread, told there and then (game/DESIGN.md, "Serial in-place
 /// listeners and engine rows"): `longshot-game` takes the main thread's token from `phase::in_place` and the runtime
 /// without waiting, and calls [`super::Services::visit_now`]. Called on the thread that reached the site, once the

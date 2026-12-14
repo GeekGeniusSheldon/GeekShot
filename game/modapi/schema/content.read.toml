@@ -2,7 +2,9 @@
 # row of one of the game's tables by its key, a text by its label, an actor's display name. Read on the host's reader
 # thread from the files the RomFS layers serve after the mods' changes (api::services::content over content::read; the
 # reader is longshot-game::reader),
-# each file read once a start and kept; every call answers with a Promise. Docs: docs/modding/content.md#reading-the-games-data,
+# each file read once a start and kept; every call answers with a Promise. The `*Sync` forms are the content module's:
+# read at the call from the game's files with the changes of the mods above it in the list (api::loader::view, through
+# api::services::served), recorded in its plan. Docs: docs/modding/content.md#reading-the-games-data,
 # docs/dev/reference/content.md#reading-the-merged-data. The fake game: game/crates/modtool/src/testing_game/ (game.contentData).
 
 [namespace]
@@ -11,9 +13,10 @@ since = "0.1"
 doc = """Facts from the game's data as it is played, after every mod's changes: rows of its tables, texts by label, \
 actors' names. Facts of play, not the game's files: what is read is a value, never bytes. Each answers with a \
 Promise: the first read of a table or a language's texts in a session reads and keeps that file (on a thread of the \
-host's, never the game's), so later reads answer at the next frame. Needs `content.read`. A mod's worker \
-(`longshot/worker`) reads too, under the grant its mod held as it started the worker; its answers settle at the \
-worker's next turn."""
+host's, never the game's), so later reads answer at the next frame. The content module has forms of its own, \
+`placementsSync`, `rowSync` and `mapParamSync`, which answer at the call with the game's data and the changes of the \
+mods above it in the list, never its own or a later mod's. Needs `content.read`. A mod's worker (`longshot/worker`) \
+reads too, under the grant its mod held as it started the worker; its answers settle at the worker's next turn."""
 
 [[function]]
 name = "version"
@@ -215,9 +218,9 @@ serve them after the mods' changes, a mod's own `content.place` among them), eac
 (its `Dynamic`: a chest's `Drop__DropActor`). For a randomizer or a tracker that names the game's checks from the \
 player's own game at run time, never from a table of ids. `options.param` keeps only the placements whose parameters \
 have that key. Null when the game has no map of that name. Each call reads the map's files again (on the host's \
-reader thread): read a map once and keep what you need. A map's placements are at most 8 MiB as JSON together: past it \
-the read is LimitError (read fewer, by `options.param` or `options.actor`); a map's file that cannot be read or is \
-broken is HostError. Either refuses the whole map, never a part of it."""
+reader thread): read a map once and keep what you need. The placements are handed over in parts as they are read: a \
+placement over 256 KiB as JSON is LimitError, and a map's file that cannot be read or is broken is HostError. Either \
+refuses the whole map, never a part of it."""
 params = [
   { name = "map", type = "string", doc = "The map's name, as `state().map` names it: `KokiriForest_Child`, `InsideTheDekuTree`, `GohmaStage`." },
   { name = "options", type = "PlacementsOptions", optional = true, doc = "A filter; left out, every placement." },
@@ -225,3 +228,59 @@ params = [
 returns = { type = "value", async = true, doc = """The placements, or null: each `{ id, actor, layer, file, position, rotation, scale, params }`, `id` 16 lower-case hex digits, `actor` its `Gyaml`, `layer` `dynamic` or `static`, `file` its map file in the RomFS (what `content.change` names), `name` its placement's `Name` when it has one (a Gossip Stone's is its message's label in `EventFlowMsg/GossipStone.msbt`), `links` the destination placement ids as 16 lower-case hex digits, omitted when none are present, `position` `[x, y, z]` in the map's units (those of `content.place`), `rotation` its turn in degrees about x, y and z, to 1e-4 (`[0, 0, 0]` when it has none or it is not three numbers), `scale` its size per axis (`[1, 1, 1]` likewise), `params` its `Dynamic` as `row` gives values (`{}` when it has none).""" }
 throws = ["LimitError"]
 ts = "placements(map: string, options?: PlacementsOptions): Promise<{ id: string; actor: string; layer: \"dynamic\" | \"static\"; file: string; name?: string; links?: string[]; position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number]; params: Value }[] | null>"
+
+[[function]]
+name = "placementsSync"
+since = "0.1"
+permission = "content.read"
+contexts = ["content"]
+doc = """`placements`, read at the call: for the content module, which runs before the game and off its thread. It \
+reads the game's map files with the changes of the mods above this one in the list (their whole copies of a file, \
+their asset patches and their typed patches, those their content modules wrote among them), never this mod's own \
+changes or a later mod's: what a mod declares from a read never feeds back into what it reads. The files read are \
+kept with the module's plan, and a later start runs the module again when one of them would read otherwise (a mod \
+above changed it, or the game did). The same arguments and values as `placements`, but one answer, not parts: a map's \
+placements are at most 8 MiB as JSON together, past it LimitError (read fewer, by `options.param` or \
+`options.actor`). Not in the mod's own script (ContextError: use `placements`)."""
+params = [
+  { name = "map", type = "string", doc = "The map's name, as `placements` takes it: `KokiriForest_Child`." },
+  { name = "options", type = "PlacementsOptions", optional = true, doc = "A filter; left out, every placement." },
+]
+returns = { type = "value", doc = "The placements, or null, as `placements` gives them." }
+throws = ["LimitError"]
+ts = "placementsSync(map: string, options?: PlacementsOptions): { id: string; actor: string; layer: \"dynamic\" | \"static\"; file: string; name?: string; links?: string[]; position: [number, number, number]; rotation: [number, number, number]; scale: [number, number, number]; params: Value }[] | null"
+
+[[function]]
+name = "rowSync"
+since = "0.1"
+permission = "content.read"
+contexts = ["content"]
+doc = """`row`, read at the call: for the content module. It reads the game's table with the changes of the mods \
+above this one in the list, as `placementsSync` does, and the table is kept with the module's plan the same way. A \
+table read once is kept for the rest of the module's run. A table the game does not have is UnknownNameError. Not in \
+the mod's own script (ContextError: use `row`)."""
+params = [
+  { name = "table", type = "string", doc = "The table's name, as `row` takes it: `ActorInfo`." },
+  { name = "key", type = "string", doc = "The row's key: `Enemy_Octorok`." },
+]
+returns = { type = "value", doc = "The row, or null, as `row` gives it." }
+throws = ["UnknownNameError"]
+# (a table the game does not have: UnknownNameError with list "tables" and value the argument `table`)
+unknown_name = { list = "tables", param = "table" }
+ts = "rowSync(table: string, key: string): Value | null"
+
+[[function]]
+name = "mapParamSync"
+since = "0.1"
+permission = "content.read"
+contexts = ["content"]
+doc = """`mapParam`, read at the call: for the content module. It reads the maps file and the map screen's files with \
+the changes of the mods above this one in the list, as `placementsSync` does, and they are kept with the module's \
+plan the same way. The same values and limits as `mapParam`: its `file` is the `target` of a typed patch that \
+changes the page. Not in the mod's own script (ContextError: use `mapParam`)."""
+params = [
+  { name = "page", type = "string", doc = "The page, a map's name: `KokiriForest_Child`, `InsideTheDekuTree`." },
+]
+returns = { type = "value", doc = "The page, or null, as `mapParam` gives it." }
+throws = ["LimitError"]
+ts = "mapParamSync(page: string): { page: string; file: string; MapMode?: number; MinFloor?: number; FloorNum?: number; BossRoomId?: number; Facility?: ({ InstanceID?: string; IconType?: number; GameDataHashName?: string; Trans?: [number, number, number]; HeartPieceHash0?: string; HeartPieceHash1?: string } | null)[]; CollectSign?: ({ InstanceID?: string; Trans?: [number, number, number]; OriginTrans?: [number, number, number]; IsUseOriginTrans?: boolean; IsInBox?: boolean } | null)[]; CollectSignAll?: ({ InstanceID?: string; Trans?: [number, number, number]; OriginTrans?: [number, number, number]; IsUseOriginTrans?: boolean; IsInBox?: boolean } | null)[]; CollectHeart?: ({ InstanceID?: string; ActorHash?: string; GameDataHashName?: string; Trans?: [number, number, number]; Type?: number; IsInvisible?: boolean } | null)[]; CollectHeartAll?: ({ InstanceID?: string; ActorHash?: string; GameDataHashName?: string; Trans?: [number, number, number]; Type?: number; IsInvisible?: boolean } | null)[]; TBox?: ({ InstanceID?: string; Trans?: [number, number, number] } | null)[]; Floor?: ({ name: string | null; TransY?: number; Facility?: ({ InstanceID?: string; IconType?: number; GameDataHashName?: string; Trans?: [number, number, number]; HeartPieceHash0?: string; HeartPieceHash1?: string } | null)[]; CollectSign?: ({ InstanceID?: string; Trans?: [number, number, number]; OriginTrans?: [number, number, number]; IsUseOriginTrans?: boolean; IsInBox?: boolean } | null)[]; CollectHeart?: ({ InstanceID?: string; ActorHash?: string; GameDataHashName?: string; Trans?: [number, number, number]; Type?: number; IsInvisible?: boolean } | null)[]; TBox?: ({ InstanceID?: string; Trans?: [number, number, number] } | null)[] } | null)[]; Room?: ({ Floor?: number[]; CenterTrans?: [number, number, number]; ZoomScale?: number; IsInvisibleMiniMap?: boolean } | null)[]; menu: { location: string; picture: string } | null; capture: { x: number; z: number; height: number; dungeon: boolean } | null; dungeon: { param: string; name: string | null; field: boolean } | null } | null"

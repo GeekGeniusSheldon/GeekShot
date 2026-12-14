@@ -3211,8 +3211,8 @@ export default {
     assert.equal(line("pots"), "a1 Obj_Pot Item_Two", "the actor filter reads the changed actor");
     assert.deepEqual(said("redLife"), { LifeParameters: { MaxLife: 12, Regen: 0, Kind: "strong" } },
       "a new actor's component: its copy's, changed");
-    assert.deepEqual(said("redInfo"), { __RowId: red, ActorName: red, Speed: 7, Weight: { $mul: 2 } },
-      "a new actor's row: its copy's, its ActorName its own, set (a relative value is put in a row as it is)");
+    assert.deepEqual(said("redInfo"), { __RowId: red, ActorName: red, Speed: 7, Weight: 6 },
+      "a new actor's row: its copy's, its ActorName its own, set (a relative value changes the copy's number)");
     assert.deepEqual(said("redGame"), { __RowId: red, Anims: [{ Frame: 1 }, { Frame: 3 }] }, "a path into the row");
     assert.deepEqual(said("keeseLife"), { LifeParameters: { MaxLife: 2 } }, "a changed game actor's component, $mul");
     assert.deepEqual(said("keeseInfo"), { __RowId: "Enemy_Keese", Speed: 5 }, "a changed game actor's row");
@@ -3283,6 +3283,63 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     );
     let r = run_dir(&s, None);
     let t = status_of(&r, "layered reads");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// The content module's sync reads (`read.rowSync`, `placementsSync`, `mapParamSync`) answer at the call from the
+/// test's `contentData`, as its entry's reads do, and the module declares from them; in the mod's own script they are
+/// a ContextError (docs/modding/content.md, "Reading the game's data").
+#[test]
+fn the_content_modules_sync_reads_answer_from_the_tests_data() {
+    let s = a_mod(
+        "content-sync",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(() => {
+  if (++n !== 1) return;
+  try { read.rowSync("ActorInfo", "Enemy_Octorok"); log.info("entry read"); } catch (e) { log.info(`entry ${e.name}`); }
+});"#,
+        r#"export default {
+  "sync reads": async (game, assert) => {
+    game.contentData({
+      tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", Speed: 4 }] },
+      placements: { Map_A: [
+        { id: "00000000000000a1", actor: "Obj_Chest", params: { Drop__DropActor: "Item_One" } },
+        { id: "00000000000000b1", actor: "Obj_Rock" },
+      ] },
+      mapParams: { Map_A: { TBox: [{ InstanceID: "00000000000000a1" }] } },
+    });
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.equal(game.content.error, null);
+    assert.equal(Object.keys(game.content.names).sort().join(","), "Drops1,NoRow,Page1,Speed4");
+    assert.ok(game.logs.some((l) => l.text === "entry ContextError"), JSON.stringify(game.logs.map((l) => l.text)));
+  },
+};"#,
+    );
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            &MANIFEST
+                .replace("\"ui.hud\"", "\"content.add\", \"content.read\"")
+                .replace("\"settings\":", "\"content\": \"src/content.js\", \"multiplayer\": \"all\", \"settings\":"),
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { item, read } from "longshot/content";
+const row = read.rowSync("ActorInfo", "Enemy_Octorok");
+item({ id: `Speed${row.Speed}`, from: "Item_Test" });
+const drops = read.placementsSync("Map_A", { param: "Drop__DropActor" }) ?? [];
+item({ id: `Drops${drops.length}`, from: "Item_Test" });
+const page = read.mapParamSync("Map_A");
+item({ id: page === null ? "NoPage" : `Page${page.TBox.length}`, from: "Item_Test" });
+if (read.rowSync("ActorInfo", "Enemy_None") === null) item({ id: "NoRow", from: "Item_Test" });"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "sync reads");
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 

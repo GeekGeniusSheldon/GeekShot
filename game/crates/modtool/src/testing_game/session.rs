@@ -647,7 +647,9 @@ impl Session {
                 let lang = manifest.default_language.clone().unwrap_or_default();
                 let saved = grants.holds(api::bindings::Permission::SaveFlags);
                 let actors = self.game.borrow().romfs_actors.clone();
-                let r = super::content::stage(&self.services, &id, &root, &module, &lang, saved, actors.as_deref());
+                let reader = Arc::clone(&self.game.borrow().reader) as Arc<dyn api::services::host::ContentReader>;
+                let r =
+                    super::content::stage(&self.services, reader, &id, &root, &module, &lang, saved, actors.as_deref());
                 self.services.perms.get_mut().gone(id.as_str());
                 r
             } else {

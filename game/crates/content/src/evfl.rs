@@ -992,7 +992,7 @@ impl<'a> Work<'a> {
             return Err(format!("the event \"{}\" is a fork or a join: it has no params", cut(event, 80)));
         }
         let at = r64(&self.ev, e + EV_PARAMS);
-        let wanted: Vec<(String, Value)> = match op.raw.as_ref().and_then(|r| r.get("set")) {
+        let wanted: Vec<(String, Value)> = match op.raw.as_deref().and_then(|r| r.get("set")) {
             Some(Value::Obj(m)) => m.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
             _ => Vec::new(),
         };
@@ -1117,7 +1117,7 @@ fn float_param(n: &Num) -> Result<Param, &'static str> {
 
 /// An op's params (an action op's `"params"`, a params op's `"set"`), in their order, each by how the JSON wrote it.
 fn params_of(op: &PatchOp, key: &str) -> Vec<(String, Param)> {
-    let Some(Value::Obj(m)) = op.raw.as_ref().and_then(|r| r.get(key)) else { return Vec::new() };
+    let Some(Value::Obj(m)) = op.raw.as_deref().and_then(|r| r.get(key)) else { return Vec::new() };
     m.iter()
         .map(|(k, v)| {
             let p = match v {

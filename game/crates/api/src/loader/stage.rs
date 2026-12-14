@@ -14,7 +14,10 @@
 //!   other files' paths, sizes and times of writing (its data, which a JSON module or `longshot/files` reads), and the
 //!   values of its settings marked `restart`: a start with the same ones runs no script, and its plan goes through
 //!   [`Services::content_added`] as the module's own declarations would. A plan with saved flags is not taken while the
-//!   mod lacks `save.flags` (the module runs again, and says why).
+//!   mod lacks `save.flags` (the module runs again, and says why). A module that read the game's data at the call
+//!   (`read.placementsSync`, `rowSync`, `mapParamSync`: the ordered view of the game with the changes of the mods above
+//!   it, `super::view`) keeps what it read in its plan, each file with the hash of its inputs: the plan is taken only
+//!   while each hashes the same, so a mod above that changed a file it read runs it again.
 //! - `<key>/`: the outputs, by the plan, the game files they name and the mod's files they copy (size, last write):
 //!   a start with the same ones writes nothing. [`Loader::publish_layers`] serves them as the mod's own files: its
 //!   `romfs/` as its romfs folder, its `patches/` as its patches, its `packs/<name>.txt` as new packs
@@ -28,11 +31,13 @@
 //! With no mod that has a content module, nothing here runs (and `game_init` makes no services for it).
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use content::merge::Rom;
 use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, OutputFile};
 
+use super::view::StageView;
 use super::{Loader, RowKind, log, warn};
 use crate::bindings::Permission;
 use crate::call::ModId;
@@ -60,13 +65,16 @@ const WALK_DEPTH: usize = 8;
 /// The pause menu's table (an item's slot).
 const POUCH_TABLE: &str = "UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml";
 
-const SEED: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a 64's start.
+pub(super) const SEED: u64 = 0xcbf2_9ce4_8422_2325;
 
-fn mix(h: u64, bytes: &[u8]) -> u64 {
+/// FNV-1a 64 over `bytes`, from `h`.
+pub(super) fn mix(h: u64, bytes: &[u8]) -> u64 {
     bytes.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
 }
 
-fn mix_str(h: u64, s: &str) -> u64 {
+/// FNV-1a 64 over a string and a NUL after it, from `h`.
+pub(super) fn mix_str(h: u64, s: &str) -> u64 {
     mix(mix(h, s.as_bytes()), &[0])
 }
 
@@ -231,9 +239,16 @@ impl Loader {
     /// and [`Loader::start`] to give the runtime's services. `services` are the stage's (a test's may be the
     /// runtime's); `rom` reads the player's game. After [`Loader::scan`] (run first when it has not). How many mods'
     /// content was added.
-    pub fn content_stage(&mut self, services: &mut Services, runner: &mut dyn ContentRunner, rom: &dyn Rom) -> usize {
+    pub fn content_stage(
+        &mut self,
+        services: &mut Services,
+        runner: &mut dyn ContentRunner,
+        rom: Arc<dyn Rom>,
+    ) -> usize {
         self.scan();
         let mut added = 0;
+        // (one pass: each module's view reads the patch folders the views above it read from the pass)
+        self.view_pass = Some(Arc::default());
         for i in 0..self.rows.len() {
             let r = &self.rows[i];
             if !r.is_manifest()
@@ -245,10 +260,11 @@ impl Loader {
             }
             let Some(m) = self.manifest(&r.id) else { continue };
             let Some(module) = m.content.clone() else { continue };
-            if self.stage_one(services, runner, rom, i, &m, &module) {
+            if self.stage_one(services, runner, &rom, i, &m, &module) {
                 added += 1;
             }
         }
+        self.view_pass = None;
         added
     }
 
@@ -260,7 +276,7 @@ impl Loader {
         &mut self,
         services: &mut Services,
         runner: &mut dyn ContentRunner,
-        rom: &dyn Rom,
+        rom: Arc<dyn Rom>,
         id: &str,
     ) -> bool {
         let Some(i) = self.row(id) else { return false };
@@ -270,7 +286,7 @@ impl Loader {
         }
         let Some(m) = self.manifest(id) else { return false };
         let Some(module) = m.content.clone() else { return false };
-        self.stage_one(services, runner, rom, i, &m, &module)
+        self.stage_one(services, runner, &rom, i, &m, &module)
     }
 
     /// What a content module may use: everything its manifest requires granted (a system mod: all it lists).
@@ -316,7 +332,8 @@ impl Loader {
     /// and its settings marked `restart` by value.
     fn plan_key(&self, services: &Services, id: &ModId, root: &Path, m: &ModManifest, grants: &[bool]) -> u64 {
         let mut h = mix_str(SEED, "longshot content plan 1");
-        // (the grants the declarations need: a plan made with one is not kept once it is taken back)
+        // (the grants the module's run depends on: a plan made with one is not kept once it is taken back, nor one made
+        // without it once it is granted: an optional `content.read` gives a module its reads, a fallback without them)
         h = mix(h, &grants.iter().map(|g| u8::from(*g)).collect::<Vec<u8>>());
         h = mix_str(mix_str(h, crate::bindings::API_VERSION), "content 1");
         for s in m.settings.iter().filter(|s| s.restart) {
@@ -372,7 +389,7 @@ impl Loader {
         &mut self,
         services: &mut Services,
         runner: &mut dyn ContentRunner,
-        rom: &dyn Rom,
+        rom: &Arc<dyn Rom>,
         i: usize,
         m: &Arc<ModManifest>,
         module: &str,
@@ -409,9 +426,23 @@ impl Loader {
                 &id,
                 &root,
                 m,
-                &[grants.holds(Permission::ContentAdd), grants.holds(Permission::ContentPatch), allow_saved]
+                &[
+                    grants.holds(Permission::ContentAdd),
+                    grants.holds(Permission::ContentPatch),
+                    grants.holds(Permission::ContentRead),
+                    allow_saved
+                ]
             )
         ));
+        // (what its sync reads read: the game with the layers of the rows above it, made at the first need)
+        let mut view: Option<Rc<StageView>> = None;
+        let mut view_of = |l: &mut Loader| -> Rc<StageView> {
+            Rc::clone(view.get_or_insert_with(|| {
+                let sources: Vec<_> = (0..i).filter_map(|j| l.layer_source(j)).collect();
+                let pass = l.view_pass.clone().unwrap_or_default();
+                Rc::new(StageView::in_pass(Arc::clone(rom), Arc::clone(&l.cfg.disk), &sources, pass))
+            }))
+        };
         // (the declarations: the plan made before of the same files, else the content module run now)
         let kept = match self.cfg.disk.read(&plan_path, PLAN_MAX) {
             Ok(text) => match Content::from_plan(id.as_str(), &lang, &text) {
@@ -421,6 +452,15 @@ impl Loader {
                     ));
                     None
                 }
+                Ok(c) if !c.reads().is_empty() => match view_of(self).changed(c.reads()) {
+                    Some(target) => {
+                        log(&format!(
+                            "mods: {id}: content: {target}, which its module read, reads otherwise now: its module runs again"
+                        ));
+                        None
+                    }
+                    None => Some(c),
+                },
                 Ok(c) => Some(c),
                 Err(e) => {
                     log(&format!("mods: {id}: content: the kept plan is not used ({e}): its module runs again"));
@@ -436,6 +476,8 @@ impl Loader {
         } else {
             services.perms.get_mut().started(id.as_str(), grants);
             services.content_begin(&id, &lang, allow_saved);
+            let view = view_of(self);
+            services.content_reads(Some(Rc::clone(&view) as Rc<dyn crate::services::host::StageReader>));
             let run = runner.run(services, &ContentModule { id: &id, root: &root, module, system });
             services.perms.get_mut().gone(id.as_str());
             if let Err(why) = run {
@@ -445,8 +487,16 @@ impl Loader {
                 ));
                 return false;
             }
-            let Some(c) = services.content_end() else { return false };
-            if !(self.cfg.disk.make_dirs(&base.join("plans"))
+            let Some(mut c) = services.content_end() else { return false };
+            let reads = view.take_reads();
+            let n = reads.len();
+            if !c.set_reads(reads) {
+                // (a plan whose reads are not all kept could be taken when one changed: none is kept)
+                warn(&format!(
+                    "mods: {id}: content: its module read {n} files, more than a plan keeps ({}): it runs again at every start",
+                    content::plan::READS
+                ));
+            } else if !(self.cfg.disk.make_dirs(&base.join("plans"))
                 && self.cfg.disk.write_atomic(&plan_path, c.plan().as_bytes()))
             {
                 warn(&format!(
@@ -459,10 +509,10 @@ impl Loader {
         // (a tree that adds nodes: the game's tree schema, which the new packs' trees are checked by, made once a run)
         if c.adds_nodes() && !self.schema_checked {
             self.schema_checked = true;
-            content::merge::ainb_schema(rom, &self.cfg.cache_dir);
+            content::merge::ainb_schema(rom.as_ref(), &self.cfg.cache_dir);
         }
         let decoder = services.hosts().decode;
-        let Some((dir, made)) = self.stage_outputs(&id, &root, &c, rom, decoder.as_deref()) else {
+        let Some((dir, made)) = self.stage_outputs(&id, &root, &c, rom.as_ref(), decoder.as_deref()) else {
             services.content_forget(&id);
             return false;
         };

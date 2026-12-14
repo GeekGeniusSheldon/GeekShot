@@ -34,7 +34,9 @@
 //! - `trees/<name>.json`: each tree's changes;
 //! - `skins/...`, `romfs/...`: the mod's own files copied, or made on the player's PC by a recipe
 //!   (`bntx:<format>:<png>`, `bwav:<loop>:<file>`, `zs:<file>`);
-//! - `plan.json` last: the declarations as the content module made them, read back with [`Content::from_plan`].
+//! - `plan.json` last: the declarations as the content module made them, read back with [`Content::from_plan`], and
+//!   the files its sync reads read ([`Content::reads`]: each RomFS path and the hash of what it was read from), which
+//!   the loader checks before it takes the plan.
 
 mod curve;
 mod declare;
@@ -63,6 +65,8 @@ pub const NAME: usize = 64;
 pub const DECLS: usize = 1024;
 /// Bytes of one declaration's JSON, at most.
 pub const DEF_MAX: usize = 65536;
+/// Files a plan keeps as read by its module's sync reads, at most.
+pub const READS: usize = 8192;
 /// Points of one path, at most.
 pub const PATH_POINTS: usize = 64;
 /// How far apart two points of a path that follow each other are, at least, in the map's units: the game's own Guide
@@ -287,6 +291,9 @@ pub enum PlanError {
     /// Not `{"content": 1, "mod": <this mod>, "decls": [...]}`.
     #[error("not a plan of this mod's")]
     NotThisMods,
+    /// The plan's `reads` are not a list of `{target, view}` (`view` 16 hex digits), or more than [`READS`].
+    #[error("the plan's reads are not a list of files read")]
+    Reads,
     /// A declaration of the plan is refused (or is not `{kind, def}`).
     #[error("the plan's declaration {index}: {why}")]
     Declaration {
@@ -305,6 +312,7 @@ impl PlanError {
             PlanError::NotJson(_) => "plan.plan_not_json",
             PlanError::NotThisMods => "plan.not_this_mods",
             PlanError::Declaration { .. } => "plan.plan_declaration",
+            PlanError::Reads => "plan.plan_reads",
         }
     }
 }
@@ -345,6 +353,16 @@ pub struct Entry<'a> {
     pub name: &'a str,
 }
 
+/// A file the content module read at the call (`read.*Sync`): its RomFS path, and the hash of what it was read from
+/// (the loader's, `api::loader::view`). A folder's listing is its path with `/` after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Read {
+    /// The path read.
+    pub target: String,
+    /// What it was read from, as a number.
+    pub view: u64,
+}
+
 /// A mod's content declarations, in their order.
 #[derive(Debug, Clone)]
 pub struct Content {
@@ -352,6 +370,10 @@ pub struct Content {
     lang: String,
     word: String,
     decls: Vec<Decl>,
+    /// The files its module read, in the order of their paths.
+    reads: Vec<Read>,
+    /// Its module read more files than [`READS`]: none is kept in `reads`, and it counts as having read every one.
+    reads_over: bool,
     /// Whether a saved flag may be declared (the mod holds save.flags).
     saved_allowed: bool,
 }
@@ -366,6 +388,8 @@ impl Content {
             lang: default_language.to_owned(),
             word: word(mod_id),
             decls: Vec::new(),
+            reads: Vec::new(),
+            reads_over: false,
             saved_allowed: true,
         }
     }
@@ -418,6 +442,16 @@ impl Content {
     pub fn plan(&self) -> String {
         let mut b = String::from("{\"content\": 1, \"mod\": ");
         b.push_str(&outputs::json_str(self.mod_id.as_bytes()));
+        if !self.reads.is_empty() {
+            b.push_str(", \"reads\": [");
+            for (i, r) in self.reads.iter().enumerate() {
+                b.push_str(if i > 0 { "," } else { "" });
+                b.push_str("\n  {\"target\": ");
+                b.push_str(&outputs::json_str(r.target.as_bytes()));
+                b.push_str(&format!(", \"view\": \"{:016x}\"}}", r.view));
+            }
+            b.push_str("\n]");
+        }
         b.push_str(", \"decls\": [");
         for (i, e) in self.decls.iter().enumerate() {
             b.push_str(if i > 0 { "," } else { "" });
@@ -433,7 +467,7 @@ impl Content {
 
     /// A plan's declarations read back for the mod `mod_id`, each declared again.
     pub fn from_plan(mod_id: &str, default_language: &str, text: &[u8]) -> Result<Content, PlanError> {
-        let root = json::parse_with_members(text, DECLS + 8).map_err(PlanError::NotJson)?;
+        let root = json::parse_with_members(text, DECLS.max(READS) + 8).map_err(PlanError::NotJson)?;
         let ok = root.get("content").and_then(Json::as_f64) == Some(1.0)
             && root.get("mod").and_then(Json::as_str) == Some(mod_id);
         let Some(decls) = root.get("decls").and_then(Json::as_array).filter(|_| ok) else {
@@ -441,6 +475,15 @@ impl Content {
         };
         let spans = raw::spans(text).unwrap_or_default();
         let mut c = Content::new(mod_id, default_language);
+        if let Some(reads) = root.get("reads") {
+            let reads = reads.as_array().filter(|r| r.len() <= READS).ok_or(PlanError::Reads)?;
+            for r in reads {
+                let target = str_field(r, "target");
+                let view = str_field(r, "view").filter(|v| v.len() == 16).and_then(|v| u64::from_str_radix(v, 16).ok());
+                let (Some(target), Some(view)) = (target, view) else { return Err(PlanError::Reads) };
+                c.reads.push(Read { target: target.to_owned(), view });
+            }
+        }
         for d in decls {
             let index = c.decls.len() + 1;
             let kind = str_field(d, "kind");
@@ -451,6 +494,26 @@ impl Content {
             c.declare(kind, def).map_err(|e| PlanError::Declaration { index, why: e.to_string() })?;
         }
         Ok(c)
+    }
+
+    /// The files its module's sync reads read, kept with its plan: the plan is taken only while each reads the same.
+    #[must_use]
+    pub fn reads(&self) -> &[Read] {
+        &self.reads
+    }
+
+    /// The files its module read (at most [`READS`]: more, and `false`, none kept, and [`Content::reads_over`]).
+    pub fn set_reads(&mut self, reads: Vec<Read>) -> bool {
+        self.reads_over = reads.len() > READS;
+        self.reads = if self.reads_over { Vec::new() } else { reads };
+        !self.reads_over
+    }
+
+    /// Whether its module read more files than [`READS`]: none is kept in [`Content::reads`], so whatever changes may
+    /// change what it read (no plan of it is kept either).
+    #[must_use]
+    pub fn reads_over(&self) -> bool {
+        self.reads_over
     }
 
     /// How many declarations.

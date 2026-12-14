@@ -175,13 +175,16 @@ them as left out.)
   - `add` puts a new value in: a new key of a dictionary or hash map, or into an array before the index (`-`: at its
     end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array.
   - `remove` takes the value at `path` out.
+  - A `set`'s value `{ "$add": n }` or `{ "$mul": n }` changes the number there instead: plus or times `n`
+    ([relative values](#deferred-ops-where-and-relative-values)).
 - Any other key is an error, except `description` and keys starting with `$`.
 - An op that does not apply (its path is not in the file, its value does not fit) is left out, the others are applied,
   and the log and the Mods tab say so. A file that is not a patch file is named, with the line and what is wrong.
 
 **Order and conflicts.** The patches of one file are applied in the order of the mods in the list, the mod lowest in the
 list last, so its value wins. Two mods that change different keys of one file both apply. Two that set the same key to
-different values are a **conflict**: the log and both mods' lines on the Mods tab name it ("Both 01-life and
+different values are a **conflict** (a [relative value](#deferred-ops-where-and-relative-values) below another's write
+applies on top of it, and is none): the log and both mods' lines on the Mods tab name it ("Both 01-life and
 03-life-too set Octorok's Life: 03-life-too's is used"), with the value used in the end (when the lower mod's op does
 not apply, the other's; when a mod lower still serves the whole file, that file's); move a mod in the list to choose. Two mods adding to the end of
 one array are not a conflict: both are added. A mod lower in the list that ships the whole file (or the whole member,
@@ -328,6 +331,61 @@ not yet seen in a game run ([content.md](content.md#saved-flags)). A content mod
 Conflicts are as for keys: two mods adding one row's key, setting one path of one row, placement or rail, one label,
 or adding one flag's name, to different values are named, the lower mod's used. Two mods giving one placement different
 rails are one too; two links of one placement to different placements both apply.
+
+### Deferred ops: `where` and relative values
+
+A patch can say **which** rows, placements or rails it changes and **by how much**, rather than list them with the
+values they should have. Longshot works them out at the start, on the player's own file as the mods above in the list
+left it, so the patch follows the player's game and the other mods, and needs no script to read the game's data first.
+One patch file raises every pot of a map by 60:
+
+```json
+{ "target": "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs",
+  "placements": [
+    { "op": "set", "where": { "actor": "Obj_Pot*" }, "path": "Translate/1", "value": { "$add": 60 } } ] }
+```
+
+**`where`**, in place of `key` (rows) or `hash` (placements, rails), on a `set` or a `remove` (an `add` names its own
+key). Each field given must match; a `*` in a name stands for any run of characters:
+
+| Kind | Name | `has` | Values |
+|---|---|---|---|
+| `placements` | `actor`: the actor (`Gyaml`), `"Obj_Pot*"` | a path inside its `Dynamic` | `params`: paths inside its `Dynamic` and their values |
+| `rows` | `key`: the row's key, `"Enemy_*"` | a path inside the row | `fields`: paths inside the row and their values |
+| `rails` | `gyaml`: the rail's `Gyaml`, `"Guide"` | a path inside the rail | `fields`: paths inside the rail and their values |
+
+```json
+{ "op": "set", "where": { "actor": "Obj_Pot*", "params": { "Drop__DropActor": "Obj_Rupee_Red" } },
+  "path": "Dynamic/Drop__DropActor", "value": "Obj_Rupee_Blue" }
+```
+
+A value matches by its value (`2` matches a float 2.0), text by its text, an array item for item, an object by the keys
+it gives. An int matches the whole number written exactly, however it is written: `9007199254740993.0` matches that
+int64 only, never its neighbour a double rounds it to. The op applies to each match, in the file's order, as if it were
+written out with that row's key or that placement's or rail's hash; the ops before it (of the same patch, and of the
+mods above) are applied already, so it sees a placement an earlier op added. Only what such an op reaches can match: the
+first row of a key, the first placement or rail of a hash (a placement of hash 0 too; a rail's is never 0). Each match
+counts as one op toward the file's 10000: an op whose matches would take the file past that applies to none of them, and
+the log says so. A `set` writes its value to each match, and the `where` ops of one file write at most 16 MiB in all (a
+value's size: its strings' and keys' bytes, and 8 bytes a value inside it, times its matches; a relative value or a
+`remove` writes nothing): an op past that applies to none of its matches either. A `where` that matches nothing is no
+error, nor is one on a map without `Actors` or `Rails`: the log names it (`op 1's "where" matches nothing in <file>`).
+
+**Relative values**: a `set`'s value `{ "$add": n }` or `{ "$mul": n }` (one of them, `n` a number) changes the number
+at the path: plus `n`, or times `n`. It works in `ops`, `rows` (also in a copied row's `"set"`), `placements` and
+`rails`. The number keeps its type: an int is rounded to the nearest (half away from zero) and clamped to its type's
+range, a float stays a float; `type` is not given beside it. An int changed by a whole `n` is changed exactly, by the
+`n` written (`{ "$add": -9007199254740993 }` takes 9007199254740993 to 0), past 2^53 too. A path the file lacks, a value
+there that is not a number, or a float's result past its range (`$mul: 1e300`) does not apply, and the log names it;
+one number of a placement's `Translate`, `Rotate` or `Scale` it lacks (`Scale/1`) is the exception: the change starts
+from the game's default (`[1, 1, 1]` for `Scale`, else zeros), and the array is made, as a `set` of the whole makes
+it, once the change applies.
+
+**Conflicts** are read from what the ops do once a `where` is worked out: a `where` that sets a placement another mod sets
+by its hash is a conflict as two hashes are. A match the op did not apply to (its path is not there, its value not a
+number) wrote nothing, and is no conflict. A relative value applies on top of what the mods above wrote there: two mods'
+`$add` on one path both apply (4, then `$add: 2`, then `$mul: 3`, makes 18), and a `$add` below a mod's `set` adds to its
+value; neither is a conflict. A `set` below a relative value wins, and is named as a conflict.
 
 ### Event flows
 

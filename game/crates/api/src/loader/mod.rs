@@ -46,6 +46,7 @@ mod switching;
 pub mod tab;
 mod themes;
 pub mod trust;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -544,6 +545,17 @@ pub struct Loader {
     pins_missing: Vec<String>,
     /// The content stage's declarations, each mod's, for the runtime's services ([`Loader::start`]).
     content_kept: Vec<(ModId, content::plan::Content)>,
+    /// The patch folders the views of the staging pass under way read, shared by its modules (`None`: no pass, a view
+    /// reads its own).
+    view_pass: Option<Arc<view::PassPatches>>,
+    /// The content modules whose stage anew a hot reload did not publish (its rebuild held a path back, or failed): put
+    /// back to what they were, they wait for the next start (offered) and are staged again at the next reload.
+    content_waits: Vec<String>,
+    /// The content stage as it was before the hot reload under way staged anew: put back should its rebuild hold a path.
+    staged_before: Option<hot::Staged>,
+    /// The mods switched off while the game runs whose files stay served, since a content module below read them, as
+    /// the log said once ([`Loader::hot_files`]).
+    held_for_readers: Vec<String>,
     /// The game's tree schema was looked at this run (made, or found made: the content stage's).
     schema_checked: bool,
     /// What hot reload's rebuild of the layers needs of the game ([`Loader::set_layers_host`]).
@@ -559,6 +571,9 @@ pub struct Loader {
     start_waiting: Vec<String>,
     /// The resource size table the start served (`None` inside: the game's own), what a rebuild holds files to.
     start_sizes: Option<Option<Vec<u8>>>,
+    /// (tests) The changed paths a rebuild holds back, by their path under the RomFS, in place of the size table's.
+    #[cfg(test)]
+    hold_only: Option<Vec<String>>,
     /// A tool's reading of the start, without the game ([`Loader::offline`]): the API features are not checked.
     offline: bool,
     /// The entries of the mods folders left out by name (`-` or `_` first), each its path under the folder and why
@@ -1207,6 +1222,10 @@ impl Loader {
             removed_later: Vec::new(),
             pins_missing: Vec::new(),
             content_kept: Vec::new(),
+            view_pass: None,
+            content_waits: Vec::new(),
+            staged_before: None,
+            held_for_readers: Vec::new(),
             schema_checked: false,
             layers_host: None,
             rebuilding: None,
@@ -1215,6 +1234,8 @@ impl Loader {
             start_failures: Vec::new(),
             start_waiting: Vec::new(),
             start_sizes: None,
+            #[cfg(test)]
+            hold_only: None,
             offline: false,
             skipped: Vec::new(),
             resolved: Resolved::default(),
@@ -1735,20 +1756,30 @@ impl Loader {
     /// Where each loading mod's layer comes from, in the list's order: what [`build_layers`] reads of the rows, taken on
     /// the main thread so the layers can be built off it. A package with files is unpacked here, once.
     fn layer_sources(&mut self) -> Vec<LayerSource> {
-        let mut out = Vec::new();
-        for i in 0..self.rows.len() {
-            if !self.loads(&self.rows[i].id) || self.rows[i].gone {
-                continue;
-            }
-            let r = &self.rows[i];
-            let switched = r.live && !r.system && self.has_files(r);
-            let content = r.content_out.clone();
-            let base = self.files_root(i);
-            // (the game language the run is played in, when this mod adds it)
-            let language = crate::game_languages::active().filter(|a| a.mod_id == self.rows[i].id);
-            out.push(LayerSource { id: self.rows[i].id.clone(), switched, content, base, language });
+        (0..self.rows.len()).filter_map(|i| self.layer_source(i)).collect()
+    }
+
+    /// Where row `i`'s layer comes from (see [`Loader::layer_sources`]); `None` when it does not load.
+    fn layer_source(&mut self, i: usize) -> Option<LayerSource> {
+        if !self.loads(&self.rows[i].id) {
+            return None;
         }
-        out
+        self.row_source(i)
+    }
+
+    /// [`Loader::layer_source`] whether or not the row loads now (a mod switched off whose files are still served):
+    /// `None` when its folder is gone.
+    fn row_source(&mut self, i: usize) -> Option<LayerSource> {
+        if self.rows[i].gone {
+            return None;
+        }
+        let r = &self.rows[i];
+        let switched = r.live && !r.system && self.has_files(r);
+        let content = r.content_out.clone();
+        let base = self.files_root(i);
+        // (the game language the run is played in, when this mod adds it)
+        let language = crate::game_languages::active().filter(|a| a.mod_id == self.rows[i].id);
+        Some(LayerSource { id: self.rows[i].id.clone(), switched, content, base, language })
     }
 
     /// Whether the row's `reshade/` folder gives presets now: a mod of the player's that loads (and is not on its way
@@ -4443,7 +4474,7 @@ impl Loader {
         // (a mod on whose files wait for the next start offers it)
         let key = |r: &Row| if r.deferred.is_some() { 0x103 } else { self.row_key(r) };
         // (and what the layers serve that they should not, or no longer can)
-        let waiting = waiting.chain(&self.stale_files).chain(&self.reverted);
+        let waiting = waiting.chain(&self.stale_files).chain(&self.reverted).chain(&self.content_waits);
         let k = Self::key_of(waiting, self.rows.iter().map(|r| (r.id.as_str(), key(r))));
         if k == self.start_key() { 0 } else { k | 1 }
     }

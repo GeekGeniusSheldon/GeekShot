@@ -94,6 +94,19 @@ impl Json {
         Ok(Self { text: std::sync::OnceLock::new(), tree: Some(Arc::new(v)) })
     }
 
+    /// JSON text the game side wrote itself (a read's answer), checked as [`Json::parse`] checks text but for its
+    /// size, and kept as that text: the script's value has its objects' keys in the order written (a tree's
+    /// [`Json::tree`] are sorted). For an answer that may be past [`VALUE_BYTES`], parsed on the script's thread (a
+    /// content module's sync read, which must give what the async form gives).
+    pub fn answer(text: &str) -> ApiResult<Self> {
+        let v: serde_json::Value =
+            serde_json::from_str(text).map_err(|e| ApiError::host(format!("not a value: {e}")))?;
+        if depth(&v) > VALUE_DEPTH {
+            return Err(ApiError::host(format!("a value nests more than {VALUE_DEPTH} deep")));
+        }
+        Ok(Self::of_text(text.into()))
+    }
+
     /// Its tree, when it was made as one ([`Json::tree`]).
     #[must_use]
     pub fn as_tree(&self) -> Option<&serde_json::Value> {

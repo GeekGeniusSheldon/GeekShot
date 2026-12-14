@@ -56,8 +56,10 @@ file, and never again in that session:
 - It has **no game**: no frames, no events, no state. It imports only `longshot` (the version, `has()`, the errors),
   `longshot/log`, `longshot/content`, `longshot/settings` (its `get` only: the mod's own values, read only),
   `longshot/files` and the mod's own files, its JSON files too ([a mod's own files](data-files.md): a table of items
-  imported `with { type: "json" }`, or read at the call with `files.textSync`). The entry imports `longshot/content`
-  too, for [`read`](#reading-the-games-data), but declares nothing: a declaration there is `ContextError`.
+  imported `with { type: "json" }`, or read at the call with `files.textSync`). It can read the game's data at the call,
+  as the mods above it in the list left it ([ordered reads](#in-the-content-module-ordered-reads)). The entry imports
+  `longshot/content` too, for [`read`](#reading-the-games-data), but declares nothing: a declaration there is
+  `ContextError`.
 - What it declares is kept by the mod's files and the values of its settings marked `restart`: change one of those
   (in the Mods tab, the launcher, or the mod's own `settings.set`) and the content module runs again at the next start,
   with the new values. A setting without `restart` is read as it is at the start, and a later change of it is not seen
@@ -74,7 +76,9 @@ file, and never again in that session:
 
 What it declares is **data**: the same declarations make the same files on every PC. Longshot keeps them by the content
 of your script files (and by the path, size and time of writing of the mod's other files, the data it may read), so an
-unchanged mod runs no content script at the next start and makes nothing again. A change of
+unchanged mod runs no content script at the next start and makes nothing again. A module that read the game's data
+is kept by what it read too: it runs again when a file it read would read otherwise
+([kept with the plan](#in-the-content-module-ordered-reads)). A change of
 a script file runs the content module again: at the next start, or while the game runs for a folder mod
 ([hot reload](dev.md#files-content-and-patches)), its new files served from the next time the game reads them (a file it already holds is not read
 again: [files](dev.md#files-content-and-patches)). The log says what each mod's content came to, and
@@ -126,7 +130,8 @@ change is its parameters, its table rows and its model:
 
 - **`components`** (and `params`, the same with `Ref` always added): changes of its component files, [below](#components).
 - **`rows`**: changes of its rows in `ActorInfo` and `GameActorInfo` (and `PouchActorInfo`, for an item): paths in the
-  row and their values. Its rows are copies of the copied actor's, set where the row has the path, added where not.
+  row and their values. Its rows are copies of the copied actor's, set where the row has the path, added where not; a
+  relative value (`{ $mul: 2 }`, below) changes the copy's number.
 - **`model`**: a model of yours (below), in place of the copied one.
 - **`skin`**: images of yours in place of textures of the copied model, and **`animations`**: animation files of yours in
   its AnimationResources ([Assets](assets.md)).
@@ -227,7 +232,8 @@ actor({
   bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
   (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
-  integer stays one, rounded): your change follows the player's game and the other mods' changes of it.
+  integer stays one, rounded and clamped to its type's range; a float past its range is refused): your change follows
+  the player's game and the other mods' changes of it.
 - **`add`**: components it gets, at most 32: `{ ref, file }`, a component file the pack has
   (`Component/<Folder>/<Name>.<type>.bgyml`), or `{ ref, from }`, another actor's component of that reference, copied
   from that actor's pack with the files it needs.
@@ -689,7 +695,19 @@ it applies, conflicts and is logged exactly as the file would be. It needs the p
 change the game's data in checked ways"); a content module that only calls `patch` needs no `content.add`. A patch the file's rules refuse (no `target`, an op that is not one, two kinds
 of ops) is refused here with the same reason, and your mod's content is not added; an op that does not apply to the
 player's file (a key or path it lacks, a text with an unknown tag) is left out and named in the log, as the file's is.
-It returns nothing. Use it for patches made at the start, from your settings marked `restart` or your mod's own files
+It returns nothing.
+
+Its ops can say which rows, placements or rails they change and by how much, rather than list them: `where` in place
+of a key or hash, and `{ $add: n }` or `{ $mul: n }` as a `set`'s value ([deferred ops](files.md#deferred-ops-where-and-relative-values)).
+These are worked out at the start, on the player's file as the mods above yours in the list left it, so the patch
+follows the player's game and the other mods without reading their data first:
+
+```ts
+patch({ target: "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs",
+        placements: [{ op: "set", where: { actor: "Obj_Pot*" }, path: "Translate/1", value: { $add: 60 } }] });
+```
+
+Use it for patches made at the start, from your settings marked `restart` or your mod's own files
 (a table imported as JSON); a patch that never changes is simpler as a file. What your entry read in an earlier session
 (`read`) reaches the content module only through a setting marked `restart` that the entry set, of scope `profile` or
 `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a
@@ -860,10 +878,11 @@ differently are a conflict.
 
 ## Reading the game's data
 
-From your entry (not the content module), `read` of `longshot/content` gives facts from the game's data as it is played:
-after every mod's changes, your own content included. It needs the permission **`content.read`** (low: "Can read the
-names and data of the game's actors and texts"). These are facts of play, values never bytes, so a mod may hold it with
-network permissions (a multiworld client naming items).
+From your entry, `read` of `longshot/content` gives facts from the game's data as it is played: after every mod's
+changes, your own content included. Your content module has forms of its own for three of them, read at the call from
+the game as the mods above yours left it ([ordered reads](#in-the-content-module-ordered-reads)). It needs the
+permission **`content.read`** (low: "Can read the names and data of the game's actors and texts"). These are facts of
+play, values never bytes, so a mod may hold it with network permissions (a multiworld client naming items).
 
 ```ts
 import { read } from "longshot/content";
@@ -898,8 +917,8 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   whose parameters have that key, `actor` those of that actor (`Obj_GossipStone_A_01`). `null` when there is no such
   map. This is how a randomizer or a tracker learns the
   game's checks from the player's own game at run time, with no table of ids in the mod. Each call reads the files
-  again: read a map once. A map's placements are at most 8 MiB as JSON: past it the read is `LimitError` (read fewer,
-  with `param` or `actor`), and a map file that cannot be read is `HostError`; either way none of that map is given. The
+  again: read a map once. The placements are handed over in parts as they are read; a placement over 256 KiB as JSON
+  is `LimitError`, and a map file that cannot be read is `HostError`; either way none of that map is given. The
   placements are made into values in your mod's heap (64 MB): a very large map that
   does not fit there is `LimitError` too, its values let go. A
   placement whose `Translate` is not three numbers, or whose id is 0, is left out.
@@ -983,7 +1002,7 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   const deku = await read.mapParam("InsideTheDekuTree");
   for (const [f, floor] of (deku?.Floor ?? []).entries())
     for (const chest of floor?.TBox ?? []) log.info(`${floor?.name}: chest ${chest?.InstanceID} at ${chest?.Trans}`);
-  // a patch made from it at the next start: target deku.file, path "InsideTheDekuTree/Floor/<f>/TBox/-"
+  // a patch of it: target deku.file, path "InsideTheDekuTree/Floor/<f>/TBox/-" (or read.mapParamSync in the content module)
   ```
 
   A typed patch takes a 64-bit value (an `InstanceID`) as a JSON number, which a script holds exactly only up to 2^53;
@@ -1045,6 +1064,69 @@ own). The game's values have types JSON has not: a whole number is read as an in
 a 32-bit float, as the game reads a patch's value, so `$mul` clamps to an int's range. Not yet: new placements
 (`place`), a component added from a file of the pack (`add: [{ ref, file }]`: the test's packs have no such file, so
 such a pack is refused), a path through another file a component names, trees and models.
+
+### In the content module: ordered reads
+
+Your content module reads the game's data at the call with **`read.placementsSync(map, { param, actor })`**,
+**`read.rowSync(table, key)`** and **`read.mapParamSync(page)`**. They take the same arguments, give the same values
+and have the same limits as `placements`, `row` and `mapParam` (but `placementsSync` gives one answer: see below), and
+need `content.read` too. A change made from the
+player's own game, at the first start, with nothing kept from an earlier session:
+
+```ts
+// src/content.ts   permissions: content.read, content.add
+import { change, read } from "longshot/content";
+
+// every chest of the forest that gives bombs gives arrows instead
+for (const p of read.placementsSync("KokiriForest_Child", { param: "Drop__DropActor" }) ?? []) {
+  const params = p.params as Record<string, unknown>;
+  if (params.Drop__DropActor === "Item_Bomb") {
+    change({ file: p.file, placement: p.id, params: { Drop__DropActor: "Item_Arrow" } });
+  }
+}
+```
+
+- **What a read sees: the mods above yours.** The game's files with the changes of the mods above yours in the Mods
+  tab's list: their whole copies of a file (`romfs/`, `romfslite/`, and what their content modules made), their asset
+  patches and their typed patches (`patches/`, and those their content modules declared), applied as the game applies
+  them. Never your own changes, nor those of a mod below yours. So what you declare from a read never feeds back into
+  what you read, and a mod below yours still changes what you changed, by the [usual rule](files.md). To read another
+  mod's changes, put yours below it in the list. An emulator mod's `romfs_ext/` (IPS patches and stubs) is not in what
+  a read sees.
+- **Kept with the plan.** The files your module read are kept with its plan, each by what it was read from: the game
+  file's size, each copy's path, size and time of writing, each patch's text; a file looked for and not there by its
+  folder's listing. At the next start the plan is used, and your module not run, only while every one of them would
+  read the same, and while `content.read` is granted as it was (an optional one granted or taken back runs it again).
+  A mod above yours that changed a file you read, or put in a file you looked for, runs your module again; a change of
+  a file you did not read, or of a mod below yours, does not. A game update runs it again: the plan keeps the game's
+  build too. The log says which file:
+
+  ```text
+  mods: me/arrows: content: Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs, which its module read, reads otherwise now: its module runs again
+  ```
+
+  A module that reads more than 8192 files keeps no plan: it runs at every start, and counts as having read every
+  file (a hot reload or a switch above it treats it so).
+- **Hot reload.** A change in a folder mod's files while the game runs ([hot reload](dev.md#files-content-and-patches))
+  runs your module again when yours is below that mod and read a file the change touched. When that reload keeps any
+  file's old bytes until the next start (it needs a larger entry in the resource size table), nothing of that reload
+  is used, neither the files it changed nor what the content modules staged: yours keeps its declarations and outputs
+  from before, as every other module does, and reads what it read, and the Mods tab offers **Restart now**. Your module is staged again at the next reload, and its new content is used once
+  a reload keeps no file back. A mod above yours switched on or off while the game runs that changes a file you read
+  waits for the next start; your module is not run again for a switch.
+- **One answer.** `placementsSync` gives a map's placements as one value, at most 8 MiB as JSON together: past it the
+  read is `LimitError` (read fewer, with `param` or `actor`). Your entry's `placements` hands them over in parts as
+  they are read, with no such limit on the whole (your mod's heap still bounds it).
+- **The cost.** Only when your module runs: a table is read and decompressed once for the run (some 2 MB), other
+  files (a map's two, the maps file some 120 KiB) each time they are read, the last few kept, before the game starts,
+  and counted in your module's time (1 s of CPU). A start that keeps the plan reads no game file, only the sizes of the
+  files read, the listings of the folders looked through and the patch files of the mods above yours.
+- **Only these three.** Texts, actors' names, components, map names and map frames have no sync form yet: read them
+  from your entry.
+- In your entry the sync forms are `ContextError`: there `placements`, `row` and `mapParam` answer with a Promise,
+  with every mod's changes, your own too.
+
+In the fake game the sync forms answer from `game.contentData`, as the entry's reads do: it has no mods above yours.
 
 ## Conflicts
 

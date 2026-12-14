@@ -118,6 +118,12 @@ file until the next start, which is offered too.
 While the Mods tab's order or a waiting switch differs from the start's, the layers stay as they are: a mod switched on
 waits, one switched off or removed is still served (the tab says so), and both apply once the list is as it was.
 
+A switch that changes a file a content module below the mod read ([ordered
+reads](content.md#in-the-content-module-ordered-reads)) waits for the next start too, as what that module declared was
+made of the file as it was: a mod switched on is not served, and a mod switched off keeps the layers as they are (other
+switches wait with it). A module that read more files than a plan keeps (8192) counts as having read every file:
+every such switch above it waits. The log names the module and the file; the tab offers **Restart now**.
+
 ## Texture packs
 
 A folder mod with the `gfx.textures` permission has its `textures/` folder watched: a change there, or a switch of the
@@ -137,7 +143,9 @@ change in such a mod's folder has been still for 0.3 s the game builds the file 
 (`lsmod-layers`) so the game keeps running; the new files are served once all are built, and a change made meanwhile is
 built after it. A content module's scripts still run on the game's thread first. What is the same as before is found made in `modcache/`, not made again,
 so only what the change touches is made: the patched file of that path, the pack a member goes into, the content
-module's outputs when its scripts changed (it runs again). The log says each path served anew:
+module's outputs when its scripts changed (it runs again), and those of a content module below the changed mod that
+read a file the change touched ([ordered reads](content.md#in-the-content-module-ordered-reads): it runs again too).
+The log says each path served anew:
 
 ```text
 mods: hot reload: Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml changed: served anew from its next load
@@ -174,7 +182,19 @@ What it does not do while the game runs, each said in the log and on the Mods ta
 - **A file that needs a larger entry in the resource size table** than the table the game read at the start (it reads
   it once): one that grew past what the game sized it for, or a new file. It keeps its old bytes until the next start,
   which makes the table again. Changing a value without growing the file (a number, a name of the same length) applies
-  on next load; adding keys, rows or text does not until the restart.
+  on next load; adding keys, rows or text does not until the restart. When the reload ran content modules again,
+  nothing of it is used, no file either (one that fits may be what a module below read): every content module keeps
+  what it declared before, and its outputs, the files served stay as they were, and the tab offers **Restart now**.
+  The log says which file:
+
+  ```text
+  mods: hot reload: local/tougher-octoroks: RSDB/ActorInfo.Product.100.rstbl.byml.zs needs more room than the game has for it: this reload, its content modules' changes and its files, waits for the next start
+  ```
+
+  Those modules run again at the next reload, and the files and what they make are used once a reload holds no file
+  back. "Stay as they were" is what the layers serve, a path for each file: a loose file of your mod's `romfs/` is
+  read from your folder whenever the game opens it, so one you edit in place gives its new bytes at the game's next
+  open of it, reload or not. A patch (`patches/`) and what a content module makes are kept in `modcache/` and stay.
 - **A move in the Mods tab since the start**, or a switch that waits for a start: the layers are the start's, so changes
   wait for the next start until the list is as it was.
 - A packed mod (`.lsmod`) changed in place and a mod's `mod.toml` are as at the start.

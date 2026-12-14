@@ -2529,14 +2529,25 @@ fn shift_f8_reloads_every_watched_folder_mod_once_a_press() {
 // ---- the content stage and the merged files
 
 /// The game's files in memory, the host's on the test's disk (a `.zs` kept decoded).
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct DiskRom {
     disk: Arc<MemDisk>,
     game: std::collections::BTreeMap<String, Vec<u8>>,
-    /// The paths written as a zstd frame (`write`'s `zs`).
-    zs: std::sync::Mutex<Vec<PathBuf>>,
+    /// The paths written as a zstd frame (`write`'s `zs`), every clone's.
+    zs: Arc<std::sync::Mutex<Vec<PathBuf>>>,
     /// A path whose write fails, as on a full disk.
-    refuse: std::sync::Mutex<Option<String>>,
+    refuse: Arc<std::sync::Mutex<Option<String>>>,
+    /// The game's build ([`content::merge::Rom::game_build`]).
+    build: String,
+    /// The host files read, every clone's, in their order.
+    host_reads: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+}
+
+impl DiskRom {
+    /// The game as one start's stage reads it (a copy: the test may change the game between starts).
+    fn stage(&self) -> Arc<dyn content::merge::Rom> {
+        Arc::new(self.clone())
+    }
 }
 
 impl content::merge::Rom for DiskRom {
@@ -2558,7 +2569,11 @@ impl content::merge::Rom for DiskRom {
     fn game_size(&self, rel: &str) -> Option<u64> {
         self.game(rel).map(|d| d.len() as u64)
     }
+    fn game_build(&self) -> String {
+        self.build.clone()
+    }
     fn host(&self, path: &Path, _zs: bool) -> Option<Vec<u8>> {
+        self.host_reads.lock().unwrap().push(path.to_path_buf());
         self.disk.get(path)
     }
     fn exists(&self, path: &Path) -> bool {
@@ -2618,6 +2633,42 @@ impl crate::script::ContentRunner for Declares {
                 "patch" => ContentApi::patch(services, &mut cx, &def),
                 "sound" => ContentApi::sound(services, &mut cx, &def).map(drop),
                 "alias" => ContentApi::alias(services, &mut cx, &def).map(drop),
+                "copy" => {
+                    // (`{"from": <row>, "to": <row>}`: the actor table's row `from` read at the call (`read.rowSync`),
+                    // its Size said in `ran` and set into the row `to` by a patch)
+                    let at = |k: &str| {
+                        serde_json::from_str::<serde_json::Value>(def.as_str()).ok()?[k].as_str().map(str::to_owned)
+                    };
+                    let (from, to) = (at("from").unwrap_or_default(), at("to").unwrap_or_default());
+                    let row = crate::bindings::ContentReadApi::row_sync(services, &mut cx, "ActorInfo", &from)
+                        .map_err(|e| e.message)?;
+                    let size = serde_json::from_str::<serde_json::Value>(row.as_str()).ok().map(|r| r["Size"].clone());
+                    let size = size.unwrap_or(serde_json::Value::Null);
+                    self.ran.push(format!("read {size}"));
+                    let patch = serde_json::json!({ "target": ACTOR_INFO,
+                        "rows": [{ "op": "set", "key": to, "path": "Size", "value": size }] });
+                    let patch = crate::value::Json::parse(&patch.to_string()).map_err(|e| e.message)?;
+                    ContentApi::patch(services, &mut cx, &patch)
+                }
+                "named" => {
+                    // (`{"from": <row>}`: the actor table's row `from` read at the call, an item `size<Size>` declared)
+                    let from = serde_json::from_str::<serde_json::Value>(def.as_str())
+                        .ok()
+                        .and_then(|d| d["from"].as_str().map(str::to_owned));
+                    let row = crate::bindings::ContentReadApi::row_sync(
+                        services,
+                        &mut cx,
+                        "ActorInfo",
+                        &from.unwrap_or_default(),
+                    )
+                    .map_err(|e| e.message)?;
+                    let size = serde_json::from_str::<serde_json::Value>(row.as_str()).ok().map(|r| r["Size"].clone());
+                    let size = size.unwrap_or(serde_json::Value::Null);
+                    self.ran.push(format!("read {size}"));
+                    let item = serde_json::json!({ "id": format!("size{size}"), "from": "Item_Boots_Iron" });
+                    let item = crate::value::Json::parse(&item.to_string()).map_err(|e| e.message)?;
+                    ContentApi::item(services, &mut cx, &item).map(drop)
+                }
                 _ => return Err(format!("no kind {kind}")),
             };
             r.map_err(|e| e.message)?;
@@ -2687,7 +2738,7 @@ fn a_content_mod_s_item_is_declared_its_outputs_served_and_its_name_resolves() {
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
     assert!(l.has_content_modules());
-    assert_eq!(l.content_stage(&mut stage, &mut run, &rom), 1);
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
     assert_eq!(run.ran, ["mooki/boots"]);
     let id = ModId::new("mooki/boots");
     let name = stage.content_resolve(&id, ":boots").expect("the stage's name");
@@ -2747,7 +2798,7 @@ fn a_content_sound_is_made_the_games_stream_and_served() {
     let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
-    assert_eq!(l.content_stage(&mut stage, &mut run, &rom), 1);
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
     let layers = content::layers::Layers::new();
     l.publish_layers(&layers, Some(&rom), None);
     let made = served(&layers, &disk, STREAM).expect("the stream is served the mod's");
@@ -2779,7 +2830,7 @@ fn alias_start_two(
     let mut stage = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
     let mut l = Loader::new(config(disk, &[]));
     l.scan();
-    assert_eq!(l.content_stage(&mut stage, run, rom), 1);
+    assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
     let layers = content::layers::Layers::new();
     l.publish_layers(&layers, Some(rom), None);
     let out = l.rows()[l.row("mooki/alias").unwrap()].content_out.clone().unwrap();
@@ -2856,7 +2907,7 @@ fn a_kept_plan_is_not_used_once_a_grant_its_declarations_need_is_taken_back() {
         let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
         let mut l = Loader::new(config(&disk, &[]));
         l.scan();
-        l.content_stage(&mut stage, run, &rom);
+        l.content_stage(&mut stage, run, rom.stage());
     };
     grant("\"content.patch\", \"content.add\"");
     start(&mut run);
@@ -2877,7 +2928,7 @@ fn the_plan_is_kept_and_a_start_with_the_same_files_runs_no_module() {
     let start = |run: &mut Declares| {
         let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
         let mut l = Loader::new(config(&disk, &[]));
-        assert_eq!(l.content_stage(&mut stage, run, &rom), 1);
+        assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
         let out = l.rows()[l.row("mooki/boots").unwrap()].content_out.clone().unwrap();
         (stage.content_resolve(&ModId::new("mooki/boots"), ":boots"), out)
     };
@@ -2907,7 +2958,7 @@ fn a_content_module_that_fails_or_lacks_its_grant_adds_nothing() {
     let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
     let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
     let mut l = Loader::new(config(&disk, &[]));
-    assert_eq!(l.content_stage(&mut stage, &mut run, &rom), 0);
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 0);
     assert_eq!(run.ran, ["a/fails"], "a module whose permissions are not granted is not run");
     assert!(!stage.content_staged(), "nothing of a failed module is kept");
     assert!(l.rows().iter().all(|r| r.content_out.is_none()));
@@ -2936,6 +2987,407 @@ fn a_mods_patches_folder_rebalances_a_served_file() {
     assert_eq!(served(&layers, &disk, ACTOR_INFO), None);
 }
 
+// ---- the content module's ordered reads (super::view)
+
+/// A typed patch of the actor table: `row`'s Size set to `size`.
+fn size_patch(row: &str, size: i64) -> String {
+    format!(
+        "{{\"target\": \"{ACTOR_INFO}\", \"rows\": [{{\"op\": \"set\", \"key\": \"{row}\", \"path\": \"Size\", \"value\": {size}}}]}}"
+    )
+}
+
+/// A row's Size in a served actor table.
+fn size_in(table: &[u8], row: &str) -> Option<i64> {
+    let doc = content::byml::Document::read(table).unwrap();
+    let root = doc.root.as_ref()?;
+    let r = (0..)
+        .map_while(|i| root.child(i))
+        .find(|r| r.get("__RowId").and_then(content::byml::Node::text) == Some(row))?;
+    match r.get("Size")? {
+        content::byml::Node::Int(n) => Some(i64::from(*n)),
+        _ => None,
+    }
+}
+
+/// Three mods in the list: `local/above` (a patch of the Octorok's Size, 5), `me/reader` (a content module that reads
+/// the Octorok's row at the call, sets the Boots' Size to it, and sets the Octorok's to 7 itself) and `local/below`
+/// (the Octorok's Size, 9).
+fn ordered_mods(disk: &MemDisk) {
+    files_mod(disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    content_mod(
+        disk,
+        "me/reader",
+        &format!(
+            "copy {{\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}}\npatch {}",
+            size_patch("Enemy_Octorok", 7)
+        ),
+        "\"content.read\", \"content.patch\"",
+    );
+    files_mod(disk, "below");
+    disk.put("/p/mods/below/patches/size.json", size_patch("Enemy_Octorok", 9));
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/reader\",\"granted\":[\"content.read\",\
+         \"content.patch\"]},{\"id\":\"local/below\",\"on\":true}]}",
+    );
+}
+
+/// One start: the stage run, the layers published; the served actor table.
+fn ordered_start(disk: &Arc<MemDisk>, rom: &DiskRom, run: &mut Declares) -> Vec<u8> {
+    let mut stage = Services::for_tests(Arc::clone(disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(rom), None);
+    served(&layers, disk, ACTOR_INFO).expect("the table is served patched")
+}
+
+/// The reads of `run` so far (`copy`'s `read <size>`).
+fn reads_of(run: &Declares) -> Vec<&str> {
+    run.ran.iter().filter_map(|r| r.strip_prefix("read ")).collect()
+}
+
+/// A content module's sync read sees the game with the changes of the mods above it in the list, never its own nor
+/// a later mod's; what it declares from the read is then merged as any patch is (the mod below still wins).
+#[test]
+fn a_content_modules_sync_read_sees_the_mods_above_it_only() {
+    let disk = Arc::new(MemDisk::new());
+    ordered_mods(&disk);
+    let rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let table = ordered_start(&disk, &rom, &mut run);
+    assert_eq!(reads_of(&run), ["5"], "the mod above's 5: not its own 7, not the 9 of the mod below");
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(5), "its patch made of the read");
+    assert_eq!(size_in(&table, "Enemy_Octorok"), Some(9), "the merge: the mod below wins");
+    // (its module run again, its own outputs now in its layer: still not read)
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 6));
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(reads_of(&run), ["5", "6"], "its own earlier 7 is not in what it reads");
+}
+
+/// A patch above that starts with a UTF-8 byte order mark is one the merge applies, so a reader below sees it too
+/// (indexed by its target as the patch itself is read), and a change of it runs the reader again.
+#[test]
+fn a_patch_above_with_a_byte_order_mark_is_in_what_a_reader_sees() {
+    let disk = Arc::new(MemDisk::new());
+    ordered_mods(&disk);
+    let bom = |n: i64| format!("\u{feff}{}", size_patch("Enemy_Octorok", n));
+    disk.put("/p/mods/above/patches/size.json", bom(5));
+    let rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let table = ordered_start(&disk, &rom, &mut run);
+    assert_eq!(reads_of(&run), ["5"], "the mod above's patch, after its byte order mark");
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(5));
+    disk.put("/p/mods/above/patches/size.json", bom(6));
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(reads_of(&run), ["5", "6"], "a change of it runs the reader again");
+}
+
+/// The plan of a module that read keeps what it read: a start where nothing it read changed runs no module, nor one
+/// where a mod above or below changed a file it did not read; a mod above that changed a file it read runs it again,
+/// and so does a change of the game's file. A mod below never does.
+#[test]
+fn a_plan_that_read_is_kept_until_a_file_it_read_reads_otherwise() {
+    let disk = Arc::new(MemDisk::new());
+    ordered_mods(&disk);
+    let mut rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let runs = |run: &Declares| run.ran.iter().filter(|r| *r == "me/reader").count();
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 1);
+    let plan = disk
+        .list(Path::new("/g/modcache/content/plans"))
+        .unwrap()
+        .into_iter()
+        .find_map(|e| e.name)
+        .and_then(|n| disk.text(Path::new("/g/modcache/content/plans").join(n)))
+        .expect("the plan");
+    assert!(plan.contains("\"reads\"") && plan.contains(ACTOR_INFO), "the plan names what it read: {plan}");
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 1, "nothing changed: the plan is taken");
+    // (a patch above of another file, a patch below of this one: nothing it read reads otherwise)
+    disk.put("/p/mods/above/patches/other.json", "{\"target\": \"Other/File.byml\", \"ops\": []}");
+    disk.put("/p/mods/below/patches/size.json", size_patch("Enemy_Octorok", 10));
+    let made = ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 1, "an unrelated file above, and the mod below: the plan is taken");
+    assert_eq!(size_in(&made, "Item_Boots_Iron"), Some(5));
+    // (the mod above changes the file it read: run again, its patch made of the new value)
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 3));
+    let made = ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 2);
+    assert_eq!(size_in(&made, "Item_Boots_Iron"), Some(3));
+    // (a whole copy above of the file, then the game's own file of another size: each runs it again)
+    disk.put(format!("/p/mods/above/romfs/{ACTOR_INFO}"), table(&["Enemy_Octorok", "Item_Boots_Iron", "Extra"]));
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 3);
+    disk.remove_file(Path::new(&format!("/p/mods/above/romfs/{ACTOR_INFO}")));
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 4, "the copy gone");
+    rom.game.insert(ACTOR_INFO.to_owned(), table(&["Enemy_Octorok", "Item_Boots_Iron", "Enemy_Keese"]));
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 5, "the game's file changed");
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 5);
+}
+
+/// The view of a file with every layer over it is the file the merge serves for the same layers: a whole copy lower
+/// in the list over the patches above it, then its own and later patches in their order.
+#[test]
+fn the_view_of_every_layer_is_the_merged_file() {
+    use crate::services::served::Served as _;
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "c");
+    disk.put("/p/mods/c/patches/size.json", size_patch("Enemy_Octorok", 2));
+    files_mod(&disk, "a");
+    disk.put(format!("/p/mods/a/romfs/{ACTOR_INFO}"), table(&["Enemy_Octorok", "Enemy_Keese", "Item_Boots_Iron"]));
+    disk.put("/p/mods/a/patches/size.json", size_patch("Enemy_Octorok", 4));
+    files_mod(&disk, "b");
+    disk.put("/p/mods/b/patches/a.json", size_patch("Enemy_Keese", 6));
+    disk.put("/p/mods/b/patches/b.json", size_patch("Enemy_Octorok", 8));
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/c\",\"on\":true},{\"id\":\"local/a\",\"on\":true},{\"id\":\"local/b\",\"on\":true}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let layers = content::layers::Layers::new();
+    l.publish_layers(&layers, Some(&rom), None);
+    let merged = served(&layers, &disk, ACTOR_INFO).expect("the merged table");
+    let sources = l.layer_sources();
+    let view = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources);
+    let seen = view.file(ACTOR_INFO).expect("the view's table");
+    assert_eq!(*seen, merged, "the view is the merged file");
+    assert_eq!((size_in(&seen, "Enemy_Octorok"), size_in(&seen, "Enemy_Keese")), (Some(8), Some(6)));
+    // (the view over the first two layers: a's copy and patch, c's patch taken by a's copy)
+    let view = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources[..2]);
+    let seen = view.file(ACTOR_INFO).unwrap();
+    assert_eq!((size_in(&seen, "Enemy_Octorok"), size_in(&seen, "Enemy_Keese")), (Some(4), Some(1)));
+}
+
+/// The plan's key holds the `content.read` grant: an optional one granted after a start runs the module again (the plan
+/// it made without reads is not kept), and taking it back never takes the plan made with it.
+#[test]
+fn a_kept_plan_is_not_used_once_content_read_is_granted_or_taken_back() {
+    let disk = Arc::new(MemDisk::new());
+    disk.put(
+        "/p/mods/me/reader/mod.toml",
+        "id = \"me/reader\"\nname = \"r\"\nversion = \"1.0.0\"\napi = \"0.3\"\nruntime = \"js\"\nmultiplayer = \
+         \"all\"\ncontent = \"content.js\"\npermissions = [\"content.patch\"]\noptionalPermissions = [\"content.read\"]\n",
+    );
+    disk.put("/p/mods/me/reader/content.js", format!("patch {}", size_patch("Enemy_Octorok", 3)));
+    let grant =
+        |g: &str| disk.put("/p/profile.json", format!("{{\"mods\":[{{\"id\":\"me/reader\",\"granted\":[{g}]}}]}}"));
+    let rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let start = |run: &mut Declares| {
+        let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        assert_eq!(l.content_stage(&mut stage, run, rom.stage()), 1);
+    };
+    grant("\"content.patch\"");
+    start(&mut run);
+    start(&mut run);
+    assert_eq!(run.ran.len(), 1, "the kept plan is used while the grants are the same");
+    grant("\"content.patch\", \"content.read\"");
+    start(&mut run);
+    assert_eq!(run.ran.len(), 2, "content.read granted: the module runs again, with its reads");
+    start(&mut run);
+    assert_eq!(run.ran.len(), 2);
+    // (taken back: the key is the first plan's again, made without reads, never the one made with them)
+    grant("\"content.patch\"");
+    start(&mut run);
+    assert_eq!(run.ran.len(), 2, "content.read taken back: the plan made without it is taken");
+    disk.put("/p/mods/me/reader/content.js", format!("patch {}", size_patch("Enemy_Octorok", 4)));
+    start(&mut run);
+    grant("\"content.patch\", \"content.read\"");
+    start(&mut run);
+    assert_eq!(run.ran.len(), 4, "a plan made without content.read is not taken once it is granted");
+}
+
+/// A map looked for in every `Banc/` folder notes each folder's listing once, not each file it looked for: a module
+/// that reads many maps keeps a read set far under `content::plan::READS`. A map file put in a folder later still
+/// reads otherwise.
+#[test]
+fn a_read_through_many_maps_notes_each_folder_once() {
+    let disk = Arc::new(MemDisk::new());
+    let mut rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
+    for f in 0..120 {
+        rom.game.insert(format!("Banc/F{f}/F{f}.bin"), b"x".to_vec());
+    }
+    let view = |rom: &DiskRom| super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &[]);
+    let first = view(&rom);
+    // (100 maps with no placement file: each looked for in all 120 folders, twice, 24000 files)
+    for m in 0..100 {
+        let read = crate::services::served::placements(&first, &format!("M{m}"), None, None, false);
+        assert!(read.unwrap().is_none());
+    }
+    let reads = first.take_reads();
+    assert_eq!(reads.len(), 121, "each folder's listing and Banc/'s");
+    assert_eq!(view(&rom).changed(&reads), None, "nothing changed");
+    rom.game.insert("Banc/F7/M3_Static.bcett.byml.zs".to_owned(), b"x".to_vec());
+    assert_eq!(view(&rom).changed(&reads), Some("Banc/F7/"), "a map file put in later: its folder reads otherwise");
+}
+
+/// The view's tables are the game's and those the layers above add: a newer version of a table a mod above ships is
+/// the one read, as the game's reader reads it, and the listing is noted.
+#[test]
+fn the_view_reads_a_newer_table_a_mod_above_ships() {
+    use crate::services::host::{ReadJob, StageReader as _};
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "a");
+    disk.put("/p/mods/a/romfs/RSDB/ActorInfo.Product.110.rstbl.byml.zs", table(&["Enemy_Octorok", "Enemy_Keese"]));
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/a\",\"on\":true}]}");
+    let rom = boots_game(&disk);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let sources = l.layer_sources();
+    let keese = ReadJob::Row { table: "ActorInfo".to_owned(), key: "Enemy_Keese".to_owned() };
+    let game = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &[]);
+    assert_eq!(game.read(&keese).unwrap(), None, "the game's own version has no such row");
+    let above = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources);
+    assert!(above.read(&keese).unwrap().is_some(), "the mod above's version 110 is read");
+    let reads = above.take_reads();
+    assert!(reads.iter().any(|r| r.target == "RSDB/"), "the tables' listing is noted");
+    assert!(reads.iter().any(|r| r.target.ends_with("Product.110.rstbl.byml.zs")));
+}
+
+/// A table only a mod above adds is read by name, as the game's reader reads it (`longshot-game::reader`'s
+/// `a_table_a_mods_layer_adds_is_read`, the same table): both find the tables by `served::table_files`.
+#[test]
+fn a_table_a_mod_above_adds_is_read_by_both_readers() {
+    use crate::services::host::{ReadJob, StageReader as _};
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "a");
+    disk.put("/p/mods/a/romfs/RSDB/ModTable.Product.100.rstbl.byml.zs", table(&["Mod_Row"]));
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/a\",\"on\":true}]}");
+    let rom = boots_game(&disk);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let sources = l.layer_sources();
+    let job = ReadJob::Row { table: "ModTable".to_owned(), key: "Mod_Row".to_owned() };
+    let game = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &[]);
+    assert_eq!(game.read(&job).unwrap_err().0, crate::error::ErrorClass::UnknownName, "the game has no such table");
+    let above = super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources);
+    assert!(above.read(&job).unwrap().is_some(), "the mod above's new table is read");
+}
+
+/// A kept plan is not taken on another game build, though every file it read keeps its size: a game update reads
+/// otherwise with no game file read.
+#[test]
+fn a_game_update_that_keeps_the_files_sizes_runs_the_reader_again() {
+    let disk = Arc::new(MemDisk::new());
+    ordered_mods(&disk);
+    let mut rom = boots_game(&disk);
+    rom.build = "0123abcd".to_owned();
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let runs = |run: &Declares| run.ran.iter().filter(|r| *r == "me/reader").count();
+    ordered_start(&disk, &rom, &mut run);
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 1, "the same game: the plan is taken");
+    rom.build = "4567cdef".to_owned();
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 2, "another build of the game: its module runs again");
+    ordered_start(&disk, &rom, &mut run);
+    assert_eq!(runs(&run), 2);
+}
+
+/// A map is found where the merge serves it: an asset patch of it in an earlier `Banc/` folder whose game file is not
+/// there serves nothing (the merge passes over it), so the map's file in a later folder is the one read. The patch is
+/// in what was read: changed, it reads otherwise.
+#[test]
+fn an_asset_patch_that_serves_nothing_does_not_hide_a_map() {
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "a");
+    let patch = "/p/mods/a/romfs/Banc/F1/M_Dynamic.bcett.byml.zs.lspatch";
+    disk.put(patch, "not a patch of this game");
+    disk.put("/p/profile.json", "{\"mods\":[{\"id\":\"local/a\",\"on\":true}]}");
+    let mut rom = DiskRom { disk: Arc::clone(&disk), ..Default::default() };
+    rom.game.insert("Banc/F1/Other.bin".to_owned(), b"x".to_vec());
+    rom.game.insert("Banc/F2/M_Dynamic.bcett.byml.zs".to_owned(), b"x".to_vec());
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    let sources = l.layer_sources();
+    let view = |rom: &DiskRom| super::view::StageView::new(rom.stage(), Arc::clone(&disk) as Arc<dyn Disk>, &sources);
+    let first = view(&rom);
+    let files = crate::services::served::map_files(&first, "M").unwrap();
+    assert_eq!(files, [("dynamic", "Banc/F2/M_Dynamic.bcett.byml.zs".to_owned())], "the later folder's, as merged");
+    let reads = first.take_reads();
+    assert!(reads.iter().any(|r| r.target == "Banc/F1/M_Dynamic.bcett.byml.zs"), "the patch's path is read");
+    assert_eq!(view(&rom).changed(&reads), None);
+    disk.put(patch, "another patch, of another size");
+    assert_eq!(view(&rom).changed(&reads), Some("Banc/F1/M_Dynamic.bcett.byml.zs"), "the patch changed");
+}
+
+/// The modules of one staging pass share the patch folders read: two readers below a mod read its patch once.
+#[test]
+fn a_staging_pass_reads_each_patch_file_once() {
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    let perms = "\"content.read\", \"content.patch\"";
+    content_mod(&disk, "me/b", "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}", perms);
+    content_mod(&disk, "me/c", "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}", perms);
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/b\",\"granted\":[\"content.read\",\
+         \"content.patch\"]},{\"id\":\"me/c\",\"granted\":[\"content.read\",\"content.patch\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 2);
+    assert_eq!(reads_of(&run), ["5", "5"]);
+    let above = Path::new("/p/mods/above/patches/size.json");
+    let n = rom.host_reads.lock().unwrap().iter().filter(|p| p.as_path() == above).count();
+    assert_eq!(n, 1, "read once for both modules");
+}
+
+/// A pass indexes each patch folder by its patches' targets, read alone: a module's read parses only the patches of
+/// the file it reads, and a kept plan's check (which hashes their texts) parses none.
+#[test]
+fn a_staging_pass_parses_only_the_patches_a_read_needs() {
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    for n in 0..3 {
+        disk.put(
+            format!("/p/mods/above/patches/other{n}.json"),
+            format!(
+                "{{\"target\": \"UI/other{n}.bgyml\", \"ops\": [{{\"op\": \"set\", \"path\": \"A\", \"value\": 1}}]}}"
+            ),
+        );
+    }
+    let perms = "\"content.read\", \"content.patch\"";
+    content_mod(&disk, "me/b", "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}", perms);
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/b\",\"granted\":[\"content.read\",\
+         \"content.patch\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let parsed = || super::view::PARSED.with(std::cell::Cell::get);
+    let stage = |run: &mut Declares| {
+        let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+        let mut l = Loader::new(config(&disk, &[]));
+        l.scan();
+        let before = parsed();
+        assert_eq!(l.content_stage(&mut services, run, rom.stage()), 1);
+        parsed() - before
+    };
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    assert_eq!(stage(&mut run), 1, "the actor table's patch alone");
+    assert_eq!(reads_of(&run), ["5"]);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    assert_eq!(stage(&mut run), 0, "the kept plan's check parses no patch");
+    assert!(run.ran.is_empty(), "its plan was kept");
+}
+
 // ---- hot reload's rebuild of the layers
 
 /// The game's parts a rebuild needs, over the test's disk and layers.
@@ -2951,13 +3403,16 @@ impl super::LayersHost for TestLayers {
     fn rom(&self) -> &dyn content::merge::Rom {
         &self.rom
     }
+    fn stage_rom(&self) -> Arc<dyn content::merge::Rom> {
+        self.rom.stage()
+    }
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         None
     }
     fn stage(&self, loader: &mut Loader, id: &str) -> bool {
         let mut stage = Services::for_tests(Arc::clone(&self.rom.disk) as Arc<dyn Disk>);
         let mut run = Declares { disk: Arc::clone(&self.rom.disk), ran: Vec::new() };
-        loader.content_stage_one(&mut stage, &mut run, &self.rom, id)
+        loader.content_stage_one(&mut stage, &mut run, self.rom.stage(), id)
     }
 }
 
@@ -3428,7 +3883,7 @@ fn a_content_mods_changed_module_runs_again_and_its_outputs_are_served() {
     let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
     let mut l = Loader::new(config(&disk, &[]));
     l.scan();
-    assert_eq!(l.content_stage(&mut stage, &mut run, &rom), 1);
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
     l.publish_layers(&LAYERS, Some(&rom), None);
     l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
     let main = MainThread::for_tests();
@@ -3444,6 +3899,333 @@ fn a_content_mods_changed_module_runs_again_and_its_outputs_are_served() {
     let more = services.content_resolve(&ModId::new("x/y"), "mooki/boots:more").expect("its new declaration resolves");
     assert_eq!(services.content_resolve(&ModId::new("x/y"), "mooki/boots:boots"), Some(first));
     assert!(served(&LAYERS, &disk, &format!("Pack/Actor/{more}.pack.zs")).is_some(), "its pack served anew");
+}
+
+/// Hot reload of a mod above a content module that read a file the change touches runs that module again: what it
+/// declares from the new read is served.
+#[test]
+fn hot_reload_runs_a_reader_below_a_changed_mod_again() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    ordered_mods(&disk);
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let table = served(&LAYERS, &disk, ACTOR_INFO).unwrap();
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(5));
+    // (the mod above, a folder of files with no module, changes the size the reader read)
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 2));
+    assert!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/above")]).is_some());
+    let table = served(&LAYERS, &disk, ACTOR_INFO).unwrap();
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(2), "the reader ran again and its new patch is served");
+    assert_eq!(size_in(&table, "Enemy_Octorok"), Some(9), "the mod below still wins");
+}
+
+/// The content stage's declarations, each module's plan, in their order.
+fn plans(l: &Loader) -> Vec<(String, String)> {
+    l.content_kept.iter().map(|(m, c)| (m.as_str().to_owned(), c.plan())).collect()
+}
+
+/// Hot reload whose rebuild holds a path back (here: the size table cannot be checked, every changed file is held) with
+/// content modules staged anew: none of what they staged is published. Every module's outputs and declarations are as
+/// before the reload, a reader whose module fails on the new whole copy above it included, the old files stay served,
+/// and the restart is offered.
+#[test]
+fn hot_reload_that_holds_a_path_publishes_none_of_its_content_stage() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put(format!("/p/mods/above/romfs/{ACTOR_INFO}"), table(&["Enemy_Octorok", "Item_Boots_Iron"]));
+    content_mod(&disk, "me/reader", "named {\"from\": \"Enemy_Octorok\"}", "\"content.read\", \"content.add\"");
+    content_mod(&disk, "mooki/boots", "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}", "\"content.add\"");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/reader\",\"granted\":[\"content.read\",\
+         \"content.add\"]},{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 2);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let other = ModId::new("x/y");
+    let size1 = services.content_resolve(&other, "me/reader:size1").expect("the reader's item");
+    let boots = services.content_resolve(&other, "mooki/boots:boots").expect("the boots");
+    let outs = [row(&l, "me/reader").content_out.clone(), row(&l, "mooki/boots").content_out.clone()];
+    let kept = plans(&l);
+    let table = served(&LAYERS, &disk, ACTOR_INFO);
+    assert_eq!(l.changed(), 0);
+    // (the whole copy above replaced by one the reader's module fails on, and a second item for the boots, while every
+    // changed file is held)
+    l.start_sizes = Some(None);
+    disk.put(format!("/p/mods/above/romfs/{ACTOR_INFO}"), "not a table");
+    disk.put(
+        "/p/mods/mooki/boots/content.js",
+        "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}\nitem {\"id\": \"more\", \"from\": \"Item_Boots_Iron\"}",
+    );
+    let roots = [PathBuf::from("/p/mods/above"), PathBuf::from("/p/mods/mooki/boots")];
+    assert_eq!(l.hot_layers(&mut services, &roots), None, "held: the reload waits");
+    assert_eq!(served(&LAYERS, &disk, ACTOR_INFO), table, "the old copy is served");
+    assert_eq!(services.content_resolve(&other, "me/reader:size1"), Some(size1), "the failed reader's declarations");
+    assert_eq!(services.content_resolve(&other, "mooki/boots:boots"), Some(boots.clone()));
+    assert_eq!(services.content_resolve(&other, "mooki/boots:more"), None, "nothing staged now is declared");
+    assert_eq!(
+        [row(&l, "me/reader").content_out.clone(), row(&l, "mooki/boots").content_out.clone()],
+        outs,
+        "the outputs from before"
+    );
+    assert_eq!(plans(&l), kept, "the stage's declarations from before");
+    assert!(served(&LAYERS, &disk, &format!("Pack/Actor/{boots}.pack.zs")).is_some(), "the boots' pack still served");
+    assert_ne!(l.changed(), 0, "the restart is offered");
+}
+
+/// Hot reload that holds a path while a content module is staged anew publishes no file either: a change above a reader
+/// that fits (its patch on the actor table) waits with the unrelated file that does not, so the reader's declarations
+/// stay those of the table served (review F20). Once nothing is held, both are published together.
+#[test]
+fn hot_reload_that_holds_one_path_publishes_no_file_a_reader_read() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    content_mod(&disk, "me/reader", "named {\"from\": \"Enemy_Octorok\"}", "\"content.read\", \"content.add\"");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/reader\",\"granted\":[\"content.read\",\
+         \"content.add\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let other = ModId::new("x/y");
+    let size = |services: &Services| {
+        (services.content_resolve(&other, "me/reader:size5"), services.content_resolve(&other, "me/reader:size7"))
+    };
+    let five = size(&services).0.expect("the reader's item of the table served");
+    let table = || served(&LAYERS, &disk, ACTOR_INFO).expect("the actor table");
+    assert_eq!(size_in(&table(), "Enemy_Octorok"), Some(5));
+    assert_eq!(l.changed(), 0);
+    // (the patch above changed, which fits, and a file of its own added, which is held)
+    l.hold_only = Some(vec!["UI/big.bin".to_owned()]);
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 7));
+    disk.put("/p/mods/above/romfs/UI/big.bin", "big");
+    let above = [PathBuf::from("/p/mods/above")];
+    assert_eq!(l.hot_layers(&mut services, &above), None, "nothing rebuilt: the reload waits");
+    assert_eq!(size_in(&table(), "Enemy_Octorok"), Some(5), "the table the reader's declarations were made of");
+    assert!(served(&LAYERS, &disk, "UI/big.bin").is_none(), "the held file is not served");
+    assert_eq!(size(&services), (Some(five), None), "the reader's declarations from before");
+    assert_ne!(l.changed(), 0, "the restart is offered");
+    // (nothing held: the next reload publishes both, the reader staged again)
+    l.hold_only = None;
+    disk.put("/p/mods/above/romfs/UI/new.bin", "new");
+    assert!(l.hot_layers(&mut services, &above).is_some_and(|n| n > 0));
+    assert_eq!(size_in(&table(), "Enemy_Octorok"), Some(7));
+    assert_eq!(served(&LAYERS, &disk, "UI/big.bin").as_deref(), Some(&b"big"[..]));
+    let (gone, seven) = size(&services);
+    assert!(gone.is_none() && seven.is_some(), "the reader's declarations of the table served now");
+    assert_eq!(l.changed(), 0, "nothing waits");
+}
+
+/// Hot reload whose rebuild holds nothing publishes its content stage live, and stages again the modules a reload that
+/// held a path left waiting: their content is published once nothing is held, and the restart is no longer offered.
+#[test]
+fn hot_reload_that_holds_nothing_publishes_its_content_stage_live() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    content_mod(&disk, "mooki/boots", "item {\"id\": \"boots\", \"from\": \"Item_Boots_Iron\"}", "\"content.add\"");
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"mooki/boots\",\"granted\":[\"content.add\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let other = ModId::new("x/y");
+    let boots = [PathBuf::from("/p/mods/mooki/boots")];
+    let item = |n: &str| format!("item {{\"id\": \"{n}\", \"from\": \"Item_Boots_Iron\"}}");
+    // (a second item, nothing held: declared and served at once)
+    disk.put("/p/mods/mooki/boots/content.js", format!("{}\n{}", item("boots"), item("more")));
+    assert!(l.hot_layers(&mut services, &boots).is_some_and(|n| n > 0));
+    let more = services.content_resolve(&other, "mooki/boots:more").expect("declared at once");
+    assert!(served(&LAYERS, &disk, &format!("Pack/Actor/{more}.pack.zs")).is_some(), "its pack served at once");
+    assert_eq!(l.changed(), 0, "no restart offered");
+    // (a third while every changed file is held: it waits, offered)
+    l.start_sizes = Some(None);
+    disk.put("/p/mods/mooki/boots/content.js", format!("{}\n{}\n{}", item("boots"), item("more"), item("third")));
+    assert_eq!(l.hot_layers(&mut services, &boots), None, "held: the reload waits");
+    assert_eq!(services.content_resolve(&other, "mooki/boots:third"), None);
+    assert_ne!(l.changed(), 0, "the restart is offered");
+    // (the table no longer checked: a change of the mod above, nothing held, stages the waiting module again)
+    l.start_sizes = None;
+    disk.put("/p/mods/above/romfs/UI/new.bin", "new");
+    assert!(l.hot_layers(&mut services, &[PathBuf::from("/p/mods/above")]).is_some_and(|n| n > 0));
+    let third = services.content_resolve(&other, "mooki/boots:third").expect("staged again and declared");
+    assert!(served(&LAYERS, &disk, &format!("Pack/Actor/{third}.pack.zs")).is_some());
+    assert_eq!(l.changed(), 0, "nothing waits");
+}
+
+/// A mod switched while the game runs that changes a file a content module below it read waits for the next start: one
+/// turned on is not served, one turned off stays served; a mod that changes nothing it read is switched at once.
+#[test]
+fn a_switch_that_changes_what_a_reader_read_waits_for_the_next_start() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    files_mod(&disk, "late");
+    disk.put("/p/mods/late/patches/size.json", size_patch("Enemy_Octorok", 3));
+    files_mod(&disk, "plain");
+    disk.put("/p/mods/plain/romfs/UI/plain.bin", "plain");
+    content_mod(
+        &disk,
+        "me/reader",
+        "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}",
+        "\"content.read\", \"content.patch\"",
+    );
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"local/late\",\"on\":false},{\"id\":\"local/plain\",\
+         \"on\":false},{\"id\":\"me/reader\",\"granted\":[\"content.read\",\"content.patch\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    for _ in 0..2 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    let table = served(&LAYERS, &disk, ACTOR_INFO).unwrap();
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(5));
+    switch(&mut l, &main, &mut services, &mut s, "local/plain", true);
+    assert_eq!(served(&LAYERS, &disk, "UI/plain.bin").as_deref(), Some(&b"plain"[..]), "{}", note(&l, "local/plain"));
+    switch(&mut l, &main, &mut services, &mut s, "local/late", true);
+    assert!(note(&l, "local/late").contains("a content module read"), "{}", note(&l, "local/late"));
+    assert_eq!(served(&LAYERS, &disk, ACTOR_INFO).as_ref(), Some(&table), "late's patch is not served");
+    switch(&mut l, &main, &mut services, &mut s, "local/above", false);
+    assert_eq!(served(&LAYERS, &disk, ACTOR_INFO).as_ref(), Some(&table), "above's patch stays served");
+    assert_ne!(l.changed(), 0, "the restart is offered");
+}
+
+/// A content module that read more files than a plan keeps has no read set: it counts as having read every file, so
+/// a switch of a mod above it waits for the next start, whatever the mod changes.
+#[test]
+fn a_switch_above_a_reader_past_the_read_limit_waits_for_the_next_start() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "plain");
+    disk.put("/p/mods/plain/romfs/UI/plain.bin", "plain");
+    content_mod(
+        &disk,
+        "me/reader",
+        "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}",
+        "\"content.read\", \"content.patch\"",
+    );
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/plain\",\"on\":false},{\"id\":\"me/reader\",\"granted\":[\"content.read\",\
+         \"content.patch\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 1);
+    // (its module read past the limit: as the stage keeps it, with no read set)
+    let reader = ModId::new("me/reader");
+    let kept = &mut l.content_kept.iter_mut().find(|(m, _)| *m == reader).unwrap().1;
+    let many = (0..=content::plan::READS).map(|n| content::plan::Read { target: format!("UI/f{n}.bin"), view: 0 });
+    assert!(!kept.set_reads(many.collect()));
+    assert!(kept.reads().is_empty() && kept.reads_over());
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let mut s = Scripts::default();
+    for _ in 0..2 {
+        l.frame(&main, &mut services, &mut s);
+    }
+    switch(&mut l, &main, &mut services, &mut s, "local/plain", true);
+    assert!(note(&l, "local/plain").contains("a content module read"), "{}", note(&l, "local/plain"));
+    assert_eq!(served(&LAYERS, &disk, "UI/plain.bin"), None, "plain's file waits");
+}
+
+/// Hot reload of two changed mods with a content module between them stages in the list's order: the lower changed
+/// module reads what the one between made anew, never its outputs from before.
+#[test]
+fn hot_reload_restages_changed_and_reading_mods_in_the_lists_order() {
+    static LAYERS: content::layers::Layers = content::layers::Layers::new();
+    let disk = Arc::new(MemDisk::new());
+    files_mod(&disk, "above");
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 5));
+    let perms = "\"content.read\", \"content.patch\"";
+    // (b: the Boots' Size from the Octorok's; c, changed too: the Octorok's from the Boots')
+    content_mod(&disk, "me/b", "copy {\"from\": \"Enemy_Octorok\", \"to\": \"Item_Boots_Iron\"}", perms);
+    content_mod(&disk, "me/c", "copy {\"from\": \"Item_Boots_Iron\", \"to\": \"Enemy_Octorok\"}", perms);
+    disk.put(
+        "/p/profile.json",
+        "{\"mods\":[{\"id\":\"local/above\",\"on\":true},{\"id\":\"me/b\",\"granted\":[\"content.read\",\
+         \"content.patch\"]},{\"id\":\"me/c\",\"granted\":[\"content.read\",\"content.patch\"]}]}",
+    );
+    let rom = boots_game(&disk);
+    let mut stage = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    let mut run = Declares { disk: Arc::clone(&disk), ran: Vec::new() };
+    let mut l = Loader::new(config(&disk, &[]));
+    l.scan();
+    assert_eq!(l.content_stage(&mut stage, &mut run, rom.stage()), 2);
+    l.publish_layers(&LAYERS, Some(&rom), None);
+    l.set_layers_host(Box::new(TestLayers { layers: &LAYERS, rom: boots_game(&disk) }));
+    let main = MainThread::for_tests();
+    let mut services = Services::for_tests(Arc::clone(&disk) as Arc<dyn Disk>);
+    l.start(&main, &mut services);
+    let table = served(&LAYERS, &disk, ACTOR_INFO).unwrap();
+    assert_eq!((size_in(&table, "Item_Boots_Iron"), size_in(&table, "Enemy_Octorok")), (Some(5), Some(5)));
+    disk.put("/p/mods/above/patches/size.json", size_patch("Enemy_Octorok", 2));
+    let changed = [PathBuf::from("/p/mods/above"), PathBuf::from("/p/mods/me/c")];
+    assert!(l.hot_layers(&mut services, &changed).is_some());
+    let table = served(&LAYERS, &disk, ACTOR_INFO).unwrap();
+    assert_eq!(size_in(&table, "Item_Boots_Iron"), Some(2), "b read the new 2");
+    assert_eq!(size_in(&table, "Enemy_Octorok"), Some(2), "c read b's new outputs, staged after b");
 }
 
 #[test]
@@ -5526,6 +6308,9 @@ impl super::LayersHost for Threaded {
             open = cv.wait(open).unwrap();
         }
         &self.inner.rom
+    }
+    fn stage_rom(&self) -> Arc<dyn content::merge::Rom> {
+        self.inner.stage_rom()
     }
     fn sizes(&self) -> Option<&dyn content::restbl::SizeHost> {
         None

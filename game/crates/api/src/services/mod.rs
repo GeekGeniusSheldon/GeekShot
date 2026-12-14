@@ -88,6 +88,7 @@ pub mod recordings;
 pub mod renderer_reasons;
 pub mod restart_note;
 pub mod rules;
+pub mod served;
 pub mod settings_host;
 mod settings_push;
 pub mod shared;

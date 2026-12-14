@@ -2,13 +2,18 @@
 //! game's loader runs it (`api::loader::stage`): the same services (`content_begin`, `content_end`), the script
 //! crate's content runtime, and the content crate's outputs. What is the fake game's own is the RomFS the outputs name
 //! (the default one `mod test` has always had: [`ROMFS`]), and that nothing is written: a test reads the
-//! outputs (`game.content`: `{ names, results, plan, outputs, problems, error }`).
+//! outputs (`game.content`: `{ names, results, plan, outputs, problems, error }`). The module's sync reads
+//! (`read.placementsSync`, `rowSync`, `mapParamSync`) answer from the test's data (`game.contentData`), as its entry's
+//! reads do: the fake game has no list of mods above the module, so they see the data as the test wrote it.
 
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use api::ModId;
 use api::script::{ContentModule, ContentRunner};
 use api::services::Services;
+use api::services::host::{ContentReader, ReaderStage, StageReader};
 use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, OutputFile};
 use serde_json::{Map, Value as J, json};
 
@@ -64,9 +69,11 @@ fn failed(why: &str) -> J {
 }
 
 /// One mod's content stage: its module run (its grants started by the caller, as the loader checks them), its
-/// declarations kept in `services` for its scripts, and its outputs made.
+/// declarations kept in `services` for its scripts, and its outputs made. `reader` answers its sync reads.
+#[allow(clippy::too_many_arguments)]
 pub fn stage(
     services: &Services,
+    reader: Arc<dyn ContentReader>,
     id: &ModId,
     root: &Path,
     module: &str,
@@ -75,6 +82,8 @@ pub fn stage(
     actors: Option<&[String]>,
 ) -> J {
     services.content_begin(id, lang, allow_saved);
+    // (the module's sync reads answer from the test's data, as the entry's reads do: no mod is above it here)
+    services.content_reads(Some(Rc::new(ReaderStage(reader)) as Rc<dyn StageReader>));
     let mut runner = script::ContentModules::new(script::NATIVES);
     if let Err(why) = runner.run(services, &ContentModule { id, root, module, system: false }) {
         services.content_abort();

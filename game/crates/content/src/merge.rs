@@ -121,6 +121,11 @@ pub trait Rom {
     fn game_list(&self, rel: &str) -> Option<Vec<(String, bool)>>;
     /// A game file's size, `None` when the game has none.
     fn game_size(&self, rel: &str) -> Option<u64>;
+    /// What tells this game's RomFS from another's without reading a file: the game's build (a game update changes it,
+    /// whatever sizes its files keep). Empty by default (one game only).
+    fn game_build(&self) -> String {
+        String::new()
+    }
     /// A host file (a mod's, or one made in the cache) read whole, decoded when `zs`; `None` when it cannot be.
     fn host(&self, path: &Path, zs: bool) -> Option<Vec<u8>>;
     /// A host file's size, `None` when it is not a file. The default reads the file; a host that can say the size
@@ -218,6 +223,9 @@ impl Rom for HostRom {
     }
     fn game_size(&self, rel: &str) -> Option<u64> {
         host_sys::romfs::stat(&host_sys::romfs::case(rel)?)
+    }
+    fn game_build(&self) -> String {
+        host_sys::info::build_id().to_ascii_lowercase()
     }
     fn game_original(&self, rel: &str) -> Option<Vec<u8>> {
         let spelled = host_sys::romfs::case(rel)?;
@@ -1189,6 +1197,9 @@ impl Step<'_, '_, '_> {
             wrong.push(OpFailure { patch: i, op: 0, why });
         }
         let texts = fit.iter().any(|u| u.patch.kind == PatchKind::Texts);
+        // (a "where" resolved as it applied: its matches are what conflicts are read from)
+        let mut resolved: Vec<Option<Patch>> = Vec::new();
+        let mut unmatched: Vec<(usize, usize)> = Vec::new();
         let (made, failures) = if fit.is_empty() {
             (None, Vec::new())
         } else if flow {
@@ -1205,6 +1216,7 @@ impl Step<'_, '_, '_> {
                 Ok(mut doc) => {
                     let out = crate::patch::apply(&mut doc, &fit);
                     let made = if out.applied > 0 { doc.write().ok() } else { None };
+                    (resolved, unmatched) = (out.resolved, out.unmatched);
                     (made, out.failures)
                 }
                 Err(e) => {
@@ -1228,7 +1240,23 @@ impl Step<'_, '_, '_> {
         let mut failures: Vec<OpFailure> =
             failures.into_iter().map(|f| OpFailure { patch: index[f.patch], ..f }).collect();
         failures.append(&mut wrong);
-        for c in crate::patch::conflicts(&uses) {
+        let mut checked = uses.clone();
+        for (&i, p) in index.iter().zip(&resolved) {
+            if let Some(p) = p {
+                checked[i].patch = p;
+            }
+        }
+        for (k, op) in unmatched {
+            let p = &parts.patches[reads[index[k]].file];
+            let line = format!(
+                "{}'s {}: op {}'s \"where\" matches nothing in {target}",
+                (self.names)(p.layer),
+                p.name,
+                op + 1
+            );
+            self.say(&line);
+        }
+        for c in crate::patch::conflicts(&checked) {
             let (lose, win) = (parts.patches[reads[c.loser].file].layer, parts.patches[reads[c.winner].file].layer);
             let (a, b) = ((self.names)(lose), (self.names)(win));
             let words =
@@ -1828,8 +1856,16 @@ fn apply_quiet(base: &[u8], reads: &[&Read], parts: &Parts) -> Option<Vec<u8>> {
         .iter()
         .map(|r| PatchUse { patch: &r.patch, layer: i32::try_from(parts.patches[r.file].layer).unwrap_or(i32::MAX) })
         .collect();
+    apply_patches(base, &uses)
+}
+
+/// Typed patches applied to a BYML file as the merge applies them, in their order, with nothing said: the bytes made,
+/// `None` when `base` is no BYML file or no op applied. What the content stage's ordered view of a file is made with
+/// (`api::loader::view`), so a module's sync read sees what the merge would serve for the same layers.
+#[must_use]
+pub fn apply_patches(base: &[u8], uses: &[PatchUse<'_>]) -> Option<Vec<u8>> {
     let mut doc = Document::read(base).ok()?;
-    let out = crate::patch::apply(&mut doc, &uses);
+    let out = crate::patch::apply(&mut doc, uses);
     if out.applied == 0 {
         return None;
     }
@@ -2393,6 +2429,33 @@ mod tests {
         rom.put("/mods/3/romfs/Param/Octorok.bgyml", &byml(&[("Life", Node::Int(99))]));
         let served = run(&rom, &parts, &[(OCTOROK, 3, "/mods/3/romfs/Param/Octorok.bgyml")], &[OCTOROK]);
         assert_eq!(served[0], None, "its own copy is served as it is");
+    }
+
+    #[test]
+    fn relative_patches_stack_and_a_set_below_one_wins() {
+        let life = |texts: &[&str]| {
+            let rom = rebalance_game();
+            let mut parts = Parts::default();
+            for (i, text) in texts.iter().enumerate() {
+                let file = format!("patches/{i}.json");
+                let text = format!(
+                    r#"{{"target": "Param/Octorok.bgyml", "ops": [{{"op": "set", "path": "Life", "value": {text}}}]}}"#
+                );
+                patch(&rom, &mut parts, i + 1, &file, &text);
+            }
+            let layers = Layers::new();
+            let mut b = layers.builder();
+            let out = merge(&mut b, &parts, &rom, Path::new("/g/modcache"), &name);
+            let made = rom.host(b.find(&layers::key(OCTOROK)).unwrap().made().unwrap(), false).unwrap();
+            (field(&made, "Life"), out.counts[&1].conflict.clone())
+        };
+        // (the game's Life is 4)
+        assert_eq!(life(&[r#"{"$add": 2}"#, r#"{"$mul": 3}"#]), (Node::Int(18), String::new()), "both apply");
+        assert_eq!(life(&[r#"7"#, r#"{"$add": 1}"#]), (Node::Int(8), String::new()), "on top of the set above");
+        assert_eq!(
+            life(&[r#"{"$add": 1}"#, r#"7"#]),
+            (Node::Int(7), "Both mod1 and mod2 set Octorok.bgyml's Life: mod2's is used".to_owned())
+        );
     }
 
     #[test]

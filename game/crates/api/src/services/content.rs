@@ -13,6 +13,11 @@
 //! ([`Services::content_scripts`]), and the stage's declarations are features (`has()`) from then on. A saved flag is
 //! declared only by a mod that holds `save.flags` (`allow_saved`).
 //!
+//! **Sync reads.** The content module's `read.placementsSync`, `rowSync` and `mapParamSync` check their names as the
+//! entry's reads do and read at the call, through the [`StageReader`] the stage gives the running module
+//! ([`Services::content_reads`]): in the game, the loader's ordered view (the game's files with the changes of the mods
+//! above the module, `crate::loader::view`); in a mod's tests, the fake game's data.
+//!
 //! **Reads.** A call checks its names and queues the read; the reader thread ("lsmod-read", made at the first call)
 //! reads through the host's [`ContentReader`] and settles the Promise, which the script sees at a later frame. At most
 //! [`READ_QUEUE`] reads wait, every mod's together. A read whose answer the reader makes in parts (a map's placements)
@@ -20,6 +25,7 @@
 //! (woken by each settle that took answers), and stops a read whose promise was let go.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
@@ -30,7 +36,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::value::Json;
 
 use super::Services;
-use super::host::{ContentReader, PART_WAIT_BYTES, PartSink, PartStop, ReadJob};
+use super::host::{ContentReader, PART_WAIT_BYTES, PartSink, PartStop, ReadJob, StageReader};
 
 /// Reads waiting, every mod's together.
 pub const READ_QUEUE: usize = 64;
@@ -44,6 +50,8 @@ type ReadRequest = (ReadJob, Promise, fn(Promise, Json));
 #[derive(Default)]
 pub(crate) struct ContentService {
     running: Option<(ModId, content::plan::Content)>,
+    /// What the running module's sync reads read with.
+    stage_reader: Option<Rc<dyn StageReader>>,
     added: BTreeMap<ModId, content::plan::Content>,
     reader: Option<Sender<ReadRequest>>,
     waiting: Arc<Mutex<usize>>,
@@ -195,6 +203,12 @@ impl Services {
         self.content.borrow_mut().running = Some((id.clone(), c));
     }
 
+    /// What the running content module's sync reads (`read.*Sync`) read with, until its stage ends; `None`: they are
+    /// not available (NotAvailableError). Set after [`Services::content_begin`].
+    pub fn content_reads(&self, reader: Option<Rc<dyn StageReader>>) {
+        self.content.borrow_mut().stage_reader = reader;
+    }
+
     /// Whether a content stage has begun this session (one runs now, or one ended): the stage's declarations are
     /// features from then on.
     #[must_use]
@@ -207,6 +221,7 @@ impl Services {
     /// the session's names too).
     pub fn content_end(&self) -> Option<content::plan::Content> {
         let mut s = self.content.borrow_mut();
+        s.stage_reader = None;
         let (id, c) = s.running.take()?;
         s.names.write().unwrap_or_else(PoisonError::into_inner).insert(id.clone(), names_of(&c));
         s.added.insert(id, c.clone());
@@ -243,7 +258,9 @@ impl Services {
 
     /// The running stage ends with nothing kept: its module failed.
     pub fn content_abort(&self) {
-        self.content.borrow_mut().running = None;
+        let mut s = self.content.borrow_mut();
+        s.running = None;
+        s.stage_reader = None;
     }
 
     /// A mod's declarations let go: its outputs could not be made, so nothing of its content is in the game.
@@ -346,6 +363,26 @@ impl Services {
     fn named(&self, cx: &CallCx<'_>, s: &str) -> String {
         if s.contains(':') { self.content_resolve(cx.mod_id, s).unwrap_or_else(|| s.to_owned()) } else { s.to_owned() }
     }
+
+    /// A sync read of the content module's, read at the call by the stage's reader.
+    fn read_now(&self, job: &ReadJob) -> ApiResult<Json> {
+        // (the reader taken out of the borrow: it may take long, and nothing it does reaches the services)
+        let reader = self.content.borrow().stage_reader.clone();
+        let Some(reader) = reader else {
+            return Err(ApiError::not_available(
+                "content.read's sync reads (no reader of the game's data in this run)",
+            ));
+        };
+        // (kept as the reader's text, of any size: a map's placements reach 8 MiB as JSON, past what a value made from
+        // text holds, and the reader keeps each answer within its own limit; never a tree, whose keys are sorted, so
+        // the module's value is the async form's, key for key)
+        match reader.read(job) {
+            Ok(Some(text)) => Json::answer(&text)
+                .map_err(|e| ApiError::host(format!("content.read: the answer is no value: {}", e.message))),
+            Ok(None) => Ok(Json::null()),
+            Err((class, why)) => Err(ApiError::new(class, why)),
+        }
+    }
 }
 
 /// A read of a service's own (`longshot/progress`' placements), counted among the reads waiting until it is dropped:
@@ -431,6 +468,48 @@ fn label_ok(what: &str, s: &str) -> ApiResult<()> {
     Ok(())
 }
 
+impl Services {
+    /// `row`'s read, its names checked (an id of a mod's own actor resolved).
+    fn row_job(&self, cx: &CallCx<'_>, table: &str, key: &str) -> ApiResult<ReadJob> {
+        if !word_ok(table, 64, false) {
+            return Err(ApiError::argument("a table's name is 1 to 64 letters and digits, as ActorInfo"));
+        }
+        label_ok("a row's key", key)?;
+        Ok(ReadJob::Row { table: table.to_owned(), key: self.named(cx, key) })
+    }
+}
+
+/// `mapParam`'s read, its page checked.
+fn map_param_job(page: &str) -> ApiResult<ReadJob> {
+    if !word_ok(page, 63, true) {
+        return Err(ApiError::argument(
+            "a map page is a map's name, 1 to 63 letters, digits and _: KokiriForest_Child, InsideTheDekuTree",
+        ));
+    }
+    Ok(ReadJob::MapParam { page: page.to_owned() })
+}
+
+/// `placements`' read, its map and filter checked.
+fn placements_job(map: &str, options: &PlacementsOptions) -> ApiResult<ReadJob> {
+    if !word_ok(map, 63, true) {
+        return Err(ApiError::argument(
+            "a map's name is 1 to 63 letters, digits and _, as state().map names it: KokiriForest_Child",
+        ));
+    }
+    if options.param.as_deref().is_some_and(|p| !word_ok(p, 64, true)) {
+        return Err(ApiError::argument("a parameter's key is 1 to 64 letters, digits and _, as Drop__DropActor"));
+    }
+    if options.actor.as_deref().is_some_and(|a| !word_ok(a, 63, true)) {
+        return Err(ApiError::argument("an actor's name is 1 to 63 letters, digits and _, as Obj_TreasureBox"));
+    }
+    Ok(ReadJob::Placements {
+        map: map.to_owned(),
+        param: options.param.clone(),
+        actor: options.actor.clone(),
+        whole: false,
+    })
+}
+
 impl ContentApi for Services {
     fn item(&self, _cx: &mut CallCx<'_>, def: &Json) -> ApiResult<String> {
         self.declare("item", def.as_str())
@@ -503,12 +582,12 @@ impl ContentReadApi for Services {
     }
 
     fn row(&self, cx: &mut CallCx<'_>, table: &str, key: &str, promise: Promise) -> ApiResult<()> {
-        if !word_ok(table, 64, false) {
-            return Err(ApiError::argument("a table's name is 1 to 64 letters and digits, as ActorInfo"));
-        }
-        label_ok("a row's key", key)?;
-        let key = self.named(cx, key);
-        self.read_enqueue(ReadJob::Row { table: table.to_owned(), key }, promise, resolve::content_read_row)
+        let job = self.row_job(cx, table, key)?;
+        self.read_enqueue(job, promise, resolve::content_read_row)
+    }
+
+    fn row_sync(&self, cx: &mut CallCx<'_>, table: &str, key: &str) -> ApiResult<Json> {
+        self.read_now(&self.row_job(cx, table, key)?)
     }
 
     fn text(
@@ -582,12 +661,11 @@ impl ContentReadApi for Services {
     }
 
     fn map_param(&self, _cx: &mut CallCx<'_>, page: &str, promise: Promise) -> ApiResult<()> {
-        if !word_ok(page, 63, true) {
-            return Err(ApiError::argument(
-                "a map page is a map's name, 1 to 63 letters, digits and _: KokiriForest_Child, InsideTheDekuTree",
-            ));
-        }
-        self.read_enqueue(ReadJob::MapParam { page: page.to_owned() }, promise, resolve::content_read_map_param)
+        self.read_enqueue(map_param_job(page)?, promise, resolve::content_read_map_param)
+    }
+
+    fn map_param_sync(&self, _cx: &mut CallCx<'_>, page: &str) -> ApiResult<Json> {
+        self.read_now(&map_param_job(page)?)
     }
 
     fn component(&self, cx: &mut CallCx<'_>, actor: &str, name: &str, promise: Promise) -> ApiResult<()> {
@@ -608,24 +686,11 @@ impl ContentReadApi for Services {
         options: &PlacementsOptions,
         promise: Promise,
     ) -> ApiResult<()> {
-        if !word_ok(map, 63, true) {
-            return Err(ApiError::argument(
-                "a map's name is 1 to 63 letters, digits and _, as state().map names it: KokiriForest_Child",
-            ));
-        }
-        if options.param.as_deref().is_some_and(|p| !word_ok(p, 64, true)) {
-            return Err(ApiError::argument("a parameter's key is 1 to 64 letters, digits and _, as Drop__DropActor"));
-        }
-        if options.actor.as_deref().is_some_and(|a| !word_ok(a, 63, true)) {
-            return Err(ApiError::argument("an actor's name is 1 to 63 letters, digits and _, as Obj_TreasureBox"));
-        }
-        let job = ReadJob::Placements {
-            map: map.to_owned(),
-            param: options.param.clone(),
-            actor: options.actor.clone(),
-            whole: false,
-        };
-        self.read_enqueue(job, promise, resolve::content_read_placements)
+        self.read_enqueue(placements_job(map, options)?, promise, resolve::content_read_placements)
+    }
+
+    fn placements_sync(&self, _cx: &mut CallCx<'_>, map: &str, options: &PlacementsOptions) -> ApiResult<Json> {
+        self.read_now(&placements_job(map, options)?)
     }
 }
 
