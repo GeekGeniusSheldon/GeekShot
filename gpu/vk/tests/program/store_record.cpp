@@ -293,6 +293,22 @@ TEST_CASE("a recorded store out of reach (not mounted, no access): the file kept
   }
 }
 
+TEST_CASE("a recorded store whose lookup fails (a link to itself on the way, as root too): out of reach, the file kept") {
+  Case c("unreachable-link-loop");
+  c.store(c.def);
+  const std::string before = cache_file(c.bin(), 0x12345678);
+  fs::create_directory_symlink(c.home / "loop", c.home / "loop");   // (its lookup: ELOOP, whoever asks)
+  const fs::path where = c.home / "loop" / "shader-store";
+  c.write_record(0x12345678, where.string());
+  const Out o = c.start();
+  SHOW(o);
+  CHECK(rd(c.bin()) == before);
+  CHECK(o.says("out of reach"));
+  CHECK(o["disk_on"] == "1");
+  CHECK(o["store_on"] == "1");
+  CHECK(o["lock_free"] == "1");
+}
+
 TEST_CASE("recorded stores that are not whole: the file kept, nothing made over them") {
   SUBCASE("an empty folder (a mount point)") {
     Case c("empty-mount-point");
