@@ -468,6 +468,9 @@ fn write(path: &Path, text: &str) -> bool {
 
 fn pending(path: &Path) -> bool {
     match std::fs::metadata(path) {
+        // A reusable marker is clean only after the writer flushed the journal line. An older writer's empty
+        // marker, a partial write and anything unreadable all mean we cannot name a program.
+        Ok(m) if m.is_file() && m.len() == 5 => std::fs::read(path).as_deref().ok() != Some(b"LSJ1+"),
         Ok(_) => true,
         Err(e) => e.kind() != std::io::ErrorKind::NotFound, // (cannot establish that the journal is safe to attribute)
     }
@@ -511,12 +514,23 @@ pub fn supervise(
 ) -> std::io::Result<(Option<i32>, Decision)> {
     let (journal_path, asked_path) = (cache.join(JOURNAL), cache.join(ASKED));
     let pending_path = cache.join(format!("{JOURNAL}.pending"));
-    let clear = || {
-        for p in [&journal_path, &pending_path, &asked_path] {
-            let _ = std::fs::remove_file(p);
+    let clear = || -> std::io::Result<()> {
+        for p in [&journal_path, &pending_path] {
+            if let Err(e) = std::fs::remove_file(p)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
         }
+        // The first attempt never reads a skip list. A retry publishes its own before using it.
+        let _ = std::fs::remove_file(&asked_path);
+        Ok(())
     };
-    clear();
+    // Never mark an earlier preparation's unfinished journal clean.
+    clear()?;
+    // Offer reuse to this preparation only. Older writers replace the marker with their own empty file.
+    // If the offer cannot be written the writer keeps the create/remove protocol.
+    let _ = write(&pending_path, "LSJ1+");
     let mut extra = vec!["--prepare-journal".to_string(), journal_path.to_string_lossy().into_owned()];
     if limit_s > 0 {
         extra.extend(["--prepare-entry-limit".to_string(), limit_s.to_string()]);
@@ -527,7 +541,7 @@ pub fn supervise(
         let mut code = match start(&args) {
             Ok(c) => c,
             Err(e) => {
-                clear();
+                let _ = clear();
                 return Err(e);
             }
         };
@@ -603,7 +617,7 @@ pub fn supervise(
             ));
         }
     }
-    clear();
+    let _ = clear();
     Ok((code, decision))
 }
 
@@ -907,8 +921,48 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_journal_must_be_removed_before_offering_reuse() {
+        let tmp = crate::scratch("supervisor-cleanup");
+        let marker = tmp.join(format!("{JOURNAL}.pending"));
+        std::fs::write(&marker, "!BUSY").unwrap();
+        // An unremovable journal path on every platform, including when tests run as root.
+        std::fs::create_dir(tmp.join(JOURNAL)).unwrap();
+        let result = supervise(|_| panic!("started with a stale journal"), &tmp, |_| {}, 240, Policy::default());
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(marker).unwrap(), b"!BUSY");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn an_unused_skip_list_does_not_block_preparation() {
+        let tmp = crate::scratch("supervisor-old-skip");
+        std::fs::create_dir(tmp.join(ASKED)).unwrap();
+        let (code, _) = supervise(|_| Ok(Some(0)), &tmp, |_| {}, 240, Policy::default()).unwrap();
+        assert_eq!(code, Some(0));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn only_a_complete_commit_clears_a_reused_marker() {
+        let tmp = crate::scratch("supervisor-mark");
+        let path = tmp.join("journal.pending");
+        assert!(!pending(&path));
+        for bytes in ["", "!BUSY", "LSJ1", "LSJ1+!", "LSJ1?", "LSJ1+"] {
+            std::fs::write(&path, bytes).unwrap();
+            assert_eq!(pending(&path), bytes != "LSJ1+", "{bytes:?}");
+        }
+        for (old, new) in [("LSJ1+", "!BUSY"), ("!BUSY", "LSJ1+")] {
+            for n in 1..new.len() {
+                std::fs::write(&path, format!("{}{}", &new[..n], &old[n..])).unwrap();
+                assert!(pending(&path), "{old} -> {new}, {n} bytes written");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
     fn an_incomplete_journal_names_no_program() {
-        for mode in ["pending", "torn", "exit"] {
+        for mode in ["pending", "busy", "torn", "exit"] {
             let tmp = crate::scratch(&format!("supervisor-incomplete-{mode}"));
             let (_, d) = supervise(
                 |extra| {
@@ -919,9 +973,12 @@ mod tests {
                         format!("run {DRIVER} 0\nb 1 graphics {DRIVER} {:016x} {:016x}\n{torn}", 17, 8),
                     )
                     .unwrap();
-                    if mode == "pending" {
-                        std::fs::write(format!("{}.pending", path.display()), "").unwrap();
-                    }
+                    let marker = match mode {
+                        "pending" => "",
+                        "busy" => "!BUSY",
+                        _ => "LSJ1+",
+                    };
+                    std::fs::write(format!("{}.pending", path.display()), marker).unwrap();
                     Ok(Some(if mode == "exit" { EXIT_JOURNAL_ERROR } else { -11 }))
                 },
                 &tmp,

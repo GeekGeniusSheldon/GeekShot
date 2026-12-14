@@ -27,6 +27,7 @@
 // (a signal, TerminateProcess, an unhandled exception, _Exit). No fsync or FlushFileBuffers: those are for a system that
 // dies, and would cost a disk write per shader. A .pending marker surrounds each write, so a crash during a write or a write
 // failure leaves the supervisor an indication that it cannot attribute the run. A partial last line is also incomplete.
+// A supervisor that understands a reusable marker asks for it. Earlier ones require the file to disappear after each line.
 //
 // Plain code with no Vulkan calls: gpu/vk/tests/prepare/prepare_journal.cpp compiles it alone.
 #pragma once
@@ -99,6 +100,14 @@ public:
         f_ = fopen(path.c_str(), "ab");
         if (!f_) return false;
         pending_ = path + ".pending";
+        // Only a supervisor that understands reuse leaves this record before starting us.
+        if (FILE* marker = fopen(pending_.c_str(), "r+b")) {
+            char bytes[6];
+            if (fread(bytes, 1, sizeof bytes, marker) == 5 && !ferror(marker) && !memcmp(bytes, "LSJ1+", 5))
+                marker_ = marker;
+            else
+                fclose(marker);
+        }
         vendor_ = vendor, driver_ = driver, seq_ = from;
         char b[96];
         snprintf(b, sizeof b, "run %04x %08x %llx\n", vendor, driver, (unsigned long long)from);
@@ -160,19 +169,32 @@ private:
         int64_t began_ms;
         uint64_t program;
     };
-    /// A marker exists before a write starts and until it has been flushed. A crash or failed write leaves it in place.
-    /// If a marker cannot be made, no journal write is attempted. Stop immediately on any error, before another call can
-    /// go unjournalled; the supervisor also treats this exit status as an incomplete journal. Under mu_.
+    /// Under mu_. Only a flushed line can clear the marker. Differ at both ends so a partial prefix write
+    /// in either direction cannot leave a clean record.
+    void mark(bool clean) {
+        if (marker_) {
+            constexpr char done[] = "LSJ1+", busy[] = "!BUSY";
+            static_assert(done[0] != busy[0] && done[4] != busy[4]);
+            if (fseek(marker_, 0, SEEK_SET) || fwrite(clean ? done : busy, 1, 5, marker_) != 5 ||
+                fflush(marker_) || ferror(marker_))
+                std::_Exit(kExitJournalError);
+        } else if (clean) {
+            if (remove(pending_.c_str()) != 0) std::_Exit(kExitJournalError);
+        } else {
+            FILE* marker = fopen(pending_.c_str(), "wb");
+            if (!marker || fclose(marker) != 0) std::_Exit(kExitJournalError);
+        }
+    }
+    /// Stop immediately on any error. The supervisor also treats this exit status as an incomplete journal.
     void put(const char* line) {
-        FILE* marker = fopen(pending_.c_str(), "wb");
-        if (!marker) std::_Exit(kExitJournalError);
-        if (fclose(marker) != 0) std::_Exit(kExitJournalError);
+        mark(false);
         const size_t n = strlen(line);
         if (fwrite(line, 1, n, f_) != n || fflush(f_) != 0 || ferror(f_)) std::_Exit(kExitJournalError);
-        if (remove(pending_.c_str()) != 0) std::_Exit(kExitJournalError);
+        mark(true);
     }
     mutable std::mutex mu_;
     FILE* f_ = nullptr;   // (never closed: the run ends through _Exit or TerminateProcess, and every line is flushed already)
+    FILE* marker_ = nullptr;  // (same lifetime as the journal)
     std::string pending_;
     uint32_t vendor_ = 0, driver_ = 0;
     uint64_t seq_ = 0;

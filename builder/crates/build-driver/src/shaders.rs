@@ -2377,6 +2377,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 echo '@@stage shaders Preparing shaders'
+[ "$(cat "$journal.pending")" = LSJ1+ ] || exit 7
 printf 'run 10de 0a0b0c0d %x\n' "$from" >> "$journal"
 if [ "$from" = 0 ]; then
   printf 'b 1 compute 10de 0a0b0c0d 00000000000000aa 0000000000000000\n' >> "$journal"

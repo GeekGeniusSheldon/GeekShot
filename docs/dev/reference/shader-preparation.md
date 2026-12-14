@@ -91,9 +91,13 @@ lock, before the driver is entered. `fflush` hands the line to the operating sys
 through the C runtime on Windows); from then on it is in the system's file cache and reaches the file however the
 process ends (a signal, `TerminateProcess`, an unhandled exception, `_Exit`). There is no `fsync` or
 `FlushFileBuffers`: a power loss is not covered, and would cost a disk write per shader. A reader skips a last line
-with no line end and treats the journal as incomplete. A `.pending` marker is created before each write and removed only
-after a successful flush. A write, flush or marker error ends the run with status 7; a surviving marker or incomplete line
-also prevents the supervisor from attributing the run to a program, even if the process died for another reason.
+with no line end and treats the journal as incomplete.
+
+The builder offers reuse by writing `LSJ1+` to the journal's `.pending` file before launch. The writer opens it once
+and flushes `!BUSY` to it before each line. Only after flushing the line does it write and flush `LSJ1+`. Older
+renderers or a writer started without this record create an empty marker for each line and remove it after the flush.
+The supervisor accepts an absent marker or the exact five bytes `LSJ1+`. Any other marker, an incomplete line or
+exit status 7 (a journal or marker error) prevents it from blaming a program for the failure.
 
 ## The run's arguments and exit statuses
 
@@ -132,7 +136,7 @@ start, so the run puts each marker back one start (`vk_draw.cpp` `prepare_restar
 |---|---|---|
 | 0 | | Done |
 | 3, or 4 | | Given up, as before |
-| 7, incomplete line, or pending marker | | Given up without attributing the run |
+| 7, incomplete line, or a marker other than `LSJ1+` (empty, `!BUSY`, torn) | | Given up without attributing the run |
 | 6 | the entry its `t` line names | That program is the culprit, "timed out" |
 | died, or stopped for 15 minutes of silence | entries of one program | That program is the culprit ("crashed"; "timed out" after silence) |
 | | entries of several programs (several threads were compiling) | Started again with those as suspects; all driver calls are serialized so a subsequent death has only one call open |

@@ -3,8 +3,19 @@
 // one gets through) write exactly the journal the supervisor's tests read; and the source journals the three driver calls.
 #include "self_run.h"
 #include "source_text.h"
-#include "gpu/vk/prepare_journal.h"
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+
+// Interrupt the first journal line after the writer has marked the file busy.
+static bool interrupt_run;
+static size_t journal_write(const void* ptr, size_t size, size_t count, FILE* f) {
+    if (interrupt_run && size == 1 && count >= 4 && !std::memcmp(ptr, "run ", 4)) std::_Exit(17);
+    return std::fwrite(ptr, size, count, f);
+}
+#define fwrite journal_write
+#include "gpu/vk/prepare_journal.h"
+#undef fwrite
 #include <regex>
 using namespace prepare_journal;
 static int bad;
@@ -82,6 +93,7 @@ static int write(const char* path, uint64_t from, const char* how) {
 }
 
 static int run_case(const std::string& c) {   // ("<from>:die|limit|ok"; JOURNAL: the file)
+    interrupt_run = c == "0:interrupt";
     return write(getenv("JOURNAL"), std::strtoull(c.c_str(), nullptr, 10), c.c_str() + c.find(':') + 1);
 }
 
@@ -92,16 +104,39 @@ static int supervisor_exit_entry_limit() {
     return std::stoi(m[1]);
 }
 
-TEST_CASE("three runs write the journal the supervisor's tests read, and the game reads what it appends") {
+TEST_CASE("an interrupted reusable journal write leaves a flushed busy marker") {
     TempDir tmp;
     const std::string journal = tmp / "longshot_prepare_journal.txt";
     ScopedEnv env("JOURNAL", journal.c_str());
-    CHECK(run_self("0:die").status == 9);   // (died inside its entry)
-    const std::string first = read_file(journal);
-    CHECK((first.back() == '\n' && first.rfind("run 1002 00800161 0\n", 0) == 0));
-    CHECK(run_self("4:limit").status == supervisor_exit_entry_limit());
-    CHECK(run_self("8:ok").status == 0);
-    CHECK(read_file(journal) == read_repo_file("builder/crates/build-driver/tests/data/prepare_journal.txt"));
+    write_file(journal + ".pending", "LSJ1+", 5);
+    CHECK(run_self("0:interrupt").status == 17);
+    CHECK(read_file(journal + ".pending") == "!BUSY");
+}
+
+TEST_CASE("a marker with trailing bytes is not reused") {
+    TempDir tmp;
+    const std::string journal = tmp / "longshot_prepare_journal.txt";
+    ScopedEnv env("JOURNAL", journal.c_str());
+    write_file(journal + ".pending", "LSJ1+!", 6);
+    CHECK(run_self("0:die").status == 9);
+    CHECK_FALSE(std::filesystem::exists(journal + ".pending"));
+}
+
+TEST_CASE("three runs write the same journal with either marker protocol") {
+    for (const bool reuse : {false, true}) {
+        TempDir tmp;
+        const std::string journal = tmp / "longshot_prepare_journal.txt";
+        ScopedEnv env("JOURNAL", journal.c_str());
+        if (reuse) write_file(journal + ".pending", "LSJ1+", 5);
+        CHECK(run_self("0:die").status == 9);
+        const std::string first = read_file(journal);
+        CHECK((!first.empty() && first.back() == '\n' && first.rfind("run 1002 00800161 0\n", 0) == 0));
+        if (reuse) CHECK(read_file(journal + ".pending") == "LSJ1+");
+        else CHECK_FALSE(std::filesystem::exists(journal + ".pending"));
+        CHECK(run_self("4:limit").status == supervisor_exit_entry_limit());
+        CHECK(run_self("8:ok").status == 0);
+        CHECK(read_file(journal) == read_repo_file("builder/crates/build-driver/tests/data/prepare_journal.txt"));
+    }
     const auto keys = driver_faults::parse("# Longshot: programs the graphics driver's compiler faulted on\n# (a comment)\n"
                                            "1002 00800161 000000000000aaaa\n1002 00800161 000000000000cccc\n1002 00800170 000000000000dddd\n",
                                            0x1002, 0x800161);
