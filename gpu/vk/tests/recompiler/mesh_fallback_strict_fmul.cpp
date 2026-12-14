@@ -80,8 +80,10 @@ TEST_CASE("EmitFPMul32: OpFma(a, b, -0.0f) only for a NoContraction multiply in 
     }
 }
 
-TEST_CASE("coopmat_init wires the policy, and the stamp has its own bit") {
+TEST_CASE("coopmat_init wires the policy where a fallback runs, and the stamp has its own bit") {
+    // (only where a fallback runs: a device on its own mesh shaders keeps its program cache, whose stamp has the flag)
     CHECK(src_has(must_block(read_repo_file("gpu/vk/vk_coopmat.cpp"), "void coopmat_init("),
-                  "Shader::Backend::SPIRV::mesh_fallback_strict_fmul = dev.policy.mesh_fallback_strict_fmul;"));
+                  "Shader::Backend::SPIRV::mesh_fallback_strict_fmul = dev.policy.mesh_fallback_strict_fmul && "
+                  "(dev.mesh_fallback || dev.task_mesh_fallback);"));
     check_stamp_bit("mesh_fallback_strict_fmul");
 }

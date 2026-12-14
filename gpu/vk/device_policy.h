@@ -363,6 +363,30 @@ inline bool queue_priority_listed(uint32_t level, const VkQueueGlobalPriorityKHR
 inline bool queue_priority_refused(VkResult made) {
     return made == VK_ERROR_NOT_PERMITTED_KHR || made == VK_ERROR_INITIALIZATION_FAILED;
 }
+/// Whether the mesh fallback's NoContraction f32 multiplies are emitted as fma(a, b, -0.0) (mesh_fallback_strict_fmul):
+/// every compiler but Mesa's. The grass's depth pre-pass and its colour pass are two fallback programs; a compiler that
+/// contracts or reassociates one pass's position multiply and not the other's moves a blade tip by an ulp, and the colour
+/// pass's EQUAL depth test fails there: white blades flicker over the floor grass (AMD's older Windows compiler, #2086; an
+/// RTX 5080 on NVIDIA's Windows driver at Zora's Fountain, 10.5% of the frame's pixels, 0% with it on). The other
+/// proprietary compilers (AMD's LLPC, Intel's Windows driver) were not seen doing it: on for them as a precaution, the fma
+/// being bit-exact with the multiply. Mesa's spirv_to_nir makes a NoContraction result exact, no pass contracts or
+/// reassociates an exact one, and it folds fma(a, b, -0.0) back to that exact multiply: the same code either way, so off
+/// keeps those drivers' program caches. Venus, Dozen and KosmicKrisp hand their code to another compiler (the host's
+/// driver, D3D12's, Metal's) and keep it on
+inline bool mesh_strict_fmul_wanted(VkDriverId driver) {
+    switch (driver) {
+    case VK_DRIVER_ID_MESA_RADV:
+    case VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA:
+    case VK_DRIVER_ID_MESA_LLVMPIPE:
+    case VK_DRIVER_ID_MESA_TURNIP:
+    case VK_DRIVER_ID_MESA_V3DV:
+    case VK_DRIVER_ID_MESA_PANVK:
+    case VK_DRIVER_ID_MESA_NVK:
+    case VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA: return false;   // (Honeykrisp too, but its id is past the Vulkan
+                                                                    // headers older Linux systems build with: on there)
+    default: return true;
+    }
+}
 
 }  // namespace policy_rule
 
@@ -406,13 +430,14 @@ struct DevicePolicy {
     // Players of the game ports on those cards saw black and white blocks where a NaN test did not hold. The colour outputs'
     // NaN guard is such a test too. nan_bits. Read (coopmat_init)
     bool nan_bits = false;
-    // AMD's older Windows shader compiler (RDNA 1 and 2, RX 5000 and RX 6000: same driverInfo check as nan_bits): in
-    // compute-fallback mesh stages, where gl_Position cannot be decorated Invariant, the compiler ignores NoContraction
-    // (even with DISABLE_OPTIMIZATION_BIT) and reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only
-    // passes where v * rsq has one use while keeping v * rsq in the colour pass. The 1-ULP shift on grass blade tips
-    // fails the colour pass's EQUAL depth test and flashes white (sky) triangles (issues 1710, 1799, 1934; seen on
-    // 0x800161 / 26.11.2). Emitting NoContraction f32 multiplies as fma(a, b, -0.0f) (IEEE-754 bit-exact, single
-    // v_fmaak_f32) blocks the reassociation. mesh_strict_fmul. Read (coopmat_init; in the program cache's stamp)
+    // Every compiler but Mesa's (policy_rule::mesh_strict_fmul_wanted): in compute-fallback mesh stages, where gl_Position
+    // cannot be decorated Invariant, AMD's older Windows compiler (RDNA 1 and 2) ignores NoContraction (even with
+    // DISABLE_OPTIMIZATION_BIT) and reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only passes where
+    // v * rsq has one use while keeping v * rsq in the colour pass. The 1-ULP shift on grass blade tips fails the colour
+    // pass's EQUAL depth test and flashes white (sky) triangles (issues 1710, 1799, 1934). NVIDIA's compiler gives the same
+    // white blades (Zora's Fountain on an RTX 5080), and the same fix removes them. Emitting NoContraction f32 multiplies as
+    // fma(a, b, -0.0f) (IEEE-754 bit-exact, single v_fmaak_f32 on RDNA) blocks the reassociation. mesh_strict_fmul. Read
+    // (coopmat_init, where no fallback is in use it stays off; in the program cache's stamp)
     bool mesh_fallback_strict_fmul = false;
     // AMD's Windows driver (diagnosed on RDNA 2: RX 6700 XT, RX 6600, driver 0x800161): a single multi-layer
     // VkBufferImageCopy (layerCount > 1) into a block-compressed (BC3/BC7) mip-tail level whose extent is not a multiple
@@ -786,7 +811,6 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     // one driver's bug
     p.fetch_bounds = !f.nvidia();
     p.nan_bits = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
-    p.mesh_fallback_strict_fmul = p.nan_bits;
     p.bc_copy_per_layer = f.amd_win();
     p.a2c_in_pipeline = f.amd_win() && f.arch() == GpuArch::AmdGcn;
     p.bc_array_no_cube = p.a2c_in_pipeline;
@@ -807,6 +831,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     p.frag_shuffle_fallback = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY;
     p.position_invariant = !f.nvidia();
     p.equal_depth_bias = policy_rule::equal_depth_bias(f.driver_id, f.device_id);
+    p.mesh_fallback_strict_fmul = policy_rule::mesh_strict_fmul_wanted(f.driver_id);
     p.mesh_no_optimizer = f.amd() && !f.radv();
     // (corrected: the driver the deadlock is in, RADV, and not "AMD off Windows", which also took AMDVLK. To go back:
     // !f.windows && f.amd(), here and in create_device)
@@ -1078,7 +1103,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.add(" on driver version %#x:", (unsigned)f.driver_version);
         l.flag("fetch_bounds", p.fetch_bounds, p.set(Sw::fetch_bounds));
         l.flag("nan_bits", p.nan_bits, p.set(Sw::nan_bits));
-        l.flag("mesh_fallback_strict_fmul", p.mesh_fallback_strict_fmul, p.set(Sw::mesh_fallback_strict_fmul), "0x800161");
+        l.flag("mesh_fallback_strict_fmul", p.mesh_fallback_strict_fmul, p.set(Sw::mesh_fallback_strict_fmul));
         l.flag("bc_copy_per_layer", p.bc_copy_per_layer, p.set(Sw::bc_copy_per_layer), "0x800161");
         l.flag("a2c_in_pipeline", p.a2c_in_pipeline, p.set(Sw::a2c_in_pipeline), "0x800117");
         l.flag("bc_array_no_cube", p.bc_array_no_cube);

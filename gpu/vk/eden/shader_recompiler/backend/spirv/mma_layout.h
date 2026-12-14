@@ -67,10 +67,11 @@ inline bool fetch_bounds_buffers = false;
 // shader compiler (RX 5000 and RX 6000: gpu/vk/device_policy.h); nan_bits=Off or On
 inline bool nan_bits = false;
 // (longshot) In compute-fallback mesh stages, emit NoContraction f32 multiplies as OpFma(a, b, -0.0f) (EmitFPMul32):
-// AMD's older Windows proprietary shader compiler (RDNA 1 and 2: gpu/vk/device_policy.h) ignores NoContraction and
-// reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only mesh fallback shaders where gl_Position
-// cannot be decorated Invariant, causing grass tips to fail the colour pass's EQUAL depth test and flash white.
-// OpFma(a, b, -0.0f) is IEEE-754 bit-exact with a * b and blocks the reassociation; mesh_strict_fmul=Off or On
+// AMD's older Windows proprietary shader compiler (RDNA 1 and 2) ignores NoContraction and reassociates a position's
+// multiply in depth-only mesh fallback shaders where gl_Position cannot be decorated Invariant, causing grass tips to fail
+// the colour pass's EQUAL depth test and flash white; NVIDIA's gives the same white tips, which the fma removes too.
+// OpFma(a, b, -0.0f) is IEEE-754 bit-exact with a * b and blocks the reassociation. On for every compiler but Mesa's
+// where a fallback runs (gpu/vk/device_policy.h mesh_strict_fmul_wanted, vk_coopmat.cpp); mesh_strict_fmul=Off or On
 inline bool mesh_fallback_strict_fmul = false;
 // (longshot) a storage buffer table's entries searched in a loop the driver is asked not to unroll (DefineGlobalMemoryFunctions),
 // not one test an entry written out sixteen times. Mesa inlines every function, DontInline or not: the game's foliage culling

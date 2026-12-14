@@ -886,7 +886,15 @@ void coopmat_init() {
     // (dev.features.robustBufferAccess: on exactly when robustBufferAccess2 is, vk_main.cpp create_device)
     Shader::Backend::SPIRV::fetch_bounds_buffers = dev.policy.fetch_bounds && !dev.features.robustBufferAccess;
     Shader::Backend::SPIRV::nan_bits = dev.policy.nan_bits;
-    Shader::Backend::SPIRV::mesh_fallback_strict_fmul = dev.policy.mesh_fallback_strict_fmul;
+    // (the fallback's strict multiplies only where a fallback runs. The flag is in the program cache's stamp, and a changed stamp
+    // throws the whole cache away, every program's and not only the fallback's: so a device where no fallback runs keeps the
+    // cache it had on NVIDIA, LLPC and Intel's Windows driver. The one it changes there is an RDNA 2 card on AMD's older Windows
+    // compiler with no fallback running (Mesh shaders on Native, Navi 24, the integrated GPUs), whose stamp had the bit before
+    // this gate: its cache is made once again. The ray-traced scene capture's fallback stages on such a device keep the plain
+    // multiply: they draw nothing a colour pass tests EQUAL against)
+    Shader::Backend::SPIRV::mesh_fallback_strict_fmul = dev.policy.mesh_fallback_strict_fmul && (dev.mesh_fallback || dev.task_mesh_fallback);
+    if (Shader::Backend::SPIRV::mesh_fallback_strict_fmul)
+        logf("vk: the mesh fallback's NoContraction multiplies as fma(a, b, -0.0) (mesh_strict_fmul Off: OpFMul)");
     // (longshot) RX_VK_MMA_SOFTWARE=1: HMMA_nx2 in a shader function on subgroup shuffles, no cooperative matrices
     // (emit_spirv_warp.cpp, from Lichii): the lowering still gives HMMA_nx2 (dev.native_mma)
     if (const char* sw = std::getenv("RX_VK_MMA_SOFTWARE"); sw && std::atoi(sw)) {
