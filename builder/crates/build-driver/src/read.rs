@@ -96,7 +96,7 @@ impl GameFiles for ReadStage {
     }
 
     fn read_exefs(&self, game: &GameSource, exefs: &Path, staging: &Path, r: &Reporter) -> Result<GameRead> {
-        read_exefs_of(game, exefs, staging, r, &[checks::SUPPORTED_BUILD])
+        read_exefs_of(game, exefs, staging, r, checks::SUPPORTED_BUILDS)
     }
 
     fn patches(&self, exefs: &Path, profile: Option<&Path>, tables: &Path, r: &Reporter) -> Result<Patches> {

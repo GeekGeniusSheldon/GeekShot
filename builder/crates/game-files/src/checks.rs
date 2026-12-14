@@ -15,6 +15,10 @@ pub const SUPPORTED_BUILD: &str = "e0f3ccfa";
 /// against.
 pub const SUPPORTED_BUILD_ID: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
 
+/// Every build a build may be made from: the supported builds, each by its build id's start. `SUPPORTED_BUILD` is the
+/// one everything else names, and the last here is the game's 1.1.3, being worked on.
+pub const SUPPORTED_BUILDS: &[&str] = &[SUPPORTED_BUILD, "b2881798"];
+
 /// Every module of an exefs is one the builder can read: an NSO (main.npdm aside, and a `.part` an unpack left).
 pub fn check_modules(exefs: &Path) -> Result<()> {
     for entry in std::fs::read_dir(exefs).at(exefs)? {
@@ -52,12 +56,12 @@ pub fn main_build_id(exefs: &Path) -> Result<String> {
         .ok_or_else(|| Error::player("not_a_module", format!("{} is not a game executable.", main.display())))
 }
 
-/// main is the build Longshot supports.
+/// main is a build Longshot supports.
 pub fn check_supported_build(exefs: &Path) -> Result<()> {
-    check_build_in(exefs, &[SUPPORTED_BUILD])
+    check_build_in(exefs, SUPPORTED_BUILDS)
 }
 
-/// main is one of `builds` (each a build id's start). A player's build asks for [`SUPPORTED_BUILD`] alone
+/// main is one of `builds` (each a build id's start). A player's build asks for [`SUPPORTED_BUILDS`]
 /// ([`check_supported_build`]); a test builds its synthetic game, of a build of its own, through this.
 pub fn check_build_in(exefs: &Path, builds: &[&str]) -> Result<()> {
     let id = main_build_id(exefs)?;
@@ -77,7 +81,7 @@ pub fn exefs_problem(exefs: &Path) -> Option<String> {
         return Some(e.to_string());
     }
     match main_build_id(exefs) {
-        Ok(id) if id.starts_with(SUPPORTED_BUILD) => None,
+        Ok(id) if SUPPORTED_BUILDS.iter().any(|b| id.starts_with(b)) => None,
         Ok(_) => Some("another build of the game".into()),
         Err(e) => Some(e.to_string()),
     }
@@ -106,7 +110,7 @@ pub fn check(nup: Option<&Path>, exefs: Option<&Path>) -> Result<(bool, String, 
         }
     };
     let short = id[..8.min(id.len())].to_string();
-    Ok(if id.starts_with(SUPPORTED_BUILD) {
+    Ok(if SUPPORTED_BUILDS.iter().any(|b| id.starts_with(b)) {
         (true, short.clone(), format!("This is the version Longshot supports (build {short})."))
     } else {
         (false, short, other_build(&id))
