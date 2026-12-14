@@ -2774,10 +2774,22 @@ std::unique_ptr<Program> seed_translate(const SeedStage* const by_stage[8], cons
     return p;
 }
 
-bool seed_is_compute(size_t i) {
+static const SeedStage* seed_compute_stage(size_t i) {
+    const SeedStage* cs = nullptr;
     for (const uint32_t k : seed.programs[i])
-        if ((seed.stages[k].stage & 7) == 5) return true;
-    return false;
+        if ((seed.stages[k].stage & 7) == 5) cs = &seed.stages[k];
+    return cs;
+}
+
+bool seed_is_compute(size_t i) {
+    return seed_compute_stage(i) != nullptr;
+}
+
+size_t seed_compute_warm_count(size_t i, bool (*stock)(uint64_t), bool (*selected)(uint64_t)) {
+    const SeedStage* cs = seed_compute_stage(i);
+    if (!cs || !cs->end) return 0;
+    const bool alternate = Shader::Optimization::IsSimTurfPoolProducer(cs->key) && selected(turf_program_key(cs->key, true));
+    return size_t(stock(cs->key)) + size_t(alternate);
 }
 
 // (longshot) The seed's compute programs, each with its texture variants. A program's texture questions are answered in play by the
@@ -2785,19 +2797,23 @@ bool seed_is_compute(size_t i) {
 // answer it can get, and an answer that changes the SPIR-V makes a variant. Variants of two answers and more are taken fewest first, up
 // to cap: one of them is the variant play makes, which still_valid then finds kept. All go to longshot_programs.bin, as play keeps them,
 // and each new one is given to made (its modules live until it returns)
-SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made) {
+SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made,
+                          const std::function<bool(uint64_t)>& want_actor,
+                          const std::function<bool(Program&)>& before_save) {
     static const uint8_t no_types[8]{};
     SeedVariants r;
-    const SeedStage* cs = nullptr;
-    for (const uint32_t k : seed.programs[i])
-        if ((seed.stages[k].stage & 7) == 5) cs = &seed.stages[k];
+    const SeedStage* cs = seed_compute_stage(i);
     if (!cs || !cs->end) return r;
+    const bool actor_turf = bool(want_actor);
+    if (actor_turf && !Shader::Optimization::IsSimTurfPoolProducer(cs->key)) return r;
+    const uint64_t key = turf_program_key(cs->key, actor_turf);
+    if (actor_turf && !want_actor(key)) return r;
     // (the variants kept already, by play or an earlier prepare: the others are
     // still asked for, as a kept base says nothing of them)
     std::unordered_set<uint64_t> variants;
     {
         std::lock_guard lk(disk_mu);
-        if (auto it = disk_records.find(cs->key); it != disk_records.end())
+        if (auto it = disk_records.find(key); it != disk_records.end())
             for (const DiskRecord& d : it->second) {
                 std::vector<uint8_t> data(d.size), plain;
                 if (_fseeki64(disk_in, d.at, SEEK_SET) || fread(data.data(), 1, d.size, disk_in) != d.size) continue;
@@ -2811,10 +2827,10 @@ SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program
                 if (!rd.bad) variants.insert(answers_hash(q));
             }
     }
-    loaded_variants(cs->key, &variants);
+    loaded_variants(key, &variants);
     const size_t had = variants.size();
     const Code code = stage_of_seed(*cs);
-    if (!code.ok) return seed_stage_failed(code, cs->key), st_failed++, r.failed = true, r;
+    if (!code.ok) return seed_stage_failed(code, key), st_failed++, r.failed = true, r;
     auto blank = std::make_unique<NvnState>();
     blank->nvattr = 16;
     seed_cs_control = seed.blob.data() + cs->control;
@@ -2833,10 +2849,10 @@ SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program
         f.asked.clear();
         f.want = std::move(want);
         t.p = std::make_unique<Program>();
-        t.p->key = cs->key;
+        t.p->key = key;
         t.p->compute = true;
         forced = &f, seed_capture = &t.spirv;
-        translate_into(*t.p, *blank, nullptr, nullptr, &code, no_types);
+        translate_into(*t.p, *blank, nullptr, nullptr, &code, no_types, actor_turf);
         forced = nullptr, seed_capture = nullptr;
         t.asked = f.asked;
         return t;
@@ -2897,12 +2913,15 @@ SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program
     r.capped = kept.size() >= cap;
     for (Try& t : kept) {
         if (variants.insert(t.p->variant).second) {
-            program_cache_save(*t.p, t.spirv), r.variants++;
-            if (made) made(*t.p);
+            if (before_save && !before_save(*t.p)) r.failed = true;
+            else {
+                program_cache_save(*t.p, t.spirv), r.variants++;
+                if (made) made(*t.p);
+            }
         }
         drop(t);
     }
-    r.kept = had && !r.variants;
+    r.kept = had && !r.variants && !r.failed;
     return r;
 }
 

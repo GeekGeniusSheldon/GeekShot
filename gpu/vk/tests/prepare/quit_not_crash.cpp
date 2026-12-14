@@ -266,7 +266,7 @@ TEST_CASE("every close path calls the close first; the close puts the files back
   const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
   for (const char* w : {"fopen(running.c_str(), \"wb\")", "fopen(warming.c_str(), \"wb\")", "fopen(predict_pending_path().c_str(), \"wb\")"})
     CHECK_FALSE(src_has(draw, w));   // (a step's file written by hand: the close cannot put it back)
-  for (const auto& [sig, n] : {std::pair{"bool prepare_run(", 2}, {"void precompile_warm(", 1}, {"void precompile_run(", 1}, {"void predict_run(", 1}})
+  for (const auto& [sig, n] : {std::pair{"bool prepare_run(", 3}, {"void precompile_warm(", 1}, {"void precompile_run(", 1}, {"void predict_run(", 1}})
     CHECK(src_count(src_block(draw, sig), "crash_markers::begin(") == n);
   const std::string prepare = src_block(draw, "bool prepare_run(");
   std::string stopped = src_block(prepare, "if (prepare_stopped()) {");

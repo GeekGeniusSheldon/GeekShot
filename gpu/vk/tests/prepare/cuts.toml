@@ -49,6 +49,46 @@ parts = [{block = "bool predicted_keys_read(std::vector<uint64_t>& keys)"}, {blo
 source = "gpu/vk/vk_draw.cpp"
 block = 'if (why == PrepareWhy::None && !env_on("RX_VK_PREPARE_AGAIN")) {'
 
+[[prepare_already.mutant]]
+name = "skip new variants when All is already marked complete"
+replace = [["if (!covered) return true;", "if (covered) return true;"]]
+
+[[prepare_already.mutant]]
+name = "drop new variants without a completion marker"
+replace = [["if (!covered) return true;", "if (!covered) return false;"]]
+
+[[prepare_already.mutant]]
+name = "leave the All record visible until after shader save"
+replace = [["if (!moved) {", "if (false) {"]]
+
+[[prepare_already.mutant]]
+name = "skip publication when the refreshed cache has the old size"
+replace = [["pcache_saved_size = 0;", ""]]
+
+[[prepare_already.mutant]]
+name = "restore the All record on a size match without a write"
+replace = [["pcache_save_outcome.what != precompile_save::Outcome::kWritten", "!precompile_save::in_file(pcache_save_outcome)"]]
+
+[[prepare_already.mutant]]
+name = "restore the All record after a failed pipeline cache write"
+replace = [["pcache_save_outcome.what != precompile_save::Outcome::kWritten", "pcache_save_outcome.what == precompile_save::Outcome::kSame"]]
+
+[[prepare_already.mutant]]
+name = "restore the All record on a stop during save"
+replace = [["prepare_stopped() || pcache_file_rejected", "pcache_file_rejected"]]
+
+[[prepare_already.mutant]]
+name = "restore the All record after the driver rejected its cache"
+replace = [["prepare_stopped() || pcache_file_rejected", "prepare_stopped()"]]
+
+[seed_compute_save]
+source = "gpu/vk/vk_shader.cpp"
+block = "if (variants.insert(t.p->variant).second) {"
+
+[[seed_compute_save.mutant]]
+name = "keep a new variant after a failed warm"
+replace = [["if (before_save && !before_save(*t.p))", "if (before_save && !before_save(*t.p) && false)"]]
+
 [prepare_only_run]
 source = "gpu/vk/vk_main.cpp"
 block = "if (prepare_only()) {"
@@ -121,6 +161,30 @@ block = "if (prep_running.load() && !prepare_stopped()) {"
 [seed_open]
 source = "gpu/vk/vk_shader.cpp"
 block = "size_t seed_open() {"
+
+[seed_compute_warm_count]
+source = "gpu/vk/vk_shader.cpp"
+block = "size_t seed_compute_warm_count("
+
+[[seed_compute_warm_count.mutant]]
+name = "count an alternate for a non-producer"
+replace = [["Shader::Optimization::IsSimTurfPoolProducer(cs->key) && ", ""]]
+
+[seed_compute_selection]
+source = "gpu/vk/vk_shader.cpp"
+between = ["SeedVariants r;", "// (the variants kept already, by play"]
+
+[seed_fresh_worker]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (i % 3 == 0) {"
+
+[[seed_fresh_worker.mutant]]
+name = "omit the listed alternate during fresh preparation"
+replace = [["turf = seed_compute(k, 64, warm_compute, want_turf);", "turf = {};"]]
+
+[[seed_fresh_worker.mutant]]
+name = "share progress credit between stock and alternate"
+replace = [["warm_credited = 0;   // the alternate gets its own share", "(void)warm_credited;"]]
 
 [seed_loaded_variants]
 source = "gpu/vk/vk_shader.cpp"

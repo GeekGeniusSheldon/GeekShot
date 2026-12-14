@@ -146,13 +146,19 @@ void seed_close();
 /// Program i of the seed, translated and kept for the default state (null: kept already, or it does not translate); its modules are yours
 std::unique_ptr<Program> seed_program(size_t i, int inputs = 0);
 bool seed_is_compute(size_t i);
+/// All includes every stock key. Alternate keys always have to be listed.
+size_t seed_compute_warm_count(size_t i, bool (*stock)(uint64_t), bool (*selected)(uint64_t));
 /// (longshot) Seed program i, a compute program, kept in longshot_programs.bin with every texture variant its questions can make (up
 /// to cap variants); made is given each variant not kept before
 struct SeedVariants {
     size_t variants = 0, questions = 0;
     bool kept = false, failed = false, capped = false;
 };
-SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made);
+/// With want_actor, only a selected actor variant of a turf pool producer, under its own program key.
+/// On a refresh with a complete cache, require the driver's pipeline before keeping a new variant.
+SeedVariants seed_compute(size_t i, size_t cap, const std::function<void(Program&)>& made,
+                          const std::function<bool(uint64_t)>& want_actor = {},
+                          const std::function<bool(Program&)>& before_save = {});
 /// (longshot, the prediction: vk_predict.cpp) a kept graphics program variant as longshot_programs.bin has it: each stage's SPIR-V
 struct KeptProgram {
     uint64_t key = 0, variant = 0;

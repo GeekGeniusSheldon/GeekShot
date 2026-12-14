@@ -235,6 +235,16 @@ static int run(const std::string& name) {
         allow_copy = true;
         waiter.join();
         EXPECT(waited && finished && queries == 2 && replacements == 2 && new_file());
+    } else if (name == "refresh") {
+        cache_size = 3;   // "old" on disk, "NNN" in the driver
+        pcache_saved_size = 3;
+        pipeline_cache_save(true);
+        EXPECT(old_file() && pcache_save_outcome.what == SaveOutcome::kSame);
+        pcache_saved_size = 0;   // the refresh knows it added a variant
+        pipeline_cache_save(true);
+        EXPECT(new_file() && replacements == 1 && pcache_save_outcome.what == SaveOutcome::kWritten);
+        pipeline_cache_save(true);
+        EXPECT(replacements == 1 && pcache_save_outcome.what == SaveOutcome::kSame);
     } else if (name == "unchanged") {
         pcache_saved_size = 64;  // As pcache_init leaves it: the driver's size for the data read from the file.
         pipeline_cache_save(true);  // At exit, nothing taken in.
@@ -335,7 +345,7 @@ static int run_case(const std::string& name) {
 TEST_CASE("the save under faults") {
     for (const char* name : {"success", "force-vector", "async-vector", "force-length", "force-string", "async-string", "thread-start",
                              "api-results", "actual-size", "short-write", "forced-wait", "unchanged", "in-play", "between",
-                             "between-busy", "no-save"}) {
+                             "between-busy", "refresh", "no-save"}) {
         CAPTURE(name);
         TempDir dir;
         ScopedEnv env("SAVE_DIR", dir.path.string().c_str());
