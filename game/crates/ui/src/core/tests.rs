@@ -411,6 +411,32 @@ fn a_virtualised_list_asks_for_the_items_that_show() {
     assert!(e.iter().any(|e| e.kind == Ev::Range && matches!(e.payload, Payload::Range(f, _) if f > 0)), "{e:?}");
 }
 
+/// A mod moving a List's `selected` past the row the player stepped to (a heading skipped) scrolls that row into view.
+#[test]
+fn a_list_scrolls_to_the_row_its_mod_moves_selected_to() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", null], ["style", 1, {"size": {"height": 400}}],
+        ["create", 2, "List", {"count": 100, "itemSize": 40, "style": 1, "selected": 0, "onChange": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    // (Down to a row at the viewport's bottom edge, the mod following the selection as Progress does)
+    for row in 1..=12u32 {
+        u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+        u.commit(json!([["set", 2, {"selected": row}]]));
+        u.tick(&Input { dt: 1.0, ..Input::default() });
+    }
+    u.tick(&Input { dt: 1.0, ..Input::default() });
+    // (Down onto row 13, then the mod moves it one row beyond the one stepped to, as past a heading)
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    u.commit(json!([["set", 2, {"selected": 14}]]));
+    u.tick(&Input { dt: 1.0, ..Input::default() });
+    u.tick(&Input { dt: 1.0, ..Input::default() });
+    let (_, off) = u.core.scroll_of((1, 2));
+    let view = 100.0 * 40.0 - u.core.scroll_most((1, 2));
+    assert!(off + view >= 15.0 * 40.0 - 0.5, "row 14 in view: scroll {off}, view {view}");
+    assert!(off <= 14.0 * 40.0, "and not scrolled past it: {off}");
+}
+
 #[test]
 fn a_list_that_grows_changes_and_is_emptied_lays_out_again() {
     // (link-hud's rupee log: a row, then a new one before it, then all gone. Its rows are out of flow, which taffy keeps

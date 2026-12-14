@@ -26,6 +26,7 @@
  "Points": "地點",
  "Mark on the spot": "在現場標記",
  "Remove the mark": "移除標記",
+ "Remove the marks ({n})": "移除所有標記（{n}）",
  "Floors": "樓層",
  "Link": "林克",
  "The map cannot be read now.": "現在無法讀取地圖。",

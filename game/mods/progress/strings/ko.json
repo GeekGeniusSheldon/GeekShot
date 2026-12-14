@@ -26,6 +26,7 @@
  "Points": "지점",
  "Mark on the spot": "현장에 표시",
  "Remove the mark": "표시 지우기",
+ "Remove the marks ({n})": "표시 모두 지우기 ({n})",
  "Floors": "층",
  "Link": "링크",
  "The map cannot be read now.": "지금은 지도를 읽을 수 없습니다.",

@@ -17,9 +17,9 @@ import settings from "longshot/settings";
 import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
 import { catalogueNow, follow, hereNow, load, onChange, placeName, positionsNow, statesNow, textsNow, windowOpen }
-  from "./shared";
-import { KIND_ICONS, STORY, fullName, kindOf, marks, nextStep } from "./view";
-import type { Catalogue, State } from "./view";
+  from "./shared.ts";
+import { KIND_ICONS, STORY, fullName, kindOf, marks, nextStep } from "./view.ts";
+import type { Catalogue, State } from "./view.ts";
 
 const CORNER_SECONDS = 8;
 const CORNER_LINES = 3;

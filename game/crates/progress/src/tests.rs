@@ -237,6 +237,7 @@ fn a_lines_state_and_the_places_and_values_it_reads() {
     let l = line("bool IsTreasureBoxOpen.1234 0/gs 100", "bool IsGet.Weapon_Sword 0", "");
     assert_eq!(l.placements, [1234, 100, 102], "a chest's id, a Gold Skulltula's two");
     assert_eq!(line("not key 7", "", "").placements, Vec::<u64>::new(), "no place under not");
+    assert_eq!(line("bool IsPlantedMagicBean_SmallFarm.56 0", "", "").placements, [56], "a bean soil's id");
     let with = |flags: &[(u32, u32)], keys: &[u64]| Save::read(&save(flags, &[], keys)).unwrap();
     assert_eq!(l.state(&with(&[(sword, 0), (chest, 0)], &[])), State::Locked);
     assert_eq!(l.state(&with(&[(sword, 1), (chest, 0)], &[])), State::Available);
@@ -559,4 +560,133 @@ fn a_line_is_feasible_when_one_path_meets_all_its_needs() {
     assert!(!b.feasible(&with(&[(sword, 1), (boots, 0), (bow, 0)])));
     assert!(b.feasible(&with(&[(sword, 1), (boots, 1), (bow, 0)])));
     assert!(b.feasible(&with(&[(sword, 0), (boots, 0), (bow, 1)])));
+}
+
+/// The windmill's Piece of Heart is on a platform reached by the exit of Dampé's race, which takes the Hookshot (or the
+/// Longshot): an adult with neither has it locked, with either it is feasible.
+#[test]
+fn the_windmills_piece_of_heart_needs_the_hookshot_or_the_longshot() {
+    let c = shipped();
+    let (_, windmill) = c.line("heart.kakariko_village.windmill").unwrap();
+    let (master, hook, long) =
+        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_Hookshot"), hash(b"IsGet.Item_Longshot"));
+    let state = |flags: &[(u32, u32)]| windmill.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with neither item");
+    assert_eq!(state(&[(master, 1), (hook, 1)]), State::Available, "with the Hookshot");
+    assert_eq!(state(&[(master, 1), (long, 1)]), State::Available, "with the Longshot");
+    assert_eq!(state(&[(hook, 1)]), State::Locked, "a child with the Hookshot");
+}
+
+/// The chest on the windmill's lookout is reached with the Longshot alone (found in play): an adult with the Hookshot
+/// only still has it locked.
+#[test]
+fn the_windmills_top_chest_needs_the_longshot() {
+    let c = shipped();
+    let (_, chest) = c.line("chest.kakariko_village.kakariko_windmill_top_chest").unwrap();
+    let (master, hook, long) =
+        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_Hookshot"), hash(b"IsGet.Item_Longshot"));
+    let state = |flags: &[(u32, u32)]| chest.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with neither item");
+    assert_eq!(state(&[(master, 1), (hook, 1)]), State::Locked, "with the Hookshot only");
+    assert_eq!(state(&[(master, 1), (long, 1)]), State::Available, "with the Longshot");
+    assert_eq!(state(&[(long, 1)]), State::Locked, "a child with the Longshot");
+}
+
+/// A placement id [`test_placements`] gives a reference: `map:actor`'s rank-th.
+fn placed(map_actor: &str, rank: u64) -> u64 {
+    (u64::from(hash(map_actor.as_bytes())) << 16) + rank * 4
+}
+
+/// Goron City's grotto brings out one chest of two, by the order its signs are cut (the event flow): one line, done
+/// whichever chest is open, and it takes the Hookshot or the Longshot.
+#[test]
+fn goron_citys_grotto_is_one_line_done_by_either_chest() {
+    let c = shipped();
+    assert!(c.line("chest.goron_city.goron_city_grotto_chest_1").is_none(), "one line for the two chests");
+    let (_, grotto) = c.line("chest.goron_city.goron_city_grotto_chest_2").unwrap();
+    let chest =
+        |rank| hash(format!("IsTreasureBoxOpen.{}", placed("GoronCity_Adult:Obj_TBox_A_01_NoBake", rank)).as_bytes());
+    let (master, hook, long) =
+        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_Hookshot"), hash(b"IsGet.Item_Longshot"));
+    let state = |flags: &[(u32, u32)]| grotto.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with neither hookshot");
+    assert_eq!(state(&[(master, 1), (hook, 1)]), State::Available, "with the Hookshot");
+    assert_eq!(state(&[(master, 1), (long, 1)]), State::Available, "with the Longshot");
+    assert_eq!(state(&[(chest(1), 1)]), State::Done, "the Green Rupee chest");
+    assert_eq!(state(&[(chest(2), 1)]), State::Done, "the Purple Rupee chest");
+}
+
+/// Five rewards sit behind a rock bombs do not break (Obj_BrokenRock_A_02, seen in play): each of their ways needs the
+/// hammer alone, and the trail's Skulltula stays locked with bombs and opens with the hammer.
+#[test]
+fn the_hammer_only_rocks_need_the_hammer() {
+    let c = shipped();
+    for id in [
+        "skulltula.death_mountain_trail.falling_rocks_path",
+        "skulltula.death_mountain_trail.boulder_above_dodongo_cavern",
+        "chest.gerudo_valley.gerudo_valley_chest",
+        "fairy.death_mountain_crater.gift_of_doubled_magic",
+        "chest.death_mountain_crater.dinolfos_grotto_chest",
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        assert!(
+            l.needs_text.iter().all(|way| way.iter().any(|req| req == &["bool IsGet.Item_Hammer 0"])),
+            "{id}: {:?}",
+            l.needs_text
+        );
+    }
+    let (_, gs) = c.line("skulltula.death_mountain_trail.falling_rocks_path").unwrap();
+    let (master, bombs, hammer) =
+        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_BombBag_Small"), hash(b"IsGet.Item_Hammer"));
+    let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (bombs, 1)]), State::Locked, "bombs alone");
+    assert_eq!(state(&[(master, 1), (hammer, 1)]), State::Available, "the hammer");
+}
+
+/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony finds: without the Stone it stays locked.
+#[test]
+fn the_marsh_grottos_skulltula_needs_the_stone_of_agony() {
+    let c = shipped();
+    let (_, gs) = c.line("skulltula.hyrule_field.southeast_marsh_grotto").unwrap();
+    let (master, bombs, stone) =
+        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_BombBag_Small"), hash(b"IsGet.Item_AgonyStone"));
+    let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (bombs, 1)]), State::Locked, "without the Stone");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1)]), State::Available, "with it");
+}
+
+/// The Lost Woods' Skulltula near the theater is reached by the plant of the bean soil beside it (rank 1), not the
+/// one by the bridge (rank 2).
+#[test]
+fn the_right_bean_soil_opens_the_lost_woods_skulltula() {
+    let c = shipped();
+    let (_, gs) = c.line("skulltula.lost_wood.bean_platform_near_the_theater").unwrap();
+    let planted = |rank| {
+        hash(format!("IsPlantedMagicBean_SmallFarm.{}", placed("LostWood_Adult:Obj_SmallFarm_A_01", rank)).as_bytes())
+    };
+    let master = hash(b"IsGet.Weapon_Sword_Master");
+    let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (planted(2), 1)]), State::Locked, "the bridge's soil");
+    assert_eq!(state(&[(master, 1), (planted(1), 1)]), State::Available, "its own soil");
+}
+
+/// The lab roof's Piece of Heart: with no bean planted, the Scarecrow Song's way takes the Longshot (the Hookshot does
+/// not reach the scarecrow up there, seen in play); the bean planted by the lab is a way on its own.
+#[test]
+fn the_lab_roofs_scarecrow_way_takes_the_longshot() {
+    let c = shipped();
+    let (_, heart) = c.line("heart.lake_hylia.on_the_lab_roof").unwrap();
+    let planted =
+        hash(format!("IsPlantedMagicBean_SmallFarm.{}", placed("HyruleField_Adult:Obj_SmallFarm_A_01", 1)).as_bytes());
+    let (master, song, hook, long) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Item_Melody_ScarecrowSong"),
+        hash(b"IsGet.Item_Hookshot"),
+        hash(b"IsGet.Item_Longshot"),
+    );
+    let state = |flags: &[(u32, u32)]| heart.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (song, 1), (hook, 1)]), State::Locked, "the song and the Hookshot");
+    assert_eq!(state(&[(master, 1), (song, 1), (long, 1)]), State::Available, "the song and the Longshot");
+    assert_eq!(state(&[(master, 1), (long, 1)]), State::Locked, "the Longshot without the song");
+    assert_eq!(state(&[(master, 1), (planted, 1)]), State::Available, "the bean planted");
 }

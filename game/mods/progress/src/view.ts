@@ -25,6 +25,8 @@ export interface Line {
   reward: string;
   /** The placement ids (16 hex digits) where a map has the thing: a chest, a Piece of Heart, a Gold Skulltula */
   placements: string[];
+  /** Its ways to do it: each one's requirements, each met by one of its tests (the catalogue's) */
+  needs?: readonly (readonly (readonly string[])[])[];
 }
 
 /** The catalogue and its lists, as longshot/progress's catalogue() and lists() give them */
@@ -44,11 +46,14 @@ export interface Catalogue {
   rewardInName: ReadonlySet<string>;
   /** The kinds of reward the window filters by; the last takes what no other fits */
   rewards: string[];
+  /** The lines that need a bean planted whatever the way (beanGates): each way's bean lines, one of which opens it */
+  beans: ReadonlyMap<number, number[][]>;
 }
 
 /** The catalogue as the window keeps it, from longshot/progress's catalogue() (its lines, as they are) and lists();
  *  `boss` tells a Heart Container among the heart lines (shared.ts: the one with a reward of its own in its texts) */
-export function catalogueOf(lines: readonly Line[], ls: ReturnType<typeof lists>, boss: (l: Line) => boolean = () => false): Catalogue {
+export function catalogueOf(lines: readonly Line[], ls: ReturnType<typeof lists>, boss: (l: Line) => boolean = () => false,
+  tests: readonly string[] = []): Catalogue {
   const kinds = ls.kinds.map((k) => k.key);
   kinds.splice(kinds.indexOf("chest") + 1, 0, BOSS);
   return {
@@ -60,7 +65,36 @@ export function catalogueOf(lines: readonly Line[], ls: ReturnType<typeof lists>
     bosses: new Set(lines.filter((l) => l.kind === "heart" && boss(l)).map((l) => l.id)),
     rewardInName: new Set(ls.kinds.filter((k) => k.rewardInName).map((k) => k.key)),
     rewards: ls.rewards.map((r) => r.key),
+    beans: beanGates(lines, tests),
   };
+}
+
+/** The lines a bean must be planted for, whatever the way: a bean line's test (`tests`, details()' in the catalogue's
+ *  order) is the requirement the lines it grows a plant for name. For each such line, each way's bean lines (a way with
+ *  two bean requirements keeps the first); a line with a way that needs no bean is not one */
+export function beanGates(lines: readonly Line[], tests: readonly string[]): Map<number, number[][]> {
+  const beanOf = new Map<string, number>();
+  lines.forEach((l, i) => {
+    if (l.kind === "bean")
+      (tests[i] ?? "").split("/").filter((t) => t).forEach((t) => beanOf.set(t, i));
+  });
+  const out = new Map<number, number[][]>();
+  if (!beanOf.size)
+    return out;
+  lines.forEach((l, i) => {
+    if (l.kind === "bean" || !l.needs?.length)
+      return;
+    const ways = l.needs.map((way) => way.find((req) => req.length && req.every((t) => beanOf.has(t))));
+    if (ways.every((req) => req))
+      out.set(i, ways.map((req) => [...new Set(req!.map((t) => beanOf.get(t)!))]));
+  });
+  return out;
+}
+
+/** Whether a line waits on a bean: not done, and none of its ways has one of its beans planted (beanGates) */
+export function waitsForBean(c: Catalogue, states: State[], line: number): boolean {
+  const ways = c.beans.get(line);
+  return !!ways && states[line] !== "done" && !ways.some((beans) => beans.some((b) => states[b] === "done"));
 }
 
 /** The view's kind of the Heart Containers (a boss's): their own group, after the chests, and the boss's icon. Their
@@ -216,12 +250,16 @@ export class PlacementReads {
   }
 }
 
+/** How near Link a line of Hyrule Field's areas must be for its area to be his (metres) */
+export const NEAR_AREA = 60;
+
 /** Of the lines of Hyrule Field's areas placed in `positions` (the map's), the area of the one nearest `at`: the game
  *  keeps no place of Link's to read inside the field (its own place volumes only show a banner, the ranch's at its
- *  gate), so its lines tell the lake, the ranch and the field apart */
+ *  gate), so its lines tell the lake, the ranch and the field apart; none within NEAR_AREA metres: the field (Link
+ *  out in it, between them: the ranch's tower is not his area 100 metres away); null: no placement read yet */
 export function nearestArea(c: Catalogue, positions: ReadonlyMap<string, [number, number, number]>,
   at: [number, number, number]): string | null {
-  let best = Infinity, area: string | null = null;
+  let best = NEAR_AREA ** 2, area: string | null = null, seen = false;
   for (const l of c.lines) {
     if (!IN_FIELD.has(l.place))
       continue;
@@ -229,6 +267,7 @@ export function nearestArea(c: Catalogue, positions: ReadonlyMap<string, [number
       const p = positions.get(id);
       if (!p)
         continue;
+      seen = true;
       const d = (p[0] - at[0]) ** 2 + (p[1] - at[1]) ** 2 + (p[2] - at[2]) ** 2;
       if (d < best) {
         best = d;
@@ -236,7 +275,7 @@ export function nearestArea(c: Catalogue, positions: ReadonlyMap<string, [number
       }
     }
   }
-  return area;
+  return area ?? (seen ? "HyruleField" : null);
 }
 
 // ---- the map tab ----
@@ -366,6 +405,22 @@ export function mapPoints(c: Catalogue, lines: readonly number[],
   return out.sort((a, b) => a.y - b.y || a.x - b.x);
 }
 
+/** Which of an area's maps (`frames`, Link's age's first) to show: the one whose drawn part holds most of the points
+ *  (`points(f)`, mapPoints' on it), the first on a tie. The adult market's picture draws only its east, so a line of
+ *  the west (the Treasure Chest Game, a child's) shows on the child's map, drawn whole */
+export function bestMap<F extends Frame & { drawn?: Drawn }>(frames: readonly F[], points: (f: F) => readonly { x: number; y: number }[]): number {
+  let best = -1, at = 0;
+  frames.forEach((f, i) => {
+    const d = f.drawn ?? { left: 0, top: 0, right: 1, bottom: 1 };
+    const n = points(f).filter((p) => p.x >= d.left && p.x <= d.right && p.y >= d.top && p.y <= d.bottom).length;
+    if (n > best) {
+      best = n;
+      at = i;
+    }
+  });
+  return at;
+}
+
 /** What the map tab uses of a dungeon's floor (content.read's mapFrame, from the game's dungeon maps file): the height
  *  it starts at (null: unknown), the placements the game's map screen shows on it, and its rooms */
 export interface Level {
@@ -474,6 +529,21 @@ export const MAP_MARGIN = 12;
 /** The part of a map picture its map is drawn on (mapFrame's `drawn`), as fractions of the picture */
 export interface Drawn { left: number; top: number; right: number; bottom: number }
 
+/** The part of the picture to show: the map's `drawn` part, grown to hold every point (`at`, fractions of the picture)
+ *  with `pad` round it: a place the game's map leaves off its drawn part (a chest at the far south of Hyrule Field)
+ *  still shows, near the edge */
+export function drawnWith(drawn: Drawn | undefined, at: readonly { x: number; y: number }[], pad = 0.03): Drawn {
+  const d = drawn ?? { left: 0, top: 0, right: 1, bottom: 1 };
+  const out = { ...d };
+  for (const p of at) {
+    out.left = Math.max(0, Math.min(out.left, p.x - pad));
+    out.right = Math.min(1, Math.max(out.right, p.x + pad));
+    out.top = Math.max(0, Math.min(out.top, p.y - pad));
+    out.bottom = Math.min(1, Math.max(out.bottom, p.y + pad));
+  }
+  return out;
+}
+
 /** Where a picture of `aspect` (width / height) lies in a box w x h so that its part `drawn` fills the box, centred,
  *  its proportions kept, MAP_MARGIN round it: the whole picture's box, past the box where the map is not drawn */
 export function fitted(w: number, h: number, aspect: number, drawn: Drawn = { left: 0, top: 0, right: 1, bottom: 1 }):
@@ -566,7 +636,8 @@ export function groups(c: Catalogue, states: State[], zone: string, show: Show, 
     // (what is feasible now is, whatever its chapter, so the area's count and its list agree; what is left stops at the
     // current chapter)
     const shown = show === "all" || (show === "left" ? s !== "done" && l.chapter <= cur : s === "available");
-    if (shown && !rewardsOff.has(l.reward))
+    // (a line a bean must be planted for shows once it is: the bean's own line shows until then)
+    if (shown && !rewardsOff.has(l.reward) && !waitsForBean(c, states, i))
       g.lines.push(i);
   });
   for (const g of by.values())
@@ -661,10 +732,13 @@ export function fullName(c: Catalogue, tx: Texts, l: Line, form: (kind: string, 
 /** The most bytes (UTF-8) of a mark's label the game's marker layer takes: a mark with a longer one is not drawn */
 export const MARK_LABEL_BYTES = 64;
 
-/** A mark's label (its line's fullName) as the marker layer takes it: as it is when it fits MARK_LABEL_BYTES, else cut
- *  at the end of a character, "…" after it, the whole within them */
-export function markLabel(label: string): string {
-  // (its bytes counted character by character: `kept` the length of those that fit with "…", 3 bytes, after them)
+/** A mark's label (its line's fullName) as the marker layer takes it: the letters its font lacks (it has ASCII and
+ *  Latin-1 only) written with those it has, "œ" as "oe" and a full-width "：" as ":"; as it is when it fits
+ *  MARK_LABEL_BYTES, else cut at the end of a character, "..." after it, the whole within them */
+export function markLabel(text: string): string {
+  const label = text.replace(/[œŒ]/g, (c) => (c === "œ" ? "oe" : "OE"))
+    .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  // (its bytes counted character by character: `kept` the length of those that fit with "...", 3 bytes, after them)
   let n = 0, kept = 0;
   for (const ch of label) {
     const cp = ch.codePointAt(0) ?? 0;
@@ -672,7 +746,7 @@ export function markLabel(label: string): string {
     if (n <= MARK_LABEL_BYTES - 3)
       kept += ch.length;
     else if (n > MARK_LABEL_BYTES)
-      return label.slice(0, kept).trimEnd() + "…";
+      return label.slice(0, kept).trimEnd() + "...";
   }
   return label;
 }

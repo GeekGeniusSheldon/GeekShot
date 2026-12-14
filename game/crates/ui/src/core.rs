@@ -1423,6 +1423,21 @@ impl Core {
                 moves.push((sk, to));
                 self.revealed.insert(sk, sel);
             }
+            // (a List's `selected` the mod moved past the row the player stepped to, as a heading skipped: its row in view)
+            if n.kind == Kind::List
+                && let Some(sel) = n.props.selected_index
+                && n.props.item_size > 0.0
+                && self.revealed.get(&sk) != Some(&sel)
+            {
+                self.revealed.insert(sk, sel);
+                #[allow(clippy::cast_precision_loss)]
+                let top = sel as f32 * n.props.item_size;
+                let at = self.widgets.easing.get(&sk).map_or(off, |e| e.rest(off));
+                let to = (at + nav::reveal_delta(top, n.props.item_size, at, view[1])).clamp(0.0, most);
+                if (to - at).abs() > 0.5 {
+                    moves.push((sk, to));
+                }
+            }
         }
         let moved = !moves.is_empty();
         for (sk, to) in moves {

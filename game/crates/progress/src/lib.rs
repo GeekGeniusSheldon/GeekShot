@@ -404,8 +404,9 @@ fn reads(t: &Test, hashes: &mut HashSet<u32>, keys: &mut HashSet<u64>) {
     }
 }
 
-/// The placement ids a line's test (its text) reads, where a map has them: `key K`, `gs K` (K and K + 2), and a chest's
-/// `IsTreasureBoxOpen.<id>`; a test under `not` is no place of the line's.
+/// The placement ids a line's test (its text) reads, where a map has them: `key K`, `gs K` (K and K + 2), a chest's
+/// `IsTreasureBoxOpen.<id>` and a bean soil's `IsPlantedMagicBean_SmallFarm.<id>`; a test under `not` is no place of
+/// the line's.
 fn placements_of(test: &str) -> Vec<u64> {
     let mut out = vec![];
     for t in test.split('/').filter(|t| !t.starts_with("not ")) {
@@ -415,7 +416,12 @@ fn placements_of(test: &str) -> Vec<u64> {
         match w[0] {
             "key" => out.extend(id(w.get(1))),
             "gs" => out.extend(id(w.get(1)).into_iter().flat_map(|k| [k, k + 2])),
-            "bool" => out.extend(id(w.get(1).and_then(|f| f.strip_prefix("IsTreasureBoxOpen.")).as_ref())),
+            "bool" => out.extend(id(w
+                .get(1)
+                .and_then(|f| {
+                    f.strip_prefix("IsTreasureBoxOpen.").or_else(|| f.strip_prefix("IsPlantedMagicBean_SmallFarm."))
+                })
+                .as_ref())),
             _ => {}
         }
     }

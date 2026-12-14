@@ -26,6 +26,7 @@
  "Points": "地点",
  "Mark on the spot": "現地に印をつける",
  "Remove the mark": "印を消す",
+ "Remove the marks ({n})": "印をすべて消す（{n}）",
  "Floors": "フロア",
  "Link": "リンク",
  "The map cannot be read now.": "今はマップを読み込めません。",
