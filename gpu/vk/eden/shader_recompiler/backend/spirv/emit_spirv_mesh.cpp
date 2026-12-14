@@ -299,20 +299,20 @@ void WriteFallbackLines(EmitContext& ctx, Id base, Id taken) {
         // (an index byte the program left unwritten is held to the vertex count)
         const Id vertex{Clamped(ctx, ctx.OpLoad(ctx.U32[1], SharedWord(ctx, ctx.mesh_map, ctx.OpIAdd(ctx.U32[1], k, ctx.Const(4U)))),
                                 mesh.max_vertices)};
-        const Id primitive{corners == 1 ? k : ctx.OpUDiv(ctx.U32[1], k, ctx.Const(corners))};
+        const Id primitive{!primitive_lines || corners == 1 ? k : ctx.OpUDiv(ctx.U32[1], k, ctx.Const(corners))};
         const Id at{ctx.OpIAdd(ctx.U32[1], first, k)};
-        Loop(ctx, ctx.mesh_fallback_epilogue_line, ctx.u32_zero_value, ctx.Const(words), 1, [&](Id word) {
-            // (word 0 the validity, 1 .. vertex_lines its vertex's lines, then its primitive's: one load, its index clamped into
-            // the region, as word 0 and the lines of the other kind ask for one past it)
+        // The validity word has no attribute. Emit primitive addressing only for records that carry primitive lines.
+        StoreWord(ctx, BufferWordAt(ctx, records, at), ctx.Const(1U));
+        Loop(ctx, ctx.mesh_fallback_epilogue_line, ctx.Const(1U), ctx.Const(words), 1, [&](Id word) {
             const Id line{ctx.OpISub(ctx.U32[1], word, ctx.Const(1U))};
-            const Id of_vertex{ctx.OpULessThan(ctx.U1, line, ctx.Const(vertex_lines))};
-            const Id vertex_index{LineIndex(ctx, vertex, 0, vertex_lines, line)};
-            const Id primitive_index{LineIndex(ctx, primitive, ctx.mesh_primitive_base, primitive_lines,
-                                               ctx.OpISub(ctx.U32[1], line, ctx.Const(vertex_lines)))};
-            const Id index{Clamped(ctx, ctx.OpSelect(ctx.U32[1], of_vertex, vertex_index, primitive_index),
-                                   ctx.mesh_attribute_words)};
-            const Id line_value{LoadAttribute(ctx, index)};
-            const Id value{ctx.OpSelect(ctx.U32[1], ctx.OpIEqual(ctx.U1, word, ctx.u32_zero_value), ctx.Const(1U), line_value)};
+            Id index{LineIndex(ctx, vertex, 0, vertex_lines, line)};
+            if (primitive_lines) {
+                const Id of_vertex{ctx.OpULessThan(ctx.U1, line, ctx.Const(vertex_lines))};
+                const Id other{LineIndex(ctx, primitive, ctx.mesh_primitive_base, primitive_lines,
+                                         ctx.OpISub(ctx.U32[1], line, ctx.Const(vertex_lines)))};
+                index = ctx.OpSelect(ctx.U32[1], of_vertex, index, other);
+            }
+            const Id value{LoadAttribute(ctx, Clamped(ctx, index, ctx.mesh_attribute_words))};
             StoreWord(ctx, BufferWordAt(ctx, records, ctx.OpIAdd(ctx.U32[1], at, ctx.OpIMul(ctx.U32[1], word, fit_now))),
                       value);
         });

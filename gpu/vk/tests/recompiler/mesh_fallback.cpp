@@ -113,7 +113,9 @@ TEST_CASE("the back end's entry point, epilogue, loops and vertex body") {
     CHECK(src_has(epilogue, "WriteFallbackLines(ctx, base, taken);"));
     CHECK(!src_has(lines, "Strided("));
     CHECK(src_has(lines, "Loop(ctx, ctx.mesh_fallback_epilogue_word, LocalInvocation(ctx), taken"));
-    CHECK(src_has(lines, "Loop(ctx, ctx.mesh_fallback_epilogue_line, ctx.u32_zero_value, ctx.Const(words), 1"));
+    // The consumer clips a vertex whose validity word is zero. The attribute loop must never overwrite it.
+    CHECK(src_has(flat(lines), "StoreWord(ctx, BufferWordAt(ctx, records, at), ctx.Const(1U)); "
+                               "Loop(ctx, ctx.mesh_fallback_epilogue_line, ctx.Const(1U), ctx.Const(words), 1"));
     const std::string loop = must_block(mesh, "void Loop(");
     CHECK(src_has(loop, "spv::LoopControlMask::DontUnroll"));
     CHECK(!src_has(loop, "AddLocalVariable"));

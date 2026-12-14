@@ -14,6 +14,7 @@
 //   mesh_fallback_layout_ir <folder>: writes <shape>-<layout>-mesh.spv and -vertex.spv for every shape and layout, and
 //   <shape>-default-*.spv, RuntimeInfo's layout left unset (aos; the switch's own default, soa, is mesh_mode.h's), and
 //   prints a line a module: its words and its stores
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -252,6 +253,23 @@ TEST_CASE("every layout's modules validate; aos is the unset layout's, soa and p
         CHECK(spirv_valid(e.path().string()));
     }
     CHECK(count > 0);
+    // Both fixtures already contain one select. Only primitive lines need a corner division and another select.
+    const auto vertex = spv_instructions(spv_read(dir / "tri-pos-first-soa-mesh.spv"));
+    const auto primitive = spv_instructions(spv_read(dir / "tri-pos-later-prim-soa-mesh.spv"));
+    CHECK(spv_count(vertex, u32(spv::Op::OpUDiv)) == 0);
+    CHECK(spv_count(primitive, u32(spv::Op::OpUDiv)) == 1);
+    for (const SpvInst& div : primitive) {
+        if (div.op != u32(spv::Op::OpUDiv)) continue;
+        REQUIRE(div.args.size() == 4);
+        CHECK(std::any_of(primitive.begin(), primitive.end(), [&](const SpvInst& load) {
+            return load.op == u32(spv::Op::OpLoad) && load.args.size() >= 3 && load.args[1] == div.args[2];
+        }));
+        CHECK(std::any_of(primitive.begin(), primitive.end(), [&](const SpvInst& c) {
+            return c.op == u32(spv::Op::OpConstant) && c.args.size() == 3 && c.args[1] == div.args[3] && c.args[2] == 3;
+        }));
+    }
+    CHECK(spv_count(vertex, u32(spv::Op::OpSelect)) == 1);
+    CHECK(spv_count(primitive, u32(spv::Op::OpSelect)) == 2);
     for (const char* shape : {"tri-pos-first", "tri-pos-later-prim", "tri-wide", "tri-task", "lines", "points"})
         for (const char* stage : {"mesh", "vertex"}) {
             const auto m = [&](const char* layout) { return std::string(shape) + "-" + layout + "-" + stage + ".spv"; };
