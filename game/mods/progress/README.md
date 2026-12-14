@@ -12,7 +12,7 @@ names of the kinds an icon and a group say are short ("Cliff Chest"); the corner
 which show a name alone, put its kind's word before it ("Piece of Heart: Cliff Chest", `fullName`). The header has the totals (Gold Skulltulas and
 Pieces of Heart among them), Show (feasible now, what is left so far, or all) and the kinds of reward shown, both kept
 between openings. Its key (F2, or both stick presses on a controller; the player's own: the key on the Gameplay tab, the chord in the Mods tab) opens and closes it;
-Esc, B or its close box closes it. Show and the rewards row are controls of the header (the mouse, or the controller's
+Esc, B or its close box closes it. The pop-out box in its title bar shows it in a system window of its own, beside the game. Show and the rewards row are controls of the header (the mouse, or the controller's
 focus): a focused window gets no other action than the one that closes it, so they have no key of their own.
 
 The right column shows the list or the map: the window's tabs, List and Map (a click, or the controller's L and R,

@@ -225,10 +225,18 @@ export function areaMap(area: string): Promise<AreaMap | null> {
       }
       return null;
     })();
-    got.catch(() => maps.delete(key));
+    got.then((m) => mapsRead.set(key, m), () => maps.delete(key));
     maps.set(key, got);
   }
   return got;
+}
+
+/** The maps read so far, by the same key: what the map tab shows at once, with no frame of "…" */
+const mapsRead = new Map<string, AreaMap | null>();
+
+/** An area's map if it was read already (undefined: not yet) */
+export function areaMapNow(area: string): AreaMap | null | undefined {
+  return mapsRead.get(`${mapAreaOf(area)}/${state().age === "adult"}`);
 }
 
 /** Where a placement lies, the map it is in, and its room in a dungeon (its DefaultDungeonRoomIndex) */
@@ -240,6 +248,14 @@ export interface Place {
 
 /** Each area's places of the catalogue's lines, by placement id, each map's, read once a run */
 const places = new Map<string, Promise<ReadonlyMap<string, readonly Place[]>>>();
+
+/** The places read so far, by area */
+const placesRead = new Map<string, ReadonlyMap<string, readonly Place[]>>();
+
+/** An area's places if they were read already (undefined: not yet) */
+export function areaPlacesNow(area: string): ReadonlyMap<string, readonly Place[]> | undefined {
+  return placesRead.get(mapAreaOf(area));
+}
 
 /** The catalogue's placements in an area's maps (view.ts's areaMaps: both ages', their `_Alternative`s and its own
  *  name's: a line placed in any shows), and its facilities' doors, by doorKey (view.ts's DOORS): by id, each map's
@@ -265,7 +281,7 @@ export function areaPlaces(c: Catalogue, area: string): Promise<ReadonlyMap<stri
         }
       return found;
     })();
-    got.catch(() => places.delete(of));
+    got.then((m) => placesRead.set(of, m), () => places.delete(of));
     places.set(of, got);
   }
   return got;

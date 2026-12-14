@@ -8,12 +8,13 @@ import log from "longshot/log";
 import { LimitError } from "longshot";
 import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
-import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, areaMaps, areaOf, catalogueOf, cell, doorKey, firstView,
-  fitted, floorAt, floorOf, fullName, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, markLabel,
-  marks, nearestArea, onFrame, placeId, placeIn, placesOf, pointsIn, spread, zones } from "../src/view";
+import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, doorKey,
+  firstView, fitted, floorAt, floorOf, fullName, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
+  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, pointsIn, spread, zones } from "../src/view";
 import type { Line, Show, State } from "../src/view";
 
-const TITLE = "Done and left";
+// (the window has no title of its own: its title bar is the mod's name alone)
+const TITLE = "";
 
 /** The player presses the window's key (F2) once */
 async function pressKey(game: FakeGame): Promise<void> {
@@ -78,14 +79,17 @@ const MAP_ICONS = ["Treasure_00", "Treasure_01", "CollectHeartPiece_00", "Collec
 /** Link in Gerudo Valley, its Cliff Chest closed; `texts`, the game's texts (content.read's); `floors`, its map's (made
  *  up: a dungeon's map has them), the waterfall's Piece of Heart then in room 2 */
 function valley(game: FakeGame, texts?: Parameters<FakeGame["contentData"]>[0]["texts"],
-  floors?: { name: string; back: string | null; main: string | null; y?: number; places?: string[]; rooms?: number[] }[]):
-  FakeGame {
+  floors?: { name: string; back: string | null; main: string | null; y?: number; places?: string[]; rooms?: number[] }[],
+  child = false): FakeGame {
   game.contentData({ ...(texts ? { texts } : {}), mapIcons: MAP_ICONS, placements: { [VALLEY]: [
     { id: FALL, actor: "Obj_GerudoValley_Heart_Piece", position: [0, 0, 10],
       ...(floors ? { params: { DefaultDungeonRoomIndex: 2 } } : {}) },
     { id: CHEST, actor: "Obj_TBox_A_02", position: [5, 0, 0] },
   ] }, mapFrames: { [VALLEY]: { location: "GerudoValley", picture: `${VALLEY}_00`, left: -20, right: 20, top: -10, bottom: 30,
-    ...(floors ? { floors } : {}) } } });
+    ...(floors ? { floors } : {}) },
+  // (child: the valley's child map too, its own picture)
+  ...(child ? { "GerudoValley_Child": { location: "GerudoValley", picture: "GerudoValley_Child_00", left: -20, right: 20,
+    top: -10, bottom: 30 } } : {}) } });
   // (the corner panel on entering an area and the labels on: off by default, a player turns them on)
   game.setSetting("progress_corner", 1);
   game.setSetting("progress_marks", true);
@@ -620,9 +624,9 @@ export default {
   "F2 opens the window, which asks for a save on the title screen": async (game, assert) => {
     game.toTitle();
     await pressKey(game);
-    await untilText(game, "Load a save");
+    await untilText(game, "No save loaded");
     assert.ok(game.ui.window(TITLE)?.open, "the window is open");
-    assert.ok(game.ui.text().includes("Load a save"), game.ui.text());
+    assert.ok(game.ui.text().includes("Load a save to see"), game.ui.text());
     await pressKey(game);
     assert.ok(!game.ui.window(TITLE)?.open, "its key again closes it");
   },
@@ -640,10 +644,10 @@ export default {
     const before = game.ui.text();
     assert.ok(before.includes("Gerudo Valley"), before.slice(0, 1400));
     assert.ok(before.includes("Cliff Chest"), "Link's area chosen, its feasible chest listed");
-    // (each line's icon the game's map icon: a Piece of Heart's in colour while feasible, cut to one box with its taken
-    //  variant; the header's hearts and Skulltulas the game's too)
+    // (each line's icon the game's map icon: a Piece of Heart's in colour while feasible, cut to its own box, centred;
+    //  the header's hearts and Skulltulas the game's too)
     const [piece, taken] = ["MapIconCollectHeartPiece_00", "MapIconCollectHeartPieceCheck_00"];
-    for (const src of [`mapIcon:${piece}/${taken}`, `mapIcon:${piece}`, "mapIcon:MapIconCollectSkullSign_00"])
+    for (const src of [`mapIcon:${piece}`, "mapIcon:MapIconCollectSkullSign_00"])
       assert.equal(game.ui.image(src).state, "ready", src);
     game.setFlag(CLIFF_CHEST, 1, { kind: "bool" });
     await game.frames(READ);
@@ -652,8 +656,8 @@ export default {
     game.ui.activate("All");
     await drawn(game);
     assert.ok(game.ui.text().includes("Cliff Chest"), "All shows it again, done");
-    assert.equal(game.ui.image(`mapIcon:${taken}/${piece}`).state, "ready", "done: the game's taken variant");
-    assert.equal(game.ui.image("mapIcon:MapIconTreasure_00/MapIconTreasure_01?grey").state, "ready",
+    assert.equal(game.ui.image(`mapIcon:${taken}`).state, "ready", "done: the game's taken variant");
+    assert.equal(game.ui.image("mapIcon:MapIconTreasure_00?grey").state, "ready",
       "a chest not yet in reach (the Song of Storms' grotto): in grey");
   },
 
@@ -666,15 +670,26 @@ export default {
     const before = game.ui.text();
     assert.ok(before.includes("Valley of the Gerudo"), "the game's name: " + before.slice(0, 600));
     assert.ok(before.includes("Cliff Chest"), before.slice(0, 600));
-    // (the kit draws a list's scroll bar 12 px wide at its right end: the rows end before it, as the Insert menu's do)
+    // (the kit draws a list's scroll bar 12 px wide at its right end: the rows go under it, their text ends before it)
     for (const focusKey of ["zones", "lines"]) {
       const list = game.ui.find({ focusKey }), box = game.ui.layout(list);
-      const ends = game.ui.findAll({ kind: "Box" }, { within: list }).map((n) => {
+      const ends = game.ui.findAll({ kind: "Text" }, { within: list }).map((n) => {
         const r = game.ui.layout(n);
         return r.x + r.width;
       });
       assert.ok(ends.length > 0 && Math.max(...ends) <= box.x + box.width - 12,
-        `${focusKey}: rows end at ${Math.max(...ends)}, the scroll bar starts at ${box.x + box.width - 12}`);
+        `${focusKey}: text ends at ${Math.max(...ends)}, the scroll bar starts at ${box.x + box.width - 12}`);
+      // (the rows' backgrounds too (a line's, an area's, a kind's heading), and the card's shade behind them, a Box
+      //  beside the list in its card)
+      const nodes = game.ui.nodes();
+      const backs = [...game.ui.findAll({ kind: "Box" }, { within: list }),
+        ...nodes.filter((n) => n.parent === list.parent && n.kind === "Box" && n.id !== list.id)];
+      const rights = backs.map((n) => {
+        const r = game.ui.layout(n);
+        return r.x + r.width;
+      });
+      assert.ok(backs.length > 1 && Math.max(...rights) <= box.x + box.width - 12,
+        `${focusKey}: a row's or the card's background ends at ${Math.max(...rights)}, the scroll bar starts at ${box.x + box.width - 12}`);
     }
     game.checkPlace(FALL, { map: VALLEY });
     await game.frames(READ);
@@ -972,5 +987,73 @@ export default {
     // it holds only in an optimised build; the number is logged either way)
     if (game.optimized)
       assert.ok(ms < 1 * cpuScale, `a tick ${ms.toFixed(2)} ms (ceiling ${cpuScale.toFixed(2)} ms)`);
+  },
+  "the window's least size, its system window resized popped out, keeps the header's controls, the left column and the List and Map tabs": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    await pressKey(game);
+    const w = game.ui.window(TITLE)!, nodes = game.ui.nodes();
+    // (the header's own width: its figures and buttons and the gaps and edges between, the room that grows left out)
+    const head = nodes.find((n) => n.id === game.ui.find({ kind: "Pressable", label: "Rewards filter" }).parent)!;
+    const parts = nodes.filter((n) => n.parent === head.id);
+    const room = parts.reduce((k, n) => k + (n.children?.length ? game.ui.layout(n).width : 0), 0);
+    const needed = room + 22 * (parts.length - 1) + 2 * 22;
+    assert.ok(needed <= WINDOW_LEAST.width, `the header needs ${needed} px, the least window is ${WINDOW_LEAST.width}`);
+    // (the left column whole, and room beside it for the right column's title and its List and Map tabs)
+    const tabs = game.ui.layout(game.ui.find({ kind: "Tabs" }));
+    assert.ok(WINDOW_LEAST.width - (tabs.x - w.x) >= 300, `the tabs' column ${WINDOW_LEAST.width - (tabs.x - w.x)} px wide`);
+    // (above the list everything it has over it, three rows, then everything under it: the line in full, the bar)
+    const lines = game.ui.layout(game.ui.find({ focusKey: "lines" }));
+    const tall = (lines.y - w.y) + 3 * 44 + (w.y + w.height - (lines.y + lines.height));
+    assert.ok(tall <= WINDOW_LEAST.height, `the window needs ${tall} px tall, the least window is ${WINDOW_LEAST.height}`);
+  },
+
+  "the map read ahead while the List shows is drawn at the Map tab's first frame, with no wait": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    await pressKey(game);
+    // (the List kept open until the area's map and places are read)
+    await game.frames(90);
+    await drawn(game);
+    assert.ok(game.ui.text().includes("Cliff Chest"), "the List shows");
+    game.ui.nav("tabNext");
+    const was = game.ui.commits;
+    const waiting = (): boolean => game.ui.findAll({ kind: "Text" }).some((n) => n.text === "…");
+    for (let i = 0; i < 30 && game.ui.commits === was; i++)
+      await game.frames(1);
+    assert.ok(game.ui.commits !== was, "the Map tab drawn");
+    assert.ok(!waiting(), "its first frame: the map, no wait for it: " + game.ui.text());
+    // (then its picture and points, as its box is laid out, with no wait in between)
+    for (let i = 0; i < 30 && !game.ui.query({ kind: "Pressable", label: "Cliff Chest" }); i++) {
+      await game.frames(1);
+      assert.ok(!waiting(), `frame ${i}: no wait for the map`);
+    }
+    assert.equal(game.ui.image(`map:${VALLEY}_00`).state, "ready", "the area's picture");
+    assert.ok(game.ui.query({ kind: "Pressable", label: "Cliff Chest" }), "its points on it");
+  },
+  "the Map tab open shows the other age's map once Link's age changes, no line changing with it": async (game, assert) => {
+    valley(game, undefined, undefined, true);
+    game.setState({ age: "adult" });
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    // (a picture drawn now: its Image in the window, read)
+    const shows = (src: string): boolean => game.ui.findAll({ kind: "Image" }).some((n) => {
+      const i = game.ui.image(n);
+      return i.src === src && i.state === "ready";
+    });
+    assert.ok(shows(`map:${VALLEY}_00`), "the adult's map");
+    game.setState({ age: "child" });
+    for (let i = 0; i < 120 && !shows("map:GerudoValley_Child_00"); i++)
+      await game.frames(1);
+    assert.ok(shows("map:GerudoValley_Child_00"), "the child's map: " + JSON.stringify(game.ui.findAll({ kind: "Image" }).map((n) => game.ui.image(n).src)));
+    assert.ok(!shows(`map:${VALLEY}_00`), "the adult's no longer");
   },
 } satisfies Tests;

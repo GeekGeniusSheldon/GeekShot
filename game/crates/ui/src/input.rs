@@ -66,6 +66,13 @@ pub struct Popout {
     pub scale: f32,
     /// The player closed the system window: the window goes back in the game's picture.
     pub close: bool,
+    /// The system window's size as the player last resized it (the desktop's edges, Alt+drag), virtual px; none while
+    /// the player has not. The UI lays the window out at it and asks it back ([`PopoutAsk::size`]), so the host keeps
+    /// it; the host says it again every present.
+    pub size: Option<[f32; 2]>,
+    /// That size's number: one more for every size the player gives the system window (the same size again too), 0
+    /// none yet. A new one is the player's new size; the ask says the one it answers ([`PopoutAsk::size_gen`]).
+    pub size_gen: u32,
 }
 
 /// A window the player popped out, as the UI wants it shown (every present while it is, in its own pixels' terms).
@@ -83,6 +90,9 @@ pub struct PopoutAsk {
     /// Its mod's `popOutOnTop`: the system window asked to stay above ordinary windows ([`popout::ON_TOP`]; with
     /// a full-screen game the system decides); a change applies to the one open.
     pub on_top: bool,
+    /// The player's resize its size answers (the newest [`Popout::size_gen`] the UI had): the host never sizes the
+    /// system window to an ask answering an older one, which lags the player's drag.
+    pub size_gen: u32,
 }
 
 /// `MKW_UI_POPOUT_*`: a popped-out window's flags ([`PopoutAskC::flags`]).
@@ -248,6 +258,10 @@ pub struct PopoutC {
     pub scale: f32,
     /// 1: the player closed the system window.
     pub close: u32,
+    /// (version 18) The system window's size as the player last resized it, virtual px; 0, 0 none.
+    pub size: [f32; 2],
+    /// (version 18) That size's number ([`Popout::size_gen`]).
+    pub size_gen: u32,
 }
 
 /// `MkwUiPopoutAsk`: a window the UI wants popped out ([`PopoutAsk`]); its title lives until the next present.
@@ -266,6 +280,8 @@ pub struct PopoutAskC {
     pub ntitle: u32,
     /// (version 15) [`popout`]: how the host shows it.
     pub flags: u32,
+    /// (version 18) The player's resize its size answers ([`PopoutAsk::size_gen`]).
+    pub size_gen: u32,
 }
 
 impl PopoutAsk {
@@ -279,6 +295,7 @@ impl PopoutAsk {
             title: self.title.as_ptr(),
             ntitle: u32::try_from(self.title.len()).unwrap_or(0),
             flags: if self.on_top { popout::ON_TOP } else { 0 },
+            size_gen: self.size_gen,
         }
     }
 }

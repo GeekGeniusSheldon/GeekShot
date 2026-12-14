@@ -783,7 +783,7 @@ void ui_tick() {
         pop_ngot = (uint32_t)std::clamp(host->popouts(pop_asks, pop_nasks, pop_got, 8), 0, 8);
         for (uint32_t i = 0; i < pop_ngot; i++) {
             const MkwVkPopout& g = pop_got[i];
-            pop_in[npop_in++] = MkwUiPopoutIn{g.key, g.scale, g.close};
+            pop_in[npop_in++] = MkwUiPopoutIn{g.key, g.scale, g.close, {g.size[0], g.size[1]}, g.size_gen};
             if (g.pointer_in && !pop_ptr) pop_ptr = &g;
             if (g.focused && !pop_focus) pop_focus = &g;
         }

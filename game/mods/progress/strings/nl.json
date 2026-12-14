@@ -1,7 +1,7 @@
 {
- "Done and left": "Gedaan en te doen",
  "The catalogue cannot be read: {why}": "De catalogus kan niet worden gelezen: {why}",
- "Load a save: this window shows what it has done and what is left.": "Laad een opgeslagen spel: dit venster toont wat het heeft gedaan en wat er nog over is.",
+ "No save loaded": "Geen save geladen",
+ "Load a save to see what you have done and what is left to find.": "Laad een save om te zien wat je hebt gedaan en wat er nog te vinden is.",
  "Done": "Gedaan",
  "Later in the story": "Later in het verhaal",
  "Feasible": "Haalbaar",

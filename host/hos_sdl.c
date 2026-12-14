@@ -43,6 +43,7 @@ static struct {
     void *DestroyWindow, *GetWindowID, *SetWindowSize, *SetWindowTitle, *SetWindowHitTest, *GetWindowSurface,
         *UpdateWindowSurface, *GetWindowDisplayScale, *GetWindowPixelDensity, *SizeInPixels;
     void *SetWindowAlwaysOnTop;   /* (longshot: a pop-out window's popOutOnTop; optional, SDL2 2.0.16 on, SDL3) */
+    void *SetWindowMinimumSize;   /* (longshot: a pop-out window's least size as the player resizes it; optional) */
     /* sound */
     void *OpenAudioDevice, *PauseAudioDevice, *OpenAudioDeviceStream, *ResumeAudioStreamDevice, *PutAudioStreamData;
     /* controllers */
@@ -143,6 +144,7 @@ static int get_all(HMODULE m, int three) {
     *(FARPROC *)&f.UpdateWindowSurface = GetProcAddress(m, "SDL_UpdateWindowSurface");
     *(FARPROC *)&f.SizeInPixels = GetProcAddress(m, "SDL_GetWindowSizeInPixels");
     *(FARPROC *)&f.SetWindowAlwaysOnTop = GetProcAddress(m, "SDL_SetWindowAlwaysOnTop");
+    *(FARPROC *)&f.SetWindowMinimumSize = GetProcAddress(m, "SDL_SetWindowMinimumSize");
     if (three) {
         *(FARPROC *)&f.GetWindowDisplayScale = GetProcAddress(m, "SDL_GetWindowDisplayScale");
         *(FARPROC *)&f.GetWindowPixelDensity = GetProcAddress(m, "SDL_GetWindowPixelDensity");
@@ -283,7 +285,9 @@ enum { WIN_BORDERLESS = 0x10 };
 void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y) {
     if (!version || !f.DestroyWindow || !f.GetWindowID || !f.SetWindowSize || !f.GetWindowSurface || !f.UpdateWindowSurface)
         return NULL;
-    const uint32_t flags = WIN_BORDERLESS | WIN_HIGH_DENSITY | WIN_HIDDEN;
+    /* (resizable: without it SDL gives the window manager its size as both its least and its most, under X11 and
+       Wayland alike, and the player cannot resize it at all; its edges are hit_test's, it having no frame) */
+    const uint32_t flags = WIN_BORDERLESS | WIN_RESIZABLE | WIN_HIGH_DENSITY | WIN_HIDDEN;
     if (version == 2)
         return CALL(void *(*)(const char *, int, int, int, int, uint32_t), CreateWindow)(title, x, y, width, height, flags);
     void *w = CALL(void *(*)(const char *, int, int, uint64_t), CreateWindow)(title, width, height, flags);
@@ -300,6 +304,11 @@ void hos_sdl_set_window_size(void *window, int width, int height) {
     if (!window || !f.SetWindowSize) return;
     if (version == 3) CALL(_Bool (*)(void *, int, int), SetWindowSize)(window, width, height);
     else CALL(void (*)(void *, int, int), SetWindowSize)(window, width, height);
+}
+void hos_sdl_set_window_min_size(void *window, int width, int height) {
+    if (!window || !f.SetWindowMinimumSize || width <= 0 || height <= 0) return;
+    if (version == 3) CALL(_Bool (*)(void *, int, int), SetWindowMinimumSize)(window, width, height);
+    else CALL(void (*)(void *, int, int), SetWindowMinimumSize)(window, width, height);
 }
 void hos_sdl_set_window_title(void *window, const char *utf8) {
     if (!window || !f.SetWindowTitle) return;
@@ -333,13 +342,14 @@ float hos_sdl_window_scale(void *window) {
     }
     return hos_sdl_window_density(window);
 }
-static int (*drag_of)(void *window, int x, int y, void *data);
-static int hit_test(void *window, const int *point, void *data) {   /* (SDL_HitTest: SDL_HITTEST_DRAGGABLE 1, NORMAL 0) */
-    return drag_of && point && drag_of(window, point[0], point[1], data) ? 1 : 0;
+static int (*hit_of)(void *window, int x, int y, void *data);
+static int hit_test(void *window, const int *point, void *data) {   /* (SDL_HitTest: SDL_HitTestResult, HOS_SDL_HIT_*) */
+    const int hit = hit_of && point ? hit_of(window, point[0], point[1], data) : HOS_SDL_HIT_NORMAL;
+    return hit >= HOS_SDL_HIT_NORMAL && hit <= HOS_SDL_HIT_LEFT ? hit : HOS_SDL_HIT_NORMAL;
 }
-int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data) {
+int hos_sdl_window_hit_test(void *window, int (*hit)(void *window, int x, int y, void *data), void *data) {
     if (!window || !f.SetWindowHitTest) return 0;
-    drag_of = drag;
+    hit_of = hit;
     if (version == 3) return CALL(_Bool (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data);
     return CALL(int (*)(void *, int (*)(void *, const int *, void *), void *), SetWindowHitTest)(window, hit_test, data) == 0;
 }

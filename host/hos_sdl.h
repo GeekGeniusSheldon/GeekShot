@@ -76,18 +76,26 @@ typedef struct {
     uint32_t window;        /* (longshot: the window's id, hos_sdl_window_id, of a window's, key's, text's or mouse's event; 0 none) */
 } HosSdlEvent;
 /* (longshot, MkwVkHost version 94: the pop-out windows, host/posix/display_sdl.c) a plain window (no Vulkan), borderless,
-   hidden, of width x height window units at x, y (where the system lets it place one); NULL none */
+   resizable by the desktop (its edges by hos_sdl_window_hit_test, the window manager's Alt+drag; version 108), hidden, of
+   width x height window units at x, y (where the system lets it place one); NULL none */
 void *hos_sdl_popout_window(const char *title, int width, int height, int x, int y);
 void hos_sdl_destroy_window(void *window);
 uint32_t hos_sdl_window_id(void *window);
 void hos_sdl_set_window_size(void *window, int width, int height);
+/* the least the player can resize it to, window units (SDL_SetWindowMinimumSize; nothing on an SDL without it) */
+void hos_sdl_set_window_min_size(void *window, int width, int height);
 void hos_sdl_set_window_title(void *window, const char *utf8);
 void hos_sdl_window_position(void *window, int *x, int *y);
 /* its pixels per virtual px (SDL3: the display's scale; SDL2: its pixels per window unit) and per window unit */
 float hos_sdl_window_scale(void *window);
 float hos_sdl_window_density(void *window);
-/* a press at (x, y), window units, moves the window when drag says so (SDL_SetWindowHitTest): 1 set */
-int hos_sdl_window_drag(void *window, int (*drag)(void *window, int x, int y, void *data), void *data);
+/* what a press at (x, y), window units, does to the window, as hit says (SDL_SetWindowHitTest: HOS_SDL_HIT_*, SDL2's and
+   SDL3's SDL_HitTestResult alike): 1 set */
+enum {
+    HOS_SDL_HIT_NORMAL, HOS_SDL_HIT_DRAG, HOS_SDL_HIT_TOPLEFT, HOS_SDL_HIT_TOP, HOS_SDL_HIT_TOPRIGHT, HOS_SDL_HIT_RIGHT,
+    HOS_SDL_HIT_BOTTOMRIGHT, HOS_SDL_HIT_BOTTOM, HOS_SDL_HIT_BOTTOMLEFT, HOS_SDL_HIT_LEFT
+};
+int hos_sdl_window_hit_test(void *window, int (*hit)(void *window, int x, int y, void *data), void *data);
 /* SDL's video driver ("x11", "wayland", ...; "none" before SDL's video started) */
 const char *hos_sdl_video_driver(void);
 /* (a pop-out window's popOutOnTop) asked to stay above ordinary windows, or back among them (SDL_SetWindowAlwaysOnTop;

@@ -29,7 +29,7 @@ ls_test(ui_record SOURCES ui_record.cpp CUTS uir_offscreen uir_record uiv_paint 
 ls_test(ui_texture_upload SOURCES ui_texture_upload.cpp CUTS uit_ring uit_texture uit_state uit_uploader uit_pause uit_fixture uit_choose uit_vertices
         NO_DOCTEST NEEDS vulkan_headers FLAGS -O1 -Wno-missing-field-initializers WARN)
 # (batch 35-36: UI's drawer: ui_draw.h's C twins, the draw's, cursor's and pop-outs' wiring)
-ls_test(ui_renderer SOURCES ui_renderer.cpp ui_draw_c.c ui_on_top.c CUTS ui_sdl_on_top ui_pop_top
+ls_test(ui_renderer SOURCES ui_renderer.cpp ui_draw_c.c ui_on_top.c ui_pop_size.c CUTS ui_sdl_on_top ui_pop_top ui_pop_size
         FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> -Wno-unused-function)
 ls_test(ui_round_fill SOURCES ui_round_fill.cpp CUTS ui_round_fill paint_types paint_list_head paint_list paint_convex
         mask_paint mask_geometry mask_quad INCLUDES "${REPO}/gpu/vk" WARN)

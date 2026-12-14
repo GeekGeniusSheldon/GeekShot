@@ -2599,7 +2599,10 @@ fn the_output_tells_where_a_click_is_the_uis_its_windows_and_an_open_dropdown_no
     // (the second window popped out: its clicks are its own system window's, not the picture's)
     let p = middle(u.core.pop_box((1, 10)).expect("its box"));
     click(&mut u, &can, p);
-    let shown = Input { popouts: vec![Popout { key: 1 << 32 | 10, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: 1 << 32 | 10, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     assert!(u.core.popped_out((1, 10)), "popped out");
     assert_eq!(u.core.output().hits, vec![w], "only the window still in the picture");
@@ -4177,8 +4180,11 @@ fn popped_out_list() -> (Ui, Input) {
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown =
-        Input { popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }], focus_in: POPPED, ..can };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false, size: None, size_gen: 0 }],
+        focus_in: POPPED,
+        ..can
+    };
     u.tick(&shown);
     assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
     (u, shown)
@@ -4229,7 +4235,7 @@ fn a_choice_in_a_popped_out_windows_slot_takes_repeats_and_back() {
     pop_box_pressed(&mut u, &can);
     let mut shown = Input {
         flags: flag::POPOUTS | flag::POINTER_IN,
-        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false, size: None, size_gen: 0 }],
         focus_in: POPPED,
         pointer_in: POPPED,
         ..can
@@ -4263,7 +4269,7 @@ fn a_popout_repeat_cannot_bind_a_key_on_the_click_that_starts_listening() {
     pop_box_pressed(&mut u, &can);
     let shown = Input {
         flags: flag::POPOUTS | flag::POINTER_IN,
-        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false }],
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false, size: None, size_gen: 0 }],
         focus_in: POPPED,
         pointer_in: POPPED,
         ..can
@@ -4364,7 +4370,10 @@ fn a_window_popped_out_is_its_hosts_system_window_with_its_own_pointer_keys_and_
     // (still in the game's picture until the host shows it)
     assert_eq!(u.core.window_frame((1, 1)), Some(was));
     // (the host shows it at twice the pixels: its top-left at 0, 0 of its own, its group the popped-out kind)
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 2.0 * s, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 2.0 * s, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     let fr = u.tick(&shown).expect("a frame with it popped out");
     let g = fr.roots.iter().find(|g| g.key == POPPED).unwrap();
     assert_eq!(g.kind, root::POPOUT);
@@ -4394,7 +4403,10 @@ fn a_window_popped_out_is_its_hosts_system_window_with_its_own_pointer_keys_and_
     u.tick(&shown);
     assert_eq!(u.core.focused().0, None, "the game has the input back");
     // (its system window closed: back in the game's picture where it was, asked no more)
-    let fr = u.tick(&Input { popouts: vec![Popout { key: POPPED, scale: 2.0 * s, close: true }], ..can.clone() });
+    let fr = u.tick(&Input {
+        popouts: vec![Popout { key: POPPED, scale: 2.0 * s, close: true, size: None, size_gen: 0 }],
+        ..can.clone()
+    });
     let g = fr.expect("a frame with it back").roots.into_iter().find(|g| g.key == POPPED).unwrap();
     assert_eq!(g.kind, root::SCREEN);
     assert_eq!(u.core.window_frame((1, 1)), Some(was));
@@ -4409,7 +4421,10 @@ fn the_pop_in_box_brings_a_popped_out_window_back_and_a_host_that_cannot_any_win
     u.tick(&can);
     let was = u.core.window_frame((1, 1)).unwrap();
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.5, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     assert_eq!(u.core.window_frame((1, 1)).map(|f| [f[0], f[1]]), Some([0.0, 0.0]));
     // (its pop-in box, pressed in its system window)
@@ -4427,6 +4442,98 @@ fn the_pop_in_box_brings_a_popped_out_window_back_and_a_host_that_cannot_any_win
 }
 
 #[test]
+fn a_popped_out_window_is_laid_out_at_the_size_the_player_gives_its_system_window() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true, "onResize": true}],
+        ["create", 2, "Pressable", {"onPress": true}], ["style", 1, {"size": {"height": 60}}], ["set", 2, {"style": 1}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let at = |size, size_gen| Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size, size_gen }],
+        ..can.clone()
+    };
+    u.tick(&at(None, 0));
+    let own = u.core.output().popouts[0].size;
+    assert_eq!(u.core.output().popouts[0].size_gen, 0, "no resize of the player's answered yet");
+    // (the player gives it the size it has: nothing changes or is told)
+    u.tick(&at(Some(own), 1));
+    assert_eq!(u.core.output().popouts[0].size, own);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Resize));
+    // (the player resizes it: laid out at that size, in its system window's pixels, and asked back answering that resize,
+    //  so the host keeps it)
+    let big = [own[0] + 200.0, own[1] + 100.0];
+    u.tick(&at(Some(big), 2));
+    let ask = u.core.output().popouts[0].size;
+    assert!((ask[0] - big[0]).abs() < 0.01 && (ask[1] - big[1]).abs() < 0.01, "{ask:?} {big:?}");
+    assert_eq!(u.core.output().popouts[0].size_gen, 2, "the ask answers the player's newest resize");
+    let f = u.core.window_frame((1, 1)).unwrap();
+    assert!(((f[2] - f[0]) - big[0] * 1.5).abs() < 0.5 && ((f[3] - f[1]) - big[1] * 1.5).abs() < 0.5, "{f:?}");
+    assert!(u.core.output().flags & out::ANIMATING != 0, "ticked until its onResize is told");
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Resize), "not while the player may still drag");
+    // (settled: its mod told the size, its height under its title bar)
+    u.tick(&Input { dt: 0.5, ..at(Some(big), 2) });
+    let e = u.core.take_events();
+    let told = e.iter().find(|e| e.node == 1 && e.kind == Ev::Resize).expect("onResize");
+    let laid = big.map(|v| v / u.core.pop_own((1, 1)));
+    assert_eq!(told.payload, Payload::Size(laid[0], laid[1] - TITLE_BAR));
+    u.tick(&Input { dt: 0.5, ..at(Some(big), 2) });
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Resize), "told once");
+    assert_eq!(u.core.output().popouts[0].size, ask, "the same size said again: kept");
+    // (smaller than its title bar's boxes: no smaller than the least, nor than its contents, which the host then sizes
+    //  its system window to)
+    u.tick(&at(Some([20.0, 10.0]), 3));
+    let least = u.core.output().popouts[0].size;
+    assert!(least[0] == POP_MIN[0] && least[1] >= POP_MIN[1] && least[1] < big[1], "{least:?}");
+    // (its mod gives it a width of its own: that wins again)
+    u.commit(json!([["set", 1, {"title": "W", "popOut": true, "onResize": true, "width": 500}]]));
+    u.tick(&at(Some([20.0, 10.0]), 3));
+    let mine = u.core.output().popouts[0].size;
+    assert!((mine[0] - 500.0 * u.core.pop_own((1, 1))).abs() < 0.5, "{mine:?}");
+    // (brought back and popped out again: its own size)
+    let inside = Input { pointer_in: POPPED, ..at(Some([20.0, 10.0]), 3) };
+    pop_box_pressed(&mut u, &inside);
+    pop_box_pressed(&mut u, &can);
+    u.tick(&at(None, 0));
+    assert_eq!(u.core.output().popouts[0].size, mine);
+}
+
+#[test]
+fn the_player_giving_a_popped_out_window_the_size_it_had_before_its_mods_wins_again() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true}],
+        ["create", 2, "Pressable", {"onPress": true}], ["style", 1, {"size": {"height": 60}}], ["set", 2, {"style": 1}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let at = |size, size_gen| Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size, size_gen }],
+        ..can.clone()
+    };
+    u.tick(&at(None, 0));
+    let own = u.core.output().popouts[0].size;
+    // (the player resizes it to A)
+    let a = [own[0] + 200.0, own[1] + 100.0];
+    u.tick(&at(Some(a), 1));
+    let near = |x: [f32; 2], y: [f32; 2]| (x[0] - y[0]).abs() < 0.5 && (x[1] - y[1]).abs() < 0.5;
+    assert!(near(u.core.output().popouts[0].size, a), "laid out at A");
+    // (its mod gives it a width of its own, B: that wins, the host still saying A)
+    u.commit(json!([["set", 1, {"title": "W", "popOut": true, "width": 400}]]));
+    u.tick(&at(Some(a), 1));
+    let b = u.core.output().popouts[0].size;
+    assert!(!near(b, a), "laid out at the mod's B: {b:?}");
+    // (the desktop gives it A again in one step: the same size as before, a new resize of the player's)
+    u.tick(&at(Some(a), 2));
+    let ask = u.core.output().popouts[0].clone();
+    assert!(near(ask.size, a), "laid out at A again, not B: {:?}", ask.size);
+    assert_eq!(ask.size_gen, 2);
+    let f = u.core.window_frame((1, 1)).unwrap();
+    assert!(near([f[2] - f[0], f[3] - f[1]], a), "hit and drawn at A: {f:?}");
+}
+
+#[test]
 fn a_popped_out_windows_picture_holds_its_own_lists_alone_never_a_hud_roots() {
     let mut u = Ui::new();
     window(&mut u);
@@ -4436,7 +4543,10 @@ fn a_popped_out_windows_picture_holds_its_own_lists_alone_never_a_hud_roots() {
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     let fr = u.tick(&shown).expect("a frame with it popped out");
     let pop = fr.roots.iter().find(|g| g.key == POPPED).expect("its group");
     let hud = fr.roots.iter().find(|g| g.key == 1 << 32 | 10).expect("the panel's group");
@@ -4521,7 +4631,10 @@ fn pop_out_false_takes_the_pop_out_box_away_keeps_the_close_box_and_brings_a_pop
     u.tick(&can);
     let was = u.core.window_frame((1, 1)).unwrap();
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.5, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     assert_eq!(u.core.output().popouts.len(), 1, "popped out");
     // (its mod says popOut={false}: asked no more, back where it was in the game's picture, open)
@@ -4549,7 +4662,10 @@ fn pop_out_on_top_rides_on_the_ask_and_its_change_reaches_the_window_out() {
     assert_eq!(asks.len(), 1, "asked");
     assert!(!asks[0].on_top, "off unless its mod says so: a window like any");
     assert_eq!(asks[0].c().flags, 0);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     // (its mod turns it on while it is out: the same window, asked on top; its host sets it on the one open)
     u.commit(json!([["set", 1, {"title": "W", "onClose": true, "popOutOnTop": true, "popOut": true}]]));
@@ -4593,7 +4709,10 @@ fn a_placed_window_brought_back_by_its_props_returns_to_its_place() {
         u.tick(&can);
         let was = u.core.window_frame((1, 1)).unwrap();
         pop_box_pressed(&mut u, &can);
-        let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.5, close: false }], ..can.clone() };
+        let shown = Input {
+            popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size: None, size_gen: 0 }],
+            ..can.clone()
+        };
         u.tick(&shown);
         assert_eq!(u.core.window_frame((1, 1)).map(|f| [f[0], f[1]]), Some([0.0, 0.0]), "popped out");
         // (its mod takes the box away (or the whole bar), its size changing with it: back at its top-left)
@@ -4620,7 +4739,10 @@ fn a_click_from_a_desktop_window_brought_back_that_tick_reaches_no_window_in_the
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     let b = u.core.window_frame((1, 10)).expect("B laid out");
     let p = [b[2] - TITLE_BAR * u.core.scale_of((1, 10)) * 0.5, b[1] + TITLE_BAR * u.core.scale_of((1, 10)) * 0.5];
@@ -4703,7 +4825,10 @@ fn back_in_a_desktop_window_brought_back_that_tick_brings_it_back_open_and_a_lat
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     let focused = Input { focus_in: POPPED, ..shown.clone() };
     u.tick(&focused);
     u.core.take_events();
@@ -4726,7 +4851,10 @@ fn an_esc_in_a_desktop_window_merged_into_a_later_present_with_the_game_focused_
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&Input { focus_in: POPPED, ..shown.clone() });
     u.core.take_events();
     // (Esc in its system window as its mod takes the box away; the UI thread takes that present only with the next,
@@ -4750,7 +4878,8 @@ fn an_esc_in_a_desktop_window_merged_into_a_later_present_with_the_game_focused_
 #[test]
 fn text_typed_in_a_popped_out_window_survives_its_focus_going_away_and_back_while_presents_merge() {
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can };
+    let shown =
+        Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }], ..can };
     let typing = Input { focus_in: POPPED, ..shown.clone() };
     // ("a" typed in its system window; the focus away to the game and back, all before the UI takes a present)
     let first = Input { text: "a".into(), ..typing.clone() };
@@ -4780,7 +4909,10 @@ fn text_typed_before_a_click_on_another_field_in_merged_presents_reaches_the_fie
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     let mid = |u: &Ui, id: u32| {
         let r = u.core.hit((1, id)).unwrap().visible;
@@ -4827,7 +4959,10 @@ fn text_typed_after_a_click_on_a_field_stays_after_it_when_a_later_press_is_merg
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     let mid = |u: &Ui, id: u32| {
         let r = u.core.hit((1, id)).unwrap().visible;
@@ -4874,7 +5009,10 @@ fn a_slider_dragged_in_a_desktop_window_brought_back_shows_the_mods_value_again_
     let can = Input { flags: flag::POPOUTS, ..Input::default() };
     u.tick(&can);
     pop_box_pressed(&mut u, &can);
-    let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.0, close: false }], ..can.clone() };
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.0, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
     u.tick(&shown);
     let r = u.core.hit((1, 4)).expect("the slider, popped out").rect;
     let inside = |p: [f32; 2], pressed: u32, buttons: u32| Input {
@@ -4957,7 +5095,10 @@ fn the_close_box_or_back_of_a_popped_out_window_brings_it_back_open_and_closes_i
     let was = u.core.window_frame((1, 1)).unwrap();
     for back_key in [false, true] {
         pop_box_pressed(&mut u, &can);
-        let shown = Input { popouts: vec![Popout { key: POPPED, scale: 1.5, close: false }], ..can.clone() };
+        let shown = Input {
+            popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size: None, size_gen: 0 }],
+            ..can.clone()
+        };
         u.tick(&shown);
         assert_eq!(u.core.window_frame((1, 1)).map(|f| [f[0], f[1]]), Some([0.0, 0.0]), "popped out");
         u.core.take_events();
@@ -7812,7 +7953,7 @@ fn a_pass_through_popout_cannot_type_into_a_pause_capture() {
             u.tick(&frame);
             u.core.toggle_pop((1, 10));
             let key = (1_u64 << 32) | 10;
-            frame.popouts = vec![Popout { key, scale: u.core.scale, close: false }];
+            frame.popouts = vec![Popout { key, scale: u.core.scale, close: false, size: None, size_gen: 0 }];
             u.tick(&frame);
             frame.host.as_mut().unwrap().pause_nav = Some(navb::CONFIRM);
             u.tick(&frame);

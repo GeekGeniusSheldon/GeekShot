@@ -1,7 +1,7 @@
 {
- "Done and left": "Fatto e da fare",
  "The catalogue cannot be read: {why}": "Impossibile leggere il catalogo: {why}",
- "Load a save: this window shows what it has done and what is left.": "Carica una partita: questa finestra mostra cosa ha fatto e cosa resta.",
+ "No save loaded": "Nessun salvataggio caricato",
+ "Load a save to see what you have done and what is left to find.": "Carica un salvataggio per vedere cosa hai fatto e cosa resta da trovare.",
  "Done": "Fatto",
  "Later in the story": "Più avanti nella storia",
  "Feasible": "Possibile",

@@ -808,8 +808,11 @@ void hos_display_wait_windowless(HANDLE game) {
    and hands each its picture (hos_display_popout_show); this thread makes, sizes and closes them at its next turn
    (popouts_turn), puts each picture on its window's surface (over the theme's dark: SDL's windows have no see-through
    corners here) and routes their events to them (popout_event), apart from the game window's. Borderless, moved by the
-   title bar UI says (SDL_SetWindowHitTest); their place kept for the run, by key (Wayland: the compositor places them).
-   None under gamescope (Steam Deck's Game Mode, a nested gamescope): one window is all it shows ---- */
+   title bar UI says and resized by their edges (SDL_SetWindowHitTest) or the window manager's own ways (Alt+drag): a size
+   the player gives one goes to UI (MkwVkPopout.size, version 108), which lays the window out at it and asks it back, and
+   an ask sizes the window only when it changes (pop_size_*), so the player's size is never undone. Their place kept for
+   the run, by key (Wayland: the compositor places them). None under gamescope (Steam Deck's Game Mode, a nested gamescope):
+   one window is all it shows ---- */
 enum { POP_MAX = 8, POP_PLACES = 16, POP_TOP_TRIES = 3 };
 /* (pop_lock) a pop-out's popOutOnTop: what its mod asks (on; each change a new ask, gen), what was last asked of SDL for
    its window (set), and how many times SDL refused the current ask (tries) */
@@ -834,14 +837,99 @@ static int pop_top_refused(PopTop *t, uint32_t gen, int was) {
     t->set = was;
     return t->gen == gen ? ++t->tries : 0;
 }
+/* (pop_lock) a pop-out window's size, window units: what UI last asked (asked_*, and asked_gen, the player's resize it
+   answers), what SDL last said it is (units_*), and the sizes asked of SDL still to come back (pend, oldest first, npend of
+   them, each with the time it was asked: a compositor may answer two asks late, the first after the second was asked, or
+   only the last of them, or never); the player's own size (user, virtual px; 0, 0 none) and its number (gen: one more
+   for every size the player gives it, 0 none yet). Times are GetTickCount()'s, ms */
+enum { POP_PEND = 8, POP_PEND_MS = 1000 };
+typedef struct PopSize {
+    int asked_w, asked_h, units_w, units_h, npend;
+    uint32_t asked_gen, gen;
+    int pend[POP_PEND][2];
+    uint32_t pend_at[POP_PEND];
+    float user[2];
+} PopSize;
+/* (pop_lock) the sizes asked of SDL longer than POP_PEND_MS ago forgotten: one never answered (the compositor gave
+   another, or the window was that size already) is no longer the host's, so the player giving that size is theirs */
+static void pop_size_expire(PopSize *s, uint32_t now) {
+    int i = 0;
+    while (i < s->npend && now - s->pend_at[i] >= POP_PEND_MS) i++;
+    if (i) s->npend -= i, memmove(s->pend[0], s->pend[i], sizeof s->pend[0] * (size_t)s->npend),
+           memmove(s->pend_at, s->pend_at + i, sizeof s->pend_at[0] * (size_t)s->npend);
+}
+/* (pop_lock) its window made at w x h units at now, as asked: that size still to come back, no size of the player's */
+static void pop_size_made(PopSize *s, int w, int h, uint32_t now) {
+    memset(s, 0, sizeof *s);
+    s->asked_w = s->units_w = s->pend[0][0] = w, s->asked_h = s->units_h = s->pend[0][1] = h, s->pend_at[0] = now;
+    s->npend = 1;
+}
+static int pop_size_near(int w, int h, int x, int y) { return w - x <= 1 && x - w <= 1 && h - y <= 1 && y - h <= 1; }
+/* (pop_lock) UI's ask at now, w x h units, answering the player's resize gen (MkwUiPopoutAsk.size_gen): 1 when the window
+   is to be sized to it. An ask is taken when it changes, and sizes the window only when it answers the player's newest
+   resize (UI asks a size the player gave a present or more after the player gave it: while the player drags an edge its
+   asks answer the drag's earlier steps, never to size the window back, however many steps the drag takes) and the window
+   is not that size already, as SDL said it last or as last asked of SDL and still to come back (UI caught up with the
+   player, or its mod asking again the size it has; never the player's last size, which a mod's own may have replaced).
+   A size within a unit of one is that one (UI's virtual px rounded back to units) */
+static int pop_size_ask(PopSize *s, int w, int h, uint32_t gen, uint32_t now) {
+    if (w <= 0 || h <= 0 || (w == s->asked_w && h == s->asked_h && gen == s->asked_gen)) return 0;
+    s->asked_w = w, s->asked_h = h, s->asked_gen = gen;
+    if (gen != s->gen) return 0;
+    pop_size_expire(s, now);
+    const int *will = s->npend ? s->pend[s->npend - 1] : (const int[]){s->units_w, s->units_h};
+    if (pop_size_near(will[0], will[1], w, h)) return 0;
+    /* (a size of UI's own, its mod's: asked of SDL, and still to come back) */
+    if (s->npend == POP_PEND) memmove(s->pend[0], s->pend[1], sizeof s->pend[0] * (POP_PEND - 1)),
+                              memmove(s->pend_at, s->pend_at + 1, sizeof s->pend_at[0] * (POP_PEND - 1)), s->npend--;
+    s->pend[s->npend][0] = w, s->pend[s->npend][1] = h, s->pend_at[s->npend] = now, s->npend++;
+    return 1;
+}
+/* (pop_lock) SDL says the window is w x h units at now; k its units per virtual px. A size asked of SDL come back (it,
+   and those asked before it, which SDL went past, done with): 0. Else the player's (or the window manager's) size: kept in
+   user, virtual px, for UI, under a new number (gen), and the sizes still asked of SDL forgotten (the player's resize
+   came after them: one of them come back later is the size the window then is, which UI then follows as the player's): 1 */
+static int pop_size_now(PopSize *s, int w, int h, float k, uint32_t now) {
+    if (w <= 0 || h <= 0 || !(k > 0)) return 0;
+    s->units_w = w, s->units_h = h;
+    pop_size_expire(s, now);
+    for (int i = 0; i < s->npend; i++)
+        if (s->pend[i][0] == w && s->pend[i][1] == h) {
+            s->npend -= i + 1;
+            memmove(s->pend[0], s->pend[i + 1], sizeof s->pend[0] * (size_t)s->npend);
+            memmove(s->pend_at, s->pend_at + i + 1, sizeof s->pend_at[0] * (size_t)s->npend);
+            return 0;
+        }
+    s->user[0] = (float)w / k, s->user[1] = (float)h / k, s->npend = 0;
+    if (!++s->gen) s->gen = 1;
+    return 1;
+}
+/* how a press at x, y (window units) of a w x h window resizes it: HOS_SDL_HIT_* by its edge (POP_EDGE deep, a corner
+   POP_CORNER along each side), HOS_SDL_HIT_NORMAL inside them */
+enum { POP_EDGE = 6, POP_CORNER = 16 };
+static int pop_edge(int x, int y, int w, int h) {
+    if (w <= 0 || h <= 0) return HOS_SDL_HIT_NORMAL;
+    const int l = x < POP_EDGE, r = x >= w - POP_EDGE, t = y < POP_EDGE, b = y >= h - POP_EDGE;
+    const int lc = x < POP_CORNER, rc = x >= w - POP_CORNER, tc = y < POP_CORNER, bc = y >= h - POP_CORNER;
+    if ((t && lc) || (l && tc)) return HOS_SDL_HIT_TOPLEFT;
+    if ((t && rc) || (r && tc)) return HOS_SDL_HIT_TOPRIGHT;
+    if ((b && lc) || (l && bc)) return HOS_SDL_HIT_BOTTOMLEFT;
+    if ((b && rc) || (r && bc)) return HOS_SDL_HIT_BOTTOMRIGHT;
+    return t ? HOS_SDL_HIT_TOP : b ? HOS_SDL_HIT_BOTTOM : l ? HOS_SDL_HIT_LEFT : r ? HOS_SDL_HIT_RIGHT : HOS_SDL_HIT_NORMAL;
+}
+/* the least the player resizes a pop-out window to, virtual px: its title bar's boxes and a row (above game/crates/ui's
+   POP_MIN), or its own size when it is smaller (never made bigger than UI asks) */
+static const float POP_MIN_W = 162.0f, POP_MIN_H = 108.0f;
 typedef struct Pop {
     uint64_t key;
     void *w;
     uint32_t id;
     int wanted, made, close, failed, shown;
     float size[2], drag[4];
+    uint32_t size_gen;   /* (the player's resize its asked size answers: MkwUiPopoutAsk.size_gen) */
     char title[128];
-    int titled, units_w, units_h;
+    int titled, min_w, min_h;
+    PopSize sz;   /* (its size: asked, as it is, as the player gave it) */
     PopTop top;   /* (MKW_UI_POPOUT_ON_TOP: asked by its mod, asked of SDL) */
     float scale, density;   /* (this thread's reading, for the renderer's thread) */
     int focused, pointer_in;
@@ -926,6 +1014,7 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         p->wanted = 1;
         if (p->size[0] != want[a].size[0] || p->size[1] != want[a].size[1]) sync = 1;
         memcpy(p->size, want[a].size, sizeof p->size);
+        if (p->size_gen != want[a].size_gen) p->size_gen = want[a].size_gen, sync = 1;
         memcpy(p->drag, want[a].drag, sizeof p->drag);
         char t[128];
         const uint32_t nt = want[a].title ? (want[a].ntitle < sizeof t ? want[a].ntitle : (uint32_t)sizeof t - 1) : 0;
@@ -942,6 +1031,7 @@ int hos_display_popouts(const struct MkwUiPopoutAsk *want, uint32_t nwant, MkwVk
         MkwVkPopout *g = &got[n++];
         memset(g, 0, sizeof *g);
         g->key = p->key, g->scale = p->scale > 0 ? p->scale : 1.0f, g->close = (uint32_t)p->close;
+        g->size[0] = p->sz.user[0], g->size[1] = p->sz.user[1], g->size_gen = p->sz.gen;   /* (the player's size, every call while it is open) */
         /* (a button pressed or let go in it since the last report was over it, whatever came after: a leave queued
            behind a quick click would otherwise lose the click) */
         g->focused = (uint32_t)p->focused, g->pointer_in = (uint32_t)(p->pointer_in || p->pressed || p->released);
@@ -977,19 +1067,22 @@ void hos_display_popout_show(uint64_t key, const void *bgra, uint32_t w, uint32_
     ReleaseSRWLockExclusive(&pop_lock);
 }
 
-/* (SDL's hit test, on this thread) a press on its title bar, but for its boxes, moves it */
-static int pop_drag(void *w, int x, int y, void *data) {
+/* (SDL's hit test, on this thread) a press on its edges resizes it (it has no frame), one on its title bar, but for its
+   boxes, moves it */
+static int pop_hit(void *w, int x, int y, void *data) {
     (void)data;
-    int bar = 0;
+    int hit = HOS_SDL_HIT_NORMAL;
     AcquireSRWLockShared(&pop_lock);
     for (int i = 0; i < POP_MAX; i++) {
         const Pop *p = &pops[i];
         if (p->w != w) continue;
         const float k = p->density > 0 && p->scale > 0 ? p->scale / p->density : 1.0f;   /* (window units per virtual px) */
-        bar = x >= p->drag[0] * k && x < p->drag[2] * k && y >= p->drag[1] * k && y < p->drag[3] * k;
+        hit = pop_edge(x, y, p->sz.units_w, p->sz.units_h);
+        if (hit == HOS_SDL_HIT_NORMAL && x >= p->drag[0] * k && x < p->drag[2] * k && y >= p->drag[1] * k && y < p->drag[3] * k)
+            hit = HOS_SDL_HIT_DRAG;
     }
     ReleaseSRWLockShared(&pop_lock);
-    return bar;
+    return hit;
 }
 
 static void pop_place_keep(uint64_t key, int x, int y) {
@@ -1063,6 +1156,12 @@ static int popout_event(const HosSdlEvent *e) {
         case HOS_SDL_EV_EXPOSED:
             pop_expose(p);
             break;
+        case HOS_SDL_EV_RESIZED: {   /* (the player's size for UI, unless it is the host's own ask come back) */
+            int uw = 0, uh = 0;
+            hos_sdl_window_size(p->w, &uw, &uh);
+            pop_size_now(&p->sz, uw, uh, p->density > 0 && p->scale > 0 ? p->scale / p->density : 1.0f, (uint32_t)GetTickCount());
+            break;
+        }
         default: break;
         }
     }
@@ -1131,10 +1230,10 @@ static void popouts_turn(void) {
             AcquireSRWLockExclusive(&pop_lock);
             const int keep = p->made && p->key == key && !p->w;
             if (keep) p->w = nw, p->id = id, p->scale = scale, p->density = density, p->titled = !strcmp(title, p->title),
-                      p->units_w = uw, p->units_h = uh;
+                      pop_size_made(&p->sz, uw > 0 ? uw : 1, uh > 0 ? uh : 1, (uint32_t)GetTickCount());
             ReleaseSRWLockExclusive(&pop_lock);
             if (!keep) { hos_sdl_destroy_window(nw); continue; }
-            hos_sdl_window_drag(nw, pop_drag, NULL);
+            hos_sdl_window_hit_test(nw, pop_hit, NULL);
         }
         /* (a shown one: its scale, its size and title as asked, its newest picture) */
         AcquireSRWLockExclusive(&pop_lock);
@@ -1144,18 +1243,22 @@ static void popouts_turn(void) {
         const float scale = hos_sdl_window_scale(w), density = hos_sdl_window_density(w);
         const uint8_t *pix = NULL;
         uint32_t pw = 0, ph = 0;
-        int resize = 0, retitle = 0, first = 0, uw = 0, uh = 0, retop = 0, top = 0, top_was = 0;
+        int resize = 0, retitle = 0, first = 0, uw = 0, uh = 0, retop = 0, top = 0, top_was = 0, least = 0, mw = 0, mh = 0;
         uint32_t top_gen = 0;
         AcquireSRWLockExclusive(&pop_lock);
         p->scale = scale, p->density = density;
         const float k = scale / density;
         uw = (int)(p->size[0] * k + 0.5f), uh = (int)(p->size[1] * k + 0.5f);
-        if (uw > 0 && uh > 0 && (uw != p->units_w || uh != p->units_h)) p->units_w = uw, p->units_h = uh, resize = 1;
+        resize = pop_size_ask(&p->sz, uw, uh, p->size_gen, (uint32_t)GetTickCount());
+        mw = (int)(POP_MIN_W * k + 0.5f), mh = (int)(POP_MIN_H * k + 0.5f);
+        if (uw > 0 && uh > 0) mw = mw < uw ? mw : uw, mh = mh < uh ? mh : uh;
+        if (mw != p->min_w || mh != p->min_h) p->min_w = mw, p->min_h = mh, least = 1;
         if (!p->titled) strcpy(title, p->title), p->titled = 1, retitle = 1;
         retop = pop_top_take(&p->top, &top, &top_gen, &top_was);
         /* (swapped out, no copy: the blit runs without the lock on this thread's buffer) */
         if ((pix = pop_take(p, &pw, &ph))) first = !p->shown, p->shown = 1;
         ReleaseSRWLockExclusive(&pop_lock);
+        if (least) hos_sdl_set_window_min_size(w, mw, mh);
         if (resize) hos_sdl_set_window_size(w, uw, uh);
         if (retitle) hos_sdl_set_window_title(w, title);
         /* (popOutOnTop: asked to stay above ordinary windows, or back among them; before it is first shown. Where there is no

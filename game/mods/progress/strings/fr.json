@@ -1,7 +1,7 @@
 {
- "Done and left": "Fait et à faire",
  "The catalogue cannot be read: {why}": "Le catalogue ne se lit pas : {why}",
- "Load a save: this window shows what it has done and what is left.": "Charge une partie : cette fenêtre montre ce qu'elle a fait et ce qu'il reste.",
+ "No save loaded": "Aucune partie chargée",
+ "Load a save to see what you have done and what is left to find.": "Charge une partie pour voir ce que tu as fait et ce qu'il reste à trouver.",
  "Done": "Fait",
  "Later in the story": "Plus tard dans l'histoire",
  "Feasible": "Possible",

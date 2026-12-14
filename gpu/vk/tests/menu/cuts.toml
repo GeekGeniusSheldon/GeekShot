@@ -259,6 +259,31 @@ parts = [{between = ["enum { POP_MAX = ", "\n"]}, {between = ["typedef struct Po
 name = "an older ask's refusal counts against the newer one"
 replace = [["return t->gen == gen ? ++t->tries : 0;", "return ++t->tries;"]]
 
+# (ui_renderer: display_sdl.c's pop-out sizes, the player's resize kept, and its edges)
+[ui_pop_size]
+source = "host/posix/display_sdl.c"
+between = ["/* (pop_lock) a pop-out window's size, window units", "/* the least the player resizes a pop-out window to"]
+
+[[ui_pop_size.mutant]]
+name = "an ask answering an older resize of the player's sizes the window back"
+replace = [["    if (gen != s->gen) return 0;\n", ""]]
+
+[[ui_pop_size.mutant]]
+name = "a host's ask come back after a later one taken as the player's"
+replace = [["for (int i = 0; i < s->npend; i++)", "for (int i = s->npend - 1; i < s->npend; i++)"]]
+
+[[ui_pop_size.mutant]]
+name = "an ask never answered swallows the player's same size later"
+replace = [["    pop_size_expire(s, now);\n    for (int i = 0;", "    for (int i = 0;"]]
+
+[[ui_pop_size.mutant]]
+name = "an ask answered after the player's resize taken as the host's own"
+replace = [["s->user[1] = (float)h / k, s->npend = 0;", "s->user[1] = (float)h / k;"]]
+
+[[ui_pop_size.mutant]]
+name = "the player's same size again not a new resize"
+replace = [["    if (!++s->gen) s->gen = 1;\n", ""]]
+
 [ui_round_fill]
 source = "gpu/vk/vk_ui.cpp"
 parts = [{between = ["struct Pt {", "Pt lerp("]}, {block = "int arc_segments("}, {block = "void round_rect("},

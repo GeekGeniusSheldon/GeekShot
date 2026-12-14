@@ -1,7 +1,7 @@
 {
- "Done and left": "한 것과 남은 것",
  "The catalogue cannot be read: {why}": "카탈로그를 읽을 수 없습니다: {why}",
- "Load a save: this window shows what it has done and what is left.": "세이브를 불러오세요. 이 창에 그 세이브에서 한 것과 남은 것이 표시됩니다.",
+ "No save loaded": "불러온 세이브가 없습니다",
+ "Load a save to see what you have done and what is left to find.": "세이브를 불러오면 한 일과 아직 찾지 못한 것을 볼 수 있습니다.",
  "Done": "완료",
  "Later in the story": "스토리 진행 후",
  "Feasible": "지금 가능",

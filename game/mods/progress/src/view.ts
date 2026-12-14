@@ -463,6 +463,11 @@ export function headingOn(f: Frame, w: number, h: number, dx: number, dz: number
   return Math.atan2((dz * h) / (f.bottom - f.top), (dx * w) / (f.right - f.left));
 }
 
+/** The least the window is (virtual px, its title bar in it) when the player resizes its system window, popped out:
+ *  the header's figures and buttons on one line, the left column whole with the List and Map tabs beside it, and a few
+ *  rows over the line shown in full and the controller bar */
+export const WINDOW_LEAST = { width: 960, height: 620 };
+
 /** The room left round a map in its box (pixels): its points' icons fit at its edges */
 export const MAP_MARGIN = 12;
 

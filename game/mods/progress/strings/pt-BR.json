@@ -1,7 +1,7 @@
 {
- "Done and left": "Feito e pendente",
  "The catalogue cannot be read: {why}": "Não é possível ler o catálogo: {why}",
- "Load a save: this window shows what it has done and what is left.": "Carregue um jogo salvo: esta janela mostra o que ele já fez e o que falta.",
+ "No save loaded": "Nenhum save carregado",
+ "Load a save to see what you have done and what is left to find.": "Carregue um save para ver o que você já fez e o que ainda falta encontrar.",
  "Done": "Feito",
  "Later in the story": "Mais adiante na história",
  "Feasible": "Possível",

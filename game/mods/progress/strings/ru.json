@@ -1,7 +1,7 @@
 {
- "Done and left": "Сделано и осталось",
  "The catalogue cannot be read: {why}": "Не удаётся прочитать каталог: {why}",
- "Load a save: this window shows what it has done and what is left.": "Загрузите сохранение: в этом окне видно, что в нём сделано и что осталось.",
+ "No save loaded": "Сохранение не загружено",
+ "Load a save to see what you have done and what is left to find.": "Загрузите сохранение, чтобы увидеть, что вы уже сделали и что осталось найти.",
  "Done": "Сделано",
  "Later in the story": "Позже по сюжету",
  "Feasible": "Доступно",

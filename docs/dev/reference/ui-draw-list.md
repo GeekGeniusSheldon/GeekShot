@@ -23,7 +23,7 @@ overlays' own. A coverage page is an R8 texture seen as white with its coverage 
 RGBA8 one (sRGB for an sRGB target). It is an approximation of this contract on purpose: an SDF drawer with the formulas
 below may replace the tessellation later, against the same frames.
 
-`MKW_UI_VERSION` is 17. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
+`MKW_UI_VERSION` is 18. Version 18 adds the input's pop-out `size`, the size the player gave its system window, and `size_gen`, its number, which the ask gives back. Version 17 adds four pause groups, a `pause_display` visit identifier and horizontal fades for MASK and IMAGE quads.
 The visit follows the visible body through its exit animation, even when input has already moved to another page.
 A zero visit suppresses stale body and footer groups. Replay samples only surfaces from the visit recorded by the native draw.
 
@@ -337,9 +337,19 @@ resize and move shapes while a slider, a divider or a window is dragged; a node'
 arrow in the keys' and the controller's mode and with the pointer away). The renderer hands it to `MkwVkHost.cursor` when
 it changes; the host's window thread sets it while the cursor shows over the window (`SDL_SetCursor`, `WM_SETCURSOR`).
 `popouts` (`npopouts`, version 12) are the windows popped out that are mounted, every present while they are
-(`MkwUiPopoutAsk`, 48 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`); the renderer hands them to
+(`MkwUiPopoutAsk`, 56 bytes: `key`, `size` and `drag` in virtual px, `title`, `flags`, `size_gen`); the renderer hands them to
 `MkwVkHost.popouts`, which opens a system window for a new key, closes one no longer asked and sizes and titles each as
-asked. `flags` (version 15) holds `MKW_UI_POPOUT_ON_TOP` while the window's mod gives it `popOutOnTop`: the host asks
+asked. The player can resize that system window too (its edges, the desktop's Alt+drag; on Linux, `SDL_WINDOW_RESIZABLE`
+and SDL's hit test; Windows' frameless layered pop-outs are the picture's size and are not resized): the host gives the
+size the player left it at in the input's `MkwUiPopoutIn.size` (version 18, virtual px; 0, 0 until the player resizes it;
+`MkwVkPopout.size`, `MkwVkHost` version 108), every present while it is open, and its number, `size_gen` (one more for
+every size the player gives it, the same size again too; 0 none). The UI lays the window out at a new one
+(no smaller than its title bar's two boxes; the host keeps the system window no smaller than those and a row, or the window's own size when that is smaller) and asks it back, and tells the mod's `onResize` once it has stayed
+still a moment; the mod's `width` or `height` given again wins. The ask's `size_gen` is the newest number the UI had: the
+host sizes the window to an ask only when the ask changes, answers the player's newest resize (an older one lags the
+drag, however many steps it took) and is not the size the player gave, so the player's resize is never undone by an ask a
+present behind it; the sizes the host asked of the system that come back, late or after a newer one, are its own, never
+the player's. `flags` (version 15) holds `MKW_UI_POPOUT_ON_TOP` while the window's mod gives it `popOutOnTop`: the host asks
 for that system window to stay above ordinary windows (Windows: `WS_EX_TOPMOST`, then `HWND_TOPMOST` or `HWND_NOTOPMOST`,
 recorded once `SetWindowPos` took it, a refusal tried again; SDL: `SDL_SetWindowAlwaysOnTop`, not asked on native
 Wayland or an SDL without it), and asks the one open again when it changes. It is a request: how it stacks with a

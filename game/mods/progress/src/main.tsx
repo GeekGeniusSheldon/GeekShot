@@ -13,26 +13,30 @@
 // is mounted when it opens. Open, it follows the lines' changes (the game reads the save's values once a second) and
 // works the lists out again only when one of them changed.
 
-import { Box, ButtonPrompt, Canvas, Icon, Image, List, Pressable, Text, Window, styles, useEffect, useMemo, useState }
+import { Box, Canvas, Icon, Image, List, Pressable, Text, Window, styles, useEffect, useMemo, useState }
   from "longshot/ui";
 import type { Draw, UiNode } from "longshot/ui";
-import { Divider, Tabs } from "longshot/ui/kit";
+import { Divider, HintBar, Tabs } from "longshot/ui/kit";
 import { t } from "longshot/i18n";
 import { action } from "longshot/input";
 import { state as gameState } from "longshot/game";
 import { state as playerState } from "longshot/player";
 import { state as cameraState } from "longshot/camera";
 import { global as store } from "longshot/storage";
-import { areaMap, areaPlaces, brokenWhy, catalogueNow, closeWindow, follow, hereNow, isMarked, load, onChange, openWindow,
-  placeName, statesNow, textsNow, toggleMark, windowOpen } from "./shared";
+import { every } from "longshot/time";
+import { areaMap, areaMapNow, areaPlaces, areaPlacesNow, brokenWhy, catalogueNow, closeWindow, follow, hereNow, isMarked,
+  load, onChange, openWindow, placeName, statesNow, textsNow, toggleMark, windowOpen } from "./shared";
 import type { AreaMap, Place } from "./shared";
-import { KIND_ICONS, SHOWS, STORY, areaMaps, cell, current, firstView, fitted, floorAt, floorOf, fullName, groups, headingOn,
-  kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, pointsIn, zones } from "./view";
+import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, cell, current, firstView, fitted, floorAt, floorOf, fullName,
+  groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, pointsIn, zones }
+  from "./view";
 import type { Catalogue, MapPoint, Show, State, Zone } from "./view";
 import { hideCorner, named } from "./companions";
 
 const ZONE_ROW = 44;
-const ROW = 40;
+/** How often the open window looks at Link's age, seconds */
+const AGE_EVERY = 0.5;
+const ROW = 44;
 const TEXT = 21;
 const SMALL = 17;
 /** A line's icon's square: the row's height less its border; the line chosen's, in its 64 px box */
@@ -49,11 +53,15 @@ const BAR = 14;
 const EDGE = 22;
 
 const s = styles({
-  // (the page against the title bar and the window's edges, its header stuck under the title: no window padding)
-  win: { padding: 0 },
+  // (the page against the title bar and the window's edges, its header stuck under the title: no window padding; its
+  //  system window resized, popped out, no smaller than its controls need)
+  win: { padding: 0, minSize: WINDOW_LEAST },
   page: { flexDirection: "column", size: { width: "100%", height: "100%" }, background: "$card", fontSize: TEXT },
-  head: { flexDirection: "row", alignItems: "center", gap: 22, flexShrink: 0, padding: { left: EDGE, right: EDGE, top: 10, bottom: 10 } },
-  stat: { flexDirection: "row", alignItems: "center", gap: 8 },
+  // (wrapping where a language's words are longer than the least window has room for)
+  head: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 22, flexShrink: 0, padding: { left: EDGE, right: EDGE, top: 10, bottom: 10 } },
+  // (4 px over its top: centred, the figures' ink sat higher than the buttons' middle, their line keeping room under
+  //  them for descenders that digits have not)
+  stat: { flexDirection: "row", alignItems: "center", gap: 8, padding: { top: 4 } },
   // (the glyph alone at the gutter, as wide as it is: on the dark card, a well round it would not show)
   statIcon: { size: { width: 18, height: 28 }, justifyContent: "center", alignItems: "center" },
   // (18 px in its 18 px box: the icon on whole pixels)
@@ -65,15 +73,18 @@ const s = styles({
   // (Show's choices as the menu's tabs: the chosen one on the tab's fill, the others in sand)
   seg: { flexDirection: "row", gap: 4 },
   // (every item and row keeps a 2 px border, clear when it is not chosen: choosing one moves nothing in it)
+  // (each on the surface's fill, so it reads as a button; the chosen one on the lighter, raised fill inside the accent's
+  //  edge, as the List and Map tabs)
   segItem: { flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6, padding: { left: 14, right: 14, top: 4, bottom: 4 },
-    borderRadius: "$radius.tab", border: 2, borderColor: "#00000000", hover: { background: "$tabHover" }, focus: { borderColor: "$focus" } },
-  segOn: { background: "$tab" },
+    borderRadius: "$radius.tab", border: 2, borderColor: "#00000000", background: "$surface", hover: { background: "$tabHover" },
+    focus: { borderColor: "$focus" } },
+  segOn: { background: "$surfaceRaised", borderColor: "$accent" },
   // (an icon, not a "✓" in the text: the game's font has no such glyph)
   segCheck: { fontSize: 16, color: "$ink" },
   segText: { fontSize: 19, color: "$sand" },
   segTextOn: { fontSize: 19, color: "$ink", fontWeight: "bold" },
   rewards: { flexDirection: "row", flexWrap: "wrap", gap: 8, flexShrink: 0, padding: { left: EDGE, right: EDGE, top: 6, bottom: 6 } },
-  big: { flexDirection: "row", alignItems: "center", gap: 14, flexShrink: 0, margin: { left: EDGE, right: EDGE, top: 10 } },
+  big: { flexDirection: "row", alignItems: "center", gap: 14, flexShrink: 0, margin: { left: EDGE, right: EDGE, top: 2 } },
   track: { flexGrow: 1, size: { height: 10 }, borderRadius: 5, background: "$border" },
   trackThin: { size: { height: 4 }, borderRadius: 2, background: "$border" },
   // (the fills lie on each other from the left, with the track's corners: done over done and feasible, so the
@@ -93,11 +104,20 @@ const s = styles({
   eyebrow: { fontSize: 16, color: "$accent", fontWeight: "bold", letterSpacing: 1.5 },
   storyLine: { flexDirection: "row", alignItems: "center", gap: 10 },
   // (a row ends BAR px before its list's right end, where the scroll bar the pointer shows is drawn, as the Insert menu's
-  //  rows leave it: the List lays its rows at its whole width; the story box and the detail end where the rows do)
+  //  rows leave it: the List lays its rows at its whole width; the cards, the story box, the detail and the map end where
+  //  the rows do, the scroll bar outside them)
   list: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { height: 0 } },
-  zone: { flexDirection: "column", justifyContent: "center", gap: 4, size: { height: ZONE_ROW }, margin: { right: BAR }, padding: { left: 8, right: 8 },
+  // (a striped list's card: the dark shade a box of its own, rounded, behind the list and under every row, ending where
+  //  the rows do; the lighter rows square on it, so the stripes meet with no gap at their corners. The list scrolls
+  //  inside, a little in from the card's top and bottom: a row scrolled past is cut inside its rounded corners)
+  card: { flexDirection: "column", padding: { top: 4, bottom: 4 } },
+  cardBack: { position: "absolute", inset: { left: 0, top: 0, bottom: 0, right: BAR }, background: "#14100ce6",
+    borderRadius: "$radius" },
+  // (the name at the top, its bar close under it: clear of the row's bottom edge)
+  zone: { flexDirection: "column", justifyContent: "flexStart", gap: 1, size: { height: ZONE_ROW }, margin: { right: BAR },
+    padding: { left: 8, right: 8, top: 3 },
     borderRadius: "$radius", border: 2, borderColor: "#00000000" },
-  zoneOn: { background: "$hover", borderColor: "$focus" },
+  zoneOn: { background: "$hover", borderColor: "$focus", borderRadius: "$radius" },
   zoneTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   zoneMark: { size: { width: 30 }, flexShrink: 0, flexDirection: "row", justifyContent: "center", alignItems: "center", fontSize: 20, color: "$accent" },
   zoneName: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, fontSize: TEXT, fontWeight: "bold" },
@@ -107,21 +127,21 @@ const s = styles({
   // (the list and the map: the window's Tabs, each panel the column's rest)
   tabs: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { height: 0 } },
   panel: { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { height: 0 }, gap: 6 },
-  title: { flexDirection: "row", alignItems: "flexEnd", gap: 14, flexShrink: 0 },
+  title: { flexDirection: "row", alignItems: "center", gap: 14, flexShrink: 0 },
   titleText: { fontSize: 30, fontWeight: "bold", color: "$inkBright" },
   titleNote: { fontSize: 18, color: "$muted" },
   // (a kind's heading: its name and count over a thin rule, the lines' width)
-  group: { flexDirection: "column", justifyContent: "flexEnd", gap: 4, size: { height: ROW }, margin: { right: BAR },
-    padding: { left: 10, right: 10, bottom: 4 } },
+  group: { flexDirection: "column", justifyContent: "flexEnd", gap: 3, size: { height: ROW }, margin: { right: BAR },
+    padding: { left: 10, right: 10, bottom: 5 } },
   groupTop: { flexDirection: "row", alignItems: "flexEnd" },
   // (as the menu's section titles: small, bold, in the accent colour)
   groupText: { fontSize: 17, color: "$accent", fontWeight: "bold", letterSpacing: 1.5, flexGrow: 1 },
   line: { flexDirection: "row", alignItems: "center", gap: 10, size: { height: ROW }, margin: { right: BAR }, padding: { left: 8, right: 8 },
     borderRadius: "$radius", border: 2, borderColor: "#00000000" },
-  // (every other row, areas and lines alike, a shade lighter)
-  lineAlt: { background: "#1c1611e6" },
+  // (rows striped, areas and lines alike: every other one a shade lighter than the list's own fill)
+  lineAlt: { background: "#1c1611e6", borderRadius: 0 },
   // (the row chosen as the menu lights its rows: the focus's edge and the faint mustard fill)
-  lineOn: { background: "$hover", borderColor: "$focus" },
+  lineOn: { background: "$hover", borderColor: "$focus", borderRadius: "$radius" },
   // (the story's next step's state, its diamond or dot, centred in the same width)
   state: { size: { width: 26 }, flexShrink: 0, flexDirection: "row", justifyContent: "center", alignItems: "center" },
   stateGlyph: { fontSize: 20, fontWeight: "bold" },
@@ -135,17 +155,13 @@ const s = styles({
   lineName: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, fontSize: TEXT },
   chip: { flexShrink: 0, maxSize: { width: 560 }, padding: { left: 12, right: 12, top: 2, bottom: 2 }, borderRadius: "$radius.pill",
     background: "$surfaceRaised", fontSize: SMALL },
-  // (the line chosen, under a rule across the column)
-  detailRule: { margin: { top: 4, right: BAR } },
-  detail: { flexDirection: "row", gap: 16, flexShrink: 0, margin: { top: 2, right: BAR }, padding: { left: 16, right: 16, top: 12, bottom: 12 }, background: "$surfaceSunken", border: 2, borderColor: "$border",
+  // (the line chosen, under the list)
+  detail: { flexDirection: "row", gap: 16, flexShrink: 0, margin: { top: 4, right: BAR }, padding: { left: 16, right: 16, top: 12, bottom: 12 }, background: "$surfaceSunken", border: 2, borderColor: "$border",
     borderRadius: "$radius" },
   detailIcon: { size: { width: 64, height: 64 }, flexShrink: 0, borderRadius: 10, background: "$surface", justifyContent: "center", alignItems: "center" },
   detailText: { flexDirection: "column", gap: 4, flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
   detailName: { fontSize: 23, fontWeight: "bold" },
   detailHow: { fontSize: 19, color: "$muted" },
-  help: { flexDirection: "row", alignItems: "center", gap: 26, flexShrink: 0, padding: { left: EDGE, right: EDGE, top: 9, bottom: 9 },
-    border: { top: 1 }, borderColor: "$border" },
-  helpItem: { flexDirection: "row", alignItems: "center", gap: 8 },
   helpText: { fontSize: 18, color: "$muted" },
   // (the map tab: the floors' column, then the map's box, the picture drawn whole in it, the points over it)
   mapBox: { flexDirection: "row", gap: 10, flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { height: 0 },
@@ -175,21 +191,39 @@ const s = styles({
     hover: { background: "$tabHover" }, focus: { borderColor: "$focus" } },
   markText: { fontSize: 19, fontWeight: "bold", color: "$accent" },
   muted: { color: "$muted" },
+  // (nothing to show yet: a heading and a line, in the middle of the window)
+  empty: { flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 12, size: { width: "100%", height: "100%" },
+    padding: { left: EDGE, right: EDGE } },
+  emptyTitle: { fontSize: 32, fontWeight: "bold", textAlign: "center" },
+  emptyText: { fontSize: 20, color: "$muted", textAlign: "center" },
   good: { color: "$good" },
   warn: { color: "$warn" },
   danger: { color: "$danger" },
   accent: { color: "$accent" },
 });
 
-/** The lines' states as the game read them last, and Link's area: read again when a line's state changed, which the
- *  window follows while it is open (Link does not move meanwhile: the window has the input) */
-function useGame(c: Catalogue): { states: State[] | null; here: string } {
-  const [now, setNow] = useState(() => ({ states: statesNow(), here: hereNow(c) }));
+/** The lines' states as the game read them last, Link's area and whether he is an adult: read again when a line's
+ *  state changed, which the window follows while it is open (Link does not move meanwhile: the window has the input),
+ *  or his age did */
+function useGame(c: Catalogue): { states: State[] | null; here: string; adult: boolean } {
+  const isAdult = (): boolean => gameState().age === "adult";
+  const [now, setNow] = useState(() => ({ states: statesNow(), here: hereNow(c), adult: isAdult() }));
   useEffect(() => {
     follow("window", true);
-    const change = onChange(() => setNow({ states: statesNow(), here: hereNow(c) }));
+    const read = (): void => setNow({ states: statesNow(), here: hereNow(c), adult: isAdult() });
+    const change = onChange(read);
+    // (his age can change with no line's state, while a popped-out window shows the map (a time travel, the Debug tab's
+    //  Switch age): looked at AGE_EVERY, game.state() alone)
+    let adult = isAdult();
+    const age = every(AGE_EVERY, () => {
+      if (isAdult() !== adult) {
+        adult = !adult;
+        read();
+      }
+    });
     return () => {
       change.off();
+      age.off();
       follow("window", false);
     };
   }, []);
@@ -260,12 +294,26 @@ function Progress({ onClose }: { onClose: () => void }): UiNode {
     });
   }, []);
   return (
-    <Window title={t("Done and left")} width={1520} height={880} style={s.win} closeOn="progress_open" onClose={onClose}>
+    // (no title of its own: the title bar is the mod's name alone, "Progress")
+    <Window width={1520} height={880} popOut style={s.win} closeOn="progress_open" onClose={onClose}>
       <Box style={s.page}>
         {c ? <Atlas c={c} />
-          : <Text style={brokenWhy() ? s.danger : s.muted}>{brokenWhy() ? t("The catalogue cannot be read: {why}", { why: brokenWhy() }) : "…"}</Text>}
+          : <Box style={s.empty}>
+            <Text style={[s.emptyText, brokenWhy() ? s.danger : null]}>{brokenWhy() ? t("The catalogue cannot be read: {why}", { why: brokenWhy() }) : "…"}</Text>
+          </Box>}
       </Box>
     </Window>
+  );
+}
+
+/** A striped list's card (s.card): its list inside, the dark shade behind it ending where its rows do, the scroll bar
+ *  outside */
+function Card({ children }: { children: UiNode }): UiNode {
+  return (
+    <Box style={[s.list, s.card]}>
+      <Box inert style={s.cardBack} />
+      {children}
+    </Box>
   );
 }
 
@@ -274,7 +322,7 @@ type Row = { group: string; done: number; total: number } | { line: number; alt:
 const rowKey = (r: Row): string => ("line" in r ? `l${r.line}` : `g${r.group}`);
 
 function Atlas({ c }: { c: Catalogue }): UiNode {
-  const { states, here: link } = useGame(c);
+  const { states, here: link, adult } = useGame(c);
   const [kept, setKept] = useState(() => loadKept(c));
   const keep = (k: Kept): void => {
     setKept(k);
@@ -297,6 +345,12 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
     return i > 1 ? [z[0], z[i], ...z.slice(1, i), ...z.slice(i + 1)] : z;
   }, [states, link]);
   const chosen = zone ?? (list.some((z) => z.key === link) ? link : list[0]?.key ?? STORY);
+  // (the area's map read ahead, while its list shows: the Map tab then opens on it at once; a read refused is asked
+  //  again when the tab opens)
+  useEffect(() => {
+    if (states)
+      Promise.all([areaMap(chosen), areaPlaces(c, chosen)]).catch(() => undefined);
+  }, [chosen, adult, !!states]);
   const grouped = useMemo(() => states ? groups(c, states, chosen, kept.show, off) : [], [states, chosen, kept, off]);
   // (every other line shaded down the whole list, the kinds' headings left out of the count)
   const rows = useMemo(() => {
@@ -312,7 +366,12 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
     setArrive(true);
   };
   if (!states)
-    return <Text style={s.muted}>{t("Load a save: this window shows what it has done and what is left.")}</Text>;
+    return (
+      <Box style={s.empty}>
+        <Text style={s.emptyTitle}>{t("No save loaded")}</Text>
+        <Text style={s.emptyText}>{t("Load a save to see what you have done and what is left to find.")}</Text>
+      </Box>
+    );
   // (the row chosen, the same for the List and the line shown in full: the one chosen, or on a kind's heading the
   //  first line under it)
   const atRow = rows.findIndex((r) => rowKey(r) === at.key);
@@ -348,24 +407,20 @@ function Atlas({ c }: { c: Catalogue }): UiNode {
               </>}
             </Box>
             <Box style={s.panel}>
-              {kept.map ? <MapTab c={c} states={states} chosen={chosen} rows={rows} pickRow={pickRow} arrive={arrive}
+              {kept.map ? <MapTab c={c} states={states} chosen={chosen} adult={adult} rows={rows} pickRow={pickRow} arrive={arrive}
                 arrived={arrived} onPick={(line) => setAt({ i: rows.findIndex((r) => "line" in r && r.line === line),
                   key: `l${line}` })} /> : null}
             </Box>
           </Tabs>
         </Box>
       </Box>
-      <Box style={s.help}>
-        <Box style={s.helpItem}><ButtonPrompt action="tabs" /><Text style={s.helpText}>{t("List / Map")}</Text></Box>
-        {kept.map ? <>
-          <Box style={s.helpItem}><ButtonPrompt action="updown" /><ButtonPrompt action="leftright" />
-            <Text style={s.helpText}>{t("Points")}</Text></Box>
-        </> : <>
-          <Box style={s.helpItem}><ButtonPrompt action="updown" /><Text style={s.helpText}>{t("Line")}</Text></Box>
-          <Box style={s.helpItem}><ButtonPrompt action="leftright" /><Text style={s.helpText}>{t("Areas and lines")}</Text></Box>
-        </>}
-        <Box style={s.helpItem}><ButtonPrompt action="back" /><Text style={s.helpText}>{t("Close")}</Text></Box>
-      </Box>
+      {/* (the kit's HintBar: the Insert menu's controller bar's look) */}
+      <HintBar inset={EDGE} hints={[
+        { action: "tabs", label: t("List / Map") },
+        ...(kept.map ? [{ action: "updown" as const, also: "leftright" as const, label: t("Points") }]
+          : [{ action: "updown" as const, label: t("Line") }, { action: "leftright" as const, label: t("Areas and lines") }]),
+        { action: "back", label: t("Close") },
+      ]} />
     </>
   );
 }
@@ -389,14 +444,14 @@ function Head({ c, states, list, kept, off, keep }: { c: Catalogue; states: Stat
         <Box style={s.seg}>
           {SHOWS.map((sh) => (
             <Pressable key={sh} style={[s.segItem, kept.show === sh ? s.segOn : null]} onPress={() => keep({ ...kept, show: sh })}
-              label={showNames[sh]}>
-              {kept.show === sh ? <Icon name="check" style={s.segCheck} /> : null}
+              label={showNames[sh]} selected={kept.show === sh}>
               <Text style={kept.show === sh ? s.segTextOn : s.segText}>{showNames[sh]}</Text>
             </Pressable>
           ))}
         </Box>
         <Pressable style={[s.segItem, rewardsOpen ? s.segOn : null]} onPress={() => setRewardsOpen(!rewardsOpen)} label={t("Rewards filter")}>
-          <Text style={off.size ? s.segTextOn : s.segText} maxLines={1}>{t("Rewards filter {n}/{total}", { n: c.rewards.length - off.size, total: c.rewards.length })}</Text>
+          <Text style={off.size ? s.segTextOn : s.segText} maxLines={1}>{off.size ? t("Rewards filter {n}/{total}", { n: c.rewards.length - off.size, total: c.rewards.length })
+            : t("Rewards filter")}</Text>
         </Pressable>
       </Box>
       {rewardsOpen ? (
@@ -432,6 +487,7 @@ function Zones({ c, states, list, chosen, link, onChoose }: { c: Catalogue; stat
           <Text maxLines={1}>{next < 0 ? t("All done") : tx.name(c.lines[next])}</Text>
         </Box>
       </Box>
+      <Card>
       <List items={list} itemSize={ZONE_ROW} style={s.list} focusKey="zones"
         selected={Math.max(0, list.findIndex((x) => x.key === chosen))}
         keyOf={(x) => x.key}
@@ -448,6 +504,7 @@ function Zones({ c, states, list, chosen, link, onChoose }: { c: Catalogue; stat
             <Bar done={x.done} feasible={x.feasible} total={x.total} thin />
           </Box>
         )} />
+      </Card>
     </Box>
   );
 }
@@ -459,6 +516,7 @@ function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: 
   return (
     <>
       {rows.length ? (
+        <Card>
         <List items={rows} itemSize={ROW} style={s.list} focusKey="lines" selected={sel} autoFocus={arrive} onFocus={arrived}
           keyOf={rowKey}
           onChange={onPick}
@@ -479,11 +537,13 @@ function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: 
               <Box style={[s.line, r.alt ? s.lineAlt : null, i === pickRow ? s.lineOn : null]}>
                 <LineIcon c={c} line={r.line} st={st} size={LINE_ICON} />
                 <Text style={[s.lineName, st === "done" ? s.muted : null]} maxLines={1}>{tx.name(line)}</Text>
-                <Text style={[s.chip, v.tone === "done" ? s.good : v.tone === "missing" ? s.danger : s.muted]}
-                  maxLines={1}>{v.text}</Text>
+                {/* (no reward named: no chip, not an empty one) */}
+                {v.text ? <Text style={[s.chip, v.tone === "done" ? s.good : v.tone === "missing" ? s.danger : s.muted]}
+                  maxLines={1}>{v.text}</Text> : null}
               </Box>
             );
           }} />
+        </Card>
       ) : <Box style={s.list}><Text style={s.muted}>{t("Nothing to show here with this choice.")}</Text></Box>}
     </>
   );
@@ -492,12 +552,13 @@ function Lines({ c, states, rows, sel, pickRow, arrive, arrived, onPick }: { c: 
 /** A line's icon in a square of `size`: the game's map screen's when it has one (mapIconOf), in colour when it is
  *  feasible, in grey and faded when not yet, its taken variant (the game's check mark in it) when done; else its kind's
  *  built-in icon, in the accent's colour or the muted one. Done with no taken variant of the game's: our check over
- *  its corner. An icon and its taken variant are cut to one box (mapIconFrame), so it stays put when taken */
+ *  its corner. Each icon is cut to its own drawn box, centred in the square (the box it shares with its taken variant,
+ *  mapIconFrame, would sit it off the middle) */
 function LineIcon({ c, line, st, size }: { c: Catalogue; line: number; st: State; size: number }): UiNode {
   const l = c.lines[line], m = mapIconOf(c, l), done = st === "done", later = st === "locked";
   return (
     <Box style={[s.icon, { size: { width: size, height: size } }]}>
-      {m ? <Icon mapIcon={done && m.taken ? m.taken : m.icon} mapIconFrame={m.taken ? (done ? m.icon : m.taken) : undefined}
+      {m ? <Icon mapIcon={done && m.taken ? m.taken : m.icon}
         grey={later} style={[{ fontSize: size }, later ? s.iconLater : null]} />
         : <Icon name={KIND_ICONS[kindOf(c, l)] ?? "dot"} style={[{ fontSize: Math.round(size * 0.6) }, later ? s.muted : s.accent]} />}
       {done && !m?.taken ? <Box style={s.badge}><Icon name="check" style={s.badgeGlyph} /></Box> : null}
@@ -517,30 +578,45 @@ interface MapRead { key: string; map: AreaMap | null; places: ReadonlyMap<string
  *  rooms with its own places (floorOf: a place whose floor is not known shows on the whole dungeon alone) and Link when
  *  he is on it (floorAt, by his height). The D-pad and stick move from point to point
  *  (the engine's focus, onFocus choosing it); the card's button (A on it, or a click) marks the line chosen */
-function MapTab({ c, states, chosen, rows, pickRow, arrive, arrived, onPick }: { c: Catalogue; states: State[];
-  chosen: string; rows: Row[]; pickRow: number; arrive: boolean; arrived: () => void; onPick: (line: number) => void }): UiNode {
+function MapTab({ c, states, chosen, adult, rows, pickRow, arrive, arrived, onPick }: { c: Catalogue; states: State[];
+  chosen: string; adult: boolean; rows: Row[]; pickRow: number; arrive: boolean; arrived: () => void;
+  onPick: (line: number) => void }): UiNode {
   const tx = textsNow();
-  const [read, setRead] = useState<MapRead | null>(null);
+  // (the map is Link's age's (shared.ts's areaMap): read, and shown, by the area and his age, which can change while a
+  //  popped-out window shows the map)
+  const g = gameState(), key = `${chosen}/${adult}`;
+  // (a map read before shows at once)
+  const known = (): MapRead | null => {
+    const map = areaMapNow(chosen), places = areaPlacesNow(chosen);
+    return map !== undefined && places ? { key, map, places } : null;
+  };
+  const [read, setRead] = useState<MapRead | null>(known);
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   // (0: the whole dungeon; i: its floor i - 1)
   const [shownFloor, setShownFloor] = useState({ key: "", i: 0 });
   const [, setMarks] = useState(0);
   useEffect(() => {
     let live = true;
+    const now = known();
+    if (now) {
+      setRead(now);
+      return;
+    }
     Promise.all([areaMap(chosen), areaPlaces(c, chosen)]).then(
-      ([map, places]) => live && setRead({ key: chosen, map, places }),
-      () => live && setRead({ key: chosen, map: null, places: new Map(), failed: true }));
+      ([map, places]) => live && setRead({ key, map, places }),
+      () => live && setRead({ key, map: null, places: new Map(), failed: true }));
     return () => {
       live = false;
     };
-  }, [chosen]);
-  const here = read?.key === chosen ? read : null;
+  }, [key]);
+  // (the read shown on this render: the one of the area and age now, else the cache's, as the effect will set it)
+  const here = read?.key === key ? read : known();
   const frame = here?.map?.frame ?? null;
   const lines = useMemo(() => rows.flatMap((r) => ("line" in r ? [r.line] : [])), [rows]);
-  // (Link does not move while the window has the input: his map and age as it opened)
-  const g = gameState(), maps = areaMaps(mapAreaOf(chosen), g.age === "adult", g.map ?? null);
+  // (the maps Link's age and his map give the places; the points worked out again when the map read or they change)
+  const maps = areaMaps(mapAreaOf(chosen), adult, g.map ?? null);
   const points = useMemo(() => (here && frame ? mapPoints(c, lines, (l) => placeIn(l, here.places, maps)?.at, frame)
-    : []), [here, lines]);
+    : []), [here?.map, here?.places, lines, maps.join("|")]);
   const pickedLine = (rows[pickRow] as { line?: number } | undefined)?.line;
   const picked = points.find((p) => p.line === pickedLine) ?? points[0];
   const floors = frame?.floors ?? [];
@@ -702,7 +778,7 @@ function drawLink(d: Draw, angle: number | null): void {
   d.text(t("Link"), { x: LINK.x, y: LINK.y + 14, size: 15, weight: "bold", align: "center", color: "#9fd3ff", shadow: "#1b140b" });
 }
 
-/** The line chosen, in full, under a rule across the column: its icon, name, what it gives and needs, how to do it;
+/** The line chosen, in full, under the list: its icon, name, what it gives and needs, how to do it;
  *  on the map, its mark on the spot (A on its button, or a click) */
 function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line: number;
   mark?: { on: boolean; press: () => void } | null }): UiNode {
@@ -710,7 +786,6 @@ function Detail({ c, states, line, mark }: { c: Catalogue; states: State[]; line
   const [gives, needs, how] = tx.parts(l);
   return (
     <>
-      <Divider style={s.detailRule} />
       <Box style={s.detail}>
         <Box style={s.detailIcon}><LineIcon c={c} line={line} st={states[line]} size={DETAIL_ICON} /></Box>
         <Box style={s.detailText}>

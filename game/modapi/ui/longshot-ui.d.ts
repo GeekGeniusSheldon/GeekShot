@@ -722,6 +722,12 @@ declare module "longshot/ui/kit" {
     shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
   export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode;
+  /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
+   *  48 px tall, each hint its key cap or button glyph on the sand, then its label in sand; the whole width. inset: its
+   *  hints' start from the left edge (default 22); a hint's also: a second action's glyph beside its first, for one
+   *  label. "grab" shows as the controller's Y (compact's), or Ctrl+Space with the keys. */
+  export function HintBar(props: { hints: readonly (Hint & { also?: Hint["action"] })[]; inset?: number;
+    style?: StyleRef }): UiNode;
   /** A page's rows, down, scrolling in the room left (the focus kept in view with a row to spare, momentum for the
    *  wheel and the touchpad); hosted, its room ends at the controller bar's top while the bar shows. page: its name, by
    *  which its place (its scroll, the control focused last) is kept while the game runs. */

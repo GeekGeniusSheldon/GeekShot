@@ -1,7 +1,7 @@
 {
- "Done and left": "已完成与剩余",
  "The catalogue cannot be read: {why}": "无法读取目录：{why}",
- "Load a save: this window shows what it has done and what is left.": "请载入存档：此窗口会显示该存档已完成和剩余的内容。",
+ "No save loaded": "尚未载入存档",
+ "Load a save to see what you have done and what is left to find.": "载入存档即可查看已完成的内容和尚未找到的东西。",
  "Done": "已完成",
  "Later in the story": "故事推进后",
  "Feasible": "可获得",

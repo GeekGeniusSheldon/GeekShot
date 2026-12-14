@@ -311,6 +311,7 @@ the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scro
 a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
 `Choice`; [below](#picker-pages-and-checklists)),
 `ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
+`HintBar` (a window's controller bar at its foot, as the Insert menu's own looks: each hint's key cap or button glyph, by the input the player uses, and its label; a hint's `also`, a second glyph for the same label),
 `SettingRow` (one of the mod's [declared settings](settings.md) as its standard row, bound to its value) and
 `HelpLine` (the `label` and `help` of the control the player is at in its window, as the Insert menu's help card shows
 them for a hosted page: a Box's `onHelp` hears them as they change). The Insert
@@ -975,6 +976,9 @@ A window stays in the game's picture unless its mod opts in with `popOut`: then,
 system window of its own (a desktop), the title bar has a pop-out box left of the close box: the player moves the
 window out of the game's picture, and the same box (or its close box, Esc or B) puts it back. Give it to a window the
 player may want beside the game (a tracker, a log, a tool); a window taking `popOut` away again while out comes back.
+Out, the player can resize its system window by its edges (or the desktop's own ways, such as Alt+drag) on Linux: the
+window is laid out at that size, whether or not it is `resizable`, and `onResize` tells the mod once the player lets go;
+a `width` or `height` the mod gives after that wins again. Back in the game's picture it has its own size.
 A popped-out window is a window like any: when the player clicks the game, the game's window covers it, so with the game
 in full screen on one monitor it is out of view until the player switches to it (Alt+Tab). `popOutOnTop` asks the system
 to keep it above ordinary windows instead, other programs' too while it is out (Windows: a topmost window; Linux under

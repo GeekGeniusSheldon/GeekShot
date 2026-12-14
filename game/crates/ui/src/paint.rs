@@ -1115,11 +1115,18 @@ impl P<'_, '_> {
                     let on = usize::try_from(tab).ok() == Some(k);
                     let lit = self.cx.hover.is_some_and(|(h, t)| h == id && t == Some(k));
                     // (the launcher's tabs: buttons, the selected one filled, the one under the pointer sunken; the
-                    //  Tabs with the focus: the focus's edge round the selected title's, not its panel)
-                    let fill = if on {
+                    //  Tabs with the focus: the focus's edge round the selected title's, not its panel. A panel's Tabs
+                    //  give each a fill, so each reads as a button: the selected one the lighter, raised one, the others
+                    //  the surface's; the banner's stay bare but the selected one)
+                    let panel = bar.is_none();
+                    let fill = if on && panel {
+                        col(ColorToken::SurfaceRaised)
+                    } else if on {
                         col(ColorToken::Tab)
                     } else if lit {
                         col(ColorToken::TabHover)
+                    } else if panel {
+                        col(ColorToken::Surface)
                     } else {
                         [0.0; 4]
                     };

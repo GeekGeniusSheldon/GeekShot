@@ -1,7 +1,7 @@
 {
- "Done and left": "Erledigt und offen",
  "The catalogue cannot be read: {why}": "Der Katalog lässt sich nicht lesen: {why}",
- "Load a save: this window shows what it has done and what is left.": "Lade einen Spielstand: Dieses Fenster zeigt, was er erledigt hat und was noch offen ist.",
+ "No save loaded": "Kein Spielstand geladen",
+ "Load a save to see what you have done and what is left to find.": "Lade einen Spielstand, um zu sehen, was du erledigt hast und was noch zu finden ist.",
  "Done": "Erledigt",
  "Later in the story": "Später in der Geschichte",
  "Feasible": "Machbar",
