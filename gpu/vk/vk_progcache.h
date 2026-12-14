@@ -78,6 +78,7 @@ bool program_cache_has(uint64_t key);
 std::unordered_set<uint64_t> program_cache_kept_keys();
 /// The keys of the kept compute programs still in the file's list (the first start's warm: vk_draw.cpp precompile_warm)
 std::vector<uint64_t> program_cache_compute_keys();
+void program_cache_add_fallback_keys(std::vector<uint64_t>& keys);
 /// The steps precompile_at_create would count now: its programs and their mesh fallback compute pipelines (the first start's bar:
 /// vk_draw.cpp precompile_run, start_steps.h)
 size_t program_cache_fallback_steps();

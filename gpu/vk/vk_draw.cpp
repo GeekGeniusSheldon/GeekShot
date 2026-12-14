@@ -15112,6 +15112,11 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         computes.erase(std::remove_if(computes.begin(), computes.end(),
                                       [&](uint64_t k) { return plan.none || !plan.keys.count(k); }),
                        computes.end());
+    // A compute mesh program is listed as graphics. Its note builds only its graphics pipeline.
+    [[maybe_unused]] const size_t ordinary = computes.size();
+    if (env_on("LONGSHOT_PREPARE_ONLY") && dev.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && dev.uses_mesh_fallback(true) &&
+        !plan.none && !plan.learned_only)
+        program_cache_add_fallback_keys(computes);
     const size_t all_n = total + computes.size();
     std::atomic<size_t> done{0}, built{0}, failed{0}, no_program{0};
     const std::string notes_path = pipe_notes_path();
@@ -15146,12 +15151,28 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
     });
     // Build the selected compute pipelines into the cache after the graphics notes.
     std::atomic<size_t> computes_done{0}, computes_built{0}, computes_failed{0};
+    std::atomic<size_t> mesh_stages{0}, mesh_failed{0};
     const auto c0 = std::chrono::steady_clock::now();
     warm_bounded::run(done == total && !prepare_stopped() ? computes.size() : 0, threads, [&](size_t i) {
         static thread_local bool off = (ub_thread_off(), true);
         (void)off;
         program_cache_borrow(computes[i], [&](Program& p) {
             const BorrowTplGuard tpl_guard{p};
+            if (i >= ordinary) {
+                if (!p.fallback || prepare_stopped()) return;
+                ensure_layout(p);
+                if (p.failed || !p.layout || !fallback_compute_pipelines(p)) {
+                    mesh_failed++;
+                    return;
+                }
+                for (VkPipeline made : p.fallback_compute)
+                    if (made) {
+                        vkDestroyPipeline(dev.device, made, nullptr);
+                        mesh_stages++;
+                    }
+                p.fallback_compute.clear();
+                return;
+            }
             if (!p.compute || p.failed || p.stages.empty() || !p.stages[0].module || prepare_stopped() || taau_key(p.key)) return;
             ensure_layout(p);
             VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (as a dispatch and a load ask for it)
@@ -15170,6 +15191,9 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         prepare_progress_log("compute pipelines", computes_done.load(), computes.size(), c0, log_at);
         warm_save_tick(save_at);
     });
+    if (computes.size() != ordinary)
+        logf("vk: precompile: %zu mesh fallback compute stages built for %zu keys, %zu variants failed",
+             mesh_stages.load(), computes.size() - ordinary, mesh_failed.load());
     const bool all = done == total && computes_done == computes.size();
     static const bool prepare_only = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: vk_main.cpp)
     if (all && !prepare_stopped()) {
@@ -15191,7 +15215,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
     logf("vk: precompile: %zu noted pipelines of %zu programs and %zu compute pipelines of %zu compute programs built into the "
          "pipeline cache and let go (%zu and %zu not made, %zu whose program variant is not kept), on %u threads in %.1f s (the "
          "compute ones %.1f s; the notes' file walked %d times this start so far)%s", built.load(), progs.size(),
-         computes_built.load(), computes.size(), failed.load(), computes_failed.load(), no_program.load(), threads,
+         computes_built.load(), ordinary, failed.load(), computes_failed.load(), no_program.load(), threads,
          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
          std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count(), start_note_refs_kept.walks,
          !all || prepare_stopped() ? "; stopped before the end: the next start goes on"

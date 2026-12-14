@@ -65,6 +65,7 @@ ls_test(precompile_save SOURCES precompile_save.cpp WARN)
 ls_test(precompile_compute_guard SOURCES precompile_compute_guard.cpp NO_DOCTEST CUTS guard_wrapper computes_arm_helpers guard_arm NEEDS windows
         FLAGS -fms-extensions TIMEOUT 60)
 ls_test(precompile_warm_computes SOURCES precompile_warm_computes.cpp CUTS computes_mix computes_plan_struct warm_built warm_pick
+        mesh_uses_fallback warm_fallback_keys warm_fallback_stage
         FLAGS -Wno-unused-function WARN)
 ls_test(predict_sources SOURCES predict_sources.cpp WARN)
 ls_test(predict_types SOURCES predict_types.cpp CUTS predict_locations predict_types_fit predict_seen FLAGS -O1 WARN)

@@ -508,6 +508,26 @@ between = ["std::vector<uint64_t> computes = program_cache_compute_keys();", "co
 name = "every kept program warmed whatever the plan"
 replace = [["std::vector<uint64_t> computes = program_cache_compute_keys();", "std::vector<uint64_t> computes = program_cache_compute_keys(); return computes;"]]
 
+[[warm_pick.mutant]]
+name = "builder ignores mesh fallback stages"
+replace = [["program_cache_add_fallback_keys(computes);", "(void)computes;"]]
+
+[warm_fallback_keys]
+source = "gpu/vk/vk_progcache.cpp"
+block = "void program_cache_add_fallback_keys("
+
+[[warm_fallback_keys.mutant]]
+name = "the warm misses borrowed records"
+replace = [["&disk_records, &disk_taken", "&disk_records"]]
+
+[warm_fallback_stage]
+source = "gpu/vk/vk_draw.cpp"
+block = "if (i >= ordinary) {"
+
+[[warm_fallback_stage.mutant]]
+name = "the fallback stages are never created"
+replace = [["!fallback_compute_pipelines(p)", "false"]]
+
 [warm_built]
 source = "gpu/vk/vk_draw.cpp"
 parts = [{block = "void precompile_built_write("}, {block = "bool precompile_covers_notes() {"}]

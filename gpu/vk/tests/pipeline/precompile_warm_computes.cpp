@@ -16,10 +16,56 @@ static uint64_t program_cache_stamp() { return 42; }
 static bool pipelines_stamp_ok(uint64_t stamp) { return stamp == 42; }
 static std::string built_path;
 static std::string precompile_built_path() { return built_path; }
-static bool env_on(const char*) { return preparing; }
+static bool env_on(const char* name) { return preparing && std::string_view(name) == "LONGSHOT_PREPARE_ONLY"; }
 #include "cut/warm_built.inc"
 std::vector<uint64_t> program_cache_compute_keys() { return {11, 22, 33, 44}; }
 
+
+static constexpr int VK_DRIVER_ID_AMD_PROPRIETARY = 1;
+static struct {
+    int driver_id = 0;
+    bool mesh_fallback = false, task_mesh_fallback = false, mesh_only_fallback = false, mesh_fallback_forced = false;
+    int device = 1;
+#include "cut/mesh_uses_fallback.inc"
+} dev;
+struct Record { unsigned kind; };
+static std::mutex disk_mu;
+static bool disk_on = true;
+static void disk_init() {}
+static const std::map<uint64_t, std::vector<Record>> disk_records{{11, {{1}}}, {54, {{4}}}, {55, {{4}}}, {66, {}}};
+static const std::map<uint64_t, std::vector<Record>> disk_taken{{55, {{4}}}, {77, {{4}}}};
+#include "cut/warm_fallback_keys.inc"
+
+using VkPipeline = int;
+struct Program {
+    bool fallback = true, failed = false, layout = false;
+    std::vector<VkPipeline> fallback_compute;
+};
+static bool prepare_stopped() { return false; }
+static void ensure_layout(Program& p) { p.layout = true; }
+static bool fallback_compute_pipelines(Program& p) {
+    CHECK(p.layout);
+    p.fallback_compute = {1, 0, 2};
+    return true;
+}
+static std::vector<int> released;
+static void vkDestroyPipeline(int, VkPipeline pipeline, void*) { released.push_back(pipeline); }
+
+TEST_CASE("the fallback suffix builds and releases the stages it creates") {
+    Program p;
+    released.clear();
+    int mesh_failed = 0, mesh_stages = 0;
+    const auto warm = [&](size_t i, size_t ordinary) {
+#include "cut/warm_fallback_stage.inc"
+    };
+    warm(0, 1);
+    CHECK_FALSE(p.layout);
+    warm(1, 1);
+    CHECK(mesh_failed == 0);
+    CHECK(mesh_stages == 2);
+    CHECK((released == std::vector<int>{1, 2}));
+    CHECK(p.fallback_compute.empty());
+}
 
 std::vector<uint64_t> warm_keys() {
 #include "cut/warm_pick.inc"
@@ -34,6 +80,31 @@ static bool is(const std::vector<uint64_t>& got, std::vector<uint64_t> want) {
 }
 
 TEST_CASE("the warm's compute programs and its marker") {
+    plan_now = {};
+    plan_now.keys = {22};
+    dev = {VK_DRIVER_ID_AMD_PROPRIETARY, true};
+    preparing = false;
+    CHECK(is(warm_keys(), {22}));
+    preparing = true;
+    // The loop dispatches by index. Ordinary programs have to precede the fallback suffix.
+    const std::vector<uint64_t> expected{22, 54, 55, 77};   // disk only, both lists, borrowed only
+    CHECK(warm_keys() == expected);
+    dev = {VK_DRIVER_ID_AMD_PROPRIETARY, false, true, true};   // Automatic on Windows RDNA2
+    CHECK(warm_keys() == expected);
+    dev.mesh_only_fallback = false;   // Task shaders alone still use compute.
+    CHECK(warm_keys() == expected);
+    plan_now.learned_only = true;
+    CHECK(is(warm_keys(), {22}));
+    plan_now.learned_only = false;
+    plan_now.none = true;
+    CHECK(warm_keys().empty());
+    plan_now.none = false;
+    dev = {VK_DRIVER_ID_AMD_PROPRIETARY, false};
+    CHECK(is(warm_keys(), {22}));
+    dev = {0, true};
+    CHECK(is(warm_keys(), {22}));
+    preparing = false;
+
     TempDir tmp;
     built_path = tmp / "notes.built";
     plan_now = {};
