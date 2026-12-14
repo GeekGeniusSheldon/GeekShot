@@ -4252,6 +4252,16 @@ builds.e0f3ccfa = { fn = "f_80400980" }
 [[location]]
 name = "flags.addInt"             # (an Int flag's adder, its queue's entries marked 1)
 builds.e0f3ccfa = { fn = "f_80fe42d0" }
+# the HUD's heart gauge (game_core::heart_gauge)
+[[location]]
+name = "hud.find"                 # (the directory's lookup: the directory, a key; the part)
+builds.e0f3ccfa = { fn = "f_80857240" }
+[[location]]
+name = "hud.heartGaugeSync"       # (the heart gauge takes Link's life and heart containers from the flags: ExecuteStartRecoverOrAddHeartGauge's enter)
+builds.e0f3ccfa = { fn = "f_833dc100" }
+[[location]]
+name = "hud.heartGaugeShow"       # (the same enter's second call, on the parts' holder's other member)
+builds.e0f3ccfa = { fn = "f_833de680" }
 # the rewards and the rules (game_core::rewards, game_core::rules)
 [[location]]
 name = "rewards.dropRead"

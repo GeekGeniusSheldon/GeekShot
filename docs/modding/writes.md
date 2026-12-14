@@ -1,7 +1,7 @@
 # Writes: changing the game from a script
 
-A script mod with the permission `state.write` can change the game's flags (`flags.set` of `longshot/game`), two of
-Link's values, his life and his rupees (`player.set` of `longshot/player`), and where he stands (`player.setPosition`).
+A script mod with the permission `state.write` can change the game's flags (`flags.set` of `longshot/game`), three of
+Link's values, his heart containers, his life and his rupees (`player.set` of `longshot/player`), and where he stands (`player.setPosition`).
 This page says what is allowed, why some flags are refused, and what a write means for the player's save.
 The tables themselves are in [the reference's Writes](reference.md#writes), generated from the same schema the game
 and the fake game apply, so the three never disagree. The design is the
@@ -20,7 +20,7 @@ and range, and a short deny list covers flags a mod must not write blind") and 1
 | Function | Writes | Values |
 |---|---|---|
 | `flags.set(name, value)` (`longshot/game`) | any flag that is a switch or a counter, by its name, except the [deny list](#flags-no-mod-writes) | a switch 0 or 1; a counter a 32-bit whole number; a flag with a [range](#ranges) within it |
-| `player.set({ life?, rupees? })` (`longshot/player`) | Link's health (`PlayerStatus.Life`, quarter hearts) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | life 0 to his heart containers (`player.state().maxLife`); rupees 0 to his wallet's size (`player.state().maxRupees`) |
+| `player.set({ maxLife?, life?, rupees? })` (`longshot/player`) | Link's heart containers (`PlayerStatus.MaxLife`, quarter hearts), his health (`PlayerStatus.Life`) and the rupees he carries (`PlayerStatus.CurrentRupee`): the fields given, all of them or none | `maxLife` 4 to 80, whole hearts (a multiple of 4: 1 to 20 hearts); life 0 (a defeat, as `player.kill`) to his heart containers (`player.state().maxLife`, or the `maxLife` given in the same call); rupees 0 to his wallet's size (`player.state().maxRupees`) |
 | `player.setPosition(position)` (`longshot/player`) | where Link stands in his map: his character controller is asked to go there at his next update, as the Debug tab's Mark and Return move him | metres, finite, within 1,000 km of the origin |
 | `player.resetAirPeak()` (`longshot/player`) | the highest point of Link's jump (`player.state().airPeakY`), set to his y now, as the game sets it while he stands: a jump after it peaks from here, and a fall (his fall damage too) is measured from here. For a practice tool that measures each try from the same start | none |
 | `player.setSpeedRate(rate)`, `player.clearSpeedRate()` (`longshot/player`) | Link's movement speed while the player steers him (walk, run, swim), held at `rate` times his own until cleared or the mod stops, as the Cheats mod's Movement speed scales it and multiplied with it (the two together 0.25 to 4 times his own). One mod holds it at once. `setSpeedRate` is taken in play only (`false` outside it, whoever holds the rate); in play, another mod's `setSpeedRate` throws `ArgumentError` naming the holder. `clearSpeedRate` ends the mod's own hold at any time, a load too (`true` when it held one) | 0.25 to 4 |
@@ -118,18 +118,46 @@ is refused too. The full text is in [the reference](reference.md#flags-no-mod-wr
 | `Sequence_IsChildhood` | Link's age. The game changes it only together with a map change that loads the other age's Link and map; written alone it leaves the wrong Link in the map, and a save that loads him there. Longshot's own Debug tab writes it only with that map change |
 | `Sequence_IsLoadingBanc` | Whether a map is loading. The game's loader owns it, and Longshot's teleport and `game.state()` read it to keep out of a load |
 | `MapIconDeactivateByAreaActor` | A saved switch that hides the minimap in certain areas. Set anywhere else, the minimap stays hidden in that save for good (the bug the Debug tab's teleport works around) |
-| `PlayerStatus.MaxLife` | Link's heart containers. Hearts are progress: the game gives one with a Heart Container or a fourth Piece of Heart, with the pieces held beside them, and a heart written alone leaves the two out of step for the rest of the save. No mod gives hearts yet ([items](items.md) leaves them out) |
 | `OptionData.VoiceLanguage` | The Voice Language option, which Longshot follows to load the matching voices: a mod would change it under the player's choice |
 
 Every other switch and counter can be written. That includes progress (a song learned, a chest opened, a boss
 beaten): a mod can change a playthrough in ways the player did not plan, which is why `state.write` says "what gets
 saved", and why a mod that changes progression should say so in its description.
 
+## Heart containers
+
+`player.set({ maxLife: 40 })` gives Link ten hearts (`maxLife` is in quarter hearts, as `life` is). Three things to know:
+
+- **Life goes with it.** `life` given in the same call is bounded by the new `maxLife`, so `player.set({ maxLife: 40, life: 40 })`
+  adds hearts and fills them. A `maxLife` below his life lowers his life to it (a `flags.set` of `PlayerStatus.MaxLife` does too); a `maxLife` that
+  leaves his life as it is leaves it.
+- **Whole hearts, 1 to 20.** Part of a heart, fewer than 1 heart or more than 20 is an `ArgumentError`, never clamped. The
+  top, 20, is this API's own bound (a full HUD row is the game's to confirm: [not yet checked](#not-yet-checked-in-the-game)).
+- **The pieces-found count follows the hearts.** The game gives a heart with a Heart Container or a fourth Piece of
+  Heart, and `player.state().heartPieces` is 4 × (hearts − 3 − the boss containers taken) + the pieces held. Hearts a mod
+  sets count in it as found (it is null whenever the counts no longer add up: fewer than 3 hearts, or fewer than the 3 he starts with plus the boss containers taken); a mod that takes hearts away or adds them takes that on, and says so in its description.
+
+```js
+import player from "longshot/player";
+player.set({ maxLife: 4 * 10, life: 4 * 10 });   // ten hearts, all full
+```
+
+It undoes as every write does: turning the mod off puts the hearts back as they were, unless the game saved them.
+A mod that raises the hearts for the length of a game mode stays within that.
+
+**What the game does with it.** Link's heart containers are kept in three places: the flag `PlayerStatus.MaxLife`, his
+life component's most life (the game copies it into the flag each frame, so a flag written alone is put back), and the
+HUD's heart gauge, which draws from a copy of its own and takes the flags only when the game gives a heart. A write of
+his hearts writes the first two, and then tells the gauge as the game's own `ExecuteStartRecoverOrAddHeartGauge` does
+(`game_core::heart_gauge`); without that, hearts drawn went missing their fill and the gauge stuck for good after a few changes in
+quick succession. The gauge is told once a frame, after that frame's writes, when his hearts changed in it; it plays its animation for the change.
+
 ## Ranges
 
 | Flag | Values | Why |
 |---|---|---|
-| `PlayerStatus.Life` | 0 to `PlayerStatus.MaxLife` now | quarter hearts, never more than the hearts Link has |
+| `PlayerStatus.MaxLife` | 4 to 80, a multiple of 4 | Link's heart containers in quarter hearts: 1 to 20 hearts, whole ones, as the game keeps them |
+| `PlayerStatus.Life` | 0 to `PlayerStatus.MaxLife` now (in `player.set`, the `maxLife` given with it) | quarter hearts, never more than the hearts Link has; 0 defeats him through the game's damage path, as `player.kill` does, and is not undone |
 | `PlayerStatus.CurrentRupee` | 0 to `maxRupees` now | the wallet's size (200, 500 or 1000 rupees), the same `player.state().maxRupees` reads |
 
 Every switch is 0 or 1, and every counter fits 32 bits (−2,147,483,648 to 2,147,483,647), as the game keeps them.
@@ -169,7 +197,8 @@ and `game.flag(name)` reads a flag as the game holds it after the mod's writes (
 after its `update` listeners and their promises, as the game does). `game.setFlag(name, value, { kind })`
 makes a flag of a kind (`"bool"` for a switch, `"int"` for a counter, the default; `"enum"`, `"uint"`, `"float"` or
 `"text"` for the kinds no mod writes), and Link's life, heart containers and rupees are the flags `PlayerStatus.Life`,
-`PlayerStatus.MaxLife` and `PlayerStatus.CurrentRupee` while he is in a map, as in the game.
+`PlayerStatus.MaxLife` and `PlayerStatus.CurrentRupee` while he is in a map, as in the game (`setPlayer({ maxLife })` sets his
+hearts for a test directly, with no range).
 
 ## An example
 
@@ -217,7 +246,6 @@ run must confirm is in [the reference](../dev/reference/world.md#the-worlds-stat
 | Link's position as a flag | Not a flag: `player.setPosition` moves him through his character controller's own method, as the Debug tab's Mark and Return do, within his map (a change of map is the game's own event's) |
 | Link's velocity | Read (`player.state().velocity`, his controller's), not written |
 | The wallet | Read (`player.state().maxRupees`), not written; it bounds the rupee range |
-| Heart containers | Progress the game gives with its items; [items](items.md) leaves hearts out for now |
 | Options, floats, texts and other kinds of flag | Their meanings are not known well enough to check a value; refused with `WriteRefusedError` (`reason` `"kind"`) |
 
 ## Not yet checked in the game
@@ -226,7 +254,11 @@ These need a run in the game before the writes leave preview:
 
 - a switch written through the game's setter shows up by the next frame, and is in the next save;
 - Link's life and magic, written in place, are in the next save;
-- the HUD follows a life or rupee write (the hearts and the rupee count redraw);
+- the HUD follows a life or rupee write (the hearts and the rupee count redraw). It follows a `maxLife` write: run in the
+  game on Windows with up to 20 hearts, set every frame at random (the game's own heart gauge is told, below). The pause
+  menu shows the hearts written, and a save keeps them through its reload (run in the game on Windows, 2026-12-10). His
+  life is not kept: the game starts a loaded file with 3 hearts filled, whatever was saved (2 hearts of 7 saved came
+  back as 3);
 - the moment a write is made (after the last `update` listener, at the acquire phase): that the game's own update in
   that frame does not overwrite a counter the mods just wrote. Link's life is the exception found so far: the game copies
   his life component into `PlayerStatus.Life` each frame, so a write of the flag alone was undone a frame later (the
@@ -234,7 +266,10 @@ These need a run in the game before the writes leave preview:
   also sets his life component at his next update. The second run found the game's copy comes before that update, so
   the flag read his old life for one frame after the write; for a few frames after one the host now sets the flag to
   his component's value at the start of the frame, before any mod reads, and logs what each frame found
-  (`Link's life written ...`). That it holds is the next run's to confirm;
+  (`Link's life written ...`). His heart containers are a second: one frame after a write `PlayerStatus.MaxLife` still
+  read the old value (PR 3656's game run, 2026-12-14), so they are held the same way (`Link's heart containers
+  written ...`). In the run after it, every write of either read correctly from the first frame after it, with no
+  frame of his life above his hearts;
 - a rupee count above the wallet the player has: whether the game clamps it;
 - `world.travel` and `player.setAge` from a mod (the Debug tab's and the tests' runner's are the same path): the map
   loads, the Promise settles `done` with it, a second travel asked before the first is taken settles the first

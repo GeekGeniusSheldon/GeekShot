@@ -72,7 +72,7 @@ where it has one.
   a check, as if Link had just made it (past 64 in one frame, `checksReset` instead).
 - **Items**: everything that goes into Link's pouch (items, ammunition, masks, pieces of heart, Gold Skulltula tokens)
   and songs (`reason: "learned"`).
-- **Not items here**: rupees, hearts and heart containers (`player.state()` has them).
+- **Not items here**: rupees, hearts and heart containers (`player.state()` has them; `player.set` writes them: [writes](writes.md#heart-containers)).
 - **Dungeon items** are named `Item_Dungeon_<Map|Compass|BossKey|SmallKey>_<dungeon>` (the game's DungeonInfo flags;
   your game's are in its `items` list): `grant`, `held` and `remove` take them.
 

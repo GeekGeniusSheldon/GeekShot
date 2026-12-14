@@ -448,6 +448,13 @@ locations! {
     map_floorRequest = "map.floorRequest",
     /// A floor tab of the pause map shown chosen or not.
     map_floorTab = "map.floorTab",
+    // ---- the HUD's heart gauge (crate::heart_gauge) ----
+    /// The directory's lookup.
+    hud_find = "hud.find",
+    /// The heart gauge's sync with Link's life and heart containers.
+    hud_heartGaugeSync = "hud.heartGaugeSync",
+    /// The enter's second call.
+    hud_heartGaugeShow = "hud.heartGaugeShow",
 }
 
 /// How many named locations there are.

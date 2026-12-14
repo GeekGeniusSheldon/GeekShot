@@ -16,6 +16,7 @@ pub mod fixes;
 pub mod flags;
 pub mod guard;
 pub mod heart_protection;
+pub mod hud;
 pub mod invincible;
 pub mod items;
 pub mod magic;

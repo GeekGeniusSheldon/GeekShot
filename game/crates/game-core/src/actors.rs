@@ -494,6 +494,58 @@ pub fn life_now(actor: u64) -> Option<i32> {
     layout::LIFE_PARAM_VALUE.read(at)
 }
 
+/// The actor's most life, as its life component holds it (Link's: his heart containers, which the game copies into the
+/// flag PlayerStatus.MaxLife each frame, as it does his life): `None` as for [`life_now`]. Bounded reads, any thread.
+#[must_use]
+pub fn max_life_now(actor: u64) -> Option<i32> {
+    max_life_at(actor).and_then(|at| layout::LIFE_PARAM_VALUE.read(at))
+}
+
+/// Sets the actor's most life in its life component (Link's heart containers, with the flag: a write of the flag alone
+/// is put back by the game's copy of this). Main thread: the game writes it only when a heart is given, as Link's magic
+/// record is written from there. Whether it was written.
+pub fn set_max_life(actor: u64, value: i32) -> bool {
+    let Some(at) = max_life_at(actor) else { return false };
+    let Some(addr) = layout::LIFE_PARAM_VALUE.addr(at) else { return false };
+    if value < 1 || !mem::write::<i32>(addr, 0, value) {
+        return false;
+    }
+    host_sys::mem::mark(addr, 4);
+    true
+}
+
+/// Sets the actor's life in its life component, as it was before a mod's write is undone (the flag
+/// PlayerStatus.Life follows it: the game copies the component into the flag each frame). Main thread. Whether it was
+/// written; below 0 is refused. (Above his most life too is the caller's to keep from: an undo puts life back before
+/// the hearts it was above.)
+pub fn set_life(actor: u64, value: i32) -> bool {
+    if value < 0 || !is_game_actor(actor) {
+        return false;
+    }
+    let Some(addr) = ptr(actor, layout::COMPONENTS)
+        .and_then(|c| ptr(c, layout::LIFE_COMPONENT))
+        .and_then(|l| ptr(l, layout::LIFE_CURRENT))
+        .and_then(|at| layout::LIFE_PARAM_VALUE.addr(at))
+    else {
+        return false;
+    };
+    if !mem::write::<i32>(addr, 0, value) {
+        return false;
+    }
+    host_sys::mem::mark(addr, 4);
+    true
+}
+
+/// The life component's parameter of the most life.
+fn max_life_at(actor: u64) -> Option<u64> {
+    if !is_game_actor(actor) {
+        return None;
+    }
+    let components = ptr(actor, layout::COMPONENTS)?;
+    let life = ptr(components, layout::LIFE_COMPONENT)?;
+    ptr(life, layout::LIFE_MAX)
+}
+
 /// A name of letters, digits and `_` (an actor's type or file), as read: `None` for anything else, as a freed or torn
 /// record's bytes would be, and for an empty or unended one.
 fn word(bytes: &[u8]) -> Option<String> {
@@ -1220,6 +1272,20 @@ mod tests {
         fake::write_u64(actor(4), 0x1234);
         assert_eq!(life_now(actor(4)), None, "not a GameActor");
         assert_eq!(life_type_name(life(4)), Some("Enemy_Octorok".into()));
+    }
+
+    #[test]
+    fn the_most_life_is_read_and_written_in_the_component() {
+        world();
+        put_actor(5, 1);
+        assert_eq!(max_life_now(actor(5)), None, "no life component");
+        assert!(!set_max_life(actor(5), 40));
+        put_life(5, "Player", 12, 12);
+        assert_eq!(max_life_now(actor(5)), Some(12));
+        assert!(set_max_life(actor(5), 40));
+        assert_eq!((max_life_now(actor(5)), life_now(actor(5))), (Some(40), Some(12)), "the life left as it was");
+        assert!(!set_max_life(actor(5), 0), "no actor has a most life of 0");
+        assert_eq!(max_life_now(actor(5)), Some(40));
     }
 
     #[test]

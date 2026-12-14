@@ -221,14 +221,6 @@ minimap in the save for good (Hookshot issues 2217 and 2588); the Debug tab's te
 setter when it leaves such an area (game_core::travel)."""
 
 [[deny]]
-flag = "PlayerStatus.MaxLife"
-since = "0.1"
-doc = """Link's heart containers. A heart is progress the game gives with a Heart Container or the fourth Piece of \
-Heart, with the pieces held beside it: written alone, the hearts and the pieces disagree for the rest of the save, \
-and the pieces-found count (the heart-containers system mod, game/mods/heart-containers) goes wrong. A mod gives pieces of heart with \
-`items.grant` instead ([items.md](items.md)); heart containers are not items there."""
-
-[[deny]]
 flag = "OptionData.VoiceLanguage"
 since = "0.1"
 doc = """The Voice Language option. Longshot follows it to load the matching voices (the voice-language system mod, game/mods/voice-language); a change \
@@ -241,6 +233,19 @@ its kind too.)"""
 # the bound is a flag with no name (the wallet's size).
 
 [[range]]
+flag = "PlayerStatus.MaxLife"
+field = "maxLife"
+since = "0.1"
+min = 4
+max = 80
+doc = """Link's heart containers, in quarter hearts: 4 (1 heart) to 80 (20), a whole number of hearts (a multiple of 4), \
+as the game keeps them. Written by `player.set({ maxLife })`, or `flags.set` by name, with the same checks. The game gives a \
+heart with a Heart Container or the fourth Piece of Heart, with the pieces held beside it: a mod that sets hearts takes \
+that on, and `player.state().heartPieces` (4 x (hearts - 3 - the boss containers taken) + the pieces held) counts the \
+hearts it set as pieces found (null whenever the counts do not add up: fewer than 3 hearts, or fewer than the 3 he starts with plus the boss containers taken). Lowering it below his life lowers his life to it, in the same `player.set` or a `flags.set` alike; `life` given \
+with it is bounded by the new `maxLife`, not the old one."""
+
+[[range]]
 flag = "PlayerStatus.Life"
 field = "life"
 since = "0.1"
@@ -249,7 +254,8 @@ max = 2147483647
 maxFlag = "PlayerStatus.MaxLife"
 maxField = "maxLife"
 doc = """Link's health in quarter hearts, from 0 to his heart containers (`maxLife`). More would show hearts he does \
-not have and be saved; less than 0 is not a health."""
+not have and be saved; less than 0 is not a health. 0 defeats him, as `player.kill` does: a deadly hit from himself \
+through the game's damage path, never undone (nothing is done when he is already defeated)."""
 
 [[range]]
 flag = "PlayerStatus.CurrentRupee"

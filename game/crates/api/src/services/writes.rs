@@ -18,8 +18,17 @@
 //! `player.set` checks every field before it queues any: all are written or none.
 //!
 //! Link's life: the game copies his life component into `PlayerStatus.Life` before his update, where his component's
-//! write is made, so for [`LIFE_HOLD_FRAMES`] frames after a write of his life the flag is set to his component's value
-//! when that is the value written and the flag is not (the game's own copy came first).
+//! write is made, so for [`LIFE_HOLD_FRAMES`] frames after a write of his life (or an undo of it) the flag is set to
+//! his component's value when that is the value written and the flag is not (the game's own copy came first).
+//!
+//! Link's heart containers: `PlayerStatus.MaxLife` is a mirror too, of his life component's most life, which the game
+//! copies into the flag each frame (a write of the flag alone was put back: the first game run, 2026-12-09). A write of
+//! the flag also writes that ([`heart_pair_write`]), and an undo does the same. Lowering it below his life lowers his life
+//! to it, a write of the life's own made then with the hearts; an undo restores both. The game puts the flag back to
+//! the value before a write once, in the frame of the write (the game run of 2026-12-14: one frame later the flag
+//! still read it, his component the new one), so it is held as his life is, for [`LIFE_HOLD_FRAMES`] frames after a
+//! write or an undo of either: without it a call raising and filling his hearts was read for a frame with his life
+//! above them.
 //!
 //! Link's magic: `PlayerStatus.MP` is a mirror. The game keeps his magic in a record among his components, keyed by the
 //! flags' hashes (`PlayerStatus.MP`, `PlayerStatus.MPMax`, one more word, then the value: [`magic_key_at`]), and sets
@@ -47,6 +56,7 @@ pub const WRITE_TRACE: usize = 64;
 pub const LIFE_HOLD_FRAMES: u32 = 4;
 const LIFE_HOLD_TOLD: u32 = 3;
 const LIFE_FLAG: &str = "PlayerStatus.Life";
+const MAX_LIFE_FLAG: &str = "PlayerStatus.MaxLife";
 const MAGIC_FLAG: &str = "PlayerStatus.MP";
 const MAGIC_MAX_FLAG: &str = "PlayerStatus.MPMax";
 /// Bytes of each of Link's components searched for his magic's record.
@@ -58,13 +68,8 @@ const COMPONENTS_LIST: usize = 0x400;
 const GUEST_PAGE: u64 = 0x1000;
 
 /// The flags no mod writes (game.flags.toml's `[[deny]]`), compared by hash.
-pub const DENY: [&str; 5] = [
-    "Sequence_IsChildhood",
-    "Sequence_IsLoadingBanc",
-    "MapIconDeactivateByAreaActor",
-    "PlayerStatus.MaxLife",
-    "OptionData.VoiceLanguage",
-];
+pub const DENY: [&str; 4] =
+    ["Sequence_IsChildhood", "Sequence_IsLoadingBanc", "MapIconDeactivateByAreaActor", "OptionData.VoiceLanguage"];
 
 /// A flag bounded more than its kind (game.flags.toml's `[[range]]`).
 #[derive(Debug, Clone, Copy)]
@@ -84,13 +89,14 @@ pub struct Range {
 }
 
 /// The ranges.
-pub const RANGES: [Range; 2] = [
+pub const RANGES: [Range; 3] = [
+    Range { flag: MAX_LIFE_FLAG, field: "maxLife", min: 4, max: 80, max_flag: None, max_field: None },
     Range {
         flag: LIFE_FLAG,
         field: "life",
         min: 0,
         max: 2_147_483_647,
-        max_flag: Some("PlayerStatus.MaxLife"),
+        max_flag: Some(MAX_LIFE_FLAG),
         max_field: Some("maxLife"),
     },
     Range {
@@ -137,6 +143,8 @@ struct Pending {
     hash: u32,
     kind: FlagKind,
     first: bool,
+    /// The call it was made by: a `player.set`'s writes are all made or none.
+    batch: u32,
 }
 
 /// The writes' state: the frame's queue, the trace, Link's life hold, each mod's count of writes taken.
@@ -145,7 +153,11 @@ pub(crate) struct Writes {
     queue: Vec<Pending>,
     trace: VecDeque<WriteAttempt>,
     taken: std::collections::BTreeMap<ModId, u64>,
-    life: LifeHold,
+    pub(super) life: LifeHold,
+    /// Link's heart containers held to a write of them, as his life is: the game puts the flag back a frame after one.
+    pub(super) hearts: LifeHold,
+    /// The calls' count, the next one's batch.
+    batches: u32,
     /// Whether a write of Link's magic record was logged this session (later ones are not; a miss always is).
     magic_told: bool,
     /// The frame's counters as the writes and undos of this frame queued them (the game applies its adder's queue
@@ -156,13 +168,49 @@ pub(crate) struct Writes {
 /// Counters by hash, each as this frame's writes and undos queued it.
 pub(crate) type Counters = std::collections::HashMap<u32, i64>;
 
+/// One of Link's life flags held to a write of it for a few frames ([`LIFE_HOLD_FRAMES`]): set to his life component's
+/// value at each frame's start when that is the value written and the flag is not (the game's own copy came first).
 #[derive(Default)]
-struct LifeHold {
+pub(crate) struct LifeHold {
     frames: u32,
     step: u32,
     told: bool,
     writes: u32,
     value: i64,
+}
+
+impl LifeHold {
+    /// Held to `value` from the next frame's start (the first few holds logged at info, the rest at debug).
+    fn start(&mut self, value: i64) {
+        self.value = value;
+        self.frames = LIFE_HOLD_FRAMES;
+        self.step = 0;
+        self.told = self.writes < LIFE_HOLD_TOLD;
+        self.writes += 1;
+    }
+
+    /// One frame's hold of `flag` to his component's value (`home`, read by `now`), and its log line.
+    fn step(&mut self, what: &str, flag: &str, home: &str, now: fn(u64) -> Option<i32>) {
+        if self.frames == 0 {
+            return;
+        }
+        self.frames -= 1;
+        self.step += 1;
+        let hash = flag_hash(flag);
+        let was = flag_now(hash, FlagKind::Int);
+        let comp = game_core::player::actor().and_then(now);
+        let set = matches!((was, comp), (Some(f), Some(c)) if i64::from(c) == self.value && f != i64::from(c))
+            && flag_write(hash, FlagKind::Int, i64::from(comp.unwrap_or(0)));
+        let line = format!(
+            "mod runtime: Link's {what} written {}, frame +{}: {flag} {}, {home} {}{}",
+            self.value,
+            self.step,
+            was.map_or("unread".into(), |f| f.to_string()),
+            comp.map_or("unread".into(), |c| c.to_string()),
+            if set { " (the game's copy came first: the flag set to his component's)" } else { "" }
+        );
+        if self.told { host_sys::log::info(&line) } else { host_sys::log::debug(&line) }
+    }
 }
 
 impl Writes {
@@ -238,15 +286,19 @@ pub(crate) fn flag_now(hash: u32, kind: FlagKind) -> Option<i64> {
 
 /// Writes a flag: a switch through the game's own Bool setter (which queues the save's copy); a counter through the
 /// game's Int adder with its difference from the live value, which queues the live value and the save's copy too
-/// (#3719: a counter written in place was not in the game's next save). Link's life and magic are still written in
-/// place: they are kept up against his own records frame by frame (`life_keep_step`, `magic_home_write`).
+/// (#3719: a counter written in place was not in the game's next save). Link's life, hearts and magic are still written
+/// in place: they are kept up against his own records frame by frame (`life_keep_step`, `magic_home_write`).
 pub(crate) fn flag_write(hash: u32, kind: FlagKind, value: i64) -> bool {
     flag_write_in(hash, kind, value, &mut Counters::new())
 }
 
-/// Whether a flag is a counter written through the game's Int adder (Link's life and magic are written in place).
+/// Whether a flag is a counter written through the game's Int adder (Link's life, hearts and magic are written in
+/// place: mirrors of his own records, read back at once by the checks of a later write of the same frame).
 fn queued_counter(hash: u32, kind: FlagKind) -> bool {
-    kind == FlagKind::Int && hash != flag_hash(LIFE_FLAG) && hash != flag_hash(MAGIC_FLAG)
+    kind == FlagKind::Int
+        && hash != flag_hash(LIFE_FLAG)
+        && hash != flag_hash(MAX_LIFE_FLAG)
+        && hash != flag_hash(MAGIC_FLAG)
 }
 
 /// A counter's value as this frame's writes left it: `counters`' (queued earlier this frame), else the live value.
@@ -293,8 +345,9 @@ fn flag_write_in(hash: u32, kind: FlagKind, value: i64, counters: &mut Counters)
     }
 }
 
-fn range_of(flag: &str) -> Option<&'static Range> {
-    RANGES.iter().find(|r| r.flag == flag)
+/// A flag's range, by its hash: the one a write is made by, whatever name it was asked by.
+fn range_of(hash: u32) -> Option<&'static Range> {
+    RANGES.iter().find(|r| flag_hash(r.flag) == hash)
 }
 
 /// A range's bound now: the lesser of its max and its bounding flag's value; `None` when that cannot be read now.
@@ -331,6 +384,7 @@ impl Services {
         name: &str,
         value: i64,
         player: bool,
+        bound: Option<i64>,
     ) -> Result<Checked, Box<(WriteAttempt, ApiError)>> {
         let flag: String = name.chars().take(80).map(|c| if (' '..='~').contains(&c) { c } else { '?' }).collect();
         let mut a = WriteAttempt { mod_id: cx.mod_id.clone(), call, flag, value, before: 0, status: WriteStatus::Ok };
@@ -399,8 +453,10 @@ impl Services {
             let m = format!("{value} is outside the values of {}'s kind, {kind}: {lo} to {hi}", a.flag);
             return fail(a, ApiError::argument(m));
         }
-        if let Some(r) = range_of(name) {
-            let Some(max) = bound_now(r) else {
+        if let Some(r) = range_of(hash) {
+            // (`bound`: a bounding flag's value this call is about to write, which the flag does not have yet)
+            let Some(max) = bound.or_else(|| self.bound_queued(r)).map_or_else(|| bound_now(r), |b| Some(b.min(r.max)))
+            else {
                 a.status = WriteStatus::Later;
                 return Ok(Checked::Later(a));
             };
@@ -414,7 +470,20 @@ impl Services {
                 return fail(a, ApiError::argument(m));
             }
         }
-        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false }))
+        if hash == flag_hash(MAX_LIFE_FLAG) && value % 4 != 0 {
+            let m =
+                format!("{value} is not a whole number of hearts: {MAX_LIFE_FLAG} is a multiple of 4 (quarter hearts)");
+            return fail(a, ApiError::argument(m));
+        }
+        Ok(Checked::Take(Pending { attempt: a, hash, kind: k, first: false, batch: 0 }))
+    }
+
+    /// A bounding flag's value as this frame's queue leaves it: its last queued write (made before the write checked
+    /// now, as the queue is made in order), or `None` with none queued. So `flags.set` of the hearts, then of a life up
+    /// to them, is taken in one frame, as `player.set({ maxLife, life })` is.
+    fn bound_queued(&self, r: &Range) -> Option<i64> {
+        let hash = flag_hash(r.max_flag?);
+        self.writes.borrow().queue.iter().rev().find(|p| p.hash == hash).map(|p| p.attempt.value)
     }
 
     fn enqueue(&self, cx: &CallCx<'_>, ps: Vec<Pending>) -> ApiResult<bool> {
@@ -428,7 +497,10 @@ impl Services {
                 "more than {WRITES_A_FRAME} writes in one frame (all mods together): nothing of this call was written"
             )));
         }
+        w.batches += 1;
+        let batch = w.batches;
         for mut p in ps {
+            p.batch = batch;
             let n = w.taken.entry(cx.mod_id.clone()).or_default();
             p.first = *n == 0;
             *n += 1;
@@ -439,7 +511,7 @@ impl Services {
 
     /// `game.flags.set`.
     pub(crate) fn flag_set(&self, cx: &CallCx<'_>, name: &str, value: i64) -> ApiResult<bool> {
-        match self.write_check(cx, "game.flags.set", name, value, false) {
+        match self.write_check(cx, "game.flags.set", name, value, false, None) {
             Ok(Checked::Later(a)) => {
                 self.writes.borrow_mut().record(&a, "");
                 Ok(false)
@@ -456,10 +528,12 @@ impl Services {
     /// `player.set`: every field checked before any is queued.
     pub(crate) fn player_set(&self, cx: &CallCx<'_>, changes: &PlayerChanges) -> ApiResult<bool> {
         let mut ps = Vec::new();
-        for (field, v) in [("life", changes.life), ("rupees", changes.rupees)] {
+        // (hearts lowered below his life take his life down with them: made with the hearts, from his life then)
+        for (field, v) in [("maxLife", changes.max_life), ("life", changes.life), ("rupees", changes.rupees)] {
             let Some(v) = v else { continue };
             let flag = RANGES.iter().find(|r| r.field == field).map_or("", |r| r.flag);
-            match self.write_check(cx, "player.set", flag, v, true) {
+            let bound = if field == "life" { changes.max_life } else { None };
+            match self.write_check(cx, "player.set", flag, v, true, bound) {
                 Ok(Checked::Later(a)) => {
                     self.writes.borrow_mut().record(&a, "");
                     return Ok(false);
@@ -473,7 +547,9 @@ impl Services {
             }
         }
         if ps.is_empty() {
-            return Err(ApiError::argument("player.set was given no field to change (PlayerChanges: life, rupees)"));
+            return Err(ApiError::argument(
+                "player.set was given no field to change (PlayerChanges: maxLife, life, rupees)",
+            ));
         }
         self.enqueue(cx, ps)
     }
@@ -484,37 +560,22 @@ impl Services {
         self.writes.borrow().trace.iter().cloned().collect()
     }
 
-    /// At the start of the acquire phase, before any script runs: Link's life held to a write of it.
+    /// At the start of the acquire phase, before any script runs: Link's life and heart containers held to a write of
+    /// them.
     pub(crate) fn writes_frame_step(&mut self, _main: &MainThread) {
         let running = !self.running.get_mut().is_empty();
         let w = self.writes.get_mut();
-        if w.life.frames == 0 {
-            return;
-        }
-        w.life.frames -= 1;
-        w.life.step += 1;
         if !running {
             // (every mod gone: nothing of theirs is kept up)
-            w.life.frames = 0;
+            (w.life.frames, w.hearts.frames) = (0, 0);
             return;
         }
-        let hash = flag_hash(LIFE_FLAG);
-        let flag = flag_now(hash, FlagKind::Int);
-        let life = game_core::player::actor().and_then(game_core::actors::life_now);
-        let set = matches!((flag, life), (Some(f), Some(l)) if i64::from(l) == w.life.value && f != i64::from(l))
-            && flag_write(hash, FlagKind::Int, i64::from(life.unwrap_or(0)));
-        let line = format!(
-            "mod runtime: Link's life written {}, frame +{}: PlayerStatus.Life {}, his life component {}{}",
-            w.life.value,
-            w.life.step,
-            flag.map_or("unread".into(), |f| f.to_string()),
-            life.map_or("unread".into(), |l| l.to_string()),
-            if set { " (the game's copy came first: the flag set to his component's)" } else { "" }
-        );
-        if w.life.told { host_sys::log::info(&line) } else { host_sys::log::debug(&line) }
+        w.hearts.step("heart containers", MAX_LIFE_FLAG, "his life component's most", game_core::actors::max_life_now);
+        w.life.step("life", LIFE_FLAG, "his life component", game_core::actors::life_now);
     }
 
-    /// After the frame's `update` listeners: the queued writes made, in the order asked, each journaled.
+    /// After the frame's `update` listeners: the queued writes made, in the order asked, each journaled. Link's heart
+    /// gauge is told once, when his heart containers changed.
     pub(crate) fn writes_apply_step(&mut self, main: &MainThread) {
         // (the counters queued last frame: the game has applied its queue since)
         self.writes.get_mut().counters.clear();
@@ -523,42 +584,140 @@ impl Services {
             // (never a write with no mod running: what was queued goes with them)
             return;
         }
-        let life_hash = flag_hash(LIFE_FLAG);
-        let magic_hash = flag_hash(MAGIC_FLAG);
-        for mut p in queue {
-            let id = p.attempt.mod_id.clone();
-            if !self.runs(&id) {
-                p.attempt.status = WriteStatus::Refused(ErrorClass::WriteRefused);
-                self.writes.get_mut().record(&p.attempt, "its mod stopped before the write was made");
-                continue;
+        let mut calls: Vec<Vec<Pending>> = Vec::new();
+        for p in queue {
+            match calls.last_mut() {
+                Some(c) if c[0].batch == p.batch => c.push(p),
+                _ => calls.push(vec![p]),
             }
-            let in_range = range_of(&p.attempt.flag)
-                .is_none_or(|r| bound_now(r).is_some_and(|max| (r.min..=max).contains(&p.attempt.value)));
-            if !in_range {
-                p.attempt.status = WriteStatus::Refused(ErrorClass::WriteRefused);
+        }
+        let mut hearts = false;
+        for call in calls {
+            hearts |= self.make_call(main, call);
+        }
+        if hearts {
+            hud_hearts_refresh();
+        }
+    }
+
+    /// Why one call's writes cannot all be made now (checked against the game as the earlier writes left it, before any
+    /// of them is made), or `None`.
+    fn call_refusal(&self, main: &MainThread, call: &[Pending]) -> Option<&'static str> {
+        if !self.runs(&call[0].attempt.mod_id) {
+            return Some("its mod stopped before the write was made");
+        }
+        let hearts = call.iter().find(|p| p.hash == flag_hash(MAX_LIFE_FLAG)).map(|p| p.attempt.value);
+        for p in call {
+            if let Some(r) = range_of(p.hash) {
+                // (a `life` is bounded by the hearts of its own call, which the flag does not have yet)
+                let max = match (r.flag == LIFE_FLAG, hearts) {
+                    (true, Some(h)) => Some(h.min(r.max)),
+                    _ => bound_now(r),
+                };
+                if !max.is_some_and(|max| (r.min..=max).contains(&p.attempt.value)) {
+                    return Some("outside its range when it was made");
+                }
+            }
+        }
+        if hearts.is_some() && game_core::player::actor().and_then(game_core::actors::max_life_now).is_none() {
+            return Some("Link's life component was not found");
+        }
+        // (his life is written to his life component too, by the actors' queue: a write of his life, or of hearts
+        // that may lower it, waits for it, as the game would copy the component back over a flag written alone)
+        let life = call.iter().any(|p| p.hash == flag_hash(LIFE_FLAG));
+        // (a life of 0 is his defeat, made through the game's damage path as `player.kill` makes it)
+        let defeat = call.iter().any(|p| p.hash == flag_hash(LIFE_FLAG) && p.attempt.value == 0);
+        if defeat && !game_core::actors::features().contains(game_core::actors::Features::DAMAGE) {
+            return Some("Link cannot be defeated by a write in this build");
+        }
+        // (room for the most one call writes of him, all checked before any is made: its life or defeat, and the life
+        // its lowered hearts bring with them)
+        ((life || hearts.is_some()) && !self.actor_player_life_ready(main, &call[0].attempt.mod_id, 2))
+            .then_some("Link's life cannot be written to his life component now")
+    }
+
+    /// One call's writes made, all or none: each applied in order (a lowering of his hearts below his life brings a
+    /// write of his life with it); when one is not taken, those before it are put back and none is journaled. Then
+    /// each is journaled and logged, with what mirrors it. Whether Link's heart containers changed.
+    fn make_call(&mut self, main: &MainThread, call: Vec<Pending>) -> bool {
+        if let Some(why) = self.call_refusal(main, &call) {
+            self.refuse_call(call, why);
+            return false;
+        }
+        let mut made: Vec<Pending> = Vec::new();
+        let mut rest = call.into_iter();
+        while let Some(p) = rest.next() {
+            if let Err(p) = self.apply_pending(p, &mut made) {
                 host_sys::log::warn(&format!(
-                    "mod runtime: {id}: {} {} {} not made: outside its range by the time it was made",
-                    p.attempt.call, p.attempt.flag, p.attempt.value
+                    "mod runtime: {}: the game did not take the write of {} {} {} (its flag moved, or its setter is \
+                     missing): none of its call made",
+                    p.attempt.mod_id, p.attempt.call, p.attempt.flag, p.attempt.value
                 ));
-                self.writes.get_mut().record(&p.attempt, "outside its range when it was made");
-                continue;
+                for m in made.iter().rev() {
+                    put_back(m, &mut self.writes.get_mut().counters);
+                }
+                let refused = made.into_iter().chain(std::iter::once(p)).chain(rest);
+                self.refuse_call(refused.collect(), "the game did not take it");
+                return false;
             }
-            // (a counter's value before is the one its difference is taken from: what this frame queued, else live)
-            let before = if queued_counter(p.hash, p.kind) {
-                counter_now(p.hash, &self.writes.get_mut().counters).unwrap_or(p.attempt.before)
-            } else {
-                p.attempt.before
-            };
-            if !flag_write_in(p.hash, p.kind, p.attempt.value, &mut self.writes.get_mut().counters) {
-                p.attempt.status = WriteStatus::Refused(ErrorClass::WriteRefused);
-                host_sys::log::warn(&format!(
-                    "mod runtime: {id}: the game did not take the write of {} {} {} (its flag moved, or its setter is missing)",
-                    p.attempt.call, p.attempt.flag, p.attempt.value
-                ));
-                self.writes.get_mut().record(&p.attempt, "the game did not take it");
-                continue;
+        }
+        made.into_iter().fold(false, |hearts, p| self.commit_pending(main, p) | hearts)
+    }
+
+    /// A call's writes refused at the frame's end, each traced with `why`.
+    fn refuse_call(&mut self, call: Vec<Pending>, why: &str) {
+        for mut p in call {
+            host_sys::log::warn(&format!(
+                "mod runtime: {}: {} {} {} not made: {why}",
+                p.attempt.mod_id, p.attempt.call, p.attempt.flag, p.attempt.value
+            ));
+            p.attempt.status = WriteStatus::Refused(ErrorClass::WriteRefused);
+            self.writes.get_mut().record(&p.attempt, why);
+        }
+    }
+
+    /// One queued write applied to the game: its flag, and Link's life component's most life with the hearts (both or
+    /// neither); `before` is what it replaced, the game as the earlier writes left it. Hearts lowered below his life
+    /// bring a write of his life down to them, applied before them: a write of its own, journaled before the hearts, so
+    /// an undo (newest first) puts the hearts back before the life they held, and his life is never above his hearts.
+    /// Each applied write is pushed to `made`; the write not taken is given back.
+    fn apply_pending(&mut self, mut p: Pending, made: &mut Vec<Pending>) -> Result<(), Pending> {
+        let (life_hash, max_life_hash) = (flag_hash(LIFE_FLAG), flag_hash(MAX_LIFE_FLAG));
+        if p.hash == max_life_hash
+            && let Some(life) = flag_now(life_hash, FlagKind::Int).filter(|&l| l > p.attempt.value)
+        {
+            let mut a = p.attempt.clone();
+            (a.flag, a.before) = (LIFE_FLAG.into(), life);
+            if !flag_write(life_hash, FlagKind::Int, a.value) {
+                return Err(p);
             }
-            self.writes.get_mut().record(&p.attempt, "");
+            made.push(Pending { attempt: a, hash: life_hash, kind: FlagKind::Int, first: false, batch: p.batch });
+        }
+        let counters = &mut self.writes.get_mut().counters;
+        // (a counter's value before is the one its difference is taken from: what this frame queued, else live)
+        let now = if queued_counter(p.hash, p.kind) { counter_now(p.hash, counters) } else { flag_now(p.hash, p.kind) };
+        p.attempt.before = now.unwrap_or(p.attempt.before);
+        let taken = if p.hash == max_life_hash {
+            heart_pair_write(p.hash, p.kind, p.attempt.value, game_core::actors::set_max_life, counters)
+        } else {
+            flag_write_in(p.hash, p.kind, p.attempt.value, counters)
+        };
+        if !taken {
+            return Err(p);
+        }
+        made.push(p);
+        Ok(())
+    }
+
+    /// One applied write committed: traced, journaled, its mirrors written (Link's magic record, his life component
+    /// through the actors' queue, or his defeat for a life of 0) and logged. Whether Link's heart containers changed.
+    fn commit_pending(&mut self, main: &MainThread, p: Pending) -> bool {
+        let id = p.attempt.mod_id.clone();
+        let before = p.attempt.before;
+        let defeat = p.hash == flag_hash(LIFE_FLAG) && p.attempt.value == 0;
+        self.writes.get_mut().record(&p.attempt, "");
+        if !defeat {
+            // (a defeat is not undone, as `player.kill`'s is not: putting his life back would stand a fallen Link up)
             self.journal.get_mut().write(
                 main,
                 &id,
@@ -570,43 +729,74 @@ impl Services {
                     after: p.attempt.value,
                 },
             );
-            if p.hash == magic_hash {
-                // (Link's magic: his record too, which the flag mirrors)
-                let home = magic_home_write(p.attempt.value);
-                let w = self.writes.get_mut();
-                if home.is_none() {
-                    host_sys::log::info(&format!(
-                        "mod runtime: {id}: Link's magic written {} to its flag only: his record was not found (the game may put it back)",
-                        p.attempt.value
-                    ));
-                } else if !w.magic_told {
-                    w.magic_told = true;
-                    host_sys::log::info(&format!(
-                        "mod runtime: {id}: Link's magic written {} to his record too",
-                        p.attempt.value
-                    ));
-                }
-            }
-            if p.hash == life_hash {
-                // (Link's life: his life component too)
-                self.actor_player_life(&id, p.attempt.value);
-                let l = &mut self.writes.get_mut().life;
-                l.value = p.attempt.value;
-                l.frames = LIFE_HOLD_FRAMES;
-                l.step = 0;
-                l.told = l.writes < LIFE_HOLD_TOLD;
-                l.writes += 1;
-            }
-            let line = format!(
-                "mod runtime: {id}: {}{} {} {} -> {}",
-                if p.first { "changed the game (state.write; later writes at debug): " } else { "write: " },
-                p.attempt.call,
-                p.attempt.flag,
-                p.attempt.before,
-                p.attempt.value
-            );
-            if p.first { host_sys::log::info(&line) } else { host_sys::log::debug(&line) }
         }
+        if p.hash == flag_hash(MAGIC_FLAG) {
+            // (Link's magic: his record too, which the flag mirrors)
+            let home = magic_home_write(p.attempt.value);
+            let w = self.writes.get_mut();
+            if home.is_none() {
+                host_sys::log::info(&format!(
+                    "mod runtime: {id}: Link's magic written {} to its flag only: his record was not found (the game may put it back)",
+                    p.attempt.value
+                ));
+            } else if !w.magic_told {
+                w.magic_told = true;
+                host_sys::log::info(&format!(
+                    "mod runtime: {id}: Link's magic written {} to his record too",
+                    p.attempt.value
+                ));
+            }
+        }
+        if p.hash == flag_hash(LIFE_FLAG) {
+            // (Link's life: his life component too, checked ready for it by `call_refusal`; 0 is his defeat)
+            let home = if defeat {
+                self.kill_link(main, &id).unwrap_or(false)
+            } else {
+                self.actor_player_life(main, &id, p.attempt.value)
+            };
+            if !home {
+                host_sys::log::warn(&format!(
+                    "mod runtime: {id}: Link's life written {} to its flag only: his life component could not be \
+                     written (the game may put it back)",
+                    p.attempt.value
+                ));
+            }
+            self.writes.get_mut().life.start(p.attempt.value);
+        }
+        if p.hash == flag_hash(MAX_LIFE_FLAG) {
+            self.writes.get_mut().hearts.start(p.attempt.value);
+        }
+        let line = format!(
+            "mod runtime: {id}: {}{} {} {} -> {}",
+            if p.first { "changed the game (state.write; later writes at debug): " } else { "write: " },
+            p.attempt.call,
+            p.attempt.flag,
+            before,
+            p.attempt.value
+        );
+        if p.first {
+            host_sys::log::info(&line)
+        } else {
+            host_sys::log::debug(&line)
+        }
+        p.hash == flag_hash(MAX_LIFE_FLAG) && before != p.attempt.value
+    }
+}
+
+/// An applied write of a call put back when a later one of it was not taken: its flag to what it replaced, and Link's
+/// life component's most life with the hearts.
+fn put_back(p: &Pending, counters: &mut Counters) {
+    let (value, back) = (p.attempt.value, p.attempt.before);
+    let ok = if p.hash == flag_hash(MAX_LIFE_FLAG) {
+        heart_pair_write(p.hash, p.kind, back, game_core::actors::set_max_life, counters)
+    } else {
+        flag_write_in(p.hash, p.kind, back, counters)
+    };
+    if !ok {
+        host_sys::log::warn(&format!(
+            "mod runtime: {}: {} {} could not be put back from {value} to {back}",
+            p.attempt.mod_id, p.attempt.call, p.attempt.flag
+        ));
     }
 }
 
@@ -616,6 +806,10 @@ pub(crate) struct GameUndo<'a> {
     pub main: &'a MainThread,
     /// The frame's counters as its writes queued them, which its undos read and add to.
     pub counters: &'a mut Counters,
+    /// Link's life and heart containers held to what an undo put back, as to a write.
+    pub life: &'a mut LifeHold,
+    /// See `life`.
+    pub hearts: &'a mut LifeHold,
 }
 
 impl UndoGame for GameUndo<'_> {
@@ -625,12 +819,50 @@ impl UndoGame for GameUndo<'_> {
     fn flag_ready(&mut self, hash: u32) -> bool {
         // (Link's magic: his record must be there to be put back with the flag, or the game copies the mod's value
         // back into the flag; while he is not, the undo waits)
-        hash != flag_hash(MAGIC_FLAG) || magic_home().is_some()
+        (hash != flag_hash(MAGIC_FLAG) || magic_home().is_some())
+            && ((hash != flag_hash(MAX_LIFE_FLAG) && hash != flag_hash(LIFE_FLAG))
+                || game_core::player::actor().is_some())
     }
     fn flag_write(&mut self, hash: u32, kind: FlagKind, value: i64) -> bool {
         if hash == flag_hash(MAGIC_FLAG) {
             // (his record first, which the flag mirrors: without it the flag is left as it is)
             return magic_home_write(value).is_some() && flag_write(hash, kind, value);
+        }
+        if hash == flag_hash(MAX_LIFE_FLAG) {
+            // (his life component's too, which the flag mirrors; his life first brought down to the hearts put back,
+            // when the game gave him more since; then his heart gauge)
+            let life = flag_now(flag_hash(LIFE_FLAG), FlagKind::Int).filter(|&l| l > value);
+            if let Some(l) = life
+                && !heart_pair_write(
+                    flag_hash(LIFE_FLAG),
+                    FlagKind::Int,
+                    value,
+                    game_core::actors::set_life,
+                    self.counters,
+                )
+            {
+                host_sys::log::warn(&format!("mod runtime: Link's life {l} could not be taken down to {value} hearts"));
+                return false;
+            }
+            if life.is_some() {
+                self.life.start(value);
+            }
+            let made = heart_pair_write(hash, kind, value, game_core::actors::set_max_life, self.counters);
+            if made {
+                self.hearts.start(value);
+                hud_hearts_refresh();
+            }
+            return made;
+        }
+        if hash == flag_hash(LIFE_FLAG) {
+            // (his life component's too: the game copies it into the flag, so a flag alone is put back; never above the
+            // hearts he has now, which another write may have lowered since)
+            let most = game_core::player::actor().and_then(game_core::actors::max_life_now).map_or(value, i64::from);
+            let made = heart_pair_write(hash, kind, value.min(most), game_core::actors::set_life, self.counters);
+            if made {
+                self.life.start(value.min(most));
+            }
+            return made;
         }
         flag_write_in(hash, kind, value, self.counters)
     }
@@ -752,6 +984,43 @@ fn magic_home_of(actor: u64) -> Option<u64> {
     None
 }
 
+/// Link's heart gauge told his heart containers were written: it takes them as the game's own action has it do when a
+/// heart is given (`game_core::heart_gauge`), where a write of the flags alone left it drawing what it held.
+fn hud_hearts_refresh() {
+    match game_core::heart_gauge::refresh(&mut game_core::call::OwnThread) {
+        Ok(true) => {}
+        Ok(false) => {
+            host_sys::log::debug("mod runtime: Link's heart gauge is not there: it takes the hearts when it is")
+        }
+        Err(e) => host_sys::log::info(&format!("mod runtime: Link's heart gauge was not refreshed: {e}")),
+    }
+}
+
+/// A flag of Link's life or heart containers written with its home in his life component (`home` writes it there), both
+/// or neither: the home first, put back when the flag is not taken. Whether it was.
+fn heart_pair_write(
+    hash: u32,
+    kind: FlagKind,
+    value: i64,
+    home: fn(u64, i32) -> bool,
+    counters: &mut Counters,
+) -> bool {
+    let (Some(link), Ok(v)) = (game_core::player::actor(), i32::try_from(value)) else { return false };
+    let was = if hash == flag_hash(MAX_LIFE_FLAG) {
+        game_core::actors::max_life_now(link)
+    } else {
+        game_core::actors::life_now(link)
+    };
+    let Some(was) = was else { return false };
+    if !home(link, v) {
+        return false;
+    }
+    flag_write_in(hash, kind, value, counters) || {
+        home(link, was);
+        false
+    }
+}
+
 /// Writes Link's magic to his record ([`magic_home`]) as the game keeps it, an i32, in one store (a reader on another
 /// thread sees the old value or the new one): where, or `None` when it was not found or the value is no i32.
 fn magic_home_write(value: i64) -> Option<u64> {
@@ -857,7 +1126,13 @@ mod tests {
                 before: 1,
                 status: WriteStatus::Ok,
             };
-            services.writes.get_mut().queue.push(Pending { attempt, hash: COUNTER, kind: FlagKind::Int, first: false });
+            services.writes.get_mut().queue.push(Pending {
+                attempt,
+                hash: COUNTER,
+                kind: FlagKind::Int,
+                first: false,
+                batch: 0,
+            });
         }
         services.writes_apply_step(&main);
         assert_eq!(added.take(), [2, -2], "1 -> 3, then 3 -> 1");
@@ -877,7 +1152,8 @@ mod tests {
         let added = fake_counter(3);
         let main = MainThread::for_tests();
         let mut counters = Counters::from([(COUNTER, 5)]);
-        let mut undo = GameUndo { main: &main, counters: &mut counters };
+        let (mut life, mut hearts) = (LifeHold::default(), LifeHold::default());
+        let mut undo = GameUndo { main: &main, counters: &mut counters, life: &mut life, hearts: &mut hearts };
         assert_eq!(undo.flag_value(COUNTER, FlagKind::Int), Some(5));
         assert!(UndoGame::flag_write(&mut undo, COUNTER, FlagKind::Int, 1));
         assert_eq!(added.take(), [-4], "5 -> 1");
@@ -954,18 +1230,28 @@ mod tests {
         assert_eq!(deny, generated);
         assert_eq!(RANGES.len(), crate::bindings::FLAG_RANGES.len());
         for g in &crate::bindings::FLAG_RANGES {
-            let r = range_of(g.flag).unwrap_or_else(|| panic!("{} has no range here", g.flag));
+            let r = range_of(flag_hash(g.flag)).unwrap_or_else(|| panic!("{} has no range here", g.flag));
             assert_eq!((r.min, r.max, r.max_flag, r.max_field), (g.min, g.max, g.max_flag, g.max_field), "{}", g.flag);
             assert_eq!(Some(r.field), g.field, "{}", g.flag);
         }
     }
 
     #[test]
+    fn a_range_is_found_by_the_hash_a_write_is_made_by() {
+        // (a write is made by the flag's hash, so its bounds are the hash's, whatever name the call was given)
+        for r in &RANGES {
+            assert_eq!(range_of(flag_hash(r.flag)).map(|f| f.flag), Some(r.flag));
+        }
+        assert!(range_of(flag_hash("PlayerStatus.Mp")).is_none());
+        assert_eq!(range_of(flag_hash(LIFE_FLAG)).map(|r| r.min), Some(0), "0 is his defeat");
+    }
+
+    #[test]
     fn the_tables_are_the_schemas() {
-        assert_eq!(DENY.len(), 5);
-        assert!(range_of(LIFE_FLAG).is_some_and(|r| r.max_flag == Some("PlayerStatus.MaxLife")));
+        assert_eq!(DENY.len(), 4);
+        assert!(range_of(flag_hash(LIFE_FLAG)).is_some_and(|r| r.max_flag == Some(MAX_LIFE_FLAG)));
         // the Giant's Wallet holds 1000, and the wallet's own flag bounds the count (#3516)
-        let rupees = range_of("PlayerStatus.CurrentRupee").expect("the rupees have a range");
+        let rupees = range_of(flag_hash("PlayerStatus.CurrentRupee")).expect("the rupees have a range");
         assert!(rupees.max >= 1000, "the rupee range stops at {}", rupees.max);
         assert_eq!((rupees.max_flag, rupees.max_field), (None, Some("maxRupees")));
         assert_eq!(kind_bounds("bool"), Some((FlagKind::Bool, 0, 1)));
@@ -984,7 +1270,7 @@ mod tests {
             before: 0,
             status: WriteStatus::Ok,
         };
-        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true });
+        w.queue.push(Pending { attempt: a, hash: 1, kind: FlagKind::Bool, first: true, batch: 0 });
         w.gone(&id);
         assert!(w.queue.is_empty());
         assert_eq!(w.trace[0].status, WriteStatus::Refused(ErrorClass::WriteRefused));

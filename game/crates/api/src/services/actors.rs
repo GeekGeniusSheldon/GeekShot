@@ -377,18 +377,30 @@ impl Services {
 
     /// Link's life written by `player.set` or `game.flags.set`: the same value to his life component, at his next
     /// update (the flag alone does not hold: the game copies his component into it each frame).
-    pub(crate) fn actor_player_life(&self, id: &ModId, life: i64) {
-        let Some(link) = game_core::player::actor() else { return };
-        if !game_core::actors::features().contains(game_core::actors::Features::LIFE) {
-            return;
-        }
-        let mut s = self.actors.borrow_mut();
-        if s.queued.len() >= game_core::actors::WRITES_MAX / 2 {
-            return;
+    pub(crate) fn actor_player_life(&self, main: &MainThread, id: &ModId, life: i64) -> bool {
+        let Some(link) = game_core::player::actor() else { return false };
+        if !self.actor_player_life_ready(main, id, 1) {
+            return false;
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.life = Some(life.clamp(0, i64::from(i32::MAX)) as i32);
-        s.queued.push(Queued { owner: id.clone(), perm: "state.write", w });
+        self.actors.borrow_mut().queued.push(Queued { owner: id.clone(), perm: "state.write", w });
+        true
+    }
+
+    /// Whether `writes` writes of Link's (his life, [`Self::actor_player_life`], or his defeat, [`Self::kill_link`])
+    /// can be queued for him by `id` now: he is there, the build writes life, and the frame's queue, the mod's part of
+    /// it and the game's table of writes waiting for their actors all have room for them. A write of the flag alone the
+    /// game would copy back over.
+    pub(crate) fn actor_player_life_ready(&self, main: &MainThread, id: &ModId, writes: usize) -> bool {
+        let s = self.actors.borrow();
+        let mine = s.queued.iter().filter(|q| &q.owner == id).count();
+        let all = s.queued.len() + writes;
+        game_core::player::actor().is_some()
+            && game_core::actors::features().contains(game_core::actors::Features::LIFE)
+            && mine + writes <= WRITES_PER_MOD
+            && all <= game_core::actors::WRITES_MAX / 2
+            && all <= game_core::actors::writes_room(main)
     }
 
     /// `player.setPosition`: Link moved by his character controller at his next update, or set there by his own direct
@@ -416,7 +428,11 @@ impl Services {
     /// `player.kill`: Link's own defeat, a deadly hit from himself through the game's damage path, queued for his next
     /// update and made again until his life is 0 (`player_kill_next`).
     pub(crate) fn player_kill(&self, cx: &CallCx<'_>) -> ApiResult<bool> {
-        let main = cx.main()?;
+        self.kill_link(cx.main()?, cx.mod_id)
+    }
+
+    /// [`Self::player_kill`] for the mod `id`: also what a write of his life to 0 makes.
+    pub(crate) fn kill_link(&self, main: &MainThread, id: &ModId) -> ApiResult<bool> {
         let Some(link) = game_core::player::actor() else { return Ok(false) };
         if self.game_mode() != GameMode::Play
             || !game_core::actors::life_now(link).is_some_and(|l| l >= 1)
@@ -425,7 +441,7 @@ impl Services {
         {
             return Ok(false);
         }
-        if self.actors.borrow().pending_kills.iter().any(|k| &k.owner == cx.mod_id && k.link == link) {
+        if self.actors.borrow().pending_kills.iter().any(|k| &k.owner == id && k.link == link) {
             // (this mod's defeat of him is still being made: the one asked for goes on)
             return Ok(true);
         }
@@ -435,10 +451,10 @@ impl Services {
             s.kill_tag = s.kill_tag.wrapping_add(1).max(1);
             s.kill_tag
         };
-        let taken = self.queue_write(main, cx.mod_id, "state.write", player_kill_write(link, tag))?;
+        let taken = self.queue_write(main, id, "state.write", player_kill_write(link, tag))?;
         if taken {
             self.actors.borrow_mut().pending_kills.push(PlayerKill {
-                owner: cx.mod_id.clone(),
+                owner: id.clone(),
                 tag,
                 link,
                 wait: PLAYER_KILL_EVERY,

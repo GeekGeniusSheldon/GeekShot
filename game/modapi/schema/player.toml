@@ -85,12 +85,11 @@ name = "set"
 since = "0.1"
 permission = "state.write"
 contexts = ["mod"]
-doc = """Changes Link's life and rupees, each the flag its field is (the reference's Writes, Ranges), with the same \
+doc = """Changes Link's heart containers (`maxLife`), life and rupees, each the flag its field is (the reference's Writes, Ranges), with the same \
 checks as `flags.set`: in play only (outside play nothing is written and the call returns false), and a value outside \
 its range is refused, not clamped. Every field given is checked first, and all are written or none. The writes are \
 made after this frame's `update` listeners: `state()` keeps this frame's values, and the next frame's has the new \
-ones. A life of 0 leaves him at 1 (a quarter heart): his life is written as the game writes it, which leaves a defeat \
-to the game's own hit. To defeat him, `kill()`."""
+ones. A life of 0 defeats him, as `kill()` does, and is not undone. Setting `maxLife` below his life lowers his life to it too."""
 params = [{ name = "changes", type = "PlayerChanges", doc = "The fields to change; a field left out is not changed." }]
 returns = { type = "bool", doc = "True when the writes are taken (made after this frame's update); false when the game is not in play now." }
 throws = ["WriteRefusedError"]

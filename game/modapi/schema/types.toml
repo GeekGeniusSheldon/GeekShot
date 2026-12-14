@@ -237,7 +237,8 @@ options = true
 doc = """What `player.set` changes: each field given is written, each left out is not. Never null: leave a field out \
 instead. A field this version does not have is an ArgumentError."""
 fields = [
-  { name = "life", type = "QuarterHearts", doc = "Link's health, 0 to his heart containers (`maxLife`)." },
+  { name = "maxLife", type = "QuarterHearts", doc = "His heart containers: 4 (1 heart) to 80 (20), whole hearts (a multiple of 4). Lowering it below his health lowers his health to it; a `life` given too is bounded by this new value." },
+  { name = "life", type = "QuarterHearts", doc = "Link's health, 0 (a defeat, as `player.kill`) to his heart containers (`maxLife`; the new one when `maxLife` is given too)." },
   { name = "rupees", type = "int", doc = "The rupees he carries, 0 to his wallet's size (`maxRupees`)." },
 ]
 

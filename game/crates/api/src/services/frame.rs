@@ -40,7 +40,7 @@ impl Services {
         self.frame_no.set(frame);
         self.log_rings.set_frame(i64::try_from(frame).unwrap_or(i64::MAX));
         game_sites::cost_step!("services.frame_begin", scripts.frame_begin(main, frame));
-        // (before any script runs or reads: Link's life held to a write)
+        // (before any script runs or reads: Link's life and heart containers held to a write)
         game_sites::cost_step!("services.writes_frame", self.writes_frame_step(main));
         // (the save's moments: the stores and the journal follow them)
         let on_title = game_core::state::read().map(|s| s.mode == game_core::state::Mode::Title);
@@ -96,10 +96,11 @@ impl Services {
         game_sites::cost_step!("services.memory", self.memory_step(main));
         game_sites::cost_step!("services.actor_writes", self.actor_writes_step(main));
         let t = game_sites::cost::begin();
+        let w = self.writes.get_mut();
         for r in self.journal.get_mut().frame(
             main,
             frame,
-            &mut GameUndo { main, counters: &mut self.writes.get_mut().counters },
+            &mut GameUndo { main, counters: &mut w.counters, life: &mut w.life, hearts: &mut w.hearts },
         ) {
             if r.left > 0 || r.waiting > 0 {
                 host_sys::log::info(&format!(
