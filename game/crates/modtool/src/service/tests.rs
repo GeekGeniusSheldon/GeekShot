@@ -2180,3 +2180,60 @@ fn signed_pack_preview_shows_a_withdrawn_release_without_installing_it() {
         assert!(!w.b.profile_dir.as_ref().unwrap().join("modpacks").exists());
     });
 }
+
+/// A source marked fetched whose listing is not there (a cache from before this builder's format, or one removed)
+/// is fetched again by the next command that reads the sources.
+#[test]
+fn a_source_without_its_listing_is_fetched_again() {
+    let w = World::new("refetch-listing");
+    let one = mod_files("a/hud", "1.0.0", "");
+    w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
+    let url = "https://site.example/longshot-repo.json";
+    let mods = json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod")]}]);
+    w.serve_repo(url, 1, &mods);
+    w.add(url);
+    let place = crate::sources::Place::new(w.b.cache.path());
+    let s = place.read().unwrap().sources.into_iter().find(|s| s.url == url).unwrap();
+    assert!(s.fetched.is_some());
+    std::fs::remove_file(place.dir_of(&s).join("listing-2.json")).unwrap();
+    let found = w.cli(Op::Search(SearchArgs::default()));
+    assert_eq!(found["mods"][0]["id"], "a/hud", "{found}");
+    assert!(place.has_listing(&s));
+}
+
+/// A source whose listing can't be written (a folder in its way) keeps that as its error, and a search goes on with
+/// the other sources; one with a saved error from before and no listing is fetched once more.
+#[test]
+fn a_listing_that_cant_be_written_is_its_sources_error_and_search_goes_on() {
+    let w = World::new("blocked-listing");
+    let (one, two) = (mod_files("a/hud", "1.0.0", ""), mod_files("b/map", "1.0.0", ""));
+    w.net.serve("https://cdn.example/1.lsmod", lsmod(&borrowed(&one)));
+    w.net.serve("https://cdn.example/2.lsmod", lsmod(&borrowed(&two)));
+    let (good, bad) = ("https://good.example/longshot-repo.json", "https://bad.example/longshot-repo.json");
+    w.serve_repo(
+        good,
+        1,
+        &json!([{"id": "a/hud", "releases": [release("1.0.0", &hash(&one), "https://cdn.example/1.lsmod")]}]),
+    );
+    w.serve_repo(
+        bad,
+        2,
+        &json!([{"id": "b/map", "releases": [release("1.0.0", &hash(&two), "https://cdn.example/2.lsmod")]}]),
+    );
+    w.add(good);
+    w.add(bad);
+    let place = crate::sources::Place::new(w.b.cache.path());
+    let mut list = place.read().unwrap();
+    let at = |url: &str| place.dir_of(list.sources.iter().find(|s| s.url == url).unwrap());
+    let (good_dir, bad_dir) = (at(good), at(bad));
+    // (the bad source: its listing gone, a folder in its way, and an error saved from before)
+    std::fs::remove_file(bad_dir.join("listing-2.json")).unwrap();
+    std::fs::create_dir(bad_dir.join("listing-2.json")).unwrap();
+    list.sources.iter_mut().find(|s| s.url == bad).unwrap().error = Some("failed: from before".into());
+    place.write(&list).unwrap();
+    let found = w.cli(Op::Search(SearchArgs { source: Some(good.into()), ..SearchArgs::default() }));
+    assert_eq!(found["mods"][0]["id"], "a/hud", "{found}");
+    let bad_now = place.read().unwrap().sources.into_iter().find(|s| s.url == bad).unwrap();
+    assert!(bad_now.error.is_some_and(|e| e.contains("listing-2.json")), "tried again, its failure kept");
+    assert!(good_dir.join("listing-2.json").is_file());
+}

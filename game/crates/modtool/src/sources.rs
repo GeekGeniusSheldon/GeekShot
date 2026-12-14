@@ -20,10 +20,8 @@
 //! - `<cache>/mods/sources.json`: `{"v": 1, "sources": [Source...]}` in the player's order;
 //! - `<cache>/mods/sources/<16 hex of the source's SHA-256>/listing-2.json`: what the source offered at its last
 //!   fetch (its mods as a repo index lists them, [`Listing`]); a single git mod's releases by commit are kept there
-//!   too, so a refresh fetches only new tags. Its releases say what they need (`requires`, `game_builds`), which a
-//!   builder from before them refuses to read: those builders keep their own `listing.json` beside it, never
-//!   written here. One that only has that older file is read from it until its next fetch, its releases by commit
-//!   and its content hash left out, so that fetch reads every tag (and an `.lsmod`) again with what it needs.
+//!   too, so a refresh fetches only new tags. A source without one (its cache from before releases said what they
+//!   need, `listing.json`, is not read) is fetched again.
 //!
 //! - `<cache>/mods/defaults.json`: `{"v": 1, "added": [URL...]}`, the default repos ([`repo::DEFAULT_REPOS`]) added
 //!   already.
@@ -171,10 +169,8 @@ pub struct SourcesFile {
     pub sources: Vec<Source>,
 }
 
-/// The listing's file ([`Listing`]); [`LEGACY_LISTING`] is the one of the builders from before releases said what
-/// they need.
+/// The listing's file ([`Listing`]).
 const LISTING: &str = "listing-2.json";
-const LEGACY_LISTING: &str = "listing.json";
 
 /// What a source offered at its last fetch.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -808,32 +804,23 @@ impl Place {
         Ok(f)
     }
 
-    /// A moved source's cached files (its listing) copied to its new folder, when that has no listing yet. The
-    /// listing goes last and whole (written to a temporary name, then linked in), so an interrupted copy leaves none
-    /// there and the next read copies again, and a listing another builder wrote there meanwhile is never replaced.
+    /// A moved source's listing copied to its new folder, when that has none yet: whole (written to a temporary name,
+    /// then linked in), so an interrupted copy leaves none there and the next read copies again, and a listing another
+    /// builder wrote there meanwhile is never replaced. Nothing else of the folder is carried.
     fn carry_listing(&self, from: &Path, to: &Path) {
         if to.join(LISTING).exists() {
             return;
         }
         let Ok(listing) = std::fs::read(from.join(LISTING)) else { return };
-        let Ok(entries) = std::fs::read_dir(from) else { return };
-        if std::fs::create_dir_all(to).is_err() {
-            return;
+        put_new(to, &listing);
+    }
+
+    /// The listing `l` put where the source has none, never over one (another builder's, written meanwhile): what a
+    /// fetch that failed leaves a source without one, so it is not fetched again at every command.
+    pub fn write_listing_if_none(&self, s: &Source, l: &Listing) {
+        if let Ok(text) = serde_json::to_vec(l) {
+            put_new(&self.dir_of(s), &text);
         }
-        for e in entries.flatten() {
-            if e.file_name() != LISTING && e.file_name() != LEGACY_LISTING && e.file_type().is_ok_and(|t| t.is_file()) {
-                let _ = std::fs::copy(e.path(), to.join(e.file_name()));
-            }
-        }
-        // (never over a listing another builder has written meanwhile, a fresher one from the new address: written
-        // under a temporary name, then linked in, which fails if one is there already)
-        let tmp = build_core::fsx::temporary(&to.join(LISTING));
-        // (on a drive without hard links nothing is carried: the source is fetched again at its new address, as a
-        // rename could replace a listing written meanwhile)
-        if std::fs::write(&tmp, &listing).is_ok() {
-            let _ = std::fs::hard_link(&tmp, to.join(LISTING));
-        }
-        let _ = std::fs::remove_file(&tmp);
     }
 
     /// The default repos added already, each by its URL now (a former URL moved), once.
@@ -890,11 +877,7 @@ impl Place {
     #[must_use]
     pub fn listing(&self, s: &Source) -> Listing {
         let read = |dir: PathBuf| -> Option<Listing> {
-            let file = |name: &str| std::fs::read(dir.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok());
-            // (an older builder's: its mods until the next fetch, which reads its tags and its `.lsmod` again)
-            file(LISTING).or_else(|| {
-                file(LEGACY_LISTING).map(|l: Listing| Listing { commits: BTreeMap::new(), content: None, ..l })
-            })
+            std::fs::read(dir.join(LISTING)).ok().and_then(|b| serde_json::from_slice(&b).ok())
         };
         if let Some(l) = read(self.dir_of(s)) {
             return l;
@@ -914,51 +897,38 @@ impl Place {
         Listing::default()
     }
 
-    /// A source's listing written; and, when the source has none for the older builders (one this builder added),
-    /// one they read: its releases without what they need, never over one they wrote.
-    pub fn write_listing(&self, s: &Source, l: &Listing) -> Result<(), OpError> {
-        let dir = self.dir_of(s);
-        let failed = |e: String| OpError::new("failed", e);
-        let text = serde_json::to_vec(l).map_err(|e| failed(e.to_string()))?;
-        build_core::fsx::write_atomic(&dir.join(LISTING), &text).map_err(|e| failed(e.to_string()))?;
-        if !dir.join(LEGACY_LISTING).exists() {
-            let mut older = serde_json::to_value(l).map_err(|e| failed(e.to_string()))?;
-            let mut releases: Vec<&mut serde_json::Value> = Vec::new();
-            if let Some(o) = older.as_object_mut() {
-                for (k, v) in o.iter_mut() {
-                    match (k.as_str(), v) {
-                        ("mods", serde_json::Value::Array(mods)) => releases
-                            .extend(mods.iter_mut().flat_map(|m| m["releases"].as_array_mut().into_iter().flatten())),
-                        ("commits", serde_json::Value::Object(c)) => releases.extend(c.values_mut()),
-                        _ => (),
-                    }
-                }
-            }
-            for r in releases.into_iter().filter_map(serde_json::Value::as_object_mut) {
-                r.remove("requires");
-                r.remove("game_builds");
-            }
-            // (written under a temporary name, then linked in: one an older builder wrote meanwhile stays; on a drive
-            // without hard links, made only where there is none, then written)
-            let to = dir.join(LEGACY_LISTING);
-            let tmp = build_core::fsx::temporary(&to);
-            let older = serde_json::to_vec(&older).map_err(|e| failed(e.to_string()))?;
-            let linked = std::fs::write(&tmp, &older).and_then(|()| std::fs::hard_link(&tmp, &to));
-            let _ = std::fs::remove_file(&tmp);
-            if let Err(e) = linked
-                && e.kind() != std::io::ErrorKind::AlreadyExists
-            {
-                use std::io::Write as _;
-                if let Ok(mut f) = std::fs::OpenOptions::new().write(true).create_new(true).open(&to)
-                    && f.write_all(&older).is_err()
-                {
-                    // (a part written is no listing: the older builder fetches the source again)
-                    let _ = std::fs::remove_file(&to);
-                }
-            }
-        }
-        Ok(())
+    /// Whether the source has a listing of its own (one fetched by this builder's format).
+    #[must_use]
+    pub fn has_listing(&self, s: &Source) -> bool {
+        self.dir_of(s).join(LISTING).is_file()
     }
+
+    /// A source's listing written.
+    pub fn write_listing(&self, s: &Source, l: &Listing) -> Result<(), OpError> {
+        let text = serde_json::to_vec(l).map_err(|e| OpError::new("failed", e.to_string()))?;
+        build_core::fsx::write_atomic(&self.dir_of(s).join(LISTING), &text)
+            .map_err(|e| OpError::new("failed", e.to_string()))
+    }
+}
+
+/// `bytes` as the listing in `dir` when it has none: whole under a temporary name, then linked in, which fails if one
+/// is there already (another builder's, written meanwhile, is never replaced). On a drive without hard links nothing
+/// is put: the source is fetched again, as a rename could replace one written meanwhile.
+fn put_new(dir: &Path, bytes: &[u8]) {
+    put_new_with(dir, bytes, |a, b| std::fs::hard_link(a, b));
+}
+
+/// [`put_new`], its link made by `link`, which must refuse a name taken.
+fn put_new_with(dir: &Path, bytes: &[u8], link: impl Fn(&Path, &Path) -> std::io::Result<()>) {
+    let to = dir.join(LISTING);
+    if to.exists() || std::fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    let tmp = build_core::fsx::temporary(&to);
+    if std::fs::write(&tmp, bytes).is_ok() {
+        let _ = link(&tmp, &to);
+    }
+    let _ = std::fs::remove_file(&tmp);
 }
 
 /// Now, as RFC 3339 in UTC (`2026-11-24T10:00:00Z`).
@@ -1043,64 +1013,26 @@ mod tests {
     }
 
     #[test]
-    fn an_older_builders_listing_is_read_until_the_next_fetch_and_never_written() {
-        let dir = crate::testing::Scratch::new("sources-legacy-listing");
-        let place = Place { root: dir.path().to_path_buf() };
-        let s = Source {
-            url: "https://h/o/r".into(),
-            path: None,
-            kind: Kind::Mod,
-            name: "r".into(),
-            key: None,
-            follow_branch: false,
-            fetched: None,
-            error: None,
+    fn a_listing_put_where_there_is_none_never_replaces_one() {
+        let dir = crate::testing::Scratch::new("sources-put-new");
+        // (a link that refuses a name taken, on any volume: a copy made only where there is none)
+        let link = |a: &Path, b: &Path| -> std::io::Result<()> {
+            use std::io::Write as _;
+            std::fs::OpenOptions::new().write(true).create_new(true).open(b)?.write_all(&std::fs::read(a)?)
         };
-        let at = place.dir_of(&s);
-        std::fs::create_dir_all(&at).unwrap();
-        let old = r#"{"mods":[{"id":"a/b","releases":[]}],"commits":{"abc":{"version":"1.0.0","api":0,"sha256":"x","size":1}},"content":"h"}"#;
-        std::fs::write(at.join(LEGACY_LISTING), old).unwrap();
-        let l = place.listing(&s);
-        assert_eq!(l.mods.len(), 1, "its mods, until the next fetch");
-        assert!(l.commits.is_empty() && l.content.is_none(), "its tags and its .lsmod read again by that fetch");
-        place.write_listing(&s, &Listing::default()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(at.join(LEGACY_LISTING)).unwrap(),
-            old,
-            "the older builder's own, untouched"
-        );
-        assert!(place.listing(&s).mods.is_empty(), "this builder's own, once written");
-    }
-
-    #[test]
-    fn a_source_this_builder_added_has_a_listing_older_builders_read() {
-        let dir = crate::testing::Scratch::new("sources-seeded-listing");
-        let place = Place { root: dir.path().to_path_buf() };
-        let s = Source {
-            url: "https://h/o/new".into(),
-            path: None,
-            kind: Kind::Mod,
-            name: "new".into(),
-            key: None,
-            follow_branch: false,
-            fetched: None,
-            error: None,
-        };
-        let needs = Release {
-            version: "1.0.0".into(),
-            requires: vec!["player.state.life".into()],
-            game_builds: vec!["e0f3ccfa".into()],
-            ..Release::default()
-        };
-        let l = Listing {
-            mods: vec![RepoMod { id: "a/b".into(), releases: vec![needs.clone()], ..RepoMod::default() }],
-            commits: [("abc".to_owned(), needs)].into_iter().collect(),
-            content: None,
-        };
-        place.write_listing(&s, &l).unwrap();
-        let older = std::fs::read_to_string(place.dir_of(&s).join(LEGACY_LISTING)).unwrap();
-        assert!(older.contains("a/b") && !older.contains("requires") && !older.contains("game_builds"), "{older}");
-        assert_eq!(place.listing(&s), l, "this builder reads its own, with what each release needs");
+        let to = dir.path().join(LISTING);
+        put_new_with(dir.path(), b"mine", link);
+        assert_eq!(std::fs::read(&to).unwrap(), b"mine", "put where there was none");
+        // (another builder's written after the check, just before the link: it stays)
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        put_new_with(&other, b"mine", |a, b| {
+            std::fs::write(b, b"theirs")?;
+            link(a, b)
+        });
+        assert_eq!(std::fs::read(other.join(LISTING)).unwrap(), b"theirs");
+        let left: Vec<_> = std::fs::read_dir(&other).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, [std::ffi::OsString::from(LISTING)], "no temporary file left");
     }
 
     #[test]

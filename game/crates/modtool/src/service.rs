@@ -247,7 +247,12 @@ pub(crate) fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<St
                 (Some(a), Some(b)) if a != b => Some(format!("{}: its content changed (a new release)", s.spec())),
                 _ => None,
             };
-            place.write_listing(s, &found.listing)?;
+            // (a listing that can't be written is this source's failure, as a fetch's: kept in its error, and a search
+            // that fetched it in passing goes on with the others)
+            if let Err(e) = place.write_listing(s, &found.listing) {
+                s.error = Some(format!("{}: {}", e.code, e.text));
+                return Ok(None);
+            }
             s.name = found.name;
             s.fetched = Some(sources::now());
             s.error = None;
@@ -256,6 +261,9 @@ pub(crate) fn refresh_one(s: &mut Source, env: &Env<'_, '_>) -> Result<Option<St
         Err(e) if e.code == "cancelled" => Err(e),
         Err(e) => {
             s.error = Some(format!("{}: {}", e.code, e.text));
+            // (one with no listing gets the one it showed (empty), and is not fetched again at every command; never
+            // over one another builder wrote meanwhile)
+            place.write_listing_if_none(s, &before);
             Ok(None)
         }
     }
@@ -278,10 +286,13 @@ pub(crate) fn refresh_all(env: &Env<'_, '_>) -> Result<Vec<String>, OpError> {
 pub(crate) fn fetch_new(env: &Env<'_, '_>) -> Result<(), OpError> {
     let place = env.place();
     let mut list = place.read()?;
-    if !list.sources.iter().any(|s| s.fetched.is_none() && s.error.is_none()) {
+    // (never fetched, or its listing not there: one from before this builder's format, or one removed, whatever
+    // failed before; a fetch that fails leaves an empty listing, so it is tried once, not at every command)
+    let new = |s: &Source| (s.fetched.is_none() && s.error.is_none()) || !place.has_listing(s);
+    if !list.sources.iter().any(new) {
         return Ok(());
     }
-    for s in list.sources.iter_mut().filter(|s| s.fetched.is_none() && s.error.is_none()) {
+    for s in list.sources.iter_mut().filter(|s| new(s)) {
         env.check()?;
         refresh_one(s, env)?;
     }
