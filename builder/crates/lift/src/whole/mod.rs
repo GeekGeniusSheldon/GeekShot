@@ -33,6 +33,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 use units::{Listed, Sizing, Unit};
 
+pub use llvm::Slim;
+
 /// The lift's key file in gen/: the key, then a line per count (written last: a lift that stopped has none).
 pub const KEY_FILE: &str = "lift.key";
 /// The units' list in gen/ ([`units::list_text`]).
@@ -1111,6 +1113,9 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
             "the lift's options",
             format!("{} differ from the runtime's fixed lift ABI (builder/rt/a64_config.h)", differs.join(", ")),
         ));
+    }
+    if o.codegen.slim != Slim::default() {
+        r.log(format!("lift: LONGSHOT_SLIM: {:?}", o.codegen.slim));
     }
     let image = image::Image::load(&o.image).map_err(|e| Error::format("the game's image", e.to_string()))?;
     let host = match &o.host {

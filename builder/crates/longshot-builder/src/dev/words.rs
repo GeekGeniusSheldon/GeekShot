@@ -13,7 +13,9 @@
 //! unless `LONGSHOT_FP_NATIVE` is an off word ([`lift::native`], before the passes, as the lift runs it; the count is
 //! printed); without it, the exact model the check holds the lifter to. `--hot-split`: the module made as the build makes a
 //! hot unit (`LONGSHOT_HOT_SPLIT` on, the default; [`llvm::Module::split_cold`]), for a compile with LLVM's hot-cold
-//! splitting (tests/py/test_lifter_semantics.py `--hot-split`).
+//! splitting (tests/py/test_lifter_semantics.py `--hot-split`). `--slim <0, 1 or parts>`: the parts of the lifted code written
+//! smaller ([`llvm::Slim`], as `LONGSHOT_SLIM` has them in a build); with the marks', the module asks the GPU's page
+//! bitmap, as a build's does.
 //!
 //! `--list` gets a line per word written: `<index> <word> <kind> <base> <index register> <bytes> <text>`, where kind is
 //! `alu`, `mem` (it reads or writes memory: the check points its base register at a page of its own, and its index
@@ -95,6 +97,7 @@ fn words(args: &[String]) -> Result<usize, String> {
     let (mut count_checks, mut hot_split) = (false, false);
     let mut mid: Option<fn(&mut mir::Function) -> lift::NanMidStats> = None;
     let mut native: Option<lift::NativeStats> = None;
+    let mut slim = llvm::Slim::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
@@ -108,6 +111,7 @@ fn words(args: &[String]) -> Result<usize, String> {
             "--fp-nan-mid-broken" => mid = Some(lift::nan_mid_broken),
             "--fp-native" => native = Some(lift::NativeStats::default()),
             "--hot-split" => hot_split = true,
+            "--slim" => slim = build_driver::stages::slim(Some(&value()?)).map_err(|e| e.to_string())?,
             "--pc" => pc = Some(u64::from_str_radix(value()?.trim_start_matches("0x"), 16).map_err(|e| e.to_string())?),
             other => return Err(format!("unknown argument {other:?}")),
         }
@@ -116,8 +120,13 @@ fn words(args: &[String]) -> Result<usize, String> {
         return Err("--in, --out, --list and --pc are required".into());
     };
     let text = std::fs::read_to_string(&input).map_err(|e| format!("{}: {e}", input.display()))?;
-    let mut module =
-        llvm::Module::new(llvm::Options { polls: false, mark_bitmap: false, count_checks, ..llvm::Options::default() });
+    let mut module = llvm::Module::new(llvm::Options {
+        polls: false,
+        mark_bitmap: slim.marks || slim.mark_calls,
+        count_checks,
+        slim,
+        ..llvm::Options::default()
+    });
     // (before the functions are added: the writer reads it as it writes each one)
     if hot_split {
         module.split_cold(std::collections::BTreeSet::new());

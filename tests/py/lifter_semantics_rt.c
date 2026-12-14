@@ -11,6 +11,7 @@
 
 uint8_t a64_dirty[(1u << 27) + (1u << 19)];   /* (llvm::Options::default's dirty_pages, then their summary, a byte per 256
                                                  pages (rt/a64.h A64_DIRTY_BYTES): untouched pages cost nothing) */
+uint8_t a64_gpu_pages[(1u << 27) / 8];   /* (dev words --slim marks: the GPU's pages, a bit each; map_window sets its own) */
 int trapped;
 uint64_t lifter_fast_checks, lifter_slow_checks, lifter_mid_checks;   /* (longshot-builder dev words --count-checks: the float fast paths' runs, slow ones, middle paths) */
 
@@ -52,10 +53,12 @@ void lifter_call(void (*fn)(void *), void *ctx, uint64_t fpcr, int native) {
 #endif
 }
 
-/* The guest range [guest, guest + size) mapped read-write in the window: 0, or -1 if the host would not. */
+/* The guest range [guest, guest + size) mapped read-write in the window, its pages the GPU's and the page before them
+   too (as host/mark_bitmap.c sets them): 0, or -1 if the host would not. */
 int map_window(uint64_t guest, uint64_t size) {
     void *want = (void *)(uintptr_t)(HOST_BASE + guest);
     void *got = mmap(want, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    for (uint64_t p = (guest >> 12) - 1; p < (guest + size) >> 12; p++) a64_gpu_pages[p >> 3] |= (uint8_t)(1u << (p & 7));
     return got == want ? 0 : -1;
 }
 

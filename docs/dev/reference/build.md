@@ -990,6 +990,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `RX_GAME_MODULE=1\|runtime-libc` | (Linux, development) The lifted game linked apart as `game.so` beside the executable, the guest libc's hooks inside it (`1`) or left in the runtime (`runtime-libc`): [the game module's link](builder.md#the-runtime) |
 | `LONGSHOT_FP_NAN_MID=1` | The hot units' float slow paths with a middle path ([the lift](#the-lift-switches), below; off by default since 2026-11-29); `LONGSHOT_FP_NAN_MID_SKIP=<entries>` leaves those functions out of it |
 | `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
+| `LONGSHOT_SLIM=0\|<parts>` | The lifted code not written smaller, as before ([the lift](#the-lift-switches), below); a list names the parts that are (`marks`, `mark_calls`, `slow`, `sync`, with commas between; any other word stops the lift). On by default (unset, `1` or any on word): `marks,slow,sync` |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
 | `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
@@ -1052,6 +1053,14 @@ FPCR.FZ; `LONGSHOT_FP_NATIVE=0` (or `off`, `no`, `false`, empty) lifts them with
 in the lift's key and every function's: turning it on or off lifts every unit again. On main (Ryzen 9 3900X, RTX 3080)
 the game's loop is 8 to 9 % shorter in the Market, Hyrule Field and Lake Hylia; the Steam Deck spends 7 to 9 % less CPU
 time a frame (#2235).
+`LONGSHOT_SLIM` has the lifted code written smaller, the same to the game, unless it is an off word (`0`, `off`, `no`,
+`false`, empty), which lifts it as before. Unset or an on word (`1`, `on`, `yes`, `true`) enables `marks,slow,sync`: `marks`, a page
+mark asks the GPU's page bitmap for its first page alone and is made out of line; `slow`, an interrupt poll's and a float
+slow path's calls keep the general registers; `sync`, a register written on some ways into a block is stored to the
+context on those ways, so that the others neither load nor store it ([the builder](builder.md#smaller-lifted-code)). A
+list (`LONGSHOT_SLIM=marks,sync`) takes those parts alone; `mark_calls`, in a list only, makes each mark a call, the
+smallest code and more instructions run. It is in the lift's key and every function's: a change of it lifts every unit
+again. `dev lift --slim <the same>` and `dev words --slim <the same>` do it for one lift.
 A function of more than 60,000 mid IR instructions is split into pieces of
 about 20,000 for the compiler (`longshot-builder dev lift --split-over N --split-piece N`; `0`: no split), and lifted units are
 compiled with two caps on LLVM's slowest passes (`-mllvm -cgpp-huge-func=1000 -grow-region-complexity-budget=1000`).

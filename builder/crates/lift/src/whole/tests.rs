@@ -844,6 +844,125 @@ fn a_far_host_function_is_cached_through_a_module_thunk_and_the_callee_is_the_mo
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A bitmap byte's value (`v`, in a flattened body's `lines`): through bit tests to branches alone, each to a block of page
+/// marks that joins the branch's other edge, whose phis take the same value from both: it decides whether a write marks,
+/// never what the function returns or stores.
+fn gpu_page_test(lines: &[String], v: &str, what: &str) {
+    let block_of = |at: usize| lines[..at].iter().rev().find_map(|l| l.strip_suffix(':')).unwrap_or("");
+    let words = |l: &str| l.split([' ', ',']).filter(|w| !w.is_empty()).map(String::from).collect::<Vec<_>>();
+    // (a pointer into the dirty-page table, @a64_dirty: a getelementptr chain whose base is the table, the summary's
+    // bytes included)
+    let into_dirty = |p: &str| {
+        let mut p = p.to_string();
+        for _ in 0..lines.len() {
+            let Some(def) = lines.iter().find_map(|l| l.strip_prefix(&format!("{p} = getelementptr "))) else {
+                return false;
+            };
+            let base = def.split_once(", ptr ").map_or("", |(_, b)| b);
+            if base.starts_with("@a64_dirty,") {
+                return true;
+            }
+            match base.split_once(',') {
+                Some((b, _)) if b.starts_with('%') => p = b.to_string(),
+                _ => return false,
+            }
+        }
+        false
+    };
+    let (mut todo, mut branches) = (vec![v.to_string()], 0);
+    while let Some(x) = todo.pop() {
+        for (at, l) in lines.iter().enumerate() {
+            let w = words(l);
+            if !w.iter().skip(1).any(|o| *o == x) || w.first() == Some(&x) {
+                continue;
+            }
+            match w.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                [r, "=", op, ..] if ["zext", "trunc", "lshr", "and", "or", "icmp"].contains(&op) => todo.push(r.into()),
+                ["br", "i1", _, "label", a, "label", b] => {
+                    branches += 1;
+                    let head = |t: &str| format!("{}:", t.trim_start_matches('%'));
+                    let body = |t: &str| -> Vec<&str> {
+                        let at = lines.iter().position(|l| *l == head(t));
+                        let at = at.unwrap_or_else(|| panic!("{what}: no block {t}"));
+                        lines[at + 1..]
+                            .iter()
+                            .map(String::as_str)
+                            .take_while(|l| !l.ends_with(':'))
+                            .filter(|l| !l.is_empty())
+                            .collect()
+                    };
+                    let marks_then = |m: &str, join: &str| {
+                        let b = body(m);
+                        b.split_last().is_some_and(|(end, rest)| {
+                            fn store_to(l: &str) -> Option<&str> {
+                                l.strip_prefix("store atomic i8 1, ptr ").and_then(|r| r.split_whitespace().next())
+                            }
+                            *end == format!("br label {join}")
+                                && rest.iter().any(|l| store_to(l).is_some())
+                                && rest.iter().all(|l| {
+                                    store_to(l).is_some_and(into_dirty)
+                                        || l.split_whitespace().nth(2).is_some_and(|op| {
+                                            ["getelementptr", "lshr", "and", "add", "or", "trunc", "zext"].contains(&op)
+                                        })
+                                })
+                        })
+                    };
+                    let (marks, join) = if marks_then(b, a) { (b, a) } else { (a, b) };
+                    assert!(marks_then(marks, join), "{what}: the bitmap's branch {l} to no block of marks only");
+                    // (the join's phis: the same value from the marks' block as from the branch's own)
+                    let (from, m) = (format!("%{}", block_of(at)), marks.to_string());
+                    for phi in body(join).iter().filter(|l| l.contains(" = phi ")) {
+                        let of = |b: &str| {
+                            phi.split('[').skip(1).find_map(|e| {
+                                let (val, blk) = e.trim_end_matches([']', ',', ' ']).split_once(", ")?;
+                                (blk.trim() == b).then(|| val.trim().to_string())
+                            })
+                        };
+                        assert!(
+                            of(&m).is_some() && of(&m) == of(&from),
+                            "{what}: {phi} tells the marks' edge from {from}'s"
+                        );
+                    }
+                }
+                _ => panic!("{what}: the bitmap's byte {v} reaches {l}"),
+            }
+        }
+    }
+    // (and it decides a branch: a load of it that nothing reads is no mark's test)
+    assert!(branches > 0, "{what}: the bitmap's byte {v} decides no branch");
+}
+
+#[test]
+fn gpu_page_test_takes_a_mark_and_refuses_a_chosen_value() {
+    let ir = |join: &str| -> Vec<String> {
+        format!(
+            "26:\n%p = getelementptr inbounds nuw i8, ptr @a64_gpu_pages, i64 %i\n%b = load atomic i8, ptr %p monotonic, align 1\n\
+             %z = zext i8 %b to i32\n%t = and i32 %z, 1\n%c = icmp eq i32 %t, 0\nbr i1 %c, label %58, label %49\n49:\n\
+             %d = getelementptr inbounds nuw i8, ptr @a64_dirty, i64 %i\nstore atomic i8 1, ptr %d release, align 1\n\
+             br label %58\n\n58:\n{join}\nret i64 %r"
+        )
+        .lines()
+        .map(String::from)
+        .collect()
+    };
+    gpu_page_test(&ir("%r = phi i64 [ 1, %10 ], [ 0, %49 ], [ 0, %26 ]"), "%b", "same value");
+    // (the broken variants: a value chosen by the bitmap, and the byte returned)
+    let chosen = std::panic::catch_unwind(|| gpu_page_test(&ir("%r = phi i64 [ 1, %49 ], [ 0, %26 ]"), "%b", "chosen"));
+    assert!(chosen.is_err(), "a phi that tells the marks' edge from the branch's passed");
+    let returned = std::panic::catch_unwind(|| gpu_page_test(&ir("%r = zext i8 %b to i64"), "%b", "returned"));
+    assert!(returned.is_err(), "the bitmap's byte returned passed");
+    let unused =
+        std::panic::catch_unwind(|| gpu_page_test(&ir("%r = phi i64 [ 0, %49 ], [ 0, %26 ]"), "%unread", "unused"));
+    assert!(unused.is_err(), "a bitmap byte that decides no branch passed");
+    // (and a store the bitmap decides into guest memory, not the dirty-page table)
+    let guest: Vec<String> = ir("%r = phi i64 [ 0, %49 ], [ 0, %26 ]")
+        .into_iter()
+        .map(|l| l.replace("ptr @a64_dirty, i64 %i", "ptr %guest, i64 %i"))
+        .collect();
+    let to_guest = std::panic::catch_unwind(|| gpu_page_test(&guest, "%b", "to guest memory"));
+    assert!(to_guest.is_err(), "a store into guest memory the bitmap decides passed");
+}
+
 #[test]
 fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent() {
     // (#1507: LDXR, LDAXR, STXR, STLXR and the pairs lower to the runtime's recomp_ldxr, recomp_stxr, recomp_ldxp and
@@ -1334,6 +1453,16 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
                             ),
                         }
                     }
+                    // (a mark's test of the GPU page bitmap, rt/a64.h A64_GPU_PAGE: a relaxed load of a byte of
+                    // @a64_gpu_pages, not guest memory)
+                    [v, "=", "load", "atomic", "i8,", "ptr", p, "monotonic,", "align", "1"]
+                        if lines.iter().any(|l| {
+                            l.starts_with(&format!("{} = getelementptr ", p.trim_end_matches(',')))
+                                && l.contains(" ptr @a64_gpu_pages,")
+                        }) =>
+                    {
+                        gpu_page_test(&lines, v, &format!("t_{name} {module:?}"))
+                    }
                     _ => panic!("t_{name} {module:?}: {line}"),
                 }
             }
@@ -1341,8 +1470,9 @@ fn the_exclusive_monitor_reads_and_writes_guest_memory_sequentially_consistent()
             let swap = |l: &str| l.contains(" cmpxchg ");
             let early = reached(&lines, &swap, &|l| l.starts_with("store atomic i8 1, ptr "));
             assert!(!early, "t_{name} {module:?}: a mark before a compare-exchange:\n{body}");
-            // (each load on every path to a return: no path, a reservation's cached value's say, answers without it)
-            for load in lines.iter().filter(|l| l.contains(" = load atomic ")) {
+            // (each load on every path to a return: no path, a reservation's cached value's say, answers without it; the
+            // bitmap's relaxed loads, the only monotonic ones the match above lets through, are a mark's, not the guest's)
+            for load in lines.iter().filter(|l| l.contains(" = load atomic ") && !l.contains(" monotonic,")) {
                 let skipped = reached(&lines, &|l| l == load.as_str(), &|l| l.starts_with("ret "));
                 assert!(!skipped, "t_{name} {module:?}: a return without {load}:\n{body}");
             }

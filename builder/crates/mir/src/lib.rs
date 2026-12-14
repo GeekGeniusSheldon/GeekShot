@@ -916,7 +916,7 @@ pub enum Op {
 }
 
 /// Where an edge goes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dest {
     /// A block of this function.
     Block(BlockId),
@@ -960,7 +960,7 @@ impl Pieces {
 }
 
 /// An edge of the control-flow graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Edge {
     /// Where it goes.
     pub to: Dest,

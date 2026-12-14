@@ -17,7 +17,9 @@
 //!   as the build makes them, by `LONGSHOT_HOT_SPLIT` (on unless `0`) and `LONGSHOT_HOT_SPLIT_SKIP`, or `--hot-split`
 //!   (on), `--no-hot-split` (off) and `--hot-split-skip <list>` over them; the float fast paths of an add, subtract,
 //!   multiply, divide, fused multiply-add and square root without their check as the build makes them, by
-//!   `LONGSHOT_FP_NATIVE` (on unless an off word), or `--fp-native` (on) and `--no-fp-native` (off) over it;
+//!   `LONGSHOT_FP_NATIVE` (on unless an off word), or `--fp-native` (on) and `--no-fp-native` (off) over it; the marks,
+//!   the slow calls and the sync written smaller by `LONGSHOT_SLIM` (on unless an off word), or `--slim <0, 1 or parts>` over
+//!   it;
 //! - `--unit-cost N` (a unit's budget, `--hot-unit-cost N` a hot one's, `--cold-unit-cost N` a cold one's, 0: no cold
 //!   units), `--jobs N`, `--store <dir>`, `--force`;
 //! - `--output json|text`: the events as JSON Lines, or text (the default).
@@ -43,6 +45,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     // (unset: the environment's, as the build reads it)
     let (mut hot_split, mut hot_split_skip) = (None::<&str>, None::<String>);
     let mut native = None::<bool>;
+    let mut slim = None::<String>;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |what: &str| it.next().cloned().ok_or(format!("{arg} needs {what}"));
@@ -70,6 +73,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--hot-max" => max = number(value("a number")?)? as usize,
             "--sync-all-at-calls" => o.codegen.callee_saved = false,
             "--watch-stores" => o.codegen.watch_stores = true,
+            "--slim" => slim = Some(value("a list of parts")?),
             "--mark-each" => o.mark_each = true,
             "--no-simplify" => o.no_simplify = true,
             "--fp-nan-mid" => mid_on = true,
@@ -132,6 +136,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     o.fp_native = native
         .unwrap_or_else(|| build_driver::stages::fp_native_on(build_driver::env("LONGSHOT_FP_NATIVE").as_deref()));
+    let slim = slim.or_else(|| build_driver::env("LONGSHOT_SLIM"));
+    o.codegen.slim = build_driver::stages::slim(slim.as_deref()).map_err(|e| format!("--slim: {e}"))?;
     let on = hot_split.map(str::to_string).or_else(|| build_driver::env("LONGSHOT_HOT_SPLIT"));
     let skip = hot_split_skip.or_else(|| build_driver::env("LONGSHOT_HOT_SPLIT_SKIP"));
     o.hot_split = build_driver::stages::hot_split(on.as_deref(), skip.as_deref())

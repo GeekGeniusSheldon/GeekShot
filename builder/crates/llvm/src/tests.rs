@@ -753,6 +753,77 @@ fn a_table_of_fewer_pages_than_a_group_still_holds_its_group_s_byte() {
 }
 
 #[test]
+fn the_smaller_marks_read_the_bitmap_a_byte_at_a_time() {
+    // (a bitmap of 8 pages is one byte: a wider load at its last page would read past it)
+    for slim in [Slim { marks: true, ..Slim::default() }, Slim { mark_calls: true, ..Slim::default() }] {
+        let mut m =
+            Module::new(Options { polls: false, mark_bitmap: true, dirty_pages: 8, slim, ..Options::default() });
+        let mut f = Function::new(0x8000_1000);
+        let b0 = f.start;
+        let a = f.push(b0, Op::Get(Loc::X(0)));
+        f.push(b0, Op::Mark { addr: a, bytes: 8 });
+        f.terminate(b0, Term::Return);
+        f.verify().unwrap();
+        m.add(&f, Runs::default());
+        let text = m.finish();
+        assert!(text.contains("@a64_gpu_pages = external global [1 x i8]"), "{text}");
+        let reads: Vec<&str> =
+            text.lines().filter(|l| l.contains("getelementptr") && l.contains("@a64_gpu_pages")).collect();
+        assert!(
+            !reads.is_empty() && reads.iter().all(|l| l.contains("inbounds i8, ptr @a64_gpu_pages")),
+            "{slim:?}: {reads:?}"
+        );
+        // (and each load through those addresses is a byte's)
+        let at: Vec<&str> = reads.iter().filter_map(|l| l.trim().split(" = ").next()).collect();
+        let loads: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                l.contains(" load ")
+                    && at.iter().any(|a| l.contains(&format!("ptr {a},")) || l.contains(&format!("ptr {a} ")))
+            })
+            .collect();
+        assert!(
+            loads.len() == at.len()
+                && loads.iter().all(|l| l.contains("load atomic i8, ptr") && l.contains(" unordered")),
+            "{slim:?}: {loads:?}"
+        );
+    }
+}
+
+#[test]
+fn a_wider_mark_than_two_pages_keeps_the_test_of_its_first_and_last_pages() {
+    // (Slim's marks ask the bitmap for the first page alone, which answers for two pages: a mark of 4 KB and a byte at
+    // most. A wider one, which mir::verify takes, is tested on its first and its last page as without Slim)
+    let bitmap_reads = |slim: Slim, bytes: u32| {
+        let mut m =
+            Module::new(Options { polls: false, mark_bitmap: true, dirty_pages: 4096, slim, ..Options::default() });
+        let mut f = Function::new(0x8000_1000);
+        let b0 = f.start;
+        let a = f.push(b0, Op::Get(Loc::X(0)));
+        f.push(b0, Op::Mark { addr: a, bytes });
+        f.terminate(b0, Term::Return);
+        f.verify().unwrap();
+        m.add(&f, Runs::default());
+        let text = m.finish();
+        let body = &text[text.find("@f_80001000(").unwrap()..];
+        // (its instructions, without the define line's attributes)
+        let body = body[body.find('{').unwrap()..body.find("\n}").unwrap()].to_string();
+        (body.matches("getelementptr inbounds i8, ptr @a64_gpu_pages").count(), body.contains("@lifter.mark("), body)
+    };
+    let marks = Slim { marks: true, ..Slim::default() };
+    // (the same instructions as the unswitched build's, which read its first page's bit and its last page's)
+    assert_eq!(
+        bitmap_reads(marks, 4098).2,
+        bitmap_reads(Slim::default(), 4098).2,
+        "a 4,098-byte mark with Slim's marks"
+    );
+    assert_eq!(bitmap_reads(marks, 4098).0, 2);
+    // (the control: up to 4 KB and a byte, the first page alone, in the helper)
+    let (reads, helper, _) = bitmap_reads(marks, 4097);
+    assert_eq!((reads, helper), (1, true));
+}
+
+#[test]
 fn a_mark_sets_its_pages_then_its_first_page_s_group_byte() {
     // (the marks' summary, rt/a64.h A64_DIRTY_SUM: after the marks in the same table, a byte per 256 pages; a mark sets the
     // byte of its first page's group alone, which answers for the next group's first page too: host/rx_backend.c)
@@ -760,11 +831,14 @@ fn a_mark_sets_its_pages_then_its_first_page_s_group_byte() {
     if !(cfg!(target_arch = "x86_64") && cfg!(target_os = "linux")) {
         return;
     }
-    // (both of the lift's paths: without the GPU page bitmap, and with it, every page a GPU page)
-    for mark_bitmap in [false, true] {
-        let opts = Options { polls: false, mark_bitmap, dirty_pages: 4096, ..Options::default() };
+    // (each of the lift's paths: without the GPU page bitmap; with it, every page a GPU page; and the smaller marks
+    // (Slim), which test the first page alone, inline or in their helper)
+    let (marks, off) = (Slim { marks: true, ..Slim::default() }, Slim::default());
+    let calls = Slim { mark_calls: true, ..off };
+    for (n, (mark_bitmap, slim)) in [(false, off), (true, off), (true, marks), (true, calls)].into_iter().enumerate() {
+        let opts = Options { polls: false, mark_bitmap, dirty_pages: 4096, slim, ..Options::default() };
         let mut m = Module::new(opts);
-        for (entry, bytes) in [(0x8000_1000u64, 8u32), (0x8000_2000, 4096)] {
+        for (entry, bytes) in [(0x8000_1000u64, 8u32), (0x8000_2000, 4097)] {
             let mut f = Function::new(entry);
             let b0 = f.start;
             let a = f.push(b0, Op::Get(Loc::X(0)));
@@ -792,7 +866,7 @@ int main(void) {
     f_80001000(&c);
     if (!(a64_dirty[0x1ff] && a64_dirty[4096 + 1] && set() == 2)) return 1;
     memset(a64_dirty, 0, sizeof a64_dirty);
-    c.x[0] = 0x1ff800;   /* (4 KB from page 0x1ff, group 1, into 0x200, group 2's first) */
+    c.x[0] = 0x1ff800;   /* (4 KB and a byte, the longest mark of two pages: page 0x1ff, group 1, and 0x200, group 2's first) */
     f_80002000(&c);
     if (!(a64_dirty[0x1ff] && a64_dirty[0x200] && a64_dirty[4096 + 1] && !a64_dirty[4096 + 2] && set() == 3)) return 2;
     memset(a64_dirty, 0, sizeof a64_dirty);
@@ -801,13 +875,14 @@ int main(void) {
     if (!(a64_dirty[0xfff] && a64_dirty[4096 + 15] && set() == 2)) return 3;
 #if BITMAP
     /* (the bitmap's gate: a mark of 0x1ff and 0x200 with one of them the GPU's marks both and the first page's group;
-       with neither, nothing) */
+       with neither, nothing. Setting a page sets the one before it too, as host/mark_bitmap.c does, without which the
+       smaller marks would leave out the mark that ends on 0x200) */
     for (int only = 0; only < 3; only++) {
         memset(a64_dirty, 0, sizeof a64_dirty);
         memset(a64_gpu_pages, 0, sizeof a64_gpu_pages);
         if (only < 2) {
             const int page = only == 0 ? 0x1ff : 0x200;
-            a64_gpu_pages[page >> 3] |= (uint8_t)(1u << (page & 7));
+            for (int p = page - SLIM; p <= page; p++) a64_gpu_pages[p >> 3] |= (uint8_t)(1u << (p & 7));
         }
         c.x[0] = 0x1ff800;
         f_80002000(&c);
@@ -817,14 +892,14 @@ int main(void) {
     return 0;
 }
 "#;
-        let dir =
-            std::env::temp_dir().join(format!("longshot-builder-llvm-summary-{}-{mark_bitmap}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("longshot-builder-llvm-summary-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.ll"), &text).unwrap();
         std::fs::write(dir.join("h.c"), harness).unwrap();
         let exe = dir.join("t");
         let built = std::process::Command::new(clang)
             .args(["-O1", "-Wno-override-module", "-mcx16", if mark_bitmap { "-DBITMAP=1" } else { "-DBITMAP=0" }])
+            .arg(if slim == off { "-DSLIM=0" } else { "-DSLIM=1" })
             .arg(dir.join("h.c"))
             .arg(dir.join("f.ll"))
             .arg("-o")
@@ -837,10 +912,13 @@ int main(void) {
         assert_eq!(
             ran.and_then(|s| s.code()),
             Some(0),
-            "the marks, then the first page's group's byte, bitmap {mark_bitmap} (exit code: which case)"
+            "the marks, then the first page's group's byte, bitmap {mark_bitmap}, {slim:?} (exit code: which case)"
         );
-        // (the order, which the bytes at the end do not show)
-        summary_stored_last(&text, 4096);
+        // (the order, which the bytes at the end do not show: in each function, or in the marks' one helper)
+        match text.split_once("@lifter.mark(i64 %a, i64 %last)") {
+            Some((_, helper)) => summary_stored_last(&format!("define {helper}"), 4096),
+            None => summary_stored_last(&text, 4096),
+        }
     }
 }
 
@@ -988,7 +1066,7 @@ fn bitmap_loads(lines: &[&str], v: &str) -> Vec<String> {
             seen.push(v);
             continue;
         };
-        if let Some(p) = shaped(def, "load i8, ptr %_, align 1").or_else(|| shaped(def, "load i8, ptr %_")) {
+        if let Some(p) = shaped(def, "load atomic i8, ptr %_ unordered, align 1") {
             if table_index(lines, p[0], "@a64_gpu_pages").is_some() {
                 found.push(v.clone());
             }
@@ -1191,8 +1269,12 @@ fn each_ordered_op_is_written_with_its_ordering() {
     let named: Vec<usize> = (0..lines.len())
         .filter(|&i| {
             let l = lines[i];
+            // (the marks' unordered loads of the GPU page bitmap are not the guest's accesses; any access through a
+            // guest pointer is)
             !l.starts_with("declare ")
-                && (["atomic", "cmpxchg", "fence", "@recomp_"].iter().any(|w| l.contains(w)) || touches(l))
+                && (touches(l)
+                    || (!l.contains(" unordered")
+                        && ["atomic", "cmpxchg", "fence", "@recomp_"].iter().any(|w| l.contains(w))))
         })
         .collect();
     let wanted = wants.len() + marks;
@@ -1313,13 +1395,13 @@ fn each_ordered_op_is_written_with_its_ordering() {
     compiles(&text);
     // and a mark before a barrier after it: written before the fence (one set after it could be seen after bytes
     // another thread reads past the barrier); marks of each width an access has (a byte's, STLRB's, to STP Q's 32 and DC
-    // ZVA's 64) and some a shared mark has (to more than a page), each its own branch and release stores; in a function
+    // ZVA's 64) and some a shared mark has (to a page and a byte, the widest mir::verify lets through), each its own branch and release stores; in a function
     // that ran and in a cold one, with the same attributes' check
     for cold in [false, true] {
         let mut f = Function::new(0x8000_2000);
         let b = f.start;
         let at = f.push(b, Op::Get(Loc::X(1)));
-        let widths = [1, 2, 4, 8, 16, 32, 40, 64, 4096, 8192];
+        let widths = [1, 2, 4, 8, 16, 32, 40, 64, 4096, 4097];
         for bytes in widths {
             f.push(b, Op::Mark { addr: at, bytes });
         }
@@ -1383,10 +1465,9 @@ fn each_ordered_op_is_written_with_its_ordering() {
                 (pages.len() == 2).then(|| first_page(&lines, pages[0], pages[1], width as u64, &addr)).flatten();
             assert!(first.is_some(), "a {width}-byte mark without its first page and its last:\n{text}");
             let sum_last = indices.last().is_some_and(|i| sums.contains(i));
-            // (one group's byte answers for a mark of two pages at most: the marks pass's shared marks span 4 KB at most
-            // (passes/src/marks.rs SPAN); a wider one, which no pass makes, is only checked for its stores above)
+            // (one group's byte answers for a mark of two pages at most, 4 KB and a byte: every width here is one)
             assert!(
-                width > 4096 || (sums.len() == 1 && summary_page(&lines, sums[0]) == first && sum_last),
+                sums.len() == 1 && summary_page(&lines, sums[0]) == first && sum_last,
                 "a {width}-byte mark without its first page's summary byte after its pages:\n{text}"
             );
             pages.sort_unstable();
@@ -1465,5 +1546,302 @@ fn each_ordered_op_is_written_with_its_ordering() {
             assert!(join < at, "the {access} before the mark's join:\n{text}");
         }
         compiles(&text);
+    }
+}
+
+/// A function of `blocks` blocks (their edges, reads, writes and calls drawn from `seed`) for the sync's checks.
+fn drawn(seed: u64, blocks: u32) -> Function {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut draw = |n: u64| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) % n
+    };
+    let locs = [Loc::X(0), Loc::X(9), Loc::X(19), Loc::Sp, Loc::X(30)];
+    let mut f = Function::new(0x8000_1000);
+    let ids: Vec<BlockId> =
+        std::iter::once(f.start).chain((1..blocks).map(|b| f.add_block(0x8000_1000 + 4 * u64::from(b)))).collect();
+    if draw(4) == 0 {
+        f.entries = vec![f.start, ids[draw(u64::from(blocks)) as usize]];
+    }
+    for &b in &ids {
+        for _ in 0..draw(5) {
+            let loc = locs[draw(locs.len() as u64) as usize];
+            match draw(8) {
+                0..=2 => {
+                    f.push(b, Op::Get(loc));
+                }
+                3..=5 => {
+                    let v = f.push(b, Op::Const { ty: Type::I64, value: 7 });
+                    f.push(b, Op::Set(loc, v));
+                }
+                6 => {
+                    f.push(b, Op::Call { target: 0x8000_2000 });
+                }
+                _ => {
+                    f.push(b, Op::Svc { imm: 1 });
+                }
+            }
+        }
+        let mut edge = || match draw(8) {
+            0 => Edge::new(Dest::Tail(0x8000_3000), false),
+            _ => Edge::new(Dest::Block(ids[draw(u64::from(blocks)) as usize]), false),
+        };
+        let (then, otherwise) = (edge(), edge());
+        let term = match draw(6) {
+            0 => Term::Return,
+            1 => Term::Jump(then),
+            _ => Term::Branch { cond: f.push(b, Op::Const { ty: Type::I1, value: 1 }), then, otherwise },
+        };
+        f.terminate(b, term);
+    }
+    f.verify().unwrap();
+    f
+}
+
+#[test]
+fn the_state_is_whole_wherever_it_is_read_with_the_stores_at_the_joins_and_without() {
+    let (mut edges, mut caught) = (0, 0);
+    for seed in 0..4000 {
+        let f = drawn(seed, 2 + (seed % 9) as u32);
+        for callee_saved in [true, false] {
+            let plain = sync::sync(&f, callee_saved, false);
+            assert!(plain.edges.is_empty());
+            assert_eq!(sync::check(&f, &plain, callee_saved), Ok(()), "{f}");
+            let mut s = sync::sync(&f, callee_saved, true);
+            assert_eq!(sync::check(&f, &s, callee_saved), Ok(()), "{f}");
+            // (without one of them, the check finds the stale place, where a run can reach the way with it written)
+            edges += s.edges.len();
+            for at in s.edges.keys().copied().collect::<Vec<_>>() {
+                let locs = s.edges.remove(&at).unwrap();
+                caught += usize::from(sync::check(&f, &s, callee_saved).is_err());
+                s.edges.insert(at, locs);
+            }
+        }
+    }
+    assert!(edges > 1000, "{edges} ways with stores");
+    assert!(caught > 1000, "{caught} of {edges} found missing");
+}
+
+#[test]
+fn a_location_written_on_one_way_into_a_join_is_stored_on_that_way_and_not_loaded_for_the_other() {
+    // (x9 is written on one side of a diamond between two calls: the other side neither loads nor stores it)
+    let mut f = Function::new(0x8000_1000);
+    let b0 = f.start;
+    let (b1, b2, b3) = (f.add_block(0x8000_1004), f.add_block(0x8000_1008), f.add_block(0x8000_100c));
+    f.push(b0, Op::Call { target: 0x8000_2000 });
+    let z = f.push(b0, Op::Get(Loc::Flag(Flag::Z)));
+    f.terminate(
+        b0,
+        Term::Branch { cond: z, then: Edge::new(Dest::Block(b1), false), otherwise: Edge::new(Dest::Block(b2), false) },
+    );
+    let seven = f.push(b1, Op::Const { ty: Type::I64, value: 7 });
+    f.push(b1, Op::Set(Loc::X(9), seven));
+    f.terminate(b1, Term::Jump(Edge::new(Dest::Block(b3), false)));
+    f.terminate(b2, Term::Jump(Edge::new(Dest::Block(b3), false)));
+    f.push(b3, Op::Call { target: 0x8000_2000 });
+    f.terminate(b3, Term::Return);
+    f.verify().unwrap();
+    let text = |sync: bool| {
+        let mut m = Module::new(Options { slim: Slim { sync, ..Slim::default() }, ..Options::default() });
+        m.add(&f, Runs::default());
+        let text = m.finish();
+        compiles(&text);
+        text
+    };
+    let x9 = |text: &str| text.matches("getelementptr inbounds i8, ptr %c, i64 72\n").count();
+    assert_eq!(x9(&text(false)), 2, "loaded after the first call, stored before the second");
+    let slim = text(true);
+    assert_eq!(x9(&slim), 1, "stored alone:\n{slim}");
+    let way = slim.split("\nb1:").nth(1).unwrap().split("\nb2:").next().unwrap();
+    assert!(way.contains("ptr %c, i64 72\n"), "on its way: {way}");
+}
+
+#[test]
+fn the_smaller_marks_ask_for_the_first_page_alone_and_only_when_asked() {
+    let text = |slim: Slim| {
+        let mut m = Module::new(Options { slim, ..Options::default() });
+        m.add(&sample(), Runs::default());
+        let text = m.finish();
+        compiles(&text);
+        text
+    };
+    let off = text(Slim::default());
+    assert!(!off.contains("lifter.mark") && !off.contains("lifter.poll") && !off.contains("preserve_"), "{off}");
+    let on = text(Slim::ON);
+    let (before, helpers) = on.split_once("define internal preserve_mostcc void @lifter.poll").unwrap();
+    assert_eq!(before.matches("@a64_gpu_pages, i64").count(), 1, "one page's bit:\n{on}");
+    assert!(!before.contains("ptr @a64_dirty, i64"), "no mark inline:\n{on}");
+    assert_eq!(before.matches("call preserve_allcc void @lifter.mark(i64 ").count(), 1, "{on}");
+    assert_eq!(helpers.matches("ptr @a64_dirty, i64").count(), 3, "two pages and the group:\n{on}");
+    // (no helper that calls or computes keeps the vectors: LLVM clears the upper halves it gave back)
+    assert_eq!(on.matches("preserve_allcc").count(), 2, "the mark's call and its definition alone:\n{on}");
+    let calls = text(Slim { mark_calls: true, ..Slim::default() });
+    assert!(!calls.split_once("@lifter.mark(i64 %a, i64 %last)").unwrap().0.contains("@a64_gpu_pages, i64"), "{calls}");
+    // (a timing build without the bitmap has the marks as they were)
+    let mut m = Module::new(Options { mark_bitmap: false, slim: Slim::ON, ..Options::default() });
+    m.add(&sample(), Runs::default());
+    assert!(!m.finish().contains("lifter.mark"));
+}
+
+#[test]
+fn what_lives_across_a_poll_and_a_mark_keeps_its_value() {
+    // (the helpers' conventions, as compiled for a CPU with 256-bit registers: general registers and whole vectors live
+    // across a mark and a poll whose host function writes every register it may)
+    let Some(clang) = clang() else { return };
+    if !cfg!(all(target_arch = "x86_64", target_os = "linux")) {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !std::arch::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    let mut m = Module::new(Options { slim: Slim::ON, dirty_pages: 4096, ..Options::default() });
+    m.add(&sample(), Runs::default());
+    let text = m.finish()
+        + r#"
+define <4 x i64> @across(ptr %p, i64 %a, i64 %b, i64 %c, i64 %d, <4 x i64> %x, <4 x i64> %y) #0 {
+  %x1 = add <4 x i64> %x, %y
+  %y1 = xor <4 x i64> %x, %y
+  %e1 = add i64 %a, %b
+  %e2 = xor i64 %c, %d
+  %e3 = mul i64 %a, 3
+  %e4 = mul i64 %b, 5
+  %e5 = mul i64 %c, 7
+  %e6 = mul i64 %d, 11
+  %e7 = xor i64 %a, %d
+  %e8 = xor i64 %b, %c
+  %e9 = add i64 %a, %c
+  %e10 = add i64 %b, %d
+  %k1 = call i64 asm sideeffect "", "=r,0"(i64 %e1)
+  %k2 = call i64 asm sideeffect "", "=r,0"(i64 %e2)
+  %k3 = call i64 asm sideeffect "", "=r,0"(i64 %e3)
+  %k4 = call i64 asm sideeffect "", "=r,0"(i64 %e4)
+  %k5 = call i64 asm sideeffect "", "=r,0"(i64 %e5)
+  %k6 = call i64 asm sideeffect "", "=r,0"(i64 %e6)
+  %k7 = call i64 asm sideeffect "", "=r,0"(i64 %e7)
+  %k8 = call i64 asm sideeffect "", "=r,0"(i64 %e8)
+  %k9 = call i64 asm sideeffect "", "=r,0"(i64 %e9)
+  %k10 = call i64 asm sideeffect "", "=r,0"(i64 %e10)
+  call preserve_allcc void @lifter.mark(i64 %a, i64 7)
+  call preserve_mostcc void @lifter.poll(ptr %p)
+  %s1 = add i64 %k1, %k2
+  %s2 = add i64 %s1, %k3
+  %s3 = add i64 %s2, %k4
+  %s4 = add i64 %s3, %k5
+  %s5 = add i64 %s4, %k6
+  %s6 = add i64 %s5, %k7
+  %s7 = add i64 %s6, %k8
+  %s8 = add i64 %s7, %k9
+  %s = add i64 %s8, %k10
+  %i = insertelement <4 x i64> zeroinitializer, i64 %s, i64 3
+  %x2 = add <4 x i64> %x1, %y1
+  %r = add <4 x i64> %x2, %i
+  ret <4 x i64> %r
+}
+"#;
+    let harness = r#"
+#include <stdint.h>
+typedef long long v4 __attribute__((vector_size(32)));
+uint8_t a64_dirty[4096 + 16], a64_gpu_pages[512];
+static int polls;
+void a64_poll_cur(void) {
+    polls++;
+    __asm__ volatile("vpcmpeqd %%ymm0, %%ymm0, %%ymm0\n\tvmovdqa %%ymm0, %%ymm1\n\tvmovdqa %%ymm0, %%ymm2\n\t"
+                     "vmovdqa %%ymm0, %%ymm3\n\tvmovdqa %%ymm0, %%ymm8\n\tvmovdqa %%ymm0, %%ymm15\n\t"
+                     "mov $-1, %%rax\n\tmov %%rax, %%rcx\n\tmov %%rax, %%rdx\n\tmov %%rax, %%rsi\n\tmov %%rax, %%rdi\n\t"
+                     "mov %%rax, %%r8\n\tmov %%rax, %%r9\n\tmov %%rax, %%r10\n\tmov %%rax, %%r11"
+                     ::: "ymm0", "ymm1", "ymm2", "ymm3", "ymm8", "ymm15", "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9",
+                     "r10", "r11");
+}
+void a64_icall_site(void *c, uint64_t t, uint64_t *s) { (void)c; (void)t; (void)s; }
+void f_80002000(void *c) { (void)c; }
+void f_80003000(void *c) { (void)c; }
+void *a64_lookup(uint64_t a) { (void)a; return 0; }
+v4 across(int *p, uint64_t a, uint64_t b, uint64_t c, uint64_t d, v4 x, v4 y);
+int main(void) {
+    int flag = 1;
+    const v4 x = {1, 2, 3, 4}, y = {50, 60, 70, 80};
+    const v4 r = across(&flag, 0x5008, 7, 9, 32, x, y);
+    const uint64_t a = 0x5008, b = 7, c = 9, d = 32;
+    const uint64_t s = (a + b) + (c ^ d) + a * 3 + b * 5 + c * 7 + d * 11 + (a ^ d) + (b ^ c) + (a + c) + (b + d);
+    const v4 want = (x + y) + (x ^ y) + (v4){0, 0, 0, (long long)s};
+    for (int i = 0; i < 4; i++)
+        if (r[i] != want[i]) return 1 + i;
+    return flag != 0 || polls != 1 || !a64_dirty[5] || !a64_dirty[4096] ? 9 : 0;
+}
+"#;
+    let run = |text: &str, name: &str| {
+        let dir = std::env::temp_dir().join(format!("longshot-builder-llvm-across-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("f.ll"), text).unwrap();
+        std::fs::write(dir.join("h.c"), harness).unwrap();
+        let built = std::process::Command::new(clang)
+            .args(["-O2", "-march=x86-64-v3", "-Wno-override-module"])
+            .arg(dir.join("h.c"))
+            .arg(dir.join("f.ll"))
+            .arg("-o")
+            .arg(dir.join("t"))
+            .output()
+            .unwrap();
+        let ran = built.status.success().then(|| std::process::Command::new(dir.join("t")).status().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        ran.and_then(|s| s.code())
+    };
+    assert_eq!(run(&text, "most"), Some(0), "(exit code: which lane, 9 the mark or the poll)");
+    // (the negative control: a poll that writes the general registers its convention keeps, without saying so. It
+    // saves the registers its host call may write and gives them back after, so ten values live across it: at least
+    // two are in ones it leaves to the host function (rbx, rbp, r12 to r15), and the sum in the last lane comes back
+    // wrong)
+    let clobber = "movq $$-1, %rax\\0Amovq $$-1, %rbx\\0Amovq $$-1, %rbp\\0Amovq $$-1, %rcx\\0Amovq $$-1, %rdx\\0Amovq $$-1, %rsi\\0A\
+                   movq $$-1, %rdi\\0Amovq $$-1, %r8\\0Amovq $$-1, %r9\\0Amovq $$-1, %r10\\0Amovq $$-1, %r12\\0A\
+                   movq $$-1, %r13\\0Amovq $$-1, %r14\\0Amovq $$-1, %r15";
+    let broken = text.replace(
+        "  call void @a64_poll_cur()\n  ret void",
+        &format!("  call void @a64_poll_cur()\n  call void asm sideeffect \"{clobber}\", \"\"()\n  ret void"),
+    );
+    assert_ne!(broken, text);
+    assert_eq!(run(&broken, "broken"), Some(4), "a poll that writes the registers it keeps: lane 3 wrong");
+}
+
+#[test]
+fn each_helper_is_called_by_the_convention_it_is_defined_with() {
+    // (a name is defined once, by the first function that has it: a second one may have the same helper in the other
+    // place, inlined in a middle path or called)
+    let first = mid_sample(0x8000_1000, Type::F32, true);
+    let value = first.helpers().find_map(|(_, h)| h.mid.as_ref()).unwrap().value.clone();
+    let mut second = Function::new(0x8000_2000);
+    let h = second.add_helper(value);
+    let b = second.start;
+    let fpcr = second.push(b, Op::Get(Loc::Fpcr));
+    let bits = second.push(b, Op::Cast(mir::Cast::Trunc, Type::I32, fpcr));
+    let x = second.push(b, Op::Bitcast(Type::F32, bits));
+    let slow = second.push(b, Op::FClass(mir::FClass::NanOrSubnormal, x));
+    let r = second.push(b, Op::Checked { fast: x, slow, helper: h, args: vec![x, x, fpcr] });
+    let bits = second.push(b, Op::Bitcast(Type::I32, r));
+    let bits = second.push(b, Op::Cast(mir::Cast::Zext, Type::I64, bits));
+    second.push(b, Op::Set(Loc::X(0), bits));
+    second.terminate(b, Term::Return);
+    second.verify().unwrap();
+    for slim in [Slim::default(), Slim::ON] {
+        let mut m = Module::new(Options { slim, ..Options::default() });
+        m.add(&first, Runs::default());
+        m.add(&second, Runs::default());
+        let text = m.finish();
+        compiles(&text);
+        let cc = |line: &str| line.contains("preserve_mostcc ");
+        let name = |line: &str| line.split_once("@lifter.fp.").map(|(_, r)| r.split('(').next().unwrap().to_string());
+        let mut defined = std::collections::BTreeMap::new();
+        for l in text.lines().filter(|l| l.starts_with("define ")) {
+            name(l).map(|n| defined.insert(n, cc(l)));
+        }
+        let calls: Vec<&str> = text.lines().filter(|l| l.contains(" = call ") && name(l).is_some()).collect();
+        assert!(calls.len() >= 3 && !defined.is_empty(), "{text}");
+        for l in &calls {
+            assert_eq!(defined.get(&name(l).unwrap()), Some(&cc(l)), "{l}:\n{text}");
+        }
+        assert!(calls.iter().all(|l| cc(l) == slim.slow), "{text}");
     }
 }

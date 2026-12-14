@@ -24,3 +24,5 @@ ls_test(collect_summary_no_bitmap SOURCES collect_summary.c NO_DOCTEST CUTS summ
 ls_test(collect_summary_word_walk SOURCES collect_summary.c NO_DOCTEST CUTS summary_a64 ${summary_cuts}
         DEFINES FIXTURE_BITMAP=1 HOS_MARKS_VECTOR=0 FLAGS ${summary_flags} TIMEOUT 300)
 ls_test(lift_runtime_order SOURCES lift_runtime_order.cpp)
+ls_test(first_page SOURCES first_page.c NO_DOCTEST CUTS gpu_pages_set FLAGS -std=c11 -O1)
+ls_test(map_pages SOURCES map_pages.c NO_DOCTEST CUTS gpu_pages_set map_pages_space FLAGS -Wno-unused-function -std=gnu11 -O1)

@@ -361,6 +361,27 @@ it twice gives the same bytes. One instruction of one function changed (as an Ex
 written again, 11 MB. One site's table entry changed: the one unit of its function. A lowering detail changed in the IR
 writer: every unit lifted, only the units whose text changed written.
 
+### Smaller lifted code
+
+`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write three things
+smaller. What the game sees is the same; the host's diagnostics may see a register stored earlier (below, `sync`):
+
+- `marks`: a page mark tests the bit of its first page alone. A mark spans 4 KB at most, so it ends on that page or the
+  next, and the host sets the bits of each GPU mapping's guest pages, at whatever GPU address, and of the page before
+  (`host/nvdrv.c` `map_add`, `host/mark_bitmap.c`): a mark that ends on a GPU page starts on a page whose bit is set
+  (`host/tests/marks/map_pages.c`). The marks are made in `@lifter.mark`, one internal function of each unit that keeps
+  every register; with `mark_calls` the test is there too.
+- `slow`: an interrupt poll's call goes through `@lifter.poll`, its branch unlikely, and the float slow paths' helpers are
+  called the same way (`preserve_mostcc`): the general registers live there stay in registers. The vectors are the
+  caller's to keep: a helper that kept them too (`preserve_allcc`) would give back the 256-bit registers and then clear
+  their upper halves, as LLVM puts a `vzeroupper` before its return.
+- `sync`: where a location is written on some ways into a block and not on others, and every way on gives it to the
+  context before it is written again, it is stored on the ways that wrote it. Without it the store is made at that later
+  point, and the ways that did not write it load it only to store it back. A host fault between the two points (a crash
+  record's registers, or `HOS_CHAIN`'s link register at a poll) shows the stored value where the plain code shows the one
+  before: the guest never sees it. `sync::check` follows each function's slots and
+  context on their own and finds a stale one; a builder with debug assertions runs it on every function it lifts.
+
 ## Units
 
 Functions go into units in address order, the profile's hot ones into `lifted_hot_*` units of their own, and the

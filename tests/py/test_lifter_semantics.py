@@ -54,11 +54,12 @@ word's function has no branch with profile counts, so the writer's weights are n
 them is run in builder/crates/longshot-builder/tests/hot_split.rs.) Both apply to the NaN cases' modules too, so that
 `--fp-nan-mid --hot-flags --hot-split` runs the middle path as a build's hot unit has it. `--march` compiles the lifted
 code for that CPU level (x86-64-v2, x86-64-v3: the shipped builds' targets; none: clang's default), as a player's build
-is.
+is. `--slim` lifts every module with those parts written smaller (a build's LONGSHOT_SLIM; `marks,slow,sync` is its on):
+with `marks` the marks ask the GPU's page bitmap, where the window's pages and the page before them are set.
 
     python -I tests/py/test_lifter_semantics.py --cargo <cargo> --cxx <clang++> [--words N] [--trials N]
                                                 [--sequences N] [--seed N] [--fp-nan-mid] [--hot-flags [--hot-split]]
-                                                [--march LEVEL] [--fp-native]
+                                                [--march LEVEL] [--fp-native] [--slim PARTS]
 
 As a unittest (tests/test.py py) it runs the defaults with cargo and clang++ from PATH ($CXX if it is a clang), in
 every run: about 5 s warm, 8 s with the modules to compile (12 threads), plus a dev build of longshot-builder when it
@@ -700,7 +701,7 @@ def lift_chunk(a, tmp, name, word_list, pc, seq_lines, flags):
         f.write("".join("%08x\n" % w for w in word_list))
     with open(seq_in, "w") as f:
         f.write("".join(seq_lines))
-    hot = ["--hot-split"] if a.hot_split else []
+    hot = (["--hot-split"] if a.hot_split else []) + (["--slim", a.slim] if a.slim else [])
     out = cached_lift(a, tmp, [exe, "dev", "words", "--in", words_in, "--pc", "%x" % pc, "--out", ll, "--list",
                                listing, "--seq", seq_in, "--count-checks"] + list(flags) + hot,
                       [words_in, seq_in], [ll, listing])
@@ -1178,6 +1179,7 @@ def main(argv=None):
     ap.add_argument("--hot-split", action="store_true",
                     help="with --hot-flags: lift as the build makes a hot unit (the hot split on) too")
     ap.add_argument("--march", default="", help="compile the lifted code for this CPU level (x86-64-v2, x86-64-v3)")
+    ap.add_argument("--slim", default="", help="lift with these parts written smaller (marks,mark_calls,slow,sync)")
     ap.add_argument("--cache", default="", help="keep the compiled modules here (default: $LS_BUILD/lifter-semantics)")
     ap.add_argument("--fp-native", action="store_true",
                     help="lift as a build does (NATIVE_FORMS without their check), each run under a game thread's MXCSR")
@@ -1351,6 +1353,9 @@ class LifterSemantics(unittest.TestCase):
         except ImportError:
             self.fail("needs the unicorn Python module (pip install unicorn)")
         self.assertEqual(main(["--cargo", cargo, "--cxx", cxx]), 0)
+        # (and the smaller code, LONGSHOT_SLIM: fewer states, the same words; a process of its own, as each maps the window)
+        self.assertEqual(subprocess.run([sys.executable, "-I", os.path.abspath(__file__), "--cargo", cargo, "--cxx", cxx,
+                                         "--trials", "1", "--slim", "marks,slow,sync"]).returncode, 0)
 
 
 if __name__ == "__main__":
