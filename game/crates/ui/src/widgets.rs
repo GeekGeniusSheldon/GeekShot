@@ -96,6 +96,8 @@ pub struct Widgets {
     pub tab: HashMap<Key, u32>,
     /// A Tabs' titles' scroll when they pass their strip, virtual px (kept while its tab shows whole).
     pub tab_off: HashMap<Key, f32>,
+    /// The one hosted banner, including the last painted cells for pointer input.
+    pub banner: Option<crate::paint::BannerTabs>,
     /// A List's selection since the player moved it (until the mod's `selected` changes).
     pub list: HashMap<Key, (u32, Option<u32>)>,
     /// A List's items that show, as told to the mod.
@@ -244,6 +246,9 @@ impl Widgets {
         self.at_end.retain(|k, _| keep(k));
         self.tab.retain(|k, _| keep(k));
         self.tab_off.retain(|k, _| keep(k));
+        if self.banner.as_ref().is_some_and(|b| !keep(&b.key)) {
+            self.banner = None;
+        }
         self.list.retain(|k, _| keep(k));
         self.range.retain(|k, _| keep(k));
         self.places.retain(|k, _| keep(k));

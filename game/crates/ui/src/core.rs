@@ -564,8 +564,13 @@ impl Default for Core {
 pub fn screen_for(w: u32, h: u32) -> (f32, [f32; 2]) {
     #[allow(clippy::cast_precision_loss)]
     let (w, h) = (w.max(1) as f32, h.max(1) as f32);
-    let scale = if w / h >= 16.0 / 9.0 { h / 1080.0 } else { w / 1920.0 };
+    let scale = screen_scale(w, h);
     (scale, [w / scale, h / scale])
+}
+
+/// Target pixels per virtual pixel, for the screen and its hosted menu banner.
+pub(crate) fn screen_scale(w: f32, h: f32) -> f32 {
+    if w / h >= 16.0 / 9.0 { h / 1080.0 } else { w / 1920.0 }
 }
 
 /// The picture the UI was last laid out for, pixels (width in the high half, height in the low; 0: none yet): what
@@ -990,6 +995,13 @@ impl Core {
                 self.dirty_root_of(k);
             }
             changed = true;
+        }
+        // Refresh the hosted titles and hitboxes during the slide without laying out the page again.
+        if let Some((host, _)) = self.hosted
+            && self.widgets.banner.as_mut().is_some_and(|b| b.step(dt))
+            && let Some(root) = self.roots.get_mut(&host)
+        {
+            root.repaint = true;
         }
         // (the open dropdown's list easing to its cursor)
         if let Some(pp) = self.widgets.popup.as_mut()
@@ -1961,6 +1973,11 @@ impl Core {
             if let Some(h) = hosted {
                 self.dirty_root_of(h);
             }
+        }
+        // This tick's input still sees the previous paint, even on a resize.
+        // The next paint refits the strip when its room or scale changes.
+        if hosted != was_hosted || bar.is_none() {
+            self.widgets.banner = None;
         }
         if bar != self.hosted_bar {
             self.hosted_bar = bar;
@@ -3292,6 +3309,7 @@ impl Core {
         if self.widgets.drag.is_some()
             || self.reorder_moving()
             || self.bar_in != self.bar_to
+            || self.widgets.banner.as_ref().is_some_and(paint::BannerTabs::moving)
             || !self.widgets.easing.is_empty()
             || !self.animating.is_empty()
             || !self.ghosts.is_empty()
@@ -3690,6 +3708,7 @@ impl Core {
             looks: &self.anims,
             hover: Self::visual_hover(doc, self.hover).map(|h| (h.1, self.hover_tab)),
             pointer: !self.ring,
+            pointer_at: self.pointer_at,
             field_hover: self.hover.filter(|h| h.0 == k.0).map(|h| (h.1, self.hover_part)),
             popup: self.widgets.popup.filter(|pp| pp.key.0 == k.0).map(|pp| paint::PopupPaint {
                 id: pp.key.1,
@@ -3699,7 +3718,10 @@ impl Core {
             }),
             map,
         };
-        let painted = paint::paint_root(&r.layout, doc, &mut cx);
+        let mut painted = paint::paint_root(&r.layout, doc, &mut cx);
+        if self.hosted.is_some_and(|h| h.0 == k) {
+            self.widgets.banner = painted.banner.take();
+        }
         self.work.paints += 1;
         // (a List takes the focus as the window's first does: an autoFocus table drawn a flush after the window opened)
         let auto_of =
@@ -3938,7 +3960,7 @@ impl Core {
         }
         let hosted = self.hosted.map(|h| h.0).filter(|&h| {
             self.window_frame(h).is_some_and(|f| inside(f, p))
-                || self.hosted_bar.is_some_and(|b| inside(b, p) && self.bar_of(h).is_some())
+                || self.widgets.banner.as_ref().is_some_and(|b| inside(b.bounds, p))
                 || self.hosted_action.is_some_and(|a| inside(a, p))
         });
         if self.pause_body.is_none() && self.hosted.is_some() && self.last.has(flag::HOSTED) {
@@ -4629,9 +4651,12 @@ impl Core {
             }
             h.span.filter(|[l, r]| (*l..=*r).contains(&p[0])).map(|_| paint::FieldPart::Track)
         });
-        if part != self.hover_part {
+        // A title sliding under the pointer changes only the banner's paint,
+        // just like crossing between the parts of a slider.
+        let banner_hover =
+            hover_tab != self.hover_tab && self.widgets.banner.as_ref().is_some_and(|b| Some(b.key) == hover);
+        if part != self.hover_part || banner_hover {
             self.hover_part = part;
-            // Crossing between parts of one control changes paint alone.
             if let Some((serial, id)) = hover
                 && let Some(doc) = self.mods.get(&serial)
                 && let Some(root) = self.roots.get_mut(&(serial, doc.root_of(id)))
@@ -4641,7 +4666,7 @@ impl Core {
         }
         if hover_tab != self.hover_tab {
             self.hover_tab = hover_tab;
-            if let Some(k) = hover {
+            if !banner_hover && let Some(k) = hover {
                 self.dirty_root_of(k);
             }
         }
@@ -4658,6 +4683,10 @@ impl Core {
         self.canvas_pointer(inp, over_window.filter(|_| !over_popup));
         // (the wheel scrolls what it turned over: a move or a press since, in this present or one the thread took with it,
         //  does not carry it elsewhere; looked up before this present's press, which may raise another window over it)
+        let took_wheel = took_wheel
+            || (inp.wheel[1] != 0.0
+                && !wheel_footer
+                && wheel_window.is_some_and(|w| self.wheel_banner(w, wp, -inp.wheel[1])));
         let wheel_to = if inp.wheel[1] != 0.0 && !took_wheel && !wheel_footer {
             // A fitting view on a pause page leaves the wheel to its parent or the tab strip.
             wheel_window
@@ -5011,13 +5040,40 @@ impl Core {
         }
     }
 
-    /// The tab title of Tabs `h` at `p` (target px): along its strip (the banner's titles, for the hosted page's
-    /// top Tabs), none below it; its cells as painted ([`paint::tab_cells`]).
+    /// The wheel on a hosted title chooses a tab like a click. Consume fractions
+    /// and end stops too, so no part of the gesture scrolls the panel underneath.
+    fn wheel_banner(&mut self, w: Key, p: [f32; 2], delta: f32) -> bool {
+        if self.hosted.is_none_or(|h| h.0 != w) || self.widgets.banner.as_ref().is_none_or(|b| !inside(b.bounds, p)) {
+            return false;
+        }
+        let Some(hit) = self.top_hit(w, p, &|h| h.kind.focusable() && !h.props.disabled) else {
+            return false;
+        };
+        let k = (hit.serial, hit.id);
+        let Some(banner) = self.widgets.banner.as_mut().filter(|b| b.key == k && b.hit(hit.visible, p).is_some())
+        else {
+            return false;
+        };
+        // A listening Keybind owns the next key or click. Keep it on screen.
+        if self.widgets.popup.is_none()
+            && self.widgets.listening.is_none()
+            && let Some(next) = banner.wheel(delta)
+        {
+            self.end_edit(true);
+            self.set_focus(Some(k));
+            self.apply_tab(k, &hit, next, false);
+        }
+        true
+    }
+
+    /// The hosted strip uses the exact cells of the last paint, clipped to its title hit.
     fn tab_at(&mut self, h: &Hit, p: [f32; 2]) -> Option<usize> {
-        let in_bar = self.hosted.is_some_and(|x| self.bar_of(x.0).is_some_and(|b| b.0 == h.id));
+        if let Some(banner) = self.widgets.banner.as_ref().filter(|b| b.key == (h.serial, h.id)) {
+            return banner.hit(h.visible, p);
+        }
         let s = self.scale_of((h.serial, h.id));
         self.fonts.set_density(s / self.scale.max(1e-3));
-        let strip = if in_bar { h.rect[3] - h.rect[1] } else { crate::layout::TAB_STRIP * s };
+        let strip = crate::layout::TAB_STRIP * s;
         if h.props.options.is_empty() || p[1] < h.rect[1] || p[1] >= h.rect[1] + strip {
             return None;
         }
@@ -5027,10 +5083,7 @@ impl Core {
             .filter(|(k, _)| k.0 == h.serial)
             .find_map(|(_, r)| r.layout.index.get(&h.id).and_then(|i| r.layout.nodes.get(*i)))
             .is_some_and(|l| l.inh.direction == Direction::Rtl);
-        let span = match self.hosted_bar.filter(|_| in_bar) {
-            Some(b) => paint::bar_room(b, s),
-            None => [h.rect[0], h.rect[2]],
-        };
+        let span = [h.rect[0], h.rect[2]];
         let sel = usize::try_from(self.widgets.tab_of((h.serial, h.id), &h.props)).unwrap_or(0);
         let prev = self.widgets.tab_off.get(&(h.serial, h.id)).copied().unwrap_or(0.0);
         let (cells, _) = paint::tab_cells(
@@ -5039,7 +5092,7 @@ impl Core {
             sel,
             span,
             s,
-            in_bar,
+            false,
             rtl,
             prev,
             self.theme.text_scale(),
@@ -5927,6 +5980,14 @@ impl Core {
     /// A tab chosen by the player; `to_panel`: its panel's first control takes the focus once it shows (the tab keys and
     /// shoulder buttons), else the focus stays on the tab bar (Left and Right on it, a click).
     fn choose_tab(&mut self, k: Key, h: &Hit, t: u32, to_panel: bool) {
+        // A click or a navigation key supersedes any queued wheel turns.
+        if let Some(banner) = self.widgets.banner.as_mut().filter(|b| b.key == k) {
+            banner.clear_wheel();
+        }
+        self.apply_tab(k, h, t, to_panel);
+    }
+
+    fn apply_tab(&mut self, k: Key, h: &Hit, t: u32, to_panel: bool) {
         let n = u32::try_from(h.props.options.len()).unwrap_or(0);
         if t >= n {
             return;

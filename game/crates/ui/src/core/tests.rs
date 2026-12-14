@@ -1510,6 +1510,351 @@ fn the_hosted_pages_top_tabs_are_drawn_in_its_hosts_banner_and_clicked_there() {
     );
 }
 
+#[test]
+fn hosted_banner_fades_both_cut_names_but_neither_the_selected_name_nor_the_keys() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null],
+        ["create", 2, "Tabs", {"titles": ["WWWWWWWW", "WWWWWWWW", "WWWWWWWW"], "selected": 1}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    u.tick(&Input {
+        flags: flag::MENU_OPEN | flag::HOSTED,
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 700.0],
+            mod_id: "test".into(),
+            surface: 1,
+            bar: Some([100.0, 0.0, 544.0, 80.0]),
+            fallback: None,
+            unhosted: None,
+            hint_bar: 0.0,
+            lift: false,
+            action: None,
+            density: 1.0,
+            ..Host::default()
+        }),
+        ..Input::default()
+    });
+    let [left, right] = u.core.widgets.banner.as_ref().unwrap().cells[1];
+    let mut edges = [Vec::new(), Vec::new()];
+    let mut whole = 0;
+    for q in &u.core.roots[&(1, 1)].painted.bar.quads {
+        if q.kind != crate::draw::quad::MASK {
+            continue;
+        }
+        let x = f32::midpoint(q.rect[0], q.rect[2]);
+        if q.clip == 0 || (left..right).contains(&x) {
+            assert_eq!(q.color[3], 1.0);
+            assert_eq!(q.border, [0.0; 4]);
+            whole += 1;
+        } else {
+            edges[usize::from(x >= right)].push([q.border[0], q.border[2]]);
+        }
+    }
+    assert!(whole >= 10);
+    for (i, edge) in edges.iter().enumerate() {
+        let [opaque, clear] = edge[0];
+        assert!(edge.iter().all(|e| *e == [opaque, clear]));
+        assert!(if i == 0 { opaque > clear } else { opaque < clear });
+    }
+}
+
+#[test]
+fn hosted_banner_wheel_selects_recentres_and_hits_only_the_visible_fragment() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Graphics", "Controls", "Interface", "Gameplay", "Camera", "Advanced", "Accessibility"],
+        "onChange": true
+    }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let menu = |wheel| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
+        dt: 1.0 / 60.0,
+        pointer: [300.0, 40.0],
+        wheel_at: Some([300.0, 40.0]),
+        wheel: [0.0, wheel],
+        host: Some(Host {
+            rect: [100.0, 100.0, 900.0, 700.0],
+            mod_id: "test".into(),
+            surface: 1,
+            bar: Some([100.0, 0.0, 500.0, 80.0]),
+            fallback: None,
+            unhosted: None,
+            hint_bar: 0.0,
+            lift: false,
+            action: None,
+            density: 1.0,
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    let settle = |u: &mut Ui| {
+        for _ in 0..60 {
+            if !u.core.widgets.banner.as_ref().unwrap().moving() {
+                return;
+            }
+            assert!(u.tick(&menu(0.0)).is_some());
+        }
+        panic!("banner never settled");
+    };
+    let cells = |u: &Ui| u.core.widgets.banner.as_ref().unwrap().cells.clone();
+    u.tick(&menu(0.0));
+    u.tick(&menu(0.0));
+    u.core.take_events();
+    let first = cells(&u);
+    u.tick(&menu(-0.5));
+    assert_eq!(cells(&u), first);
+    assert!(changes(&mut u).is_empty());
+    u.tick(&menu(-0.5));
+    assert_eq!(changes(&mut u), vec![Payload::Number(1.0)], "the panel changes immediately");
+    assert_eq!(cells(&u), first, "the strip starts at the last paint");
+    assert_ne!(u.core.output().flags & out::ANIMATING, 0);
+    let layouts = u.core.work.layouts;
+    u.tick(&menu(0.0));
+    let during = cells(&u);
+    assert_eq!(u.core.work.layouts, layouts);
+    assert!(during[0][0] < first[0][0]);
+    u.tick(&menu(0.0));
+    assert!(cells(&u)[0][0] < during[0][0]);
+    u.tick(&menu(-30.0));
+    u.tick(&menu(0.0));
+    assert_eq!(changes(&mut u), vec![Payload::Number(6.0)]);
+    let layouts = u.core.work.layouts;
+    let hovered = u.core.hover_tab;
+    settle(&mut u);
+    u.tick(&menu(0.0));
+    assert_ne!(u.core.hover_tab, hovered, "titles crossed the stationary pointer");
+    assert_eq!(u.core.work.layouts, layouts, "changing the hovered title only needs paint");
+    assert_eq!(u.core.output().flags & out::ANIMATING, 0);
+    let end = cells(&u);
+    let hit = u.core.hit((1, 2)).unwrap().clone();
+    assert!(end[0][1] <= hit.rect[0]);
+    assert_eq!(u.core.tab_at(&hit, [hit.rect[0] - 1.0, 40.0]), None);
+    u.tick(&menu(-3.0));
+    u.tick(&Input { pointer: [300.0, 40.0], ..menu(0.0) });
+    assert_eq!(cells(&u), end);
+    assert!(changes(&mut u).is_empty(), "at the end without reselecting");
+    u.tick(&menu(1.0));
+    u.tick(&menu(0.0));
+    assert_eq!(changes(&mut u), vec![Payload::Number(5.0)]);
+    u.tick(&Input { nav: navb::TAB_NEXT, ..menu(0.0) });
+    u.tick(&menu(0.0));
+    assert_eq!(changes(&mut u), vec![Payload::Number(6.0)]);
+    settle(&mut u);
+    assert_eq!(cells(&u), end);
+    let left = hit.rect[0];
+    let index = end.iter().position(|c| c[0] < left && c[1] > left).expect("a clipped title");
+    u.tick(&Input { pointer: [f32::midpoint(left, end[index][1]), 40.0], pressed: button::LEFT, ..menu(0.0) });
+    assert_eq!(changes(&mut u), vec![Payload::Number(f64::from(u32::try_from(index).unwrap()))]);
+    assert!(u.core.widgets.banner.as_ref().unwrap().moving());
+    u.tick(&menu(0.0));
+    let moving = cells(&u);
+    let i = moving.iter().position(|c| c[0] <= 300.0 && c[1] > 300.0).unwrap();
+    u.tick(&Input { pointer: [300.0, 40.0], pressed: button::LEFT, ..menu(0.0) });
+    assert_eq!(changes(&mut u), vec![Payload::Number(f64::from(u32::try_from(i).unwrap()))]);
+    u.tick(&Input::default());
+    assert!(u.core.widgets.banner.is_none());
+}
+
+#[test]
+fn banner_extra_titles_stay_between_the_original_prompts() {
+    let stock = ["Display", "Graphics", "Gameplay", "Audio", "Controls", "NFC", "Mods", "Debug"];
+    for (names, compact) in [(stock, false), (stock, true), (["AB"; 8], false)] {
+        let mut titles = names.to_vec();
+        let mut u = Ui::new();
+        u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {"titles": titles}],
+            ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+        let m = crate::menu_layout::Screen { w: 3440.0, h: 1440.0, unit: 1.8, safe: 36.0, compact, bar: false };
+        let mut input = menu_input(compact, 0);
+        m.place_page(input.host.as_mut().unwrap(), 1.0);
+        let bounds = |u: &mut Ui| {
+            u.core.tick(&input, 3440, 1440).unwrap();
+            u.core.hit((1, 2)).unwrap().visible
+        };
+        let before = bounds(&mut u);
+        titles.extend(["Additional page"; 8]);
+        u.commit(json!([["set", 2, {"titles": titles}]]));
+        let after = bounds(&mut u);
+        assert!((before[0] - after[0]).abs() < 0.01 && (before[2] - after[2]).abs() < 0.01, "{before:?} to {after:?}");
+        assert!(u.core.widgets.banner.as_ref().unwrap().cells.last().unwrap()[1] > after[2]);
+    }
+}
+
+#[test]
+fn banner_wheel_keeps_key_capture_on_its_visible_page() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null],
+        ["create", 2, "Tabs", {"titles": ["Controls", "Audio"], "onChange": true}],
+        ["create", 3, "Keybind", {"onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 2, 3, 0], ["mount", 1, "settings", null]]));
+    u.tick(&menu_input(false, 0));
+    u.core.set_focus(Some((1, 3)));
+    u.tick(&menu_input(false, navb::CONFIRM));
+    assert_ne!(u.core.output().flags & out::LISTENS, 0);
+    let wheel = Input { wheel_at: Some([960.0, 36.0]), wheel: [0.0, -1.0], ..menu_input(false, 0) };
+    u.tick(&wheel);
+    assert!(changes(&mut u).is_empty(), "the active binding must stay visible");
+    assert_eq!(u.core.focused().1, Some((1, 3)));
+    assert_ne!(u.core.output().flags & out::LISTENS, 0);
+    u.tick(&menu_input(false, navb::BACK));
+    u.tick(&wheel);
+    assert_eq!(changes(&mut u), [Payload::Number(1.0)]);
+}
+
+#[test]
+fn banner_wheel_keeps_the_latest_request_across_intermediate_selections() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Display", "Graphics", "Gameplay", "Audio"], "selected": 0, "onChange": true
+    }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    u.tick(&menu_input(false, 0));
+    let wheel = Input { wheel_at: Some([960.0, 36.0]), wheel: [0.0, -1.0], ..menu_input(false, 0) };
+    // Input still sees the previous paint on the tick a reply arrives.
+    for i in 1..=3 {
+        u.tick(&wheel);
+        assert_eq!(changes(&mut u), [Payload::Number(f64::from(i))]);
+        u.commit(json!([["set", 2, {"selected": i}]]));
+    }
+    u.tick(&wheel);
+    assert!(changes(&mut u).is_empty(), "already requested the last tab");
+}
+
+#[test]
+fn banner_resize_preserves_pending_choices_and_fractional_wheel_input() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Display", "Graphics", "Gameplay", "Audio"], "selected": 0, "onChange": true
+    }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    u.tick(&menu_input(false, 0));
+    let mut input = Input { wheel_at: Some([960.0, 36.0]), wheel: [0.0, -1.5], ..menu_input(false, 0) };
+    u.tick(&input);
+    assert_eq!(changes(&mut u), [Payload::Number(1.0)]);
+    input.host.as_mut().unwrap().bar = Some([720.0, 0.0, 1200.0, 80.0]);
+    input.wheel[1] = 0.0;
+    u.tick(&input);
+    input.wheel[1] = -0.5;
+    u.tick(&input);
+    assert_eq!(changes(&mut u), [Payload::Number(2.0)]);
+}
+
+#[test]
+fn banner_wheel_reversals_survive_late_replies() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Display", "Graphics", "Gameplay", "Audio"], "selected": 0, "onChange": true
+    }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    u.tick(&menu_input(false, 0));
+    let wheel = |delta| Input { wheel_at: Some([960.0, 36.0]), wheel: [0.0, delta], ..menu_input(false, 0) };
+    for delta in [-1.0, -1.0, 1.0] {
+        u.tick(&wheel(delta));
+    }
+    assert_eq!(changes(&mut u), [Payload::Number(1.0), Payload::Number(2.0), Payload::Number(1.0)]);
+    for selected in [1, 2] {
+        u.commit(json!([["set", 2, {"selected": selected}]]));
+        u.tick(&menu_input(false, 0));
+    }
+    u.tick(&wheel(-1.0));
+    assert_eq!(changes(&mut u), [Payload::Number(2.0)], "the last request was back to 1");
+}
+
+#[test]
+fn banner_input_during_resize_uses_the_last_painted_titles() {
+    for wheel in [false, true] {
+        let mut u = Ui::new();
+        u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+            "titles": vec!["WWWW"; 7], "selected": 3, "onChange": true
+        }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+        let mut input = menu_input(false, 0);
+        input.flags |= flag::POINTER_IN;
+        input.host.as_mut().unwrap().bar = Some([720.0, 0.0, 1200.0, 80.0]);
+        u.tick(&input);
+        let [left, right] = u.core.widgets.banner.as_ref().unwrap().cells[4];
+        input.pointer = [f32::midpoint(left, right), 40.0];
+        let smaller = [600.0, 0.0, 1020.0, 80.0];
+        assert!(input.pointer[0] > smaller[2]);
+        input.host.as_mut().unwrap().bar = Some(smaller);
+        if wheel {
+            input.wheel[1] = -1.0;
+        } else {
+            input.pressed = button::LEFT;
+        }
+        u.core.tick(&input, 1620, 1080);
+        assert_eq!(changes(&mut u), [Payload::Number(4.0)], "wheel {wheel}");
+    }
+}
+
+#[test]
+fn fitting_banner_keeps_its_title_spacing_while_only_the_side_space_changes() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Display", "Graphics", "Gameplay", "Audio", "Controls", "NFC", "Mods", "Debug"]
+    }], ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let mut positions = |width: u16| {
+        let w = f32::from(width);
+        let m = crate::menu_layout::Screen { w, h: 1440.0, unit: 1.8, safe: 36.0, ..Default::default() };
+        let mut input = menu_input(false, 0);
+        m.place_page(input.host.as_mut().unwrap(), 1.0);
+        u.core.tick(&input, u32::from(width), 1440).unwrap();
+        let strip = u.core.widgets.banner.as_ref().unwrap();
+        let hit = u.core.hit((1, 2)).unwrap();
+        assert!(!strip.moving());
+        strip
+            .cells
+            .iter()
+            .map(|&[left, right]| {
+                assert!(left >= hit.visible[0] - 0.01 && right <= hit.visible[2] + 0.01);
+                [left - w * 0.5, right - w * 0.5]
+            })
+            .collect::<Vec<_>>()
+    };
+    let original = positions(3440);
+    for w in [3000, 2560, 5120, 3440] {
+        let cells = positions(w);
+        assert_eq!(cells.len(), original.len());
+        for (now, before) in cells.iter().flatten().zip(original.iter().flatten()) {
+            assert!((now - before).abs() < 0.01, "title moved relative to centre at {w}");
+        }
+    }
+}
+
+#[test]
+fn wheel_on_fitting_banner_changes_controlled_tabs_and_respects_prompts_and_popups() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Tabs", {
+        "titles": ["Display", "Graphics", "Gameplay", "Audio"], "selected": 0, "onChange": true
+    }], ["create", 3, "Choice", {"banner": true, "label": "Exit", "options": ["Quit", "Restart"]}],
+    ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "settings", null]]));
+    let wheel = |x, delta| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
+        pointer: [100.0, 300.0],
+        wheel_at: Some([x, 36.0]),
+        wheel: [0.0, delta],
+        ..menu_input(false, 0)
+    };
+    u.tick(&wheel(960.0, 0.0));
+    u.tick(&wheel(960.0, 0.0));
+    u.core.take_events();
+    let cells = u.core.widgets.banner.as_ref().unwrap().cells.clone();
+    u.tick(&wheel(cells[0][0] - 32.0, -1.0));
+    u.tick(&wheel(960.0, 1.0));
+    assert!(changes(&mut u).is_empty(), "prompt and first-tab end stop");
+    u.tick(&wheel(960.0, -1.0));
+    u.tick(&wheel(960.0, -1.0));
+    assert_eq!(changes(&mut u), vec![Payload::Number(1.0), Payload::Number(2.0)]);
+    let selected = |u: &Ui| u.core.widgets.tab_of((1, 2), &u.core.hit((1, 2)).unwrap().props);
+    assert_eq!(selected(&u), 0, "the page controls selection");
+    u.commit(json!([["set", 2, {"selected": 2}]]));
+    u.tick(&wheel(960.0, 0.0));
+    assert_eq!(selected(&u), 2);
+    assert_eq!(u.core.widgets.banner.as_ref().unwrap().cells, cells, "fitting titles stay put");
+    u.tick(&wheel(960.0, 1.0));
+    assert_eq!(changes(&mut u), vec![Payload::Number(1.0)]);
+    u.commit(json!([["set", 2, {"selected": 1}]]));
+    u.tick(&wheel(960.0, 0.0));
+    let exit = u.core.middle_of((1, 3)).unwrap();
+    u.tick(&Input { pointer: exit, pressed: button::LEFT, ..wheel(960.0, 0.0) });
+    assert!(u.core.dropdown().is_some());
+    u.tick(&wheel(960.0, -1.0));
+    assert!(changes(&mut u).is_empty(), "the dropdown keeps priority");
+}
+
 /// The menu's script in a headless run (RX_VK_MENU_SCRIPT: its TABR and TABL, the renderer's ui_host_nav) moves the
 /// hosted page's top Tabs drawn in its host's banner, as Q and E do: l8's boot walk stayed on its first tab.
 #[test]
@@ -3327,17 +3672,9 @@ fn a_reveal_keeps_the_next_row_in_view_too() {
 /// The Insert menu's host on a 1920 x 1080 target, full size or compact (`menu_layout`).
 fn menu_of(compact: bool) -> Host {
     let m = crate::menu_layout::Screen { w: 1920.0, h: 1080.0, unit: 1.35, safe: 27.0, compact, bar: false };
-    Host {
-        rect: m.page(),
-        mod_id: "test".into(),
-        surface: 1,
-        bar: Some(m.tabs()),
-        action: Some(m.action()),
-        hint_bar: m.hint_bar(),
-        lift: compact,
-        density: m.density(),
-        ..Host::default()
-    }
+    let mut host = Host { mod_id: "test".into(), surface: 1, ..Host::default() };
+    m.place_page(&mut host, 1.0);
+    host
 }
 
 fn menu_input(compact: bool, nav: u32) -> Input {

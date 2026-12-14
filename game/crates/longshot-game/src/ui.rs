@@ -250,18 +250,6 @@ pub unsafe extern "C" fn game_ui_present(
         if input.is_null() { (0.0, 0.0, 1.0) } else { crate::menu_input::input(&mut inp, width, height) };
     let settings = host_sys::settings_link::now();
     let compact = settings.as_ref().is_some_and(|s| s.compact_menu != 0);
-    if let Some(h) = inp.host.as_mut().filter(|h| h.surface == 1 && unit > 0.0) {
-        #[allow(clippy::cast_precision_loss, reason = "a window's size")]
-        let m = game_ui::menu_layout::Screen { w: width as f32, h: height as f32, unit, safe, compact, bar: false };
-        h.rect = m.page();
-        h.bar = Some(m.tabs());
-        h.action = Some(m.action());
-        h.hint_bar = m.hint_bar();
-        // (compact: the bar pushes the page up with its card, the frame's, instead of ending it)
-        h.lift = compact;
-        // (the Menu size: the page's rows at its share of Medium, as the frame around them)
-        h.density = m.density() * share;
-    }
     // (the Insert menu's frame while the menu hosts its page: its help from the last tick's asks)
     let open = inp.host.as_ref().is_some_and(|h| h.surface == 1 && unit > 0.0);
     let pointer = p.asked.flags & game_ui::input::out::POINTER != 0;
@@ -310,6 +298,10 @@ pub unsafe extern "C" fn game_ui_present(
                 .collect(),
         }
     });
+    // Place the page and its interactive header slots from this present's frame.
+    if let (Some(h), Some(frame)) = (&mut inp.host, &menu) {
+        frame.screen().place_page(h, share);
+    }
     p.menu_frame.tick(menu, &mut |x| msgs.push(x));
     let pause_display = inp.host.as_ref().map_or(0, |h| h.pause_display);
     let pause_visit = inp.host.as_ref().and_then(|host| host.pause_input_page);

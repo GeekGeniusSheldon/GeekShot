@@ -91,17 +91,9 @@ fn menu_screen(size: [u32; 2], compact: bool) -> Screen {
 /// A settings page's host as the menu hosts one: in its card, its tabs and its power menu in the banner.
 fn menu_host(mod_id: &str, size: [u32; 2], compact: bool) -> Host {
     let m = menu_screen(size, compact);
-    Host {
-        rect: m.page(),
-        mod_id: mod_id.into(),
-        surface: 1,
-        bar: Some(m.tabs()),
-        hint_bar: m.hint_bar(),
-        lift: compact,
-        action: Some(m.action()),
-        density: m.density(),
-        ..Host::default()
-    }
+    let mut host = Host { mod_id: mod_id.into(), surface: 1, ..Host::default() };
+    m.place_page(&mut host, 1.0);
+    host
 }
 
 /// A debug page's place on a 1920 x 1080 target.
@@ -655,7 +647,7 @@ impl FakeUi {
                 let compact = g.compact;
                 let m = Screen { bar: true, ..menu_screen(g.size, compact) };
                 let r = |r: [f32; 4]| json!({ "x": r[0], "y": r[1], "width": r[2], "height": r[3] });
-                let [x0, y0, x1, y1] = m.tabs();
+                let [x0, y0, x1, y1] = m.banner().tabs;
                 json!({ "compact": compact, "density": m.density(), "card": r(m.card()), "help": r(m.help()),
                     "banner": r([0.0, 0.0, m.w, m.banner_h()]), "tabs": r([x0, y0, x1 - x0, y1 - y0]),
                     "hints": r(Screen { bar: true, ..m }.bar()) })

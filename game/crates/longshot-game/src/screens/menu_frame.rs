@@ -273,7 +273,7 @@ struct Built {
 /// The ribbon's size in target pixels.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "bounded window sizes in pixels")]
 fn ribbon_size(f: &FrameIn) -> [u32; 2] {
-    [f.w.max(1.0) as u32, (4.0 * dp(f.unit)).round().clamp(1.0, f.h.max(1.0)) as u32]
+    [f.w.max(1.0) as u32, (4.0 * dp(f.screen().banner_unit())).round().clamp(1.0, f.h.max(1.0)) as u32]
 }
 
 fn ribbon_draw([width, height]: [u32; 2]) -> CanvasList {
@@ -300,8 +300,6 @@ fn build(f: &FrameIn) -> Built {
     let v = virtual_px(f);
     let m = f.screen();
     let d = dp(m.unit);
-    // (the banner's, the card's and the help card's scale: compact's smaller)
-    let s = m.unit * m.density();
     let k = d * m.density();
     let size = |full: f32| v(text_px(full, f.compact));
     let mut t = Tree::default();
@@ -311,14 +309,17 @@ fn build(f: &FrameIn) -> Built {
     t.node(root, "Box", &page_card_style(f, &v), "");
     // (the banner: the logo and its name at the left, the build's name at the right; the page's tabs between, drawn
     // by the renderer from the hosted page's bar)
-    let hh = m.banner_h();
+    // A window resize takes effect on this present, just like the hosted tab and
+    // action slots. Easing the pane's size would leave the frame behind its controls.
+    let pane = m.banner();
+    let banner_size = |points: f32| size(points * pane.unit);
+    let banner_dp = dp(pane.unit);
     let banner = t.node(
         root,
         "Box",
         &format!(
-            "\"position\":\"absolute\",\"inset\":{{\"left\":0,\"top\":0}},\"size\":{{\"width\":{:.1},\"height\":{:.1}}},\"background\":\"$backdrop\",\"flexDirection\":\"row\",\"alignItems\":\"center\",\"justifyContent\":\"spaceBetween\",\"padding\":{{\"left\":{p:.1},\"right\":{p:.1}}},\"transition\":{{\"size\":{EASE}}}",
-            v(m.w),
-            v(hh),
+            r#""position":"absolute","inset":{{"left":0,"top":0}},"size":{{"width":"100%","height":{:.1}}},"background":"$backdrop","flexDirection":"row","alignItems":"center","justifyContent":"spaceBetween","padding":{{"left":{p:.1},"right":{p:.1}}}"#,
+            v(pane.height),
             p = v(m.safe)
         ),
         "",
@@ -327,11 +328,12 @@ fn build(f: &FrameIn) -> Built {
         let ribbon = t.node(banner, "Box", r#""position":"absolute","inset":{"left":0,"top":0}"#, r#","inert":true"#);
         // (the canvas clip encloses the pixel rectangles even after layout rounds the virtual dimensions)
         let w = v(m.w).ceil() + 1.0;
-        let h = v(4.0 * d + 1.0).ceil() + 1.0;
+        let h = v(4.0 * banner_dp + 1.0).ceil() + 1.0;
         t.node(ribbon, "Canvas", &format!(r#""size":{{"width":{w:.1},"height":{h:.1}}}"#), "")
     });
-    let side = v(m.w * 0.25 - 60.0 * m.unit - m.safe).max(0.0);
-    let gap = if f.branded() { d * if f.compact { 17.0 } else { 19.0 } } else { 10.0 * s };
+    let side = v(pane.brand_width);
+    let gap =
+        if f.branded() { banner_dp * if f.compact { 17.0 } else { 19.0 } } else { 10.0 * pane.unit * m.density() };
     let left = t.node(
         banner,
         "Box",
@@ -341,14 +343,14 @@ fn build(f: &FrameIn) -> Built {
         ),
         "",
     );
-    let lh = v(30.0 * s);
+    let lh = v(pane.logo_size);
     t.node(
         left,
         "Image",
         &format!("\"size\":{{\"width\":{lh:.1},\"height\":{lh:.1}}},\"flexShrink\":0"),
         &format!(",\"src\":{},\"fit\":\"contain\"", js(LOGOS[usize::from(f.branded())].1)),
     );
-    let word_size = size(24.0 * m.unit);
+    let word_size = banner_size(24.0);
     let word_style = if f.branded() {
         format!(
             r#""fontSize":{word_size:.1},"font":"display","fontWeight":900,"letterSpacing":{:.3},"color":"$ink""#,
@@ -361,8 +363,7 @@ fn build(f: &FrameIn) -> Built {
     // (left of the banner's action, the page's power menu, and right of the tabs' room while a page is hosted: the
     //  action's word makes it wider than its icon alone)
     let (name_w, name_margin) = if f.hosted {
-        let a = m.action();
-        (side.min(v(m.name_room())), v(a[2] - a[0] + m.action_gap()))
+        (v((pane.build_right - pane.tabs[2]).max(0.0)), v(pane.action[2] - pane.build_right))
     } else {
         (side, 0.0)
     };
@@ -370,16 +371,16 @@ fn build(f: &FrameIn) -> Built {
         banner,
         "Box",
         &format!(
-            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"maxSize\":{{\"width\":{name_w:.1}}},\"margin\":{{\"right\":{name_margin:.1}}}"
+            "\"flexDirection\":\"column\",\"alignItems\":\"end\",\"overflow\":\"hidden\",\"maxSize\":{{\"width\":{name_w:.1}}},\"margin\":{{\"right\":{name_margin:.1}}}"
         ),
         "",
     );
     // (one line of the version and two of the run's name at most, ellipsised: the banner's height holds them)
-    t.text_lines(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", size(15.0 * m.unit)), &f.version, 1);
+    t.text_lines(right, &format!("\"fontSize\":{:.1},\"color\":\"$muted\"", banner_size(15.0)), &f.version, 1);
     if !f.run_name.is_empty() {
         t.text_lines(
             right,
-            &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"opacity\":0.8", size(13.0 * m.unit)),
+            &format!("\"fontSize\":{:.1},\"color\":\"$muted\",\"opacity\":0.8", banner_size(13.0)),
             &f.run_name,
             2,
         );
@@ -818,6 +819,79 @@ mod tests {
     }
 
     #[test]
+    fn banner_tracks_the_host_on_each_resize_without_a_settling_frame() {
+        use game_ui::{
+            core::{Core, Host},
+            draw::root,
+            input::{Input, flag},
+        };
+
+        let page = serde_json::json!([
+            ["create", 1, "Box", null],
+            ["create", 2, "Tabs", {"titles":["Display", "Graphics", "Gameplay", "Audio"]}],
+            ["create", 3, "Choice", {"banner":true, "name":"power", "label":"Exit", "options":["Quit"]}],
+            ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "settings", null]
+        ]);
+
+        for compact in [false, true] {
+            let mut core = Core::new();
+            let mut frame = MenuFrame::default();
+            let grants = Grants { settings: true, ..Grants::default() };
+            let changes = Shadow::default().commit(&page, grants, &|_| Ok(())).unwrap();
+            core.apply(Msg::Batch { mod_serial: 1, id: Arc::from("test"), name: Arc::from("Test"), changes });
+            // Reverse direction several times while the same menu stays open.
+            for w in [2560_u16, 1920, 1440, 1080, 1600, 3440, 1280, 2560] {
+                let f = FrameIn { compact, ..input(true, false, f32::from(w)) };
+                let m = f.screen();
+                let pane = m.banner();
+                let v = virtual_px(&f);
+                frame.tick(Some(f.clone()), &mut |msg| core.apply(msg));
+                let mut host = Host { mod_id: "test".into(), surface: 1, ..Host::default() };
+                m.place_page(&mut host, 1.0);
+                let tick = Input {
+                    dt: 1.0 / 60.0,
+                    flags: flag::MENU_OPEN | flag::HOSTED,
+                    host: Some(host),
+                    ..Input::default()
+                };
+                let drawn = core.tick(&tick, u32::from(w), 1080).unwrap();
+                let bar = drawn.roots.iter().find(|r| r.kind == root::HOSTED_BAR).unwrap();
+                assert_eq!(bar.rect, pane.tabs);
+                let [tx, ty] = core.middle_of((1, 2)).unwrap();
+                assert!(
+                    (tx - m.w * 0.5).abs() <= 1.0 && (ty - pane.height * 0.5).abs() <= 1.0,
+                    "tabs at {tx}, {ty} for {w}"
+                );
+                let [ex, ey] = core.middle_of((1, 3)).unwrap();
+                assert!(
+                    (pane.action[0]..pane.action[2]).contains(&ex) && (ey - pane.height * 0.5).abs() <= 1.0,
+                    "Exit at {ex}, {ey} for {w}"
+                );
+                let nodes = &frame.tree.nodes;
+                let layout = |id| core.layout_of(SERIAL, id).unwrap();
+                let name = nodes.iter().find(|n| n.text.as_deref() == Some(f.version.as_str())).unwrap().parent;
+                let image = nodes.iter().position(|n| n.ty == "Image").unwrap();
+                let logo = nodes[image].parent;
+                let banner = nodes[usize::try_from(name - 1).unwrap()].parent;
+                assert_eq!(banner, nodes[usize::try_from(logo - 1).unwrap()].parent);
+                let [_, _, width, height] = layout(banner);
+                assert!((width - v(m.w)).abs() <= 1.0, "banner width {width} at {w}");
+                assert!((height - v(pane.tabs[3])).abs() <= 1.0);
+                let [_, _, icon, _] = layout(u32::try_from(image + 1).unwrap());
+                assert!((icon - v(pane.logo_size)).abs() <= 1.0, "logo width {icon} at {w}");
+                let [x, _, brand, _] = layout(logo);
+                assert!((x - v(m.safe)).abs() <= 1.0 && x + brand <= v(pane.tabs[0]) + 1.0);
+                let [x, _, text, _] = layout(name);
+                assert!(x >= v(pane.tabs[2]) - 1.0, "build overlaps the tabs at {w}");
+                assert!(
+                    (x + text - v(pane.build_right)).abs() <= 1.0,
+                    "build at {x} + {text} detached from Exit at {w}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_builds_name_stays_right_of_the_tabs_and_in_the_banner() {
         // (the banner's right box, the build's name: at its right end, as wide as it may be, left of its margin)
         for w in [900.0, 1251.0, 1442.0, 1920.0, 2560.0, 3440.0, 5120.0] {
@@ -841,7 +915,10 @@ mod tests {
                     (right["maxSize"]["width"].as_f64().unwrap(), right["margin"]["right"].as_f64().unwrap());
                 #[allow(clippy::cast_possible_truncation, reason = "virtual px")]
                 let left = v(m.w) - v(m.safe) - margin as f32 - most as f32;
-                assert!(left >= v(m.tabs()[2]) - 0.5, "{w} wide, compact {compact}: its left {left} in the tabs' room");
+                assert!(
+                    left >= v(m.banner().tabs[2]) - 0.5,
+                    "{w} wide, compact {compact}: its left {left} in the tabs' room"
+                );
                 let at = built.tree.ops();
                 assert!(at.contains("\"maxLines\":2"), "the run's name in two lines at most: {at}");
             }

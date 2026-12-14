@@ -13,6 +13,7 @@ use crate::doc::ModDoc;
 use crate::draw::{DrawList, Quad, Texture, Transform, quad};
 use crate::layout::{Laid, RootLayout, TAB_STRIP, TITLE_BAR, TextCache};
 use crate::ops::{Action, Fit, Kind, NodeProps, want};
+use crate::scroll::ScrollMotion;
 use crate::style::{Color, ColorToken, Direction, Theme};
 use crate::text::{self, Editor, Fonts, TextAlign, TextStyle};
 use crate::widgets::{Key, Widgets, list_range};
@@ -140,6 +141,8 @@ pub struct Painted {
     pub pages: Vec<(Arc<str>, Option<Key>)>,
     /// The top Tabs' titles drawn in the host's banner (`PaintCx::bar`; empty: none), a list of their own.
     pub bar: DrawList,
+    /// Hosted title positions to keep for input until the next paint.
+    pub banner: Option<BannerTabs>,
     /// Each Tabs' titles' scroll as painted (its id, virtual px), kept for the next paint ([`tab_cells`]).
     pub tab_offs: Vec<(u32, f32)>,
 }
@@ -191,6 +194,8 @@ pub struct PaintCx<'a> {
     pub hover: Option<(u32, Option<usize>)>,
     /// Whether the pointer was the last input.
     pub pointer: bool,
+    /// Pointer in target pixels, for the banner whose cells can move under a still mouse.
+    pub pointer_at: [f32; 2],
     /// The hovered field control and its active part, separate from hover outlines and styles.
     pub field_hover: Option<(u32, Option<FieldPart>)>,
     /// The Choice open as a dropdown in this root, its list drawn over everything: its id, its list's scroll (virtual
@@ -302,6 +307,21 @@ impl P<'_, '_> {
 
     #[allow(clippy::too_many_arguments)] // (a label's text, box, font, colour and clip: the widgets' one way to draw a line)
     fn label(&mut self, s: &str, r: [f32; 4], size: f32, weight: f32, color: [f32; 4], align: TextAlign, clip: u32) {
+        self.label_in(s, r, size, weight, color, align, clip, None);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn label_in(
+        &mut self,
+        s: &str,
+        r: [f32; 4],
+        size: f32,
+        weight: f32,
+        color: [f32; 4],
+        align: TextAlign,
+        clip: u32,
+        strip: Option<[f32; 2]>,
+    ) {
         if s.is_empty() || color[3] <= 0.0 || self.cut_away(clip) {
             return;
         }
@@ -320,7 +340,15 @@ impl P<'_, '_> {
         l.break_lines(Some(w.max(0.0)));
         let (_, h) = l.size();
         let y = r[1] + ((r[3] - r[1]) - h * scale) * 0.5;
-        text::paint(&l, [r[0], y.round()], r[2] - r[0], color, clip, self.cx.atlas, &mut self.out.list);
+        let mut paint =
+            |out: &mut DrawList| text::paint(&l, [r[0], y.round()], r[2] - r[0], color, clip, self.cx.atlas, out);
+        if let Some([left, right]) = strip.filter(|[left, right]| r[0] < *left || r[2] > *right) {
+            let mut glyphs = DrawList::default();
+            paint(&mut glyphs);
+            paint_edge_caption(&glyphs, left, right, &mut self.out.list);
+        } else {
+            paint(&mut self.out.list);
+        }
     }
 
     /// A built-in icon by its name in `r` (target px; its shorter side, centred).
@@ -815,12 +843,25 @@ impl P<'_, '_> {
         }
         // (the hosted page's top Tabs: their titles in the banner's room, the group's span their hit)
         let bar_cells = self.cx.bar.filter(|b| kind == Kind::Tabs && b.0 == id).map(|b| {
-            let room = bar_room(b.1, s);
             let sel = usize::try_from(self.cx.widgets.tab_of(key, &props)).unwrap_or(0);
-            let prev = self.cx.widgets.tab_off.get(&key).copied().unwrap_or(0.0);
-            let (cells, off) =
-                tab_cells(self.cx.fonts, &props.options, sel, room, s, true, rtl, prev, self.cx.theme.text_scale());
-            self.out.tab_offs.push((id, off));
+            let scale = self.cx.theme.text_scale();
+            let mut widths = tab_text_widths(self.cx.fonts, &props.options, s, scale);
+            let room = bar_room(b.1, s, &widths);
+            pad_tabs(&mut widths, room, s);
+            let order = self.doc.nodes.get(&id).map(|node| node.children.clone()).unwrap_or_default();
+            let mut banner = BannerTabs {
+                key,
+                bounds: b.1,
+                room,
+                selected: sel,
+                order,
+                rtl,
+                sizes: [s, scale],
+                ..BannerTabs::default()
+            };
+            banner.fit(widths, self.cx.widgets.banner.as_ref());
+            let cells = banner.cells.clone();
+            self.out.banner = Some(banner);
             let x0 = cells.iter().map(|c| c[0]).fold(f32::INFINITY, f32::min).max(room[0]);
             let x1 = cells.iter().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max).min(room[1]);
             (cells, rect(x0, b.1[1], x1.max(x0), b.1[3]))
@@ -1073,7 +1114,7 @@ impl P<'_, '_> {
                     let ch = 32.0 * s;
                     let (cw, room) = (if caps[0].chars().count() == 1 { ch } else { 44.0 * s }, 16.0 * s);
                     let my = (b[1] + b[3]) * 0.5;
-                    for (i, cap) in caps.into_iter().enumerate() {
+                    for (i, cap) in caps.into_iter().enumerate().filter(|_| b[2] > b[0]) {
                         let x = if i == 0 { b[0] - room - cw } else { b[2] + room };
                         let r = rect(x, my - ch * 0.5, x + cw, my + ch * 0.5);
                         self.shape(
@@ -1087,8 +1128,8 @@ impl P<'_, '_> {
                     }
                 }
                 let sel = usize::try_from(tab).unwrap_or(0);
-                let cells = match &bar_cells {
-                    Some((c, _)) => c.clone(),
+                let cells = match bar_cells {
+                    Some((c, _)) => c,
                     None => {
                         let prev = self.cx.widgets.tab_off.get(&key).copied().unwrap_or(0.0);
                         let (cells, off) = tab_cells(
@@ -1109,11 +1150,20 @@ impl P<'_, '_> {
                 // (cut to their strip: a group wider than it scrolls, the selected title in view)
                 let clip = self.out.list.clip(clip, rect(inside[0], inside[1], inside[2], inside[1] + strip), [0.0; 4]);
                 let rr = [theme.size(crate::style::SizeToken::RadiusTab) * s; 4];
+                // A wheel turn can move the titles under a still pointer during this paint.
+                let hovered =
+                    self.cx.hover.filter(|(h, _)| *h == id).and_then(|(_, tab)| match (&self.out.banner, bar) {
+                        (Some(banner), Some(bounds)) => banner.hit(bounds, self.cx.pointer_at),
+                        _ => tab,
+                    });
                 for (k, t) in props.options.iter().enumerate() {
                     let Some(c) = cells.get(k) else { continue };
+                    if bar.is_some() && (c[1] <= inside[0] || c[0] >= inside[2]) {
+                        continue;
+                    }
                     let cell = tab_button(theme, *c, [inside[1], inside[1] + strip], s);
                     let on = usize::try_from(tab).ok() == Some(k);
-                    let lit = self.cx.hover.is_some_and(|(h, t)| h == id && t == Some(k));
+                    let lit = hovered == Some(k);
                     // (the launcher's tabs: buttons, the selected one filled, the one under the pointer sunken; the
                     //  Tabs with the focus: the focus's edge round the selected title's, not its panel. A panel's Tabs
                     //  give each a fill, so each reads as a button: the selected one the lighter, raised one, the others
@@ -1133,15 +1183,15 @@ impl P<'_, '_> {
                     let ring = if on && focused { 4.0 * s } else { 0.0 };
                     self.shape(cell, fill, rr, ([ring; 4], col(ColorToken::Focus)), clip);
                     let tc = col(if on { ColorToken::Ink } else { ColorToken::Sand });
-                    let t = t.to_string();
-                    self.label(
-                        &t,
+                    self.label_in(
+                        t,
                         cell,
                         TAB_TEXT * theme.text_scale(),
                         if on { 700.0 } else { 400.0 },
                         tc,
                         TextAlign::Center,
                         clip,
+                        bar.map(|b| [b[0], b[2]]),
                     );
                 }
                 if bar.is_some() {
@@ -1393,6 +1443,58 @@ pub fn prompt_text(a: Action, key: Option<&str>, glyphs: u32) -> &str {
     }
 }
 
+/// Fade only the visible ink of a cut title, from its inner end to the prompt.
+/// MASK and IMAGE interpolate opacity from the two X positions in `border`.
+/// Only a glyph straddling a two-sided fade's peak needs a second quad.
+fn paint_edge_caption(glyphs: &DrawList, left: f32, right: f32, out: &mut DrawList) {
+    let ink_left = glyphs.quads.iter().map(|q| q.rect[0]).fold(f32::INFINITY, f32::min);
+    let ink_right = glyphs.quads.iter().map(|q| q.rect[2]).fold(f32::NEG_INFINITY, f32::max);
+    let lo = ink_left.max(left);
+    let hi = ink_right.min(right);
+    if hi <= lo {
+        return;
+    }
+    let cut_left = ink_left < left;
+    let cut_right = ink_right > right;
+    let opaque = match (cut_left, cut_right) {
+        (true, true) => f32::midpoint(lo, hi),
+        (true, false) => hi,
+        _ => lo,
+    };
+    for batch in &glyphs.batches {
+        let page = Texture::Page(batch.texture & !crate::draw::PAGE_BIT);
+        let start = batch.first as usize;
+        for q in &glyphs.quads[start..start + batch.count as usize] {
+            if !cut_left && !cut_right {
+                out.quad(*q, page);
+                continue;
+            }
+            let [x0, _, x1, _] = q.rect;
+            let mut draw = |clear: f32| {
+                let left = x0.max(opaque.min(clear));
+                let right = x1.min(opaque.max(clear));
+                if left >= right {
+                    return;
+                }
+                let u = |x: f32| q.uv[0] + (x - x0) / (x1 - x0) * (q.uv[2] - q.uv[0]);
+                let mut glyph = *q;
+                glyph.rect[0] = left;
+                glyph.rect[2] = right;
+                glyph.uv[0] = u(left);
+                glyph.uv[2] = u(right);
+                glyph.border = [opaque, 0.0, clear, 0.0];
+                out.quad(glyph, page);
+            };
+            if cut_left {
+                draw(lo);
+            }
+            if cut_right {
+                draw(hi);
+            }
+        }
+    }
+}
+
 /// A tab title's text size and the room either side of it (virtual px), at most and at least.
 const TAB_TEXT: f32 = 24.0;
 /// (14 of the launcher's px and half the gap)
@@ -1412,10 +1514,203 @@ pub fn tab_button(theme: &Theme, c: [f32; 2], y: [f32; 2], s: f32) -> [f32; 4] {
     rect(c[0] + g, top.round(), c[1] - g, (top + tall).round())
 }
 
-/// Where the tab titles may go in a banner `b` (target px): across it, room left for the tab keys' caps either side.
-#[must_use]
-pub fn bar_room(b: [f32; 4], s: f32) -> [f32; 2] {
-    [b[0] + 72.0 * s, (b[2] - 72.0 * s).max(b[0] + 72.0 * s)]
+/// Reserve both keycaps, then keep the prompts as close together as for
+/// the eight standard F1 titles. Measure them in the current language and
+/// density so appending more pages never makes the strip wider.
+fn bar_room(b: [f32; 4], s: f32, texts: &[f32]) -> [f32; 2] {
+    const STANDARD_TITLES: usize = 8;
+    let prompt = crate::menu_layout::TAB_PROMPT * s;
+    let left = b[0] + prompt;
+    let right = (b[2] - prompt).max(left);
+    if texts.len() <= STANDARD_TITLES {
+        return [left, right];
+    }
+    let natural = texts.iter().take(STANDARD_TITLES).map(|w| w + 2.0 * TAB_PAD * s).sum::<f32>();
+    let inset = ((right - left - natural) * 0.5).max(0.0);
+    [left + inset, right - inset]
+}
+
+/// The hosted strip's painted cells and input state. Only the selected tab
+/// positions the strip, even while the menu processes wheel requests.
+#[derive(Debug, Default)]
+pub struct BannerTabs {
+    /// Hosted Tabs widget.
+    pub key: Key,
+    /// Last painted host slot, including prompts. A resize can change the next slot before input.
+    pub(crate) bounds: [f32; 4],
+    room: [f32; 2],
+    selected: usize,
+    order: Vec<u32>,
+    rtl: bool,
+    sizes: [f32; 2],
+    remainder: f32,
+    // Wheel choices the controlled page has yet to show, oldest first.
+    requested: Vec<usize>,
+    // Logical pixels from the first title. Only the final cell positions are mirrored for RTL.
+    offset: f32,
+    most: f32,
+    motion: ScrollMotion,
+    /// Unclipped target pixels in panel order.
+    pub cells: Vec<[f32; 2]>,
+}
+
+impl BannerTabs {
+    fn fit(&mut self, mut widths: Vec<f32>, previous: Option<&Self>) {
+        let room = self.room[1] - self.room[0];
+        for width in &mut widths {
+            *width = width.min(room);
+        }
+        let total = widths.iter().sum::<f32>();
+        self.most = (total - room).max(0.0);
+        if self.most > 0.0 {
+            let at = self.selected.min(widths.len() - 1);
+            let centre = widths[..at].iter().sum::<f32>() + widths[at] * 0.5;
+            self.offset = (centre - room * 0.5).clamp(0.0, self.most);
+        }
+        if let Some(old) =
+            previous.filter(|b| b.key == self.key && b.order == self.order && b.cells.len() == widths.len())
+        {
+            // The page can acknowledge one choice while the next is already
+            // queued, or skip straight to the latest. An unrelated choice wins.
+            let pending = if old.selected == self.selected {
+                Some(old.requested.as_slice())
+            } else {
+                old.requested.iter().position(|&i| i == self.selected).map(|i| &old.requested[i + 1..])
+            };
+            if let Some(pending) = pending {
+                self.requested.extend_from_slice(pending);
+                self.remainder = old.remainder;
+            }
+            // Slide only within an unchanged strip. A new menu, resize or refit
+            // gets its final position immediately, in step with the rest of the pane.
+            if old.room == self.room
+                && old.sizes == self.sizes
+                && old.rtl == self.rtl
+                && (self.most - old.most).abs() < 0.01
+                && (old.selected != self.selected || old.moving())
+                && (self.offset - old.offset).abs() > f32::EPSILON
+            {
+                let target = self.offset;
+                self.offset = old.offset;
+                self.motion = old.motion.reveal(target);
+                // Carry speed into the next notch, but never coast past a nearer
+                // target or continue the wrong way after a reversal.
+                let limit = (target - self.offset) * self.motion.omega;
+                self.motion.vel = self.motion.vel.clamp(limit.min(0.0), limit.max(0.0));
+            }
+        }
+        let start = ((room - total) * 0.5).max(0.0) - self.offset;
+        self.cells = place_tabs(&widths, self.room, self.rtl, start);
+    }
+
+    /// Whether the hosted strip needs another frame.
+    #[must_use]
+    pub(crate) fn moving(&self) -> bool {
+        self.motion.target.is_some()
+    }
+
+    /// Advance once per present, even when the page paints more than once.
+    /// Input still uses the last visible cells until the next paint.
+    pub(crate) fn step(&mut self, dt: f32) -> bool {
+        if !self.moving() || dt <= 0.0 {
+            return false;
+        }
+        let (offset, done) = self.motion.step(self.offset, dt, self.most);
+        self.offset = offset;
+        if done {
+            self.motion = ScrollMotion::default();
+        }
+        true
+    }
+
+    /// The visible title at a pointer position, excluding both prompts.
+    pub fn hit(&self, bounds: [f32; 4], [x, y]: [f32; 2]) -> Option<usize> {
+        if !(bounds[0]..bounds[2]).contains(&x) || !(bounds[1]..bounds[3]).contains(&y) {
+            return None;
+        }
+        self.cells.iter().position(|c| (c[0]..c[1]).contains(&x))
+    }
+
+    pub(crate) fn clear_wheel(&mut self) {
+        self.requested.clear();
+        self.remainder = 0.0;
+    }
+
+    /// One tab per notch, including adjacent tabs that share the same scroll offset.
+    /// A controlled page can take another tick to show the tab it was asked for.
+    pub fn wheel(&mut self, delta: f32) -> Option<u32> {
+        let last = self.cells.len().checked_sub(1)?;
+        if !delta.is_finite() || delta == 0.0 {
+            return None;
+        }
+        if self.remainder.signum() != delta.signum() {
+            self.remainder = 0.0;
+        }
+        self.remainder += delta;
+        let from = self.requested.last().copied().unwrap_or(self.selected).min(last);
+        let mut next = from;
+        while self.remainder.abs() >= 1.0 - 1e-3 {
+            let step = if delta > 0.0 { next.saturating_add(1).min(last) } else { next.saturating_sub(1) };
+            if step == next {
+                self.remainder = 0.0;
+                break;
+            }
+            next = step;
+            self.remainder -= delta.signum();
+        }
+        if next == from {
+            return None;
+        }
+        // A reversal can visit the same tab twice before either reply arrives.
+        // Keep both in order, bounded like the events sent to the page.
+        if self.requested.len() == crate::caps::EVENTS {
+            self.requested.remove(0);
+        }
+        self.requested.push(next);
+        u32::try_from(next).ok()
+    }
+}
+
+fn tab_text_widths(fonts: &mut Fonts, titles: &[Arc<str>], s: f32, scale: f32) -> Vec<f32> {
+    let st = TextStyle {
+        size: TAB_TEXT * scale,
+        weight: 700.0,
+        line_height: 1.2,
+        wrap: false,
+        max_lines: Some(1),
+        ..TextStyle::default()
+    };
+    titles
+        .iter()
+        .map(|t| {
+            let mut l = text::layout(fonts, t, &st, s);
+            l.break_lines(None);
+            l.size().0 * s
+        })
+        .collect()
+}
+
+fn pad_tabs(texts: &mut [f32], span: [f32; 2], s: f32) {
+    let room = (span[1] - span[0]).max(0.0);
+    let text: f32 = texts.iter().sum();
+    #[allow(clippy::cast_precision_loss)]
+    let gaps = 2.0 * texts.len().max(1) as f32 * s;
+    let pad = ((room - text) / gaps).clamp(TAB_PAD_MIN, TAB_PAD);
+    for w in texts {
+        *w += 2.0 * pad * s;
+    }
+}
+
+fn place_tabs(widths: &[f32], span: [f32; 2], rtl: bool, start: f32) -> Vec<[f32; 2]> {
+    let mut x = start;
+    widths
+        .iter()
+        .map(|w| {
+            let c = [x, x + w];
+            x += w;
+            if rtl { [span[1] - c[1], span[1] - c[0]] } else { [span[0] + c[0], span[0] + c[1]] }
+        })
+        .collect()
 }
 
 /// Each tab title's cell along `span` (target px, x0..x1), and the group's scroll (virtual px): its text's width (bold,
@@ -1435,28 +1730,9 @@ pub fn tab_cells(
     prev: f32,
     scale: f32,
 ) -> (Vec<[f32; 2]>, f32) {
-    let st = TextStyle {
-        size: TAB_TEXT * scale,
-        weight: 700.0,
-        line_height: 1.2,
-        wrap: false,
-        max_lines: Some(1),
-        ..TextStyle::default()
-    };
-    let texts: Vec<f32> = titles
-        .iter()
-        .map(|t| {
-            let mut l = text::layout(fonts, t, &st, s);
-            l.break_lines(None);
-            l.size().0 * s
-        })
-        .collect();
+    let mut widths = tab_text_widths(fonts, titles, s, scale);
+    pad_tabs(&mut widths, span, s);
     let room = (span[1] - span[0]).max(0.0);
-    let text: f32 = texts.iter().sum();
-    #[allow(clippy::cast_precision_loss)]
-    let gaps = 2.0 * texts.len().max(1) as f32 * s;
-    let pad = ((room - text) / gaps).clamp(TAB_PAD_MIN, TAB_PAD);
-    let widths: Vec<f32> = texts.iter().map(|w| w + 2.0 * pad * s).collect();
     let total: f32 = widths.iter().sum();
     let mut off = 0.0;
     let start = if total <= room + 0.01 {
@@ -1469,15 +1745,7 @@ pub fn tab_cells(
         off = o / s.max(f32::EPSILON);
         -o
     };
-    let mut x = start;
-    let cells = widths
-        .iter()
-        .map(|w| {
-            let c = [x, x + w];
-            x += w;
-            if rtl { [span[1] - c[1], span[1] - c[0]] } else { [span[0] + c[0], span[0] + c[1]] }
-        })
-        .collect();
+    let cells = place_tabs(&widths, span, rtl, start);
     (cells, off)
 }
 
@@ -1534,4 +1802,119 @@ mod corner_tests {
         assert_eq!(super::corners_in([0.0, 60.0, 100.0, 90.0], outer, 10.0), [0.0, 0.0, 10.0, 10.0], "last");
         assert_eq!(super::corners_in(outer, outer, 10.0), [10.0; 4], "one alone");
     }
+}
+
+#[test]
+fn banner_centres_the_selected_panel_across_label_changes_and_resizes() {
+    let fit = |widths: &[f32], room, rtl, selected, old: Option<&BannerTabs>| {
+        let mut b = BannerTabs {
+            key: (1, 2),
+            room: [0.0, room],
+            selected,
+            order: vec![3, 4, 5, 6, 7],
+            rtl,
+            sizes: [1.0, 1.0],
+            ..BannerTabs::default()
+        };
+        b.fit(widths.to_vec(), old);
+        b
+    };
+    for rtl in [false, true] {
+        let widths = [30.0; 5];
+        let mut exact = fit(&widths, 150.0, rtl, 0, None);
+        assert_eq!(exact.wheel(1.0), Some(1));
+        assert_eq!(exact.wheel(1.0), Some(2), "another notch before the page responds");
+        let mut start = fit(&widths, 100.0, rtl, 0, None);
+        assert_eq!(start.wheel(1.0), Some(1));
+        let near = fit(&widths, 100.0, rtl, 1, Some(&start));
+        assert_eq!(near.cells, start.cells, "the second tab fits at the same offset");
+        assert!(!near.moving());
+        let mut slide = fit(&widths, 100.0, rtl, 2, Some(&near));
+        assert_eq!(slide.cells, near.cells);
+        assert!(slide.step(1.0));
+        let middle = fit(&widths, 100.0, rtl, 2, Some(&slide));
+        assert!(!middle.moving());
+        assert_eq!(middle.cells[2], [35.0, 65.0]);
+        let mut slide = fit(&widths, 100.0, rtl, 4, Some(&middle));
+        slide.step(1.0);
+        let end = fit(&widths, 100.0, rtl, 4, Some(&slide));
+        assert_eq!(end.cells[4], if rtl { [0.0, 30.0] } else { [70.0, 100.0] });
+        let renamed = fit(&[40.0, 30.0, 200.0, 35.0, 30.0], 100.0, rtl, 2, Some(&end));
+        assert_eq!(renamed.cells[2], [0.0, 100.0]);
+        let resized = fit(&widths, 90.0, rtl, 0, Some(&renamed));
+        assert_eq!(resized.cells[0], if rtl { [60.0, 90.0] } else { [0.0, 30.0] });
+        let mut slide = fit(&widths, 90.0, rtl, 2, Some(&resized));
+        slide.step(1.0);
+        let chosen = fit(&widths, 90.0, rtl, 2, Some(&slide));
+        assert_eq!(chosen.cells[2], [30.0, 60.0]);
+    }
+}
+
+#[test]
+fn banner_slide_retargets_from_the_painted_position_and_stops_on_resize() {
+    for rtl in [false, true] {
+        let fit = |selected, width, previous: Option<&BannerTabs>| {
+            let mut b = BannerTabs { selected, room: [0.0, width], rtl, ..BannerTabs::default() };
+            b.fit(vec![100.0; 7], previous);
+            b
+        };
+        let start = fit(0, 300.0, None);
+        let mut slide = fit(4, 300.0, Some(&start));
+        assert!(slide.step(1.0 / 30.0));
+        let mut onward = fit(6, 300.0, Some(&slide));
+        let x = onward.offset;
+        assert!(x > 0.0 && x < 300.0);
+        assert!(onward.motion.vel > 0.0);
+        let mut reverse = fit(0, 300.0, Some(&onward));
+        assert_eq!(reverse.cells, onward.cells, "no jump on reversal");
+        reverse.step(1.0 / 60.0);
+        let mut reverse = fit(0, 300.0, Some(&reverse));
+        assert!(reverse.offset < x && reverse.offset > 0.0);
+        let resized = fit(0, 250.0, Some(&reverse));
+        assert!(!resized.moving());
+        assert_eq!(resized.cells, fit(0, 250.0, None).cells);
+        reverse.step(1.0);
+        assert_eq!(fit(0, 300.0, Some(&reverse)).cells, start.cells);
+        onward.step(1.0);
+        assert_eq!(fit(6, 300.0, Some(&onward)).cells, fit(6, 300.0, None).cells);
+    }
+}
+
+#[test]
+fn an_edge_caption_preserves_whole_letters_and_fades_across_a_partial_glyph() {
+    let mut glyphs = DrawList::new();
+    let glyph = Quad {
+        rect: [4.0, 0.0, 12.0, 10.0],
+        uv: [0.25, 0.0, 0.75, 1.0],
+        color: [0.5, 0.25, 0.0, 0.5],
+        kind: quad::MASK,
+        clip: 1,
+        ..Quad::default()
+    };
+    glyphs.quad(glyph, Texture::Page(3));
+    let render = |left, right| {
+        let mut out = DrawList::new();
+        paint_edge_caption(&glyphs, left, right, &mut out);
+        out
+    };
+    assert_eq!(render(4.0, 12.0), glyphs, "the ink fits even if the padding does not");
+    assert!(render(0.0, 4.0).is_empty());
+    assert!(render(12.0, 20.0).is_empty());
+    for (left, right, opaque, clear) in [(8.0, 20.0, 12.0, 8.0), (0.0, 8.0, 4.0, 8.0)] {
+        let faded = render(left, right);
+        assert_eq!(faded.textures, glyphs.textures);
+        assert_eq!(faded.batches.len(), 1);
+        assert_eq!(faded.quads.len(), 1, "one quad per glyph for a one-sided fade");
+        let q = faded.quads[0];
+        assert_eq!(q.color, glyph.color);
+        assert_eq!(q.clip, glyph.clip);
+        assert_eq!(q.border, [opaque, 0.0, clear, 0.0]);
+    }
+    let both = render(6.0, 10.0);
+    assert_eq!(both.quads.len(), 2, "split only where the fade turns");
+    let (a, b) = (both.quads[0], both.quads[1]);
+    assert_eq!(a.border, [8.0, 0.0, 6.0, 0.0]);
+    assert_eq!(b.border, [8.0, 0.0, 10.0, 0.0]);
+    assert_eq!((a.rect[2], b.rect[0]), (8.0, 8.0));
+    assert_eq!((a.uv[2], b.uv[0]), (0.5, 0.5));
 }

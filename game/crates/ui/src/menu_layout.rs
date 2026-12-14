@@ -21,6 +21,26 @@ pub struct Screen {
     pub bar: bool,
 }
 
+/// The Insert menu's one full-width header. Its engine frame and interactive page use
+/// these same slots in window pixels, including during a live resize.
+#[derive(Debug, Clone, Copy)]
+pub struct Banner {
+    /// Pixels per point, on the same scale as the hosted controls.
+    pub unit: f32,
+    /// Height of the whole row.
+    pub height: f32,
+    /// Side of the square logo.
+    pub logo_size: f32,
+    /// Room for the logo and wordmark inside the safe margin.
+    pub brand_width: f32,
+    /// Titles and both prompts, left, top, right, bottom.
+    pub tabs: [f32; 4],
+    /// Power menu, including its translated word and icon, left, top, right, bottom.
+    pub action: [f32; 4],
+    /// Right edge of the build text, with a gap before the action.
+    pub build_right: f32,
+}
+
 /// Design px (virtual px of a 1080-line screen at the Medium Menu size) in pixels: the unit over its 1080p Medium
 /// value (`ui::unit`, vk_paint.h: 1080 / 720 x 0.9).
 #[must_use]
@@ -31,6 +51,13 @@ pub fn dp(unit: f32) -> f32 {
 /// The room a banner action's word may take before its icon, design px: a word of about ten letters at its 20 px (the
 /// power menu's "Exit" in every language the menu has: "Afsluiten" the longest).
 const ACTION_WORD: f32 = 112.0;
+
+/// Preferred span of the titles and both prompts at 1080 lines.
+/// This preserves the 1,720 px allowance at 1440 lines as the window changes width.
+const TAB_SPAN: f32 = 1290.0;
+
+/// One key prompt and its spacing, in design pixels.
+pub(crate) const TAB_PROMPT: f32 = 72.0;
 
 /// The controller bar's height when it shows, pixels (vk_paint.h `prompt_bar_top`).
 #[must_use]
@@ -52,15 +79,19 @@ impl Screen {
         if self.compact { COMPACT_DENSITY } else { 1.0 }
     }
 
-    fn s(&self) -> f32 {
-        self.unit.max(0.1)
+    /// The page scales by width below 16:9. Keep the entire header on that scale,
+    /// including the logo, ribbon and build text drawn by the frame.
+    #[must_use]
+    pub fn banner_unit(&self) -> f32 {
+        let h = self.h.max(1.0);
+        self.unit.max(0.1) * (crate::core::screen_scale(self.w.max(1.0), h) / (h / 1080.0))
     }
 
     /// The banner's height.
     #[must_use]
     pub fn banner_h(&self) -> f32 {
-        let k = self.density();
-        (52.0 * self.s() * k).max(self.safe.max(0.0) + 36.0 * self.s() * k).round()
+        let s = self.banner_unit() * self.density();
+        (52.0 * s).max(self.safe.max(0.0) + 36.0 * s).round()
     }
 
     /// The room between the screen's edges (its left, its bottom, the banner, the controller bar) and the card.
@@ -134,41 +165,48 @@ impl Screen {
         bar_h(self.unit)
     }
 
-    /// The banner's room for the page's top Tabs' titles and their keys' caps (left, top, right, bottom): its middle
-    /// half, so neither the logo nor the build's name is under them.
-    #[must_use]
-    pub fn tabs(&self) -> [f32; 4] {
-        [self.w * 0.25, 0.0, self.w * 0.75, self.banner_h()]
+    /// Place the hosted page and its interactive controls in this frame. `share` is
+    /// the player's Menu size relative to Medium.
+    pub fn place_page(&self, host: &mut crate::core::Host, share: f32) {
+        let pane = self.banner();
+        host.rect = self.page();
+        host.bar = Some(pane.tabs);
+        host.action = Some(pane.action);
+        host.hint_bar = self.hint_bar();
+        // In compact the hint bar pushes the whole card up.
+        host.lift = self.compact;
+        host.density = self.density() * share;
     }
 
-    /// The banner's action's place (left, top, right, bottom): 70% of the banner's height high, in its middle at its
-    /// right end inside the safe margin; its icon's square at the right, a word's room (`ACTION_WORD` design px) before
-    /// it. A hosted page's `banner` Choice is drawn there (`Host::action`: the Insert menu's power menu, its word "Exit"),
-    /// the build's name left of the whole place.
+    /// Centre the strip at its preferred width until one of the ends needs more
+    /// space. Within that span the measured titles use only their natural width.
     #[must_use]
-    pub fn action(&self) -> [f32; 4] {
-        let hh = self.banner_h();
-        let side = (hh * 0.7).round();
-        let word = (ACTION_WORD * dp(self.unit) * self.density()).round();
-        let x1 = self.w.max(1.0) - self.safe.max(0.0);
-        let y0 = ((hh - side) * 0.5).round();
-        [x1 - side - word, y0, x1, y0 + side]
-    }
-
-    /// The room between the build's name and the banner's action.
-    #[must_use]
-    pub fn action_gap(&self) -> f32 {
-        20.0 * dp(self.unit)
-    }
-
-    /// The banner's room for the build's name while a page is hosted, pixels wide: from the tabs' right end ([`tabs`])
-    /// to the action's place less [`action_gap`], so that it is over neither (0 when there is none).
-    ///
-    /// [`tabs`]: Self::tabs
-    /// [`action_gap`]: Self::action_gap
-    #[must_use]
-    pub fn name_room(&self) -> f32 {
-        (self.action()[0] - self.action_gap() - self.tabs()[2]).max(0.0)
+    pub fn banner(&self) -> Banner {
+        let unit = self.banner_unit();
+        let height = self.banner_h();
+        let logo_size = 30.0 * unit * self.density();
+        let side = (height * 0.7).round();
+        let word = (ACTION_WORD * dp(unit) * self.density()).round();
+        let right = self.w - self.safe;
+        let y = ((height - side) * 0.5).round();
+        let action = [right - side - word, y, right, y + side];
+        let gap = 20.0 * dp(unit);
+        let build_right = action[0] - gap;
+        // Allow five em each for the Longshot wordmark and a short build ID,
+        // plus the gap between the logo and wordmark. Longer run names wrap.
+        let brand = logo_size + gap + 5.0 * text_px(24.0 * unit, self.compact);
+        let build = 5.0 * text_px(15.0 * unit, self.compact);
+        let ends = (self.safe + brand + gap).max(self.w - build_right + build);
+        let preferred = TAB_SPAN * (self.h / 1080.0);
+        // On very narrow screens give up build text, then wordmark space,
+        // before losing the prompts and the selected title (ten em at 24 px).
+        let minimum = (2.0 * TAB_PROMPT + 240.0) * dp(unit) * self.density();
+        let width = preferred.min((self.w - 2.0 * ends).max(minimum));
+        let right = ((self.w + width) * 0.5).min(build_right);
+        let left = (right - width).max(self.safe + logo_size + gap);
+        let tabs = [left, 0.0, right.max(left), height];
+        let brand_width = (left - gap - self.safe).max(logo_size);
+        Banner { unit, height, logo_size, brand_width, tabs, action, build_right }
     }
 }
 
@@ -186,6 +224,51 @@ mod tests {
                     .map(move |(compact, bar)| Screen { w, h, unit: h / 720.0 * k, safe: h * safe, compact, bar })
             })
         })
+    }
+
+    #[test]
+    fn banner_keeps_its_span_until_the_ends_need_the_space() {
+        let span = |w| {
+            let m = Screen { w, h: 1440.0, unit: 1.8, safe: 36.0, ..Screen::default() };
+            let [left, _, right, _] = m.banner().tabs;
+            right - left
+        };
+        for w in [5120.0, 3440.0, 3000.0, 2560.0] {
+            assert!((span(w) - 1720.0).abs() < 0.01, "window width {w}");
+        }
+        assert!(span(1920.0) < span(2560.0));
+        assert!(span(1440.0) < span(1920.0));
+    }
+
+    #[test]
+    fn narrow_banner_leaves_room_for_both_prompts_and_a_title_at_large_menu_size() {
+        for w in [640.0, 480.0, 400.0] {
+            let m = Screen { w, h: 1440.0, unit: 2.4, safe: 72.0, ..Screen::default() };
+            let b = m.banner();
+            let [left, _, right, _] = b.tabs;
+            let scale = dp(b.unit);
+            assert!(right - left >= (2.0 * 72.0 + 240.0) * scale - 0.01, "{w}: {b:?}");
+            assert!(b.brand_width >= b.logo_size && m.safe + b.brand_width <= left);
+            assert!(right <= b.build_right && b.build_right < b.action[0]);
+            assert_eq!(b.action[2], w - m.safe);
+        }
+    }
+
+    #[test]
+    fn banner_preserves_the_logo_build_and_exit_at_every_size() {
+        for mut m in screens() {
+            for ratio in [32.0 / 9.0, 21.0 / 9.0, 16.0 / 9.0, 1.6, 4.0 / 3.0, 1.25, 1.0, 0.75] {
+                m.w = m.h * ratio;
+                let b = m.banner();
+                let [left, _, right, _] = b.tabs;
+                assert!(left >= m.safe + b.brand_width && right < b.build_right, "{m:?}");
+                assert!(b.brand_width >= b.logo_size + 5.0 * text_px(24.0 * b.unit, m.compact), "{m:?}");
+                assert!(b.build_right - right + 0.01 >= 5.0 * text_px(15.0 * b.unit, m.compact), "{m:?}");
+                assert!(b.build_right < b.action[0] && (b.action[2] - (m.w - m.safe)).abs() < 0.01, "{m:?}");
+                assert!(right - left <= TAB_SPAN * (m.h / 1080.0) + 0.01 && right > left, "{m:?}");
+                assert!((left + right - m.w).abs() < 0.01);
+            }
+        }
     }
 
     #[test]
@@ -208,7 +291,7 @@ mod tests {
             let lift = if m.bar && m.compact { m.hint_bar() } else { 0.0 };
             let bottom = p[3] - if m.bar { m.hint_bar() } else { 0.0 };
             assert!(p[1] - lift >= cy && bottom <= cy + ch, "the page inside the card: {at}");
-            let t = m.action();
+            let t = m.banner().action;
             assert!(t[3] <= m.banner_h() && t[2] <= m.w, "{at}");
         }
     }
