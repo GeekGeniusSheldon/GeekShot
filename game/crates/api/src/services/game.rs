@@ -757,6 +757,15 @@ impl GameFlagsApi for Services {
         Ok(values.map(str::to_owned).collect())
     }
 
+    fn get_float(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<f64>> {
+        let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
+        let Some(mgr) = game_core::flags::GameData::current() else { return Ok(None) };
+        let value = mgr.float_found(flag_hash(name)).ok_or_else(|| {
+            ApiError::new(ErrorClass::UnknownName, format!("no float flag named {name:?} in this game build"))
+        })?;
+        Ok(value.map(f64::from))
+    }
+
     fn text(&self, cx: &mut CallCx<'_>, name: &str) -> ApiResult<Option<String>> {
         let name = &*flag_name(cx.mod_id, name).ok_or_else(|| no_flag(name))?;
         // (before the game's flags are made: not known yet, as `get` cannot say either)
@@ -1047,7 +1056,7 @@ mod tests {
         );
     }
 
-    /// A call's host that is asked for nothing: `flags.text` keeps no callback, makes no promise and charges no heap.
+    /// Flag reads keep no callback, make no promise and charge no heap.
     struct Unasked;
 
     impl crate::call::CallHost for Unasked {
@@ -1065,10 +1074,9 @@ mod tests {
         fn fault(&mut self, _: &str, _: &str) {}
     }
 
-    /// Before the game made its flags (the title screen's first frames: no GameDataMgr), a text flag reads null, not an
-    /// error, so a mod reading from its start goes on; a `:` name that names no content flag is still refused.
+    /// Text and float reads return null before GameDataMgr exists. A malformed content name still fails.
     #[test]
-    fn a_text_flag_before_the_games_flags_are_made_is_null() {
+    fn text_and_float_flags_before_the_games_flags_are_made_are_null() {
         let main = MainThread::for_tests();
         let disk = std::sync::Arc::new(crate::disk::MemDisk::new());
         let services = Services::for_tests(disk as std::sync::Arc<dyn crate::disk::Disk>);
@@ -1077,6 +1085,9 @@ mod tests {
         let mut host = Unasked;
         let mut cx = CallCx::on_main(&main, &me, &mut host);
         assert_eq!(GameFlagsApi::text(&services, &mut cx, "PlayerStatus.EquipHeadArmor").ok(), Some(None));
+        assert_eq!(GameFlagsApi::get_float(&services, &mut cx, "DreamWorld_BossRushBestTime").ok(), Some(None));
+        let refused = GameFlagsApi::get_float(&services, &mut cx, ":9Seen").err().map(|e| e.class);
+        assert_eq!(refused, Some(ErrorClass::UnknownName));
         let refused = GameFlagsApi::text(&services, &mut cx, ":9Seen").err().map(|e| e.class);
         assert_eq!(refused, Some(ErrorClass::UnknownName));
     }

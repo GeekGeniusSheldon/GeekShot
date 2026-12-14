@@ -380,8 +380,14 @@ impl GameData {
     /// A Float flag, `None` when none or not a finite number.
     #[must_use]
     pub fn float(self, hash: u32) -> Option<f32> {
+        self.float_found(hash).flatten()
+    }
+
+    /// Like [`Self::text_found`], distinguish an absent flag from an unreadable value in one lookup.
+    #[must_use]
+    pub fn float_found(self, hash: u32) -> Option<Option<f32>> {
         let e = self.entry(FlagKind::Float, hash)?;
-        mem::read::<f32>(e, FlagKind::Float.container().value).filter(|f| f.is_finite())
+        Some(mem::read::<f32>(e, FlagKind::Float.container().value).filter(|f| f.is_finite()))
     }
 
     /// A String64 flag's text: at most 63 bytes, up to its first NUL (the 64 bytes read in one copy, as the C), `None`
@@ -732,9 +738,12 @@ mod tests {
         assert_eq!(g.set_bool(8, true), Err(FlagError::NoFlag(8)));
 
         container(FlagKind::Float, 1, 8, &[(0x9, 0)]);
+        assert_eq!(g.float_found(8), None);
         fake::write_u32(ENTRIES + 0x1c, f32::NAN.to_bits());
+        assert_eq!(g.float_found(9), Some(None));
         assert_eq!(GameData::at(MGR).float(9), None, "not finite");
         fake::write_u32(ENTRIES + 0x1c, 2.5f32.to_bits());
+        assert_eq!(g.float_found(9), Some(Some(2.5)));
         assert_eq!(GameData::at(MGR).float(9), Some(2.5));
 
         container(FlagKind::Text, 1, 8, &[(0xa, 0)]);

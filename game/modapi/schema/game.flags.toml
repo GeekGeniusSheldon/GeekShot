@@ -20,7 +20,7 @@ name = "get"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = "A flag's value. A flag that is a switch reads 0 or 1."
+doc = "A switch (0 or 1), counter or enum value. Use `getFloat` for a floating-point flag."
 params = [{ name = "name", type = "string", doc = "The flag's name from the name list, such as `PlayerStatus.Life`; or one of your mod's content flags by its id, `\":Seen\"` (another mod's: `\"owner/name:Seen\"`)." }]
 returns = { type = "int", doc = "Its value now." }
 throws = ["UnknownNameError"]
@@ -32,7 +32,7 @@ name = "has"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = "Whether the game has a flag of that name that `get` reads (a switch, a counter or an enum; a BoolExp is `evaluate`'s, a text `text`'s)."
+doc = "Whether `get` can read this switch, counter or enum. Use `exists` to check other kinds, including floats."
 params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
 returns = { type = "bool", doc = "True when `get` would find it." }
 
@@ -41,11 +41,10 @@ name = "exists"
 since = "0.1"
 permission = "state.read"
 contexts = ["mod"]
-doc = """Whether the game has a flag of that name of any kind: one `get` reads, a float, a text or a BoolExp (`kind` \
-says which). False before the game's flags are made (before the title screen) for any but a BoolExp, and for a \
-name it does not have."""
+doc = """Whether the name identifies a supported flag. See `kind` for the supported kinds. False for missing \
+names and unsupported kinds such as arrays. Before the game's flags are made, only a BoolExp can return true."""
 params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
-returns = { type = "bool", doc = "True when the game has it." }
+returns = { type = "bool", doc = "True when `kind` returns a supported kind." }
 
 [[function]]
 name = "kind"
@@ -54,9 +53,9 @@ permission = "state.read"
 contexts = ["mod"]
 doc = """What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` \
 and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, and \
-`floatingPoint` none's. \
-Null when the game has none of that name, or its flags are not made yet (before the title screen; a BoolExp is \
-known once the game's list is read)."""
+`floatingPoint` is `getFloat`'s. \
+Null for a missing name, an unsupported kind or before the game's flags are made. A BoolExp is known once \
+the game's list is read."""
 params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
 returns = { type = "GameFlagKind?", doc = "Its kind, or null." }
 
@@ -90,6 +89,20 @@ contexts = ["mod"]
 doc = """An Enum flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read."""
 params = [{ name = "name", type = "string", doc = "The Enum flag's name (`\"Step_SageOfForest\"`)." }]
 returns = { type = "list<string>", doc = "Its values' names, in order." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "flags", param = "name" }
+
+[[function]]
+name = "getFloat"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Reads a floating-point flag by name, preserving its fractional part and the game's units. \
+Use `kind(name) === "floatingPoint"` to check the kind first. A missing name or a flag of another kind \
+throws UnknownNameError once the game's flags are available. A malformed content flag name such as `:9Seen` \
+throws UnknownNameError even during startup. Read-only."""
+params = [{ name = "name", type = "string", doc = "The float flag's name, such as `DreamWorld_BossRushBestTime`." }]
+returns = { type = "number?", doc = "The value now, or null before the game's flags are ready or if the value is unreadable or non-finite." }
 throws = ["UnknownNameError"]
 unknown_name = { list = "flags", param = "name" }
 

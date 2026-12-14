@@ -1410,6 +1410,44 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
 }
 
 #[test]
+fn float_flags_by_name() {
+    let s = a_mod(
+        "float",
+        "",
+        r#"import { has } from "longshot";
+import { flags } from "longshot/game";
+export default {
+  "float": async (game, assert) => {
+    const best = "DreamWorld_TimeTrial.Enemy_DungeonBoss_Gohma.BestTimeFrame";
+    game.enterMap("test-field").setFlag(best, 2400.5, { kind: "float" });
+    game.setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    assert.ok(has("game.flags.getFloat"));
+    assert.equal(flags.kind(best), "floatingPoint");
+    assert.ok(flags.exists(best));
+    assert.equal(flags.getFloat(best), 2400.5);
+    assert.equal(flags.has(best), false);
+    assert.deepEqual(flags.getMany([best, "PlayerStatus.Life"]), [null, 12]);
+    assert.throws(() => flags.get(best));
+    for (const name of ["PlayerStatus.Life", "MissingFloat"]) {
+      assert.throws(() => flags.getFloat(name), { name: "UnknownNameError", list: "flags", value: name });
+    }
+    game.setFlag(best, 0, { kind: "float" });
+    await game.frames(1);
+    assert.equal(flags.getFloat(best), 0);
+    // A finite JS number outside the f32 range becomes infinity in the game's float slot.
+    game.setFlag(best, 1e39, { kind: "float" });
+    await game.frames(1);
+    assert.ok(flags.exists(best));
+    assert.equal(flags.getFloat(best), null);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "float").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
 fn text_flags_by_name() {
     let s = a_mod(
         "text",

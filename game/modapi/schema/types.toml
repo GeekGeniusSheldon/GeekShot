@@ -3356,7 +3356,7 @@ values = [
   { name = "integer", doc = "A signed 32-bit counter (`int`): `get` reads it." },
   { name = "natural", doc = "An unsigned 32-bit number (`uint`): `get` reads it." },
   { name = "enumeration", doc = "One of a list of names (`enum`): `get` reads its value's hash, `enumValue` its name." },
-  { name = "floatingPoint", doc = "A number with a fraction (`float`), which the API does not read." },
+  { name = "floatingPoint", doc = "A floating-point number (`float`). Read it with `flags.getFloat`." },
   { name = "text", doc = "A text (`string`): `text` reads it." },
   { name = "boolExp", doc = "A rule over other flags that the game never stores (`boolexp`): `evaluate` works it out." },
 ]
