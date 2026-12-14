@@ -106,7 +106,7 @@ def show(tree, base, path):
 # the files it puts in it, the release's name and the hook sites' addresses. Anything else (docs, checks, CI, the
 # website, scripts/: the developer tools) no build reads)
 BUILT = ("builder/", "Cargo.toml", "Cargo.lock", "longshot-rs/", "host/", "game/", "gpu/", "third_party/", "assets/profiles/",
-         "assets/pipeline_states/", "assets/prompt_faces/", "assets/longshot.png", "assets/longshot.ico",
+         "assets/licenses/", "assets/pipeline_states/", "assets/prompt_faces/", "assets/longshot.png", "assets/longshot.ico",
          "assets/longshot-window.png", "assets/longshot-window.ico", "assets/longshot-desktop.ico", "assets/addresses.ini",
          "assets/branding/longshot-hero.png", "assets/branding/longshot-standalone.png", "VERSION")
 

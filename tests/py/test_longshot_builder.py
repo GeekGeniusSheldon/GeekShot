@@ -106,10 +106,14 @@ class GameRust(unittest.TestCase):
     def setUp(self):
         self.dir = str(tmpdir(self))
 
-    def env(self, target):
+    def env(self, target, notices=0):
         work = os.path.join(self.dir, target, "work")
         calls = []
+        self.notices = []
         def run(cmd, cwd=None, env=None, **kw):
+            if any("rust_notices.py" in str(c) for c in cmd):
+                self.notices.append((cmd, dict(env)))
+                return subprocess.CompletedProcess(cmd, notices)
             calls.append(dict(env))
             made = os.path.join(work, "target", lb.GAME_RUST_TARGETS[target], "game", "liblongshot_rs.a")
             os.makedirs(os.path.dirname(made), exist_ok=True)
@@ -126,6 +130,15 @@ class GameRust(unittest.TestCase):
         self.assertEqual(rc, 0)
         env, = calls
         return env
+
+    def test_the_rust_crates_notices_are_made_in_the_tree_offline_and_their_failure_fails_the_release(self):
+        env = self.env("linux")
+        (cmd, nenv), = self.notices
+        self.assertEqual(cmd[cmd.index("--out") + 1], os.path.join(lb.ROOT, "assets", "licenses", "rust-crates.txt"))
+        self.assertEqual(nenv.get("CARGO_NET_OFFLINE"), "true")
+        self.assertEqual(nenv["CARGO_HOME"], env["CARGO_HOME"], "the vendored crates")
+        with self.assertRaises(SystemExit):
+            self.env("windows", notices=1)
 
     def test_the_release_s_cloth_kernels_are_named_x86_64_v3(self):
         for target in ("linux", "windows"):

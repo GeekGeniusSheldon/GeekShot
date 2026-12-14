@@ -80,3 +80,6 @@ gpu/vk/shaders/*_spv.h
 gpu/vk/host_shaders/*_spv.h
 # (LLVM coverage output from a test run outside its build folder)
 *.profraw
+
+# (made by a release in its tree, scripts/rust_notices.py: never committed)
+/assets/licenses/rust-crates.txt

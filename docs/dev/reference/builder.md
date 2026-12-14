@@ -523,7 +523,10 @@ pack at the end of its file (`builder/crates/build-driver/src/sources.rs`, the p
 `longshot-packager release sources` makes the pack):
 
 - **the tree** it builds from: `host/`, `gpu/`, the `third_party/` and `assets/` the build reads, the release's name
-  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`);
+  (`VERSION`), the prebuilt third-party objects (`third_party_objects/`), and the Rust crates' licence notices
+  (`assets/licenses/rust-crates.txt`, untracked: `scripts/longshot_builder.py game-rust` makes them in the tree with
+  `scripts/rust_notices.py` before the pack, and the release fails when they can't be made; a build copies them into
+  the game folder's `data/licenses/`, and a developer's builder, which carries none, logs that it has none);
 - **the build tools**, `tools.lock`'s for its platform, each at `tools/<name>/` in the tree.
 
 In the pack's tree is **the game's Rust**, `liblongshot_rs.a` built from that tree for the program's platform, at

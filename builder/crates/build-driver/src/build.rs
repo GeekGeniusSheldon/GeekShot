@@ -331,6 +331,12 @@ fn finished_files(
             }
         }
     }
+    // (the Rust crates' notices, of the game's Rust and of the builder: a release's builder carries them, made by
+    // scripts/rust_notices.py; a developer's builder none, said in the log by the finish)
+    let crates = p.root.join(crate::sources::RUST_NOTICES);
+    if crates.is_file() {
+        files.push((crates, p.out.join("data/licenses/rust-crates.txt")));
+    }
     let display_font = p.root.join("builder/crates/ui/fonts");
     for name in ["LongshotDisplay-OFL.txt", "LongshotDisplay-SOURCE.md"] {
         files.push((display_font.join(name), p.out.join("data/licenses/longshot-display").join(name)));
@@ -719,6 +725,9 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     // ---- finish
     r.stage(Stage::Finish, "Putting the game folder together");
     let (mut files, exe) = finished_files(p, &compiled, windows)?;
+    if !p.root.join(crate::sources::RUST_NOTICES).is_file() {
+        r.log("no Rust crates' licence notices in this tree (a release's builder carries them; a developer's none): the game folder gets no data/licenses/rust-crates.txt");
+    }
     files.extend(fetched.files.iter().cloned());
     // (the assets, made beside the compile into the work folder's finish/: in with the rest, and those made no more
     // (a language no longer reworded) taken out; an older build's SDK tools (sdk/tools/) taken out too)

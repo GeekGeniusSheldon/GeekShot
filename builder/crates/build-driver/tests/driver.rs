@@ -274,11 +274,12 @@ fn events(buf: &Buf) -> Vec<serde_json::Value> {
 /// A tree with what the driver reads of one: host/ (a host function), the site tables' folder (game/), the others empty.
 fn tree(d: &Path) -> PathBuf {
     let root = d.join("tree");
-    for sub in ["host", "game/sites", "gpu/vk", "third_party/stb_image", "assets", "builder/crates/ui/fonts"] {
+    for sub in ["host", "game/sites", "gpu/vk", "third_party/stb_image", "assets/licenses", "builder/crates/ui/fonts"] {
         std::fs::create_dir_all(root.join(sub)).unwrap();
     }
     std::fs::write(root.join("host/a.c"), "void imp_hosted(Ctx *c) { }\n").unwrap();
     std::fs::write(root.join("third_party/stb_image/LICENSE"), "MIT\n").unwrap();
+    std::fs::write(root.join("assets/licenses/rust-crates.txt"), "Rust crates fixture\n").unwrap();
     let fonts = root.join("builder/crates/ui/fonts");
     std::fs::write(fonts.join("LongshotDisplay-OFL.txt"), "OFL fixture\n").unwrap();
     std::fs::write(fonts.join("LongshotDisplay-SOURCE.md"), "Source fixture\n").unwrap();
@@ -476,6 +477,11 @@ fn a_build_an_update_and_a_failed_link() {
     }
     assert!(built.exe.is_file());
     assert!(out.join("data/licenses/stb_image/LICENSE").is_file());
+    assert_eq!(
+        std::fs::read(out.join("data/licenses/rust-crates.txt")).unwrap(),
+        b"Rust crates fixture\n",
+        "the Rust crates' notices, as the tree has them"
+    );
     assert_eq!(build_driver::folder::folder_language(&out), None, "no language.txt");
     assert!(
         std::fs::read_to_string(out.join("config/longshot_options.ini"))

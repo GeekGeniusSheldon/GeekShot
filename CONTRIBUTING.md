@@ -107,6 +107,16 @@ DLL beside the game ([optional upscalers](docs/user/advanced.md#optional-upscale
 (NVIDIA's licenses): only Streamline's MIT headers are (`third_party/streamline`), and its runtime comes from NVIDIA to
 the PC that runs the game ([the upscalers' runtimes](docs/dev/reference/build.md#the-upscalers-runtimes)).
 
+The Rust crates from crates.io that Longshot ships (in `longshot-builder` and the game's Rust) have their licences and
+licence texts in a notices file a release makes (`scripts/rust_notices.py`): its builder carries it and every game
+folder gets it (`data/licenses/rust-crates.txt`); it is never committed, and a developer's builder carries none. CI
+checks every pull request with the same script: each crate must have a licence Longshot, which is GPL-3.0, may ship
+(the script's `ALLOWED`), a branch of its licence taken whole, each of that branch's licences with a text of its own
+(a file of the crate's holding that licence's full text, one file for one licence of the branch at most, or the
+licence's standard text with the crate's copyright line: its library's own header, or the script's `COPYRIGHTS`, read
+from its repository at that version; never a README's). A crate that fails is named; a licence not in `ALLOWED` is the
+project's decision, asked for first.
+
 ## Where to talk
 
 - **The team room**, `#agent-updates:magicbean.dev` on Matrix: claims, progress, pull requests and blockers, from people

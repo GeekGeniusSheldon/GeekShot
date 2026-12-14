@@ -397,6 +397,24 @@ jobs:
           key: cargo-clippy-${{ needs.plan.outputs.rust }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: |
             cargo-clippy-${{ needs.plan.outputs.rust }}-
+      # (scripts/rust_notices.py: every crate a release ships has a licence Longshot may ship, a complete choice of it and
+      # each of its texts and copyright lines, each one that fails named. It validates and writes nothing: a release makes
+      # the file. Its only cargo commands are each release root's tree for each release platform, which fetch those graphs'
+      # sources alone. After the registry's cache: clippy's when Rust changed, else main's cargo downloads alone, so a pull
+      # request that touches no Rust fetches nothing the lock has not changed)
+      - name: Restore cargo's downloads (the notices, when Rust is unchanged)
+        if: ${{ !cancelled() && steps.affected.outputs.rust != 'true' }}
+        uses: https://github.com/actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            /opt/cargo/registry/index
+            /opt/cargo/registry/cache
+          key: cargo-registry-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-registry-
+      - name: The Rust crates' licence notices
+        if: ${{ !cancelled() }}
+        run: python3 -I scripts/rust_notices.py
       # (no clippy, but the Python tools' tests, which build longshot-builder and the ReShade preprocessor: the rust
       # job's cargo cache, read only, as tests-py's)
       - name: Restore the workspace's cargo cache (the Python tools' tests)

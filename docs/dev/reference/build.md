@@ -11,7 +11,8 @@ A release's `longshot-builder` is one self-contained file per platform (`longsho
 `longshot-builder-<v>-windows-x64.exe`): the sources, assets, prebuilt objects and build tools are packed inside and
 unpacked into its cache at the first use ([what a release carries](builder.md#what-a-release-carries)). A developer's
 is `target/release/longshot-builder` once built (`cargo build --release -p longshot-builder`) and builds from the checkout it
-is in. The tree it builds from (`host/`, `gpu/vk/`, `third_party/`, `assets/`) is, in order: `--root`,
+is in. (A checkout has no Rust crates' licence notices, which only a release makes: its game folders get no
+`data/licenses/rust-crates.txt`, and the build's log says so.) The tree it builds from (`host/`, `gpu/vk/`, `third_party/`, `assets/`) is, in order: `--root`,
 `LONGSHOT_ROOT`, the pack it carries, the checkout above the program.
 
 ```sh

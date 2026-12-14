@@ -553,7 +553,8 @@ def cmd_game_rust(a):
     crates Cargo.lock pins, offline: the library a player's build links instead of compiling Rust (build-compile's
     rust.rs). The release adds it to the pack at longshot-rs/prebuilt/<platform>/ (`longshot-packager release sources
     --add`), and a build of the tree the program carries links it (build-driver's sources::carried_rust). Windows: the
-    crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW)."""
+    crates' C (QuickJS-ng) compiled by llvm-mingw (--llvm-mingw, else LONGSHOT_MINGW). Then the Rust crates' licence
+    notices, made in the tree for the pack (rust_notices): a release fails when they can't be made."""
     target = a.target or rust_toolchain.host()
     triple = GAME_RUST_TARGETS[target]
     cache = os.path.abspath(a.cache or os.path.join(ROOT, "build", "longshot-builder-rust"))
@@ -606,7 +607,20 @@ def cmd_game_rust(a):
     with open(out, "rb") as f:
         data = f.read()
     print("longshot_builder: %s, %d bytes, sha256 %s" % (out, len(data), hashlib.sha256(data).hexdigest()))
+    rust_notices(env)
     return 0
+
+
+def rust_notices(env):
+    """The Rust crates' licence notices made in the tree, assets/licenses/rust-crates.txt (scripts/rust_notices.py, with
+    the pinned cargo and the vendored crates, offline), for the pack the release makes next (`longshot-packager release
+    sources` takes the file, untracked: build-driver's sources::RUST_NOTICES). A crate whose licence Longshot may not
+    ship, or whose text is missing, fails the release"""
+    notices = os.path.join(ROOT, "assets", "licenses", "rust-crates.txt")
+    run = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "scripts", "rust_notices.py"), "--out", notices],
+                         cwd=ROOT, env=dict(env, CARGO_NET_OFFLINE="true"))
+    if run.returncode:
+        fail("the Rust crates' licence notices could not be made (scripts/rust_notices.py)")
 
 
 def main(argv=None):
