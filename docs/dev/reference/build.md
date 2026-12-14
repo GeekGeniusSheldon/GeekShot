@@ -418,6 +418,9 @@ API's game side reads it (no mod starts, and the Mods tab says why); this releas
 With `--set <mod id>:<key>=<value>` (before a `--`, as many as wanted), the game of that play is given **`LONGSHOT_SET`**
 (`build_driver::play::SET_VAR`), those settings joined with `,` (a comma of a value as `\,`): each holds for that play
 alone, over the player's, and is never written ([system mods](../../modding/system-mods.md#a-setting-for-one-run-longshot_set)).
+A restart the game asks for drops them, but for the VR Headset row's entry (`system/graphics:headset`), which it keeps
+as `0` or `1` when the game takes its value as a toggle, so a play started in the headset comes back in it
+(`build_driver::play::set_kept_on_restart`).
 
 With `--benchmark [--passes N] [--preset 720p|1080p|1440p|4k] [--benchmark-out FILE]` (before a `--`), the game of
 that play runs the built-in benchmark (#2501, [game/mods/benchmark](../../../game/mods/benchmark/README.md)): its first

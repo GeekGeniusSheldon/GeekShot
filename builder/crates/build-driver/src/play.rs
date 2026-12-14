@@ -101,10 +101,45 @@ pub const BENCHMARK_VAR: &str = "LONGSHOT_BENCHMARK";
 pub const BENCHMARK_PASSES_VAR: &str = "LONGSHOT_BENCHMARK_PASSES";
 /// The benchmark's preset: `720p`, `1080p`, `1440p`, `4k`, or empty for the player's own settings.
 pub const BENCHMARK_PRESET_VAR: &str = "LONGSHOT_BENCHMARK_PRESET";
-/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start`, `--set` and the benchmark's
-/// (a restart never runs the benchmark again).
+/// The switches of a play's first start alone ([`Host::start`]'s `again`): `--safe-start`, `--set` (but its Headset
+/// entry: [`set_kept_on_restart`]) and the benchmark's (a restart never runs the benchmark again).
 pub const ONE_OFF_VARS: [&str; 5] =
     [SAFE_START_VAR, SET_VAR, BENCHMARK_VAR, BENCHMARK_PASSES_VAR, BENCHMARK_PRESET_VAR];
+
+/// What a restart the game asked for keeps of the run's `--set` (`text`, [`SET_VAR`]'s value): the VR Headset row's
+/// entry alone, so a play started in the headset (`--set system/graphics:headset=1`) comes back in it, as the headset is
+/// chosen once at the start; the rest were the first start's. The entry is kept only when the game takes it as a
+/// toggle ([`run_toggle`]), and written as `0` or `1`: an entry the first start's game refused is not passed on, nor
+/// can a value's escaped comma become an entry of its own. The kept entry holds over the settings file, as the first
+/// start's did: a row the run sets is locked in the menu for the run (api `settings::options::SET_BY_RUN`), so the
+/// player cannot have changed it in between. `None`: nothing kept.
+#[must_use]
+pub fn set_kept_on_restart(text: &str) -> Option<String> {
+    let (entries, _) = api::settings::run_entries::parse(text);
+    let on = run_toggle(entries.get(&("system/graphics".to_owned(), "headset".to_owned()))?)?;
+    Some(format!("system/graphics:headset={}", u8::from(on)))
+}
+
+/// A toggle's value in a run's `--set` as the game reads it (longshot-game settings_file `one_value`, then `decode`):
+/// trimmed, a whole number is on when not 0; bare `true` or `false`, in lowercase, is itself; anything else, its
+/// surrounding quotes taken off, is on for `on`, `yes` or `1` and off for `off`, `no` or `0`, in any case. Any other
+/// is no toggle (`None`): the game refuses it.
+fn run_toggle(value: &str) -> Option<bool> {
+    let value = value.trim();
+    if let Ok(n) = value.parse::<i64>() {
+        return Some(n != 0);
+    }
+    match value {
+        "true" => return Some(true),
+        "false" => return Some(false),
+        _ => {}
+    }
+    match value.trim_matches('"').to_ascii_lowercase().as_str() {
+        "on" | "yes" | "1" => Some(true),
+        "off" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
 /// How many times in a row the game is built and started again after it asked for a build over its channel
 /// (`restart` with `build`, [`crate::channel`]) and exited normally. A restart without a build is not counted, and
 /// starts the count again.
@@ -1136,6 +1171,34 @@ mod tests {
     use super::*;
     use crate::channel::Restart;
     use crate::scratch;
+
+    #[test]
+    fn a_restart_keeps_the_runs_headset_toggle_alone_as_the_game_reads_it() {
+        let kept = |text: &str| set_kept_on_restart(text);
+        assert_eq!(kept("system/graphics:headset=1,system/vr:vr_3d=1").as_deref(), Some("system/graphics:headset=1"));
+        assert_eq!(kept(" system/graphics : headset = 0 ").as_deref(), Some("system/graphics:headset=0"));
+        // (each spelling the game takes for a toggle, written as 0 or 1)
+        for (on, text) in [
+            (true, "2"),
+            (false, "-0"),
+            (true, "true"),
+            (false, "false"),
+            (true, "\"ON\""),
+            (true, "Yes"),
+            (false, "\"off\""),
+            (false, "NO"),
+        ] {
+            let want = format!("system/graphics:headset={}", u8::from(on));
+            assert_eq!(kept(&format!("system/graphics:headset={text}")), Some(want), "{text}");
+        }
+        // (no toggle for the game: nothing kept. True in capitals, quoted true and a word are no toggle's text; an
+        // escaped comma is the value's, so it is never an entry of its own on the restart)
+        for text in ["TRUE", "\"true\"", "maybe", "", "1\\,system/cheats:debug_tools=1"] {
+            assert_eq!(kept(&format!("system/graphics:headset={text}")), None, "{text}");
+        }
+        assert_eq!(kept("system/cheats:debug_tools=1"), None);
+        assert_eq!(kept(""), None);
+    }
 
     #[test]
     fn windows_launcher_uses_startup_then_current_then_default_and_standalone_stays_local() {
