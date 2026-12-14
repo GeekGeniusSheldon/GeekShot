@@ -12425,6 +12425,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                  (unsigned long long)cp->key);
         end_pass(cmd);
     }
+    if (const auto* hooks = program_hooks_now(); hooks && hooks->skips_draws(cp->key)) return;
     static const bool kHasSkipFile = [] { const char* p = getenv("RX_VK_SKIP_FILE"); return p && *p; }();
     if (lean_mode == 1) {
         if (kHasSkipFile && skip_live(cp->key)) return;   // (EvilOOT, RX_VK_SKIP_FILE)

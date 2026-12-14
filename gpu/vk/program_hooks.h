@@ -192,6 +192,7 @@ constexpr float kFactorMax = 1024.0f;
 struct Table {
     uint64_t generation = 0;
     std::vector<uint64_t> watched;   // (sorted, no repeats)
+    std::vector<uint64_t> skipped_draws;   // (sorted, no repeats)
     std::vector<Pipeline> pipelines;
     std::vector<Constant> constants;   // (sorted by program, then buffer, then word)
     std::vector<std::shared_ptr<const Curve>> curves;   // (shared: a program being translated keeps its own)
@@ -202,10 +203,13 @@ struct Table {
     std::vector<const char*> refused;   // (a reason for each hook left out, for the log)
 
     bool empty() const {
-        return watched.empty() && pipelines.empty() && constants.empty() && curves.empty() && histories.empty();
+        return watched.empty() && skipped_draws.empty() && pipelines.empty() && constants.empty() && curves.empty() &&
+               histories.empty();
     }
 
     bool is_watched(uint64_t key) const { return std::binary_search(watched.begin(), watched.end(), key); }
+
+    bool skips_draws(uint64_t key) const { return std::binary_search(skipped_draws.begin(), skipped_draws.end(), key); }
 
     /// The draw's depth bias with the hooks that match it: those by program first, then those by shape, in the list's
     /// order. True when any matched
@@ -281,6 +285,7 @@ inline uint64_t hash_on(const void* p, size_t n, uint64_t h) {
 inline const char* refuse(const GameProgramHook& h) {
     switch (h.kind) {
     case GAME_HOOK_WATCH:
+    case GAME_HOOK_SKIP_DRAWS:
         return h.program ? nullptr : "it names no program";
     case GAME_HOOK_PIPELINE:
         if (!h.by_shape && !h.program) return "it names no program";
@@ -331,6 +336,7 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l) {
         }
         switch (h.kind) {
         case GAME_HOOK_WATCH: t->watched.push_back(h.program); break;
+        case GAME_HOOK_SKIP_DRAWS: t->skipped_draws.push_back(h.program); break;
         case GAME_HOOK_PIPELINE:
             t->pipelines.push_back({h.by_shape != 0, h.by_shape ? 0 : h.program, h.shape, h.bias_constant, h.bias_slope,
                                     h.bias_clamp, h.bias_replace != 0});
@@ -365,6 +371,8 @@ inline std::shared_ptr<const Table> take(const GameProgramHookList* l) {
     t->pipelines_by_program = std::any_of(t->pipelines.begin(), t->pipelines.end(), [](const Pipeline& p) { return !p.by_shape; });
     std::sort(t->watched.begin(), t->watched.end());
     t->watched.erase(std::unique(t->watched.begin(), t->watched.end()), t->watched.end());
+    std::sort(t->skipped_draws.begin(), t->skipped_draws.end());
+    t->skipped_draws.erase(std::unique(t->skipped_draws.begin(), t->skipped_draws.end()), t->skipped_draws.end());
     // (stable: two hooks on one word both apply, in the list's order)
     std::stable_sort(t->constants.begin(), t->constants.end(), [](const Constant& a, const Constant& b) {
         return a.program != b.program ? a.program < b.program : a.buffer != b.buffer ? a.buffer < b.buffer : a.word < b.word;

@@ -1,13 +1,14 @@
 //! What a native system mod reaches past the script API (the cheats mod): each
 //! call refuses any mod that is not a system mod.
 //!
-//! - memory written and read at once, in order (a cheat's writes land in the frame they run, never queued), every
-//!   write journaled as a script's is;
+//! - memory written and read at once, in order (a cheat's writes land in the frame they run, never queued),
+//!   ordinary writes journaled as a script's are, temporary object overrides journaled as live effects;
 //! - the main module's and the heap's bases and the main module's code end (a cheat's addresses are relative to them);
 //! - the player's buttons as raw `HidNpadButton` bits (the order Atmosphere's cheats test);
 //! - the game's build id, and whether mods were on at the start (Safe start: off);
 //! - the other mods' `cheats/` files, listed;
-//! - handlers on the game's hook sites its manifest lists ([`ModApi::site_handler`]), and the log.
+//! - handlers on the game's hook sites its manifest lists ([`ModApi::site_handler`]), and the log;
+//! - draw suppression by graphics program key ([`ModGfx::skip_draws`]).
 //!
 //! And, for any built-in mod, `longshot/gfx`'s output effects over the shaders it carries and its `gfx.programs` hooks
 //! ([`ModApi::gfx`]): the script API's own code, a script mod's checks.
@@ -202,6 +203,26 @@ impl ModApi<'_> {
         self.services.memory_write_now(self.main, self.id, address, data)
     }
 
+    /// Override a byte on a live object. On unload, restore it only if the caller still identifies the same
+    /// object in the same playthrough and the byte still holds this override. End it with `journal().done(key)` when the object
+    /// goes away or the mod takes the override down itself.
+    pub fn memory_override_byte(
+        &mut self,
+        address: u64,
+        before: u8,
+        after: u8,
+        still_current: impl FnOnce(&Services) -> bool + Send + 'static,
+    ) -> ApiResult<crate::journal::LiveKey> {
+        self.system_only("a live memory override")?;
+        let serial = self.services.storage.get_mut().save_serial();
+        self.services.memory_replace_byte(address, before, after)?;
+        Ok(self.services.live_add(self.main, self.id, "live memory override".into(), move |services, _| {
+            if services.storage.borrow().save_serial() == serial && still_current(services) {
+                let _ = services.memory_replace_byte(address, after, before);
+            }
+        }))
+    }
+
     /// Bytes of the game's memory read now (a system mod's only).
     pub fn memory_read_now(&mut self, address: u64, out: &mut [u8]) -> ApiResult<()> {
         self.system_only("memory read at once")?;
@@ -307,6 +328,13 @@ impl ModGfx<'_, '_> {
         self.api.require(Permission::GfxSeen)?;
         let a = &mut *self.api;
         a.services.program_watch(a.main, a.id, program)
+    }
+
+    /// Omit the programs' graphics draws until their hooks are released or the system mod stops.
+    /// A failed batch adds no hooks. Dispatches still run, but can read a skipped draw's missing output.
+    pub fn skip_draws(&mut self, programs: &[u64]) -> ApiResult<Vec<Handle>> {
+        self.api.system_only("skipping graphics draws")?;
+        self.api.services.program_skip_draws(self.api.main, self.api.id, programs)
     }
 
     /// `gfx.programs.seen(program, presents)` (`gfx.seen`).

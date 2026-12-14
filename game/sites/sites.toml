@@ -4257,6 +4257,13 @@ builds.e0f3ccfa = { data = 0x84e42540 }
 [[location]]
 name = "turf.resourceVtable"      # (the turf resource's class: the first word of the area's turf resource)
 builds.e0f3ccfa = { data = 0x84b43228 }
+# The fluid effects system mod's game data.
+[[location]]
+name = "fluidEffects.root"
+builds.e0f3ccfa = { data = 0x84e5e258 }
+[[location]]
+name = "fluidEffects.managerVtable"
+builds.e0f3ccfa = { data = 0x84baa238 }
 # the game's state and flags (game_core::state, game_core::flags)
 [[location]]
 name = "state.eventMgr"           # (the event manager's holder)

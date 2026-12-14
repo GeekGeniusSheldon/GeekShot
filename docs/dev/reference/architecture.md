@@ -907,8 +907,15 @@ The game side keeps the hooks (`api::services::gfx_programs`) and publishes them
    changed twice), a hook the renderer refuses is logged with why and left out; a table stays alive 16 generations
    after it was current, for a draw that took it.
 4. **The kinds.** A *watch*: each draw and dispatch marks its program's last present; once a present the renderer hands
-   the presents since each watched program's last draw to `game_programs_seen`. A *pipeline* hook: a depth bias, by
-   program or by the targets' shape, added to the game's (or in its place); the renderer adds no shadow bias of its own (the Shadows system mod's are
+   the presents since each watched program's last draw to `game_programs_seen`. A *draw skip*: a native system mod's
+   `gfx().skip_draws(&programs)` call registers a batch of draw skips (renderer ABI 107). Each lasts until its hook is
+   released or the mod stops. The draw path checks it after recording watches. Compute dispatches still run,
+   but a later draw or dispatch can read a target the skipped draw would have written. Check those dependencies
+   for each program before suppressing it. For the 12 ground-mist programs verified by the Fluid effects system
+   mod, hiding mist leaves fluid simulation and simulated turf running. The mod retries the batch while
+   Hide ground mist is on and slots are unavailable.
+   A *pipeline* hook: a depth bias, by program or by the targets' shape, added to the game's (or in its place); the
+   renderer adds no shadow bias of its own (the Shadows system mod's are
    hooks by shape: the characters' maps, square and depth only up to 768; the sun's past 4096, or past 768 when set). A
    *constant* hook: one float word of a program's uniform buffer (3 to 18) scaled in the stream copy the GPU reads
    (`uniform_range`, as the Grass distance row's), only where it is positive and finite. An *after-draw* effect is a

@@ -98,6 +98,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("fps_counter_position", "&opts.fps_corner"),
     ("fps_counter_size", "&opts.fps_size"),
     ("fps_graph_slowmo", "game:FPS_COUNTER"), // (new: the graph's hidden slow motion, a developer's check)
+    ("fluid_simulation_off", "game:FLUID_EFFECTS"),
     ("fog_ground_absorption", "&profiles[ground][absorption]"),
     ("fog_ground_emission", "&profiles[ground][emission]"),
     ("fog_ground_emission_percent", "&profiles[ground][emission]"),
@@ -145,6 +146,7 @@ const FROZEN: &[(&str, &str)] = &[
     ("ground_detail_distance", "game:DETAIL"),
     ("shadow_distance", "game:SHADOWS"),
     ("grass_distance", "&opts.grass_distance"),
+    ("ground_mist_off", "game:FLUID_EFFECTS"),
     ("save_autosaves", "game:SAVE_SLOTS"), // (new with the save slots system mod, 2026-11-29)
     ("sim_turf_actor_blades", "&turf_density"),
     ("sim_turf_actor_fade_start", "&turf_fade_start"),

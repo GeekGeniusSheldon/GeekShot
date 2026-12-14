@@ -220,6 +220,9 @@ struct MkwUiOutput;
 // opaque world is lit.
 #define GAME_HOOK_WORLD 6
 
+// A program's graphics draws omitted.
+#define GAME_HOOK_SKIP_DRAWS 7
+
 // A `GameTargetShape` field that matches anything.
 #define GAME_HOOK_ANY 4294967295
 

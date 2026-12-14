@@ -3,7 +3,7 @@
 //! a program's draws (`afterDraw`: `gfx.afterdraw` and `gfx.shader`; an [`Effect`](super::gfx) of the gfx service's,
 //! at [`EffectPoint::AfterDraw`]), a depth bias (`overridePipeline`: `gfx.pipeline`), a curve in place of a tone map
 //! fit's in the programs of its shape (`patchCurve`: `gfx.curve`; matched by content, not by key) and a uniform-buffer
-//! word scaled (`scaleConstant`: `gfx.constants`).
+//! word scaled (`scaleConstant`: `gfx.constants`). Native system mods can also skip a program's graphics draws.
 //!
 //! The hooks are kept here and published whole to the renderer through [`ProgramSink`] (`longshot-game::programs`)
 //! at the frame's end when any changed; the renderer reports the watched programs back once a present. The renderer
@@ -330,6 +330,43 @@ impl Services {
             ProgramHookKind::Watch { program },
             format!("a watch on program {program:016x}"),
         )
+    }
+
+    /// Omit the programs' graphics draws as a batch for as long as a native system mod holds the hooks.
+    pub(crate) fn program_skip_draws(&self, main: &MainThread, id: &ModId, programs: &[u64]) -> ApiResult<Vec<Handle>> {
+        self.sink_ok()?;
+        if programs.contains(&0) {
+            return Err(ApiError::argument("a draw skip needs a nonzero program key"));
+        }
+        {
+            // Check the whole batch before registering anything. A retry while the table is full does no journal work.
+            let g = self.programs.borrow();
+            if programs.len() > HOOKS_MAX - g.hooks.len() {
+                return Err(ApiError::limit("the mods' program hooks have too few free slots"));
+            }
+            if programs.len() > HOOKS_PER_MOD - g.hooks.count_of(id) {
+                return Err(ApiError::limit("the mod has too few free program hooks"));
+            }
+        }
+        let mut hooks = Vec::with_capacity(programs.len());
+        for &program in programs {
+            let hook = self.program_hook_add(
+                main,
+                id,
+                ProgramHookKind::SkipDraws { program },
+                format!("draws of program {program:016x} skipped"),
+            );
+            match hook {
+                Ok(hook) => hooks.push(hook),
+                Err(e) => {
+                    for hook in hooks {
+                        self.program_hook_release(id, hook);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(hooks)
     }
 
     /// `gfx.programs.seen`.

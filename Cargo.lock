@@ -3340,6 +3340,7 @@ dependencies = [
  "sysmod-cheats",
  "sysmod-controls",
  "sysmod-detail",
+ "sysmod-fluid-effects",
  "sysmod-grass",
  "sysmod-hdr",
  "sysmod-heart-alert",
@@ -6649,6 +6650,15 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
+]
+
+[[package]]
+name = "sysmod-fluid-effects"
+version = "0.1.0"
+dependencies = [
+ "api",
+ "game-core",
+ "game-sites",
 ]
 
 [[package]]

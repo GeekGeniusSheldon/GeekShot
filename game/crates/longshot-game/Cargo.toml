@@ -36,6 +36,7 @@ sysmod-hdr.workspace = true
 sysmod-detail.workspace = true
 sysmod-heart-alert.workspace = true
 sysmod-grass.workspace = true
+sysmod-fluid-effects.workspace = true
 sysmod-scene.workspace = true
 sysmod-shadows.workspace = true
 sysmod-prompts.workspace = true

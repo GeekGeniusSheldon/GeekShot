@@ -1,0 +1,30 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/fluid-effects"
+name = "Fluid effects"
+version = "1.0.0"
+description = "Controls the game's fluid simulation and the visibility of low ground mist."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["memory.read", "memory.write"]
+system = { enabled = "always" }
+
+[[settings]]
+id = "fluid_simulation_off"
+type = "toggle"
+label = "Turn off fluid simulation"
+help = "Stops the game's fluid simulation, including the fluid effects on the original simulated turf and the ground mist."
+default = false
+store = "options"
+presetExempt = true
+place = { tab = "graphics", section = "detail", before = "fog_settings" }
+
+[[settings]]
+id = "ground_mist_off"
+type = "toggle"
+label = "Hide ground mist"
+help = "A visual-only option that hides the low ground-mist effect. Its fluid simulation and simulated turf keep running."
+default = false
+store = "options"
+presetExempt = true
+place = { tab = "graphics", section = "detail", after = "fluid_simulation_off" }

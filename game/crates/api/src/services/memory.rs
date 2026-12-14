@@ -203,6 +203,22 @@ impl Services {
         Ok(())
     }
 
+    /// A live override and its undo both recheck the mapping and the value they mean to replace.
+    pub(super) fn memory_replace_byte(&self, address: u64, before: u8, after: u8) -> ApiResult<()> {
+        self.memory_check(i64::try_from(address).unwrap_or(-1), 1, true)?;
+        let Some(m) = self.hosts().memory else {
+            return Err(refuse(address, 1, "unmapped", "is not mapped"));
+        };
+        let mut current = [0];
+        if !m.copy_out(address, &mut current) || current[0] != before {
+            return Err(ApiError::not_available("the expected live byte"));
+        }
+        if !m.copy_in(address, &[after]) {
+            return Err(refuse(address, 1, "unmapped", "has no memory behind it now"));
+        }
+        Ok(())
+    }
+
     /// The bytes at a guest address read now, for a system mod (checked as `memory.read` checks them).
     pub fn memory_read_now(&self, address: u64, out: &mut [u8]) -> ApiResult<()> {
         let len = i64::try_from(out.len()).unwrap_or(i64::MAX);

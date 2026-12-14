@@ -465,6 +465,11 @@ pub enum ProgramHookKind {
         /// Its key.
         program: u64,
     },
+    /// Omit a program's graphics draws while the hook is live.
+    SkipDraws {
+        /// Its key.
+        program: u64,
+    },
     /// A depth bias on the draws it matches (`gfx.programs.overridePipeline`): Vulkan's constant, slope and clamp
     /// factors, added to the game's or (`replace`) in their place.
     Pipeline {

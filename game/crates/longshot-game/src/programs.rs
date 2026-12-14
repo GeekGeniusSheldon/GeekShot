@@ -25,6 +25,8 @@ pub const GAME_HOOK_HISTORY: u32 = 5;
 /// Which program is the world's lighting composite (`system/scene`'s), by which the renderer's ray tracing knows the
 /// opaque world is lit.
 pub const GAME_HOOK_WORLD: u32 = 6;
+/// A program's graphics draws omitted.
+pub const GAME_HOOK_SKIP_DRAWS: u32 = 7;
 /// A `GameTargetShape` field that matches anything.
 pub const GAME_HOOK_ANY: u32 = 0xFFFF_FFFF;
 
@@ -165,6 +167,7 @@ fn entry(h: &ProgramHook, owner: *const c_char) -> GameProgramHook {
     };
     match &h.kind {
         ProgramHookKind::Watch { program } => (e.kind, e.program) = (GAME_HOOK_WATCH, *program),
+        ProgramHookKind::SkipDraws { program } => (e.kind, e.program) = (GAME_HOOK_SKIP_DRAWS, *program),
         ProgramHookKind::Pipeline { draws, constant, slope, clamp, replace } => {
             e.kind = GAME_HOOK_PIPELINE;
             match draws {
@@ -353,13 +356,14 @@ mod tests {
                     ProgramHookKind::Curve { find: Arc::clone(&find), weights: [0.3, 0.6, 0.1], ops: Arc::clone(&ops) },
                 ),
                 hook(4, ProgramHookKind::Constant { program: 9, buffer: 3, word: 46, factor: 2.0, power: -1 }),
+                hook(5, ProgramHookKind::SkipDraws { program: 10 }),
             ],
             0,
         );
         assert_eq!(p.list.generation, 3);
-        assert_eq!(p.list.count, 4);
-        // SAFETY: four entries, as made.
-        let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 4) };
+        assert_eq!(p.list.count, 5);
+        // SAFETY: five entries, as made.
+        let e = unsafe { core::slice::from_raw_parts(p.list.hooks, 5) };
         assert_eq!((e[0].kind, e[0].program), (GAME_HOOK_WATCH, 7));
         assert_eq!(
             (e[1].kind, e[1].by_shape, e[1].shape.colors, e[1].shape.depth, e[1].shape.square),
@@ -369,6 +373,7 @@ mod tests {
         assert_eq!((e[2].kind, e[2].curve_find, e[2].curve_find_count), (GAME_HOOK_CURVE, find.as_ptr(), 2));
         assert_eq!((e[2].curve_weights, e[2].curve_ops, e[2].curve_op_count), ([0.3, 0.6, 0.1], ops.as_ptr(), 3));
         assert_eq!((e[3].kind, e[3].buffer, e[3].word, e[3].factor, e[3].power), (GAME_HOOK_CONSTANT, 3, 46, 2.0, -1));
+        assert_eq!((e[4].kind, e[4].program), (GAME_HOOK_SKIP_DRAWS, 10));
     }
 
     #[test]
