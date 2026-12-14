@@ -26,6 +26,7 @@ pub mod download;
 pub mod emulators;
 pub mod error;
 pub mod files;
+pub mod gamebanana;
 mod gamedata;
 mod handle;
 pub mod hash;
@@ -52,6 +53,7 @@ pub mod service;
 pub mod sources;
 pub mod testing_game;
 pub mod tier;
+pub mod unpack;
 mod zip;
 
 use std::ffi::OsString;
@@ -145,14 +147,27 @@ pub const USAGE: &str = "usage: Longshot.exe [--profile DIR] [--output text|json
     update [id] [--refresh]             one mod, or every mod with an update
     remove <id | mods/folder> [--all-profiles] [--keep-files]
                                         (a mod of your own: its files in mods/ deleted, unless --keep-files)
-    add <file.lsmod | folder> [--plan] [--replace]
+    add <file.lsmod | file.zip | file.rar | file.7z | folder> [--plan] [--replace [ID]]
                                         a mod of your own, copied into the profile's mods/ (--plan: only say
-                                        what it adds; --replace: over a mod of the same id, its grants dropped)
-    import <folder | file.zip> [--name NAME]
+                                        what it adds; --replace ID: over the profile's mod ID, its grants dropped;
+                                        a bare --replace: over any)
+    import <folder | file.zip | file.rar | file.7z> [--name NAME] [--plan] [--replace [ID]]...
                                         emulator mods (romfs, exefs, or atmosphere/exefs_patches/<name>;
-                                        four folders deep) converted into the profile's mods/
-                                        (--name: the one mod's name)
+                                        four folders deep) converted into the profile's mods/, over the
+                                        profile's mods of their ids (--name: the one mod's name; --plan: only
+                                        say what it adds; --replace ID: over that mod alone, its grants dropped)
     emulators                           the emulators here and their mods for this game (mod import one)
+    gamebanana on | off | status        GameBanana's mods offered here (off until turned on, for this PC)
+    gamebanana search [words] [--sort default|most_downloaded|most_liked|popular|newest|updated] [--page N]
+                                        the game's mods on GameBanana (no words: its browse list)
+    gamebanana details <mod>            a GameBanana mod's page: its texts, pictures and files
+    gamebanana install <mod> <file> [--mod ID] [--plan] [--replace [ID]]... [--sha256 ID=HASH]...
+                                        a file of it downloaded, the mods in it added to the profile's mods/
+                                        with where they came from (--mod: only that one of a file of several;
+                                        --sha256: the plan's hashes, refused when the file changed since)
+    gamebanana updates                  the profile's GameBanana mods with newer files there
+    gamebanana adopt <id> <mod> <file>  the profile's mod <id> recorded as from that file of that GameBanana mod,
+                                        once the file is found to hold it with the same files
     gc [--dry-run]                      the store's versions no profile uses, removed
     save-progress <slot> [language]     a save slot's Progress lines and what each is in that save (the lines in
                                         full with --output json); refused while the game plays the profile
@@ -213,6 +228,7 @@ fn dispatch(command: &str, rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out)
         "asset" => cmd::asset::run(rest, cx, out),
         "serve" => cmd::serve::run(rest, cx, out),
         "source" => cmd::source::run(rest, cx, out),
+        "gamebanana" => cmd::gamebanana::run(rest, cx, out),
         "show" => cmd::show::run(rest, cx, out),
         "install" => cmd::install::run(Op::Install, rest, cx, out),
         "update" => cmd::install::run(Op::Update, rest, cx, out),

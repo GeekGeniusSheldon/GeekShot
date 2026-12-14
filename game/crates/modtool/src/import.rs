@@ -57,53 +57,53 @@ impl Converted {
     }
 
     fn write_with(&self, to: &Path, free: Option<u64>) -> Result<String, OpError> {
+        let (staged, hash) = self.stage_with(to, free)?;
+        staged.put()?;
+        Ok(hash)
+    }
+
+    /// [`Self::write`]'s folder written beside `to` and hashed, not yet in its place: its content hash, and the
+    /// folder [`crate::service::Staged::put`] puts there.
+    pub(crate) fn stage(&self, to: &Path) -> Result<(crate::service::Staged, String), OpError> {
+        self.stage_with(to, game_files::disk::free_bytes(to))
+    }
+
+    fn stage_with(&self, to: &Path, free: Option<u64>) -> Result<(crate::service::Staged, String), OpError> {
         if let Some(free) = free.filter(|&f| f < self.size) {
             return Err(OpError::new(
                 "no_space",
                 format!("{}: {} bytes to copy, {free} free on its disk", to.display(), self.size),
             ));
         }
-        let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let parent = to.parent().ok_or_else(|| fail(to, "no folder above it"))?;
         std::fs::create_dir_all(parent).map_err(|e| fail(parent, e))?;
-        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let tag = format!(".{name}.{}-{stamp}", std::process::id());
-        let (new, old) = (parent.join(format!("{tag}.importing")), parent.join(format!("{tag}.replaced")));
         // (made new: a folder already there is not this import's, and is left alone)
+        let new = build_core::fsx::temporary(to);
         std::fs::create_dir(&new).map_err(|e| fail(&new, e))?;
-        let checked = self.copy_into(&new).and_then(|()| {
-            crate::hash::of_dir(&new).map_err(|e| OpError::new("failed", format!("{}: {e}", to.display())))
-        });
-        let hash = match checked {
-            Ok(h) => h,
-            Err(e) => {
-                let _ = build_core::fsx::remove_tree(&new);
-                return Err(e);
-            }
-        };
-        let had = to.exists();
-        if had {
-            std::fs::rename(to, &old).map_err(|e| fail(to, e))?;
-        }
-        if let Err(e) = std::fs::rename(&new, to) {
-            if had {
-                let _ = std::fs::rename(&old, to);
-            }
-            let _ = build_core::fsx::remove_tree(&new);
-            return Err(fail(to, e));
-        }
-        // (the new mod is in place: an old folder that will not go is kept and said, never this import's failure)
-        if had {
-            crate::service::writable(&old);
-            if let Err(e) = build_core::fsx::remove_tree(&old) {
-                eprintln!("mods: {} replaced; its old files are kept in {}: {e}", to.display(), old.display());
-            }
-        }
-        Ok(hash)
+        let staged = crate::service::Staged::new(new.clone(), to);
+        self.copy_into(&new)?;
+        let hash = crate::hash::of_dir(&new).map_err(|e| OpError::new("failed", format!("{}: {e}", to.display())))?;
+        Ok((staged, hash))
     }
 
     /// Its files streamed into new files under `dir` (writable, whatever the source's attributes: `fs::copy` keeps a
     /// read-only one on Windows), then its `mod.toml`.
+    /// The content hash [`Self::write`] would give its folder, read from the files where they are (nothing written):
+    /// a plan's, so a mod pack can pin an emulator mod it has not installed.
+    pub fn hash(&self) -> Result<String, OpError> {
+        use content::archive::Digest as _;
+        let mut buf = vec![0u8; 1 << 16];
+        let mut digests: Vec<(&str, String)> = Vec::with_capacity(self.files.len() + 1);
+        for (rel, from) in &self.files {
+            if crate::files::ships(rel) {
+                let (h, _) = crate::hash::of_file(from, &mut buf).map_err(|e| fail(from, e))?;
+                digests.push((rel, h));
+            }
+        }
+        digests.push((api::manifest::file::NAME, format!("{:x}", content::archive::Sha256::digest(&self.manifest))));
+        Ok(mods_stamp::tree_hash_of_digests(digests.iter().map(|(r, h)| (*r, h.as_str()))))
+    }
+
     fn copy_into(&self, dir: &Path) -> Result<(), OpError> {
         for (rel, from) in &self.files {
             let p = dir.join(rel);

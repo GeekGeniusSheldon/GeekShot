@@ -191,7 +191,13 @@ pub fn edit_lock(profile: &Path) -> Result<EditGuard> {
 
 /// The profile at `dir` read, changed by `f` and written back (only when `f` changed it), all under its edit lock.
 pub fn edit<T>(dir: &Path, f: impl FnOnce(&mut Profile) -> Result<T>) -> Result<T> {
-    let _lock = edit_lock(dir)?;
+    let lock = edit_lock(dir)?;
+    edit_held(dir, &lock, f)
+}
+
+/// [`edit`] by a caller that holds the profile's edit lock already (`_held`, from [`edit_lock`]): a check, the files'
+/// change and the profile's under one lock, none taking it again.
+pub fn edit_held<T>(dir: &Path, _held: &EditGuard, f: impl FnOnce(&mut Profile) -> Result<T>) -> Result<T> {
     let mut p = Profile::read(dir)?;
     let before = p.to_text();
     let out = f(&mut p)?;
@@ -393,6 +399,14 @@ impl Entry {
                 self.members.retain(|(k, _)| k != "version" && k != "hash");
                 put(&mut self.members, "path", raw(json_string(path)));
             }
+        }
+    }
+
+    /// The key `key` set to `value` in its place (after the others when new), or taken out (`None`).
+    pub fn set_value(&mut self, key: &str, value: Option<&serde_json::Value>) {
+        match value {
+            Some(v) => put(&mut self.members, key, raw(serde_json::to_string(v).unwrap_or_else(|_| "null".into()))),
+            None => self.members.retain(|(k, _)| k != key),
         }
     }
 
@@ -958,7 +972,8 @@ impl Trust {
         &self,
         open: impl FnMut(&Path, bool) -> std::io::Result<F>,
     ) -> Result<()> {
-        let data = self.text.as_deref().unwrap_or_default();
+        // (no file and nothing set: none written, never an empty one, which the loader warns is no list)
+        let Some(data) = self.text.as_deref() else { return Ok(()) };
         launcher_profile::write_file_in_place_by(&self.path, data, open).map_err(|e| ProfileError::io(&self.path, e))
     }
 }

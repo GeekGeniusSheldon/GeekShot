@@ -48,6 +48,9 @@ install its exact version from Longshot Mods into your pack instead.
 - To share your settings choices, add `--presets` at export. Inspect the `presets` in the check result before
   sharing, especially free text. Leave out anything personal. Never include game files, saves, keys, compiled
   programs or anything made from the game. Only bundle a mod if its licence allows sharing it.
+- A mod you installed from GameBanana travels as a pin to its file there, not as a bundle: the player's builder
+  downloads it and checks it is the same files. Keep that file up on GameBanana while the pack uses it; a file
+  archived or removed leaves that mod missing from new installs.
 - Use `--check-index` with `export` or `check` to reject bundles and outside sources. Passing the local format
   check alone cannot establish ownership, availability, withdrawal or compatibility with all published releases.
   The index checks those separately.

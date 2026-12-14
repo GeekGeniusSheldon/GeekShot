@@ -18,8 +18,21 @@ impl Args {
     /// or `--out=FILE`) named. Anything else starting with `-` is a usage error, as is an argument that is not
     /// Unicode. `--` ends the options.
     pub fn parse(command: &str, raw: &[OsString], switches: &[&'static str], valued: &[&'static str]) -> Result<Self> {
+        Self::parse_with(command, raw, switches, valued, &[])
+    }
+
+    /// [`Self::parse`], with options that take a value or none (`either`): the next argument is its value unless
+    /// there is none or it starts with `-` (`--replace ID`, or a bare `--replace` last), when it is a switch;
+    /// `--opt=VALUE` always gives one.
+    pub fn parse_with(
+        command: &str,
+        raw: &[OsString],
+        switches: &[&'static str],
+        valued: &[&'static str],
+        either: &[&'static str],
+    ) -> Result<Self> {
         let mut out = Self::default();
-        let mut rest = raw.iter();
+        let mut rest = raw.iter().peekable();
         let mut options = true;
         while let Some(a) = rest.next() {
             let a = a.to_str().ok_or_else(|| {
@@ -43,6 +56,16 @@ impl Args {
                     return Err(Error::Usage(format!("mod {command}: {name} takes no value")));
                 }
                 out.switches.push(s);
+            } else if let Some(&o) = either.iter().find(|&&o| o == name) {
+                let next = rest.peek().and_then(|v| v.to_str()).filter(|v| !v.starts_with('-'));
+                match (inline, next) {
+                    (Some(v), _) => out.values.push((o, v.to_owned())),
+                    (None, Some(v)) => {
+                        out.values.push((o, v.to_owned()));
+                        rest.next();
+                    }
+                    (None, None) => out.switches.push(o),
+                }
             } else if let Some(&v) = valued.iter().find(|&&v| v == name) {
                 let value = match inline {
                     Some(v) => v.to_owned(),
@@ -103,6 +126,18 @@ mod tests {
         assert!(a.has("--check"));
         assert_eq!(a.value("--out"), Some("g"));
         assert_eq!(a.values("--out").collect::<Vec<_>>(), ["f", "g"]);
+    }
+
+    #[test]
+    fn an_option_of_either_kind_takes_the_next_argument_unless_it_is_an_option_or_none() {
+        let parse = |v: &[&str]| Args::parse_with("t", &os(v), &["--plan"], &[], &["--replace"]).unwrap();
+        let a = parse(&["f", "--replace", "a/b", "--replace=c/d", "--replace", "--plan"]);
+        assert_eq!((a.values("--replace").collect::<Vec<_>>(), a.has("--replace")), (vec!["a/b", "c/d"], true));
+        let a = parse(&["f", "--replace"]);
+        assert_eq!(
+            (a.plain.as_slice(), a.has("--replace"), a.value("--replace")),
+            (["f".to_owned()].as_slice(), true, None)
+        );
     }
 
     #[test]

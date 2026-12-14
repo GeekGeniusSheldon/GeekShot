@@ -48,6 +48,9 @@ miniz_oxide.workspace = true
 # (a git release fetched as its host's archive of the commit, a .tar.gz: no git needed to install it)
 flate2.workspace = true
 tar.workspace = true
+# (a mod downloaded or given as a RAR or a 7z: GameBanana's files, `mod add` and `mod import`)
+rar-reader.workspace = true
+sevenz-rust2.workspace = true
 # (mod check and mod vendor: a module's imports, the API members it uses and the names it binds, read by the game
 # compiler's parser; mod vendor: where a package import leads, found with oxc's resolver)
 oxc_allocator.workspace = true
@@ -83,6 +86,8 @@ content = { workspace = true, features = ["testkit"] }
 re-index = { workspace = true, features = ["testkit"] }
 # (the flag name list against the game's hash and its doc: tests/flag_names.rs)
 regex.workspace = true
+# (the tests' 7z archives, written with its writer)
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 
 [lints]
 workspace = true

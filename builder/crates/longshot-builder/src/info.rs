@@ -36,7 +36,9 @@ pub const PROTOCOL: u32 = 2;
 /// `streamline`: `build --streamline on|off` writes the profile's choice of NVIDIA Streamline, and a build of a profile
 /// that takes it (its licenses' receipt at this builder's pin, DLSS, Windows) puts Streamline's runtime beside the game.
 /// `dev_runtime`: `dev runtime` (a build, a copy, `--prepare-only`, `--give-back`: docs/dev/reference/build.md).
-pub const BUILDER_CAPABILITIES: [&str; 14] = [
+/// `gamebanana`: `mod gamebanana` (GameBanana's mods searched and installed with their origin, a RAR or 7z unpacked by
+/// `mod add`/`mod import`) and packs' `gamebanana` pins (docs/dev/reference/mod-ops.md, "GameBanana").
+pub const BUILDER_CAPABILITIES: [&str; 15] = [
     "play",
     "profiles",
     "fetch",
@@ -51,6 +53,7 @@ pub const BUILDER_CAPABILITIES: [&str; 14] = [
     "streamline",
     "steam-art",
     "dev_runtime",
+    "gamebanana",
 ];
 
 /// Who is asked: this program and what it carries.

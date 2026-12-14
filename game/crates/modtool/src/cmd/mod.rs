@@ -8,6 +8,7 @@ pub(crate) mod data;
 pub(crate) mod doctor;
 pub(crate) mod format;
 pub(crate) mod game_test;
+pub(crate) mod gamebanana;
 pub(crate) mod init;
 pub(crate) mod install;
 pub(crate) mod live;

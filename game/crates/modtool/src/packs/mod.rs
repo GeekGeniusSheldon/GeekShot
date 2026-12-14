@@ -128,8 +128,12 @@ pub(crate) fn run(command: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mu
         "fits" => versions::fits(cx, &dir, &a, words)?,
         "check" => {
             let p = disk::file(Path::new(arg()?), a.has("--check-index"))?;
-            versions::check(cx, &p, &a)?;
-            p.summary()
+            let unchecked = versions::check(cx, &p, &a)?;
+            let mut v = p.summary();
+            if !unchecked.is_empty() {
+                v["unchecked"] = json!(unchecked);
+            }
+            v
         }
         "search" | "show" => catalog::search(cx, &a, words, verb == "show")?,
         "list" => catalog::list(cx, &dir, &a, out)?,
@@ -154,11 +158,16 @@ pub(crate) fn run(command: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mu
         }
         "set" | "reset" => {
             let folder = pack()?;
+            // (GameBanana's files fetched before the locks: see merge::prefetch)
+            let prefetched = match (verb == "reset").then(|| disk::release(&folder)) {
+                Some(Ok(p)) => merge::prefetch(cx, &dir, &folder, &p, &a, verb),
+                _ => merge::Prefetched::default(),
+            };
             let _guard = disk::lock(&dir)?;
             let _save = disk::saves_lock(&folder)?;
             if verb == "reset" {
                 let p = disk::release(&folder)?;
-                merge::apply(cx, &dir, &folder, &p, &a, "reset", "")?
+                merge::apply(cx, &dir, &folder, &p, &a, merge::Op { verb, source: "", prefetched })?
             } else {
                 let _edit = profile::edit_lock(&folder)?;
                 let mut data = metadata(&folder)?;
@@ -186,29 +195,38 @@ pub(crate) fn run(command: &str, args: &[OsString], cx: &BuilderCx<'_>, out: &mu
             if a.value("--sha256").is_some_and(|s| s != p.hash) {
                 return Err(failed("the pack changed since review"));
             }
-            let _guard = if verb == "plan" { None } else { Some(disk::lock(&dir)?) };
-            let matches = disk::matching(&dir, &p.manifest.id)?;
-            let folder = if let Some(name) = a.value("--pack") {
-                if verb == "install" {
-                    return Err(failed("use update to change a pack"));
-                }
-                resolve(&dir, name)?
-            } else if verb != "install"
-                && matches.len() == 1
-                && !a.has("--copy")
-                && (verb == "update"
-                    || metadata(&matches[0])?["origin"]["version"].as_str().and_then(versions::number)
-                        < versions::number(&p.manifest.version))
-            {
-                matches[0].clone()
-            } else {
-                if verb == "update" || verb == "install" && !matches.is_empty() && !a.has("--copy") {
-                    return Err(failed("choose update --pack FOLDER or install --copy"));
-                }
-                disk::available(&dir, &p.manifest.id.replace('/', "."))?
+            let choose = || -> Result<(Vec<PathBuf>, PathBuf)> {
+                let matches = disk::matching(&dir, &p.manifest.id)?;
+                let folder = if let Some(name) = a.value("--pack") {
+                    if verb == "install" {
+                        return Err(failed("use update to change a pack"));
+                    }
+                    resolve(&dir, name)?
+                } else if verb != "install"
+                    && matches.len() == 1
+                    && !a.has("--copy")
+                    && (verb == "update"
+                        || metadata(&matches[0])?["origin"]["version"].as_str().and_then(versions::number)
+                            < versions::number(&p.manifest.version))
+                {
+                    matches[0].clone()
+                } else {
+                    if verb == "update" || verb == "install" && !matches.is_empty() && !a.has("--copy") {
+                        return Err(failed("choose update --pack FOLDER or install --copy"));
+                    }
+                    disk::available(&dir, &p.manifest.id.replace('/', "."))?
+                };
+                Ok((matches, folder))
             };
+            // (GameBanana's files fetched before the locks, into the folder chosen as it is now: see merge::prefetch)
+            let prefetched = match (verb != "plan").then(choose) {
+                Some(Ok((_, folder))) => merge::prefetch(cx, &dir, &folder, &p, &a, verb),
+                _ => merge::Prefetched::default(),
+            };
+            let _guard = if verb == "plan" { None } else { Some(disk::lock(&dir)?) };
+            let (matches, folder) = choose()?;
             let _save = if verb == "update" { Some(disk::saves_lock(&folder)?) } else { None };
-            let mut result = merge::apply(cx, &dir, &folder, &p, &a, verb, &source)?;
+            let mut result = merge::apply(cx, &dir, &folder, &p, &a, merge::Op { verb, source: &source, prefetched })?;
             result["withdrawn"] = json!(withdrawn);
             if let Some(ids) = result["withdrawn_mods"].as_array_mut() {
                 for id in withdrawn_mods {

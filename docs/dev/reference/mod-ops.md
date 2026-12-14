@@ -110,12 +110,87 @@ local paths. The game draws them as opaque images and never fetches anything its
 | `remove` | `id` (or a folder of `mods/` no entry names), *`all_profiles`* (bool; not from the game), *`keep_files`* (bool) | `{id, profiles, deleted}`: a mod of the profile's own folder has its files deleted unless `keep_files`; a folder: `{id: null, path, profiles: [], deleted}` | yes |
 | `set_mods` | `mods`: `[{id, on}]`, the profile's mods in their new order | the profile's mods | yes |
 | `request_trust` | `id`, *`permissions`* (names to grant), *`confirmed`* (bool: the asker's own prompt was accepted; never the game's), *`sha256`* (the content hash shown; needed with `confirmed`) | `{accepted}`; `content_changed` when the files are not `sha256` | yes |
-| `add_file` | `path`: a local `.lsmod`, `.zip` or mod folder, *`plan`*, *`replace`* (bool) | `{id, version, sha256, replaced, grants_dropped, code, restart}`: copied into the profile's `mods/`; over a mod of the same id `refused` without `replace`, and a replace with other content drops its grants (`profile.json`'s `granted`, `trust.json`'s entry). With `plan`, only `{id, version, sha256, replaces, same_content, code, permissions}` | no |
-| `import` | `path`: a folder (emulator mods up to four folders deep) or a `.zip`, *`name`* (the one mod's name) | `[{id, sha256, left_out, code, restart, replaced}]`: each converted once into a manifest mod `local/<name>` in the profile's `mods/`. Two of one id are `refused` before anything is written; over the profile's mod of the same id it takes its place (`replaced`), and one with other content drops its grants | no |
+| `add_file` | `path`: a local `.lsmod`, `.zip`, RAR, 7z or mod folder (a RAR or 7z with `mod.toml` at its root or in its one top folder), *`plan`* (bool), *`replace`* (which mods it may replace, below) | `{id, version, sha256, replaced, grants_dropped, code, restart}`: copied into the profile's `mods/`; over a mod of the same id `refused` unless `replace` lets it, and a replace with other content drops its grants (`profile.json`'s `granted`, `trust.json`'s entry). With `plan`, only `{id, version, sha256, replaces, same_content, code, permissions}` | no |
+| `import` | `path`: a folder (emulator mods up to four folders deep) or a `.zip`, RAR or 7z, *`name`* (the one mod's name), *`plan`* (bool), *`replace`* (which mods it may replace, below) | `[{id, sha256, left_out, code, restart, replaced, grants_dropped}]`: each converted once into a manifest mod `local/<name>` in the profile's `mods/`. Two of one id are `refused` before anything is written, and so is one over the profile's mod of the same id that `replace` does not let it replace, all of them checked together and each named (as `add_file`: a mod only written down as copied in, or the very folder imported in its place, is none); with `replace` it takes its place (`replaced`), and one with other content drops its grants. With `plan`, nothing written: `[{id, kind: "import", sha256, replaces, same_content, code, permissions, left_out}]`, `sha256` the content hash the import would give it | no |
 | `store_gc` | *`dry_run`* (bool) | `{removed: [{id, version, hash}], in_grace: [{id, version, hash}], blobs: [sha256], freed}`: versions no profile pins and the blobs only they named ([the collection's rules](mod-store.md#the-collection-store_gc)); `freed` in bytes | no |
 
 `mod show <id>[@version]` (the command line) lists a stored version's files, its source, hash and dates: the store's
 blobs have no names.
+
+`replace` (`add_file`, `import`, `gamebanana_install`) says which of the profile's mods an op may replace (each of the
+same id as a mod it adds). A list of ids, `["me/hud"]`, is what new clients send: those mods and no other, so a client
+confirming a plan it showed passes the ids that plan said it replaces, and a mod of the same id that appeared since is
+refused, named, not overwritten; `false` is the empty list. `true` lets it replace any, and no `replace` at all is the
+op's own default, as before lists: `add_file` and `gamebanana_install` replace none, `import` any (the released
+launcher imports over a mod after its own question, and adds with a bare `--replace`). On the command line a list is
+`--replace ID`, once for each, and a bare `--replace` (last, or before another option) is `true`.
+
+Each mod's files are written and checked beside their place in `mods/` first, outside the profile's edit lock. Then,
+under one hold of the lock, what each replaces is checked again (another program's change since is `busy`, nothing of
+the op put in), each mod's files take their place, and each entry is written with its GameBanana origin: what is
+replaced is what was checked, and the lock is never held through a download or a copy.
+
+An archive given to `add_file` or `import` (or downloaded from GameBanana, below) is known by its first bytes, not its
+name, and unpacked into a scratch folder of the op's own in the cache under one set of rules (`modtool::unpack`): a ZIP
+read and checked by the game's archive reader, a RAR and a 7z checked as strictly, and all three written by one writer
+(no name that leads out of the folder, that is another's in another case, or whose folders are spelled two ways, such
+as `HUD/mod.toml` beside `hud/a.png`; no link or special file, no password, no RAR in volumes or self-extracting, at
+most as many entries as a mod has files, none larger than a mod's file may be, the sizes they declare refused first
+when the cache's disk has no room, each written to exactly its declared size). Every name, whatever the format, is
+held to the archive reader's name rules (no combining mark or invisible character, so no two names that differ only
+in their Unicode form; no device or short name; no archive in it), but a mod's package, an `.lsmod`, is kept as a file
+in all three (GameBanana's `hud.zip` holding `hud.lsmod` and a readme). A 7z's counts of files, folders and streams are
+checked against a mod's files before its header is read, and its header and coders may use at most 128 MiB; only
+LZMA, LZMA2 and stored 7z are read (BZip2, PPMd and Deflate, never 7-Zip's defaults, are `failed`). `__MACOSX/`, `.DS_Store`, `Thumbs.db`
+and `desktop.ini` are left out. A cancel stops it part way through an entry, and leaves nothing. A name from an archive or
+from GameBanana is shown in errors and progress with its control and invisible formatting characters escaped
+(`modtool::gamebanana::shown`); GameBanana's file names have them taken out when the page is read.
+
+### GameBanana
+
+GameBanana's mods for the game, searched and installed by the builder (`modtool::gamebanana` reads the site,
+`service::gamebanana` installs). It is off until the player turns it on, for the PC (`<cache>/mods/gamebanana.json`,
+as the sources are per PC), and none of its ops is the game's. The switch op `gamebanana` answers while it is off (it
+is how a client reads and turns it on); every other one needs it on (`gamebanana_search`, `gamebanana_details`,
+`gamebanana_install`, plans included, `gamebanana_adopt`, `gamebanana_updates`, and a mod pack's GameBanana pins) and
+answers `gamebanana_off` while it is off, nothing asked of the site: not `refused`, since it passes once the player
+turns it on, which a client may offer. Only
+GameBanana's own addresses are asked for: its API (`https://gamebanana.com/apiv11/...`,
+`https://api.gamebanana.com/Core/Item/Data`) and a file's download (`https://gamebanana.com/dl/<file>`, followed over
+HTTPS to wherever GameBanana serves it, at most 8 GiB, tried again after a dropped connection or a busy server, and
+stopped by `cancel`). Texts are plain text (GameBanana's HTML made into paragraphs); a picture is given by its address
+on `https://images.gamebanana.com/img/...` alone, for the launcher to fetch.
+
+| Op | Args | Result | Game |
+|---|---|---|---|
+| `gamebanana` | *`on`* (bool: turned on or off first) | `{on}` | no |
+| `gamebanana_search` | *`text`* (empty: the browse list), *`sort`* (`default`, `most_downloaded`, `most_liked`, `popular`, `newest`, `updated`; a search takes `default`, `popular`, `newest`, `updated`, the browse list `default`, `most_downloaded`, `most_liked`, `newest`, `updated`, and another is moved to its nearest), *`page`* (from 1) | `{mods: [{mod, name, author, version, page, preview, install, mature}], page, has_next}`, 15 a page. `mod`: the mod's number on GameBanana; `page`: its page's address; `preview`: its first picture's address or null; `install`: `single` (one current file, of a kind a mod is shared as), `multiple`, `none`, `unsupported` or `unknown` (the files could not be read: its page has them); `mature`: GameBanana flags it so. The browse list leaves mature mods out; a search finds them | no |
+| `gamebanana_details` | `mod` | `{mod, name, author, version, category, description, licence, page, pictures, mature, files: [{file, name, size, description, version, archived, installable, url}], installed: [{id, file}]}`: archived files left out; `size` 0 when GameBanana doesn't say; `installable`: a `.zip`, `.rar`, `.7z` or `.lsmod`; `installed`: the profile's mods from this GameBanana mod, and from which file. `not_found` for a mod of another game | no |
+| `gamebanana_install` | `mod`, `file`, *`id`* (only that mod of the file), *`plan`* (bool), *`replace`* (which mods it may replace, above), *`sha256`* (`{id: hash}`, the plan's rows' hashes) | `{mod, name, file: {...as details'}, plan, mods: [...]}`: the file downloaded and each mod in it added to the profile's own `mods/`, each row `add_file`'s result (`kind` `package` or `folder`) or `import`'s (`kind` `import`), with `name` and `gamebanana` (its origin, below). With `plan`, nothing written: each row is `add_file`'s plan, or `import`'s plan row for an import (its `sha256` the content hash a mod pack pins). A launcher confirming a plan passes its rows' hashes as `sha256`: the file changed on GameBanana since (a mod with another hash, one the plan did not have, or, the whole file installed, one it had missing) is `content_changed`, nothing written (show the new plan). A plan's download is kept in the cache (`<cache>/mods/gamebanana-downloads/<file>-<size>`, by the file's id and the size GameBanana lists) for the install that follows, which takes it instead of downloading again and then removes it; one not taken is removed after six hours (by the next download or `store_gc`), and all are when GameBanana is turned off. No other op keeps its download. Each op reads its own link to it (a copy where links can't be made), so one op removing it never takes it from another. GameBanana must be on before a kept download is read. Refused (`refused`), before anything is written, when any of the file's mods would replace one of the profile's that `replace` does not let it (all of them checked together, each named), for a file of another kind, or a file that holds one id twice; in a real install (never a plan, whose failure is its error), a failure after some were written is no error: those are put in, with their origins, in `mods`, and the result's `failed` (`{id, code, text}`) says which mod stopped it and why (`mod gamebanana install` prints both and exits with the failure); `not_found` for a file GameBanana no longer offers (archived or gone), one that holds no mod Longshot reads, or no mod `id` | no |
+| `gamebanana_adopt` | `id` (the profile's mod), `mod`, `file` | `{id, gamebanana}`: the origin recorded on a mod already in the profile's own `mods/` (a launcher's records moved over), once the file (archived or not) is downloaded and holds that mod with the same content hash: a Longshot mod by its id; a mod in the emulators' layout converted as an install converts it, the one at the file's root under the installed mod's name or the GameBanana mod's (`named` then the name it matched). Every error it answers, by its condition and whether it is worth trying again (as it is, after a profile change, or after GameBanana's): `bad_args`: arguments it does not take (never, without other arguments); `refused`: the mod is a source mod, not one of the profile's own `mods/` (again once the player has put a manual copy of it in its place), or GameBanana's file is of a kind no mod is read from, or holds one id twice (only if GameBanana's file changes); `gamebanana_off`: GameBanana is off on this PC (again once the player turns it on, as for every op that needs it); `not_found`: the profile has no mod `id`, or it was removed while the file was read (again once it is installed); GameBanana lists no such file of that mod, or the file holds no mod `id` (only if GameBanana's page or file changes); `hash_mismatch`: the file holds the mod with other files than the profile's (again once the profile's copy is that file's, installed or replaced from it); `content_changed`: the mod's pin or files changed while the file was read, checked again under the profile's lock before the origin is written (at once: adopt it again); `network`: GameBanana or the download could not be reached; `no_space`: the cache's disk has no room to unpack the file; `busy`: the profile's edit lock is held (each at once, or soon); `cancelled`: the client cancelled it; `failed`: GameBanana's answer can't be read, the file is no archive it can unpack, or the profile or the mod's files can't be read (not until what failed is mended). The origin's `sha256` is the matched content hash. Its download is its own (a plan's kept one read when there is one), never kept | no |
+| `gamebanana_updates` | | `[{id, gamebanana, files, gone, error}]`: each of the profile's mods from GameBanana whose file has an update there (`files`, newest first, as details'), or is no longer offered (`gone`). An update is a later upload of the same file (its name the same once GameBanana's `_` and five hex digits before the extension are taken off, `hero_manual_guarding_lb_35db6.zip` as `hero_manual_guarding_lb`, and a higher file id), or, the file gone, the one file the mod still offers: a mod's other files are variants, not updates; `error` when its page could not be read | no |
+
+What a file holds is found as `add_file` and `import` find it on the player's disk: an `.lsmod` is one mod; an archive
+(a ZIP, RAR or 7z) is unpacked, and in it, four folders deep, each folder with `mod.toml` and each `.lsmod` is a
+Longshot mod; when it has none, its mods in the emulators' layout are, each converted as `import` converts one, the one
+at the archive's root named after the GameBanana mod (its id `local/<slug>`): its name cut to 128 bytes on a character,
+and one with no letter or digit an id can be made of (a name in another script) ending in ` (gb-<mod>)`, its id
+`local/gb-<mod>`, never `local/mod`. When the profile has a mod whose origin is the same GameBanana mod and the same
+file, or another upload of it, its `named` names it instead, and the file's one mod in the emulators' layout, at its
+root or in a folder, as `import --name` names one (a name the player gave it, such as the old launcher's zip name with
+GameBanana's suffix, or the mod's name before GameBanana's changed), so an update's plan says it replaces that mod,
+rather than add a second copy. `gamebanana_adopt` tries the installed mod's own name first for a file's one such mod
+in the same way.
+
+A mod installed from GameBanana is a manual mod of the profile (`"path": "mods/<name>"`), its entry carrying where it
+came from: `"gamebanana": {"mod": 1234, "file": 5678, "file_name": "hud.zip", "version": "1.2", "name": "Hud",
+"named": "Hud", "sha256": "..."}` (`named`: only for a mod in the emulators' layout named otherwise than its folder, the name its
+`mod.toml` was made with; `sha256`: the content hash the mod was checked to have from that file, by the install, the
+adopt or a pack's pin, and the one `modpack export` requires of its files before it pins the file). `installed` shows it as the row's `gamebanana` (null for every other mod). Adding the same id again from the
+player's own disk (`add_file`, `import`) takes it out; a `gamebanana_install` whose `replace` names it writes it again. Its
+trust and grants are a manual mod's: a replace with other files drops them.
+
+`longshot-builder info` lists `gamebanana` among the builder's capabilities.
 
 ### Where mods live
 
@@ -225,16 +300,17 @@ Mods' own network is the builder's engine on a channel of its own ([the network 
 | `system_not_loaded` | A system mod this build does not have, switched |
 | `needs_trust` | A mod switched on while its code or unsafe permissions wait for the player's acceptance |
 | `system_mod` | A system mod moved |
-| `content_changed` | A mod's files are not the ones the player was shown |
+| `content_changed` | A mod's files are not the ones the player was shown, or (`gamebanana_adopt`) changed while the op read GameBanana's file: read them again and retry |
 | `unknown_op` | No such op |
 | `bad_args` | Arguments the op does not take |
-| `refused` | Not allowed for this caller |
+| `refused` | Not allowed for this caller, or for these arguments under the current conditions (the profile as it is: a mod `replace` does not name, which may be removed) |
+| `gamebanana_off` | GameBanana is off on this PC: an op that needs it, until the player turns it on (`gamebanana`) |
 | `not_found` | No such mod, release or source |
 | `hash_mismatch` | Fetched content does not have the release's `sha256` |
 | `signature` | A repo file whose signature does not verify |
 | `key_changed` | A repo whose key changed; not used until accepted |
 | `network` | A fetch failed |
 | `cancelled` | Cancelled by `cancel` |
-| `busy` | Too many requests pending (the builder's) |
+| `busy` | Too many requests pending (the builder's), the profile's edit lock held, or a mod changed while an op wrote another of its id: try again |
 | `mod_tooling_missing` | The op is not built in this builder |
 | `failed` | Anything else, with its text |

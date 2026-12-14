@@ -266,7 +266,7 @@ pub(super) fn list(cx: &BuilderCx<'_>, dir: &Path, a: &Args, out: &mut Out) -> R
             let m = Manifest::parse(&read(&folder.join("release/modpack.toml"))?, false)?;
             let mut withdrawn = Vec::new();
             for pin in &m.mods {
-                if pin.bundled.is_none()
+                if pin.manual().is_none()
                     && let Some(s) = source(cx, pin)?
                     && release(cx, &s, pin).is_some_and(|r| r.withdrawn)
                 {

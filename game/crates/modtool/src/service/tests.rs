@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use super::{Env, perform};
 use crate::net::{FakeNet, FakeRepo};
 use crate::ops::{
-    Caller, DetailsArgs, GcArgs, InstalledArgs, Op, OpError, PathArgs, Pick, RemoveArgs, SearchArgs, SourceAdd,
-    SourceOrder, SourceUrl, SourcesArgs,
+    Caller, DetailsArgs, GcArgs, InstalledArgs, Op, OpError, PathArgs, Pick, RemoveArgs, Replace, SearchArgs,
+    SourceAdd, SourceOrder, SourceUrl, SourcesArgs,
 };
 use crate::profile::{Pin, Profile};
 use crate::repo::tests::{keys, sign};
@@ -1026,6 +1026,7 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
     let one = mod_files("me/own", "0.1.0", "first");
     let f1 = src.write("one.lsmod", lsmod(&borrowed(&one)));
     let add = |f: &std::path::Path, plan: bool, replace: bool| {
+        let replace = if replace { Replace::Only(vec!["me/own".to_owned()]) } else { Replace::Unset };
         w.op(Caller::Cli, Op::AddFile(PathArgs { path: f.to_string_lossy().into_owned(), plan, replace, name: None }))
     };
     add(&f1, false, false).unwrap();
@@ -1064,6 +1065,62 @@ fn adding_over_a_mod_asks_first_and_a_new_one_loses_the_old_grants() {
             .is_empty()
     );
     assert!(Profile::read(&dir).unwrap().entry("me/own").unwrap().granted().is_empty());
+    // (the released launcher's bare --replace, `true`: any mod it meets; a list of another id refuses)
+    let three = src.write("three.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.3.0", "third"))));
+    let path = three.to_string_lossy().into_owned();
+    let other = PathArgs { path: path.clone(), replace: Replace::Only(vec!["me/else".into()]), ..PathArgs::default() };
+    assert_eq!(w.op(Caller::Cli, Op::AddFile(other)).unwrap_err().code, "refused");
+    let any = PathArgs { path, replace: Replace::Any, ..PathArgs::default() };
+    assert_eq!(w.op(Caller::Cli, Op::AddFile(any)).unwrap()["replaced"], true);
+}
+
+#[test]
+fn replace_reads_as_true_false_a_list_or_nothing() {
+    let read = |v: Value| serde_json::from_value::<PathArgs>(json!({"path": "p", "replace": v})).map(|a| a.replace);
+    assert_eq!(read(json!(true)).unwrap(), Replace::Any);
+    assert_eq!(read(json!(false)).unwrap(), Replace::Only(Vec::new()));
+    assert_eq!(read(json!(["a/b"])).unwrap(), Replace::Only(vec!["a/b".into()]));
+    assert_eq!(read(Value::Null).unwrap(), Replace::Unset);
+    assert!(read(json!(1)).is_err());
+    let none: PathArgs = serde_json::from_value(json!({"path": "p"})).unwrap();
+    assert_eq!(none.replace, Replace::Unset);
+    assert_eq!(serde_json::to_value(&none).unwrap(), json!({"path": "p", "plan": false, "name": null}));
+    // (unset: the op's own default; a list: those ids alone)
+    assert!(Replace::Unset.allows("a/b", true) && !Replace::Unset.allows("a/b", false));
+    assert!(Replace::Any.allows("a/b", false));
+    assert!(!Replace::Only(vec!["c/d".into()]).allows("a/b", true));
+}
+
+/// What a mod replaces is checked again under the profile's lock before its files go in: another program's change
+/// since its files were written is `busy`, and nothing of it is put in.
+#[test]
+fn a_mod_changed_while_another_was_written_refuses_it_and_writes_nothing() {
+    let w = World::new("recheck");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("recheck-src");
+    let f1 = src.write("one.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.1.0", "first"))));
+    let f2 = src.write("two.lsmod", lsmod(&borrowed(&mod_files("me/own", "0.2.0", "second"))));
+    let add = |f: &std::path::Path| PathArgs { path: f.to_string_lossy().into_owned(), ..PathArgs::default() };
+    w.cli(Op::AddFile(add(&f1)));
+    let net: Rc<dyn crate::net::Net> = Rc::new(FakeNet::default());
+    w.b.with(|cx| {
+        let env = Env { cx, net, id: 7, events: &|_| {}, cancelled: &|| false };
+        let scratch = Scratch::new("recheck-scratch");
+        let (m, keep) = super::read_add(&f2, &env, scratch.path()).unwrap();
+        let checked = super::replaced_by(&env, &dir, "me/own", None).unwrap();
+        let p = super::prepare_add(&env, &dir, m, keep.as_deref(), checked, None).unwrap();
+        // (the mod removed meanwhile)
+        crate::profile::edit(&dir, |p| {
+            p.remove("me/own").unwrap();
+            Ok(())
+        })
+        .unwrap();
+        let e = super::commit(&env, &dir, vec![p]).unwrap_err();
+        assert_eq!(e.code, "busy", "{}", e.text);
+    });
+    assert!(Profile::read(&dir).unwrap().entry("me/own").is_none(), "nothing put in");
+    let left: Vec<_> = std::fs::read_dir(dir.join("mods")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, [std::ffi::OsString::from("me~own.lsmod")], "the staged copy is gone");
 }
 
 #[test]
@@ -1149,7 +1206,7 @@ fn a_large_emulator_zip_imports_and_a_zip_bomb_does_not() {
     let many: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
     let z = src.write("Many.zip", lsmod(&many));
     assert!(content::archive::Archive::open(&z, None).is_err(), "over the default");
-    let a = super::open_import_zip(&z).unwrap();
+    let a = content::archive::Archive::open(&z, Some(&crate::unpack::zip_limits())).unwrap();
     assert_eq!(a.count(), names.len());
     let z = src.write("Randomizer.zip", lsmod(&[("romfs/a.bin", &b"r"[..])]));
     let r = w.cli(Op::Import(PathArgs { path: z.to_string_lossy().into_owned(), ..PathArgs::default() }));
@@ -1220,6 +1277,50 @@ fn import_names_one_mod_as_asked() {
     assert_eq!(e.unwrap_err().code, "bad_args", "one name, two mods");
 }
 
+/// `import`'s plan: each mod's id, content hash (the import's), code and permissions, whether it replaces one,
+/// nothing written. A second import of the same id is refused without `replace`, and no empty trust file is left.
+#[test]
+fn import_plans_and_replaces_only_when_asked() {
+    let w = World::new("import-plan");
+    let dir = w.b.profile_dir.clone().unwrap();
+    let src = Scratch::new("import-plan-src");
+    src.write("Grass/romfs/a.bin", "a");
+    src.write("Grass/exefs/main.ips", "PATCH");
+    let path = src.path().join("Grass").to_string_lossy().into_owned();
+    let plan = w.cli(Op::Import(PathArgs { path: path.clone(), plan: true, ..PathArgs::default() }));
+    assert_eq!(plan[0]["id"], "local/grass", "{plan}");
+    assert_eq!(
+        (&plan[0]["kind"], &plan[0]["replaces"], &plan[0]["code"]),
+        (&json!("import"), &json!(false), &json!(true))
+    );
+    assert_eq!(plan[0]["permissions"], json!(["exefs"]));
+    assert!(!dir.join("mods/local~grass").exists(), "a plan writes nothing");
+    let r = w.cli(Op::Import(PathArgs { path: path.clone(), ..PathArgs::default() }));
+    assert_eq!(r[0]["sha256"], plan[0]["sha256"], "the plan's hash is the import's");
+    assert!(!dir.join(crate::profile::TRUST_FILE).exists(), "no empty trust file");
+    let again = w.cli(Op::Import(PathArgs { path: path.clone(), plan: true, ..PathArgs::default() }));
+    assert_eq!((&again[0]["replaces"], &again[0]["same_content"]), (&json!(true), &json!(true)), "{again}");
+    // (a list names the only mods it may replace: an empty one, `false`, none. Not saying replaces any, as `import`
+    // always did: the released launcher imports over a mod after its own question)
+    let none = PathArgs { path: path.clone(), replace: Replace::Only(Vec::new()), ..PathArgs::default() };
+    let e = w.op(Caller::Cli, Op::Import(none)).unwrap_err();
+    assert_eq!(e.code, "refused", "{}", e.text);
+    let named =
+        PathArgs { path: path.clone(), replace: Replace::Only(vec!["local/grass".into()]), ..PathArgs::default() };
+    assert_eq!(w.cli(Op::Import(named))[0]["replaced"], true);
+    let r = w.cli(Op::Import(PathArgs { path: path.clone(), ..PathArgs::default() }));
+    assert_eq!(r[0]["replaced"], true);
+    // (a profile that can't be read stops the import before anything is written, replace or not)
+    let before = std::fs::read(dir.join("mods/local~grass/exefs/main.ips")).unwrap();
+    std::fs::write(dir.join("profile.json"), "{not json").unwrap();
+    src.write("Grass/exefs/main.ips", "OTHER");
+    for replace in [Replace::Unset, Replace::Only(vec!["local/grass".to_owned()])] {
+        let e = w.op(Caller::Cli, Op::Import(PathArgs { path: path.clone(), replace, ..PathArgs::default() }));
+        assert!(e.as_ref().is_err_and(|e| e.code != "refused"), "{e:?}");
+        assert_eq!(std::fs::read(dir.join("mods/local~grass/exefs/main.ips")).unwrap(), before);
+    }
+}
+
 /// A pack with a mod at its root (`romfs/`) and an Atmosphere patch set in it: both are imported, the set as a mod of
 /// its own with its patches in `exefs/`, whether the pack or the folder holding it is given. The root mod's left-out
 /// files do not name the set's.
@@ -1280,8 +1381,18 @@ fn two_sets_of_one_name_are_refused_before_anything_is_written() {
     assert_eq!((b[0]["id"].as_str(), b[0]["replaced"].as_bool()), (Some("local/fps-b"), Some(false)));
     assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-A");
     assert_eq!(std::fs::read(dir.join("mods/local~fps-b/exefs/e0.ips")).unwrap(), b"PATCH-B");
-    // (the same id again: the profile's mod of that id is replaced, and the result says so)
-    let again = one("B/atmosphere/exefs_patches/FPS", None);
+    // (the same id again: refused by a list without it; named, the profile's mod of that id is replaced, and the
+    // result says so)
+    let b_path = path(&src.path().join("B/atmosphere/exefs_patches/FPS"));
+    let none = PathArgs { path: b_path.clone(), replace: Replace::Only(Vec::new()), ..PathArgs::default() };
+    let e = w.op(Caller::Cli, Op::Import(none)).unwrap_err();
+    assert_eq!(e.code, "refused", "{}", e.text);
+    assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-A");
+    let again = w.cli(Op::Import(PathArgs {
+        path: b_path,
+        replace: Replace::Only(vec!["local/fps".into()]),
+        ..PathArgs::default()
+    }));
     assert_eq!((again[0]["id"].as_str(), again[0]["replaced"].as_bool()), (Some("local/fps"), Some(true)));
     assert_eq!(std::fs::read(dir.join("mods/local~fps/exefs/e0.ips")).unwrap(), b"PATCH-B");
 }
@@ -1747,7 +1858,7 @@ fn a_copied_mod_is_written_down_off_switched_by_enable_and_on_once_imported_or_a
     record();
     assert_eq!(on(&w, "me/hand"), Some(false));
     let path = src.path().to_string_lossy().into_owned();
-    w.cli(Op::AddFile(PathArgs { path, replace: true, ..PathArgs::default() }));
+    w.cli(Op::AddFile(PathArgs { path, replace: Replace::Only(vec!["me/hand".into()]), ..PathArgs::default() }));
     assert_eq!(on(&w, "me/hand"), Some(true));
 }
 
@@ -1829,7 +1940,11 @@ fn a_mod_added_again_from_its_own_folder_keeps_its_files() {
     w.cli(Op::AddFile(PathArgs { path: arg(&src.path().join("own")), ..PathArgs::default() }));
     let own = dir.join("mods/me~own");
     assert!(own.join("mod.toml").is_file());
-    let r = w.cli(Op::AddFile(PathArgs { path: arg(&own), replace: true, ..PathArgs::default() }));
+    let r = w.cli(Op::AddFile(PathArgs {
+        path: arg(&own),
+        replace: Replace::Only(vec!["me/own".into()]),
+        ..PathArgs::default()
+    }));
     assert_eq!(r["sha256"], hash(&mod_files("me/own", "0.1.0", "")));
     assert!(own.join("mod.toml").is_file() && own.join("README.md").is_file(), "its files are still there");
     assert_eq!(w.pin("me/own"), Some(Pin::Manual { path: "mods/me~own".into() }));

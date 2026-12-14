@@ -268,7 +268,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
     for v in &mut mods {
         let entry = entries.iter().find(|e| e["id"] == v["id"]);
         v["in_profile"] = entry.is_some().into();
-        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path"] {
+        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path", "gamebanana"] {
             v[k] = entry.map_or(Value::Null, |e| e[k].clone());
         }
         listing(&st, v);
@@ -290,7 +290,7 @@ pub(crate) fn installed_document(cx: &BuilderCx<'_>, profile: Option<PathBuf>, e
             "load_order": null, "manifest": null, "manifest_problem": null, "code_hash": null, "trust": null,
             "warning": null, "build": null, "content": null, "in_profile": true,
         });
-        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path"] {
+        for k in ["sha256", "source", "pinned", "update", "held", "beta", "path", "gamebanana"] {
             v[k] = e[k].clone();
         }
         listing(&st, &mut v);

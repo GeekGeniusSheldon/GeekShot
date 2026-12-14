@@ -66,6 +66,12 @@ is merged); an older one shows a frozen list: update and build again.
 
 Mods from a repository stay up to date: when a new version is out, the mod offers **Update to** that version.
 
+Mods from **GameBanana** come as the files their authors uploaded there: a `.zip`, `.rar` or `.7z` (or an `.lsmod`).
+Longshot downloads the file, finds the mods in it and adds them as your own mods, remembering which GameBanana mod and
+file each came from, so it can tell you when a newer file is up. When a mod offers several files, choose the one you
+want. A mod pack can include GameBanana mods: installing the pack downloads them the same way (with GameBanana turned
+on) and checks each is exactly the files the pack's author had.
+
 ### Add another repository
 
 Some authors share their mods in a **repository** of their own instead. Add one only if you trust who runs it:

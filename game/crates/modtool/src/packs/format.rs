@@ -32,6 +32,22 @@ pub(super) struct Member {
     pub repo: Option<String>,
     pub key: Option<String>,
     pub bundled: Option<String>,
+    // (left out when none, as the TOML export leaves it: a pin of a source or a bundle reads as it did before)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gamebanana: Option<GamebananaPin>,
+}
+
+/// A mod pinned from GameBanana: the file of a mod there that holds it (by its id), checked by the pin's content
+/// hash. `name`: the name the mod was given when it is in the emulators' layout at the file's root (its `mod.toml` is
+/// made from it, so its hash depends on it); none: the GameBanana mod's name.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct GamebananaPin {
+    #[serde(rename = "mod")]
+    pub mod_id: u64,
+    pub file: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
 }
 
 impl Member {
@@ -39,6 +55,23 @@ impl Member {
         let bad = || Error::Failed(format!("invalid pin or source for {}", self.id));
         if !valid_id(&self.id) || !repo::version_ok(&self.version) || !repo::hash_ok(&self.sha256) {
             return Err(bad());
+        }
+        if let Some(g) = &self.gamebanana {
+            // (GameBanana's, published or not: alone, with a name a mod may have)
+            let name_ok = g
+                .name
+                .as_ref()
+                .is_none_or(|n| !n.trim().is_empty() && n.len() <= 128 && !n.chars().any(char::is_control));
+            if self.repo.is_some()
+                || self.key.is_some()
+                || self.bundled.is_some()
+                || g.mod_id == 0
+                || g.file == 0
+                || !name_ok
+            {
+                return Err(bad());
+            }
+            return Ok(());
         }
         match (&self.repo, &self.key, &self.bundled) {
             (None, None, None) => (),
@@ -52,9 +85,19 @@ impl Member {
     }
 
     pub fn pin(&self) -> Pin {
-        match &self.bundled {
-            Some(path) => Pin::Manual { path: path.clone() },
+        match self.manual() {
+            Some(path) => Pin::Manual { path },
             None => Pin::Source { version: self.version.clone(), hash: self.sha256.clone() },
+        }
+    }
+
+    /// Its path in the pack's folder when it is a mod of the pack's own there: a bundled package's, or the folder a
+    /// mod from GameBanana is written to (`mods/<owner>~<name>`).
+    pub fn manual(&self) -> Option<String> {
+        match (&self.bundled, &self.gamebanana) {
+            (Some(path), _) => Some(path.clone()),
+            (None, Some(_)) => Some(format!("mods/{}", crate::service::folder_name(&self.id))),
+            (None, None) => None,
         }
     }
 }

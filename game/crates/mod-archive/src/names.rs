@@ -133,8 +133,10 @@ pub(super) fn archive_name(part: &[u8]) -> bool {
     TAILS.iter().any(|t| part.len() >= t.len() && part[part.len() - t.len()..].eq_ignore_ascii_case(t.as_bytes()))
 }
 
+/// A mod's package the limits take as an entry: a .lsmodpack's `mods/*.lsmod`, or any `.lsmod` (`packages`).
 pub(super) fn bundled(name: &str, lim: &Limits) -> bool {
-    lim.mod_pack && name.strip_prefix("mods/").is_some_and(|p| !p.contains('/') && p.ends_with(".lsmod"))
+    (lim.mod_pack && name.strip_prefix("mods/").is_some_and(|p| !p.contains('/') && p.ends_with(".lsmod")))
+        || (lim.packages && name.len() > 6 && name.as_bytes()[name.len() - 6..].eq_ignore_ascii_case(b".lsmod"))
 }
 
 /// What [`check_path`] found of a name it takes.
