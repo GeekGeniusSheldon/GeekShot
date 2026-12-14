@@ -194,6 +194,8 @@ pub enum Surface {
         anchor: Option<u8>,
         /// Virtual px from the screen's edges (default 32).
         margin: u16,
+        /// Use regional placement and stacking. If false, the origin is the top left of the screen.
+        stack: bool,
     },
     /// A World root (its root a `World`): over its point of the world, as the main thread places it.
     World,
@@ -1430,7 +1432,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         Some(_) => return Err("its options are an object or null".into()),
     };
     let allowed: &[&str] = match name.as_str() {
-        Some("hud") => &["region", "hideWithGame", "id", "title", "anchor", "margin"],
+        Some("hud") => &["region", "hideWithGame", "id", "title", "anchor", "margin", "stack"],
         Some("window") => &["focus"],
         Some("settings" | "debug" | "world") => &[],
         Some("slot") => &["hash"],
@@ -1468,6 +1470,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
                     _ => 2,
                 }),
             },
+            stack: get("stack").map(|v| boolean(v, "stack")).transpose()?.unwrap_or(true),
             margin: match get("margin") {
                 None | Some(Value::Null) => 32,
                 Some(m) => u16::try_from(int(m, "margin", 0, 512)?).unwrap_or(32),
@@ -1696,7 +1699,13 @@ mod tests {
             ["mount", 2, "hud", {"region": "top-right"}]]);
         let ops = parse(&b).unwrap();
         assert_eq!(ops.len(), 4);
-        assert_eq!(ops[3], Op::Mount(2, Surface::Hud { region: 2, alone: false, anchor: None, margin: 32 }));
+        assert_eq!(
+            ops[3],
+            Op::Mount(2, Surface::Hud { region: 2, alone: false, anchor: None, margin: 32, stack: true })
+        );
+        let input = json!([["mount", 2, "hud", {"stack": false}]]);
+        let fixed = parse(&input).unwrap();
+        assert!(matches!(fixed[0], Op::Mount(2, Surface::Hud { stack: false, .. })));
         let bad = json!([["create", 1, "Box", null], ["create", 2, "Div", null]]);
         let e = parse(&bad).unwrap_err();
         assert_eq!((e.at, e.op), (1, "create"));

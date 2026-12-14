@@ -65,6 +65,7 @@ const JS_MEMBERS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("PauseMenu", "ui.pausemenu"),
             ("createPausePage", "ui.pausemenu"),
+            ("dpadIconAnchor", "ui.hud"),
             ("hideGameHud", "camera.write"),
             ("notify", "ui.hud"),
             ("project", "state.read"),
@@ -898,6 +899,17 @@ createPausePage({ id: "journal", label: "Journal" });"#,
         let l = lint_of(ok.path());
         assert!(!l.iter().any(|x| x.starts_with("error")), "{l:#?}");
         assert!(has(&l, &["warning main.js:4", "wss://other.example.org is not in \"net\""]), "{l:#?}");
+    }
+
+    #[test]
+    fn a_dpad_anchor_read_requires_ui_hud() {
+        let script = "import { dpadIconAnchor } from \"longshot/ui\";\ndpadIconAnchor(\"dpadDown\");\n";
+        let no_permission = test_mod("lint-dpad", json!({}), &[("main.js", script)]);
+        let l = lint_of(no_permission.path());
+        assert!(has(&l, &["error", "uses ui.hud", "main.js:2 ui.dpadIconAnchor"]), "{l:#?}");
+        let granted = test_mod("lint-dpad-ok", json!({"permissions": ["ui.hud"]}), &[("main.js", script)]);
+        let l = lint_of(granted.path());
+        assert!(l.is_empty(), "{l:#?}");
     }
 
     #[test]

@@ -462,6 +462,32 @@ fn a_hud_root_hides_with_the_games_hud_unless_alone() {
 }
 
 #[test]
+fn an_unstacked_hud_root_neither_uses_nor_takes_stack_space() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 30}}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "Box", {"style": 1}],
+        ["create", 3, "Box", {"style": 1}],
+        ["mount", 1, "hud", {"region": "top-left", "margin": 0}],
+        ["mount", 2, "hud", {"region": "top-left", "margin": 0, "stack": false}],
+        ["mount", 3, "hud", {"region": "top-left", "margin": 0}]
+    ]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.layout_of(1, 1).unwrap()[..2], [0.0, 0.0]);
+    assert_eq!(u.core.layout_of(1, 2).unwrap()[..2], [0.0, 0.0]);
+    assert_eq!(u.core.layout_of(1, 3).unwrap()[..2], [0.0, 42.0]);
+
+    // A saved Bottom Right placement must not offset screen coordinates.
+    for id in [2, 3] {
+        u.core.apply(Msg::HudPlace { mod_serial: 1, id, region: Some(8), hidden: false });
+    }
+    u.core.tick(&Input::default(), 3440, 1440);
+    assert_eq!(u.core.layout_of(1, 2).unwrap()[..2], [0.0, 0.0]);
+    assert!(u.core.layout_of(1, 3).unwrap()[0] > 0.0);
+}
+
+#[test]
 fn the_screen_is_1080_high_and_wider_on_a_wide_one() {
     let (s, v) = screen_for(3840, 2160);
     assert_eq!((s, v), (2.0, [1920.0, 1080.0]));

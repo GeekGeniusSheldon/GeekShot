@@ -4,11 +4,34 @@ use game_sites::MainThread;
 use guest::{GameFn, call_own_thread};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+pub mod dpad;
+
+// Toggle HUD collapses the gameplay screen's projection, but the game still traverses its panes.
+static TOGGLED_OFF: AtomicBool = AtomicBool::new(false);
+
+/// Flip Toggle HUD and return whether the player has hidden the gameplay HUD.
+pub fn toggle_gameplay() -> bool {
+    !TOGGLED_OFF.fetch_xor(true, Ordering::Relaxed)
+}
+
+/// Restore the player toggle when the widescreen mod stops.
+pub fn show_gameplay() {
+    TOGGLED_OFF.store(false, Ordering::Relaxed);
+}
+
+/// Whether Toggle HUD suppresses the gameplay HUD.
+#[must_use]
+pub fn player_hidden() -> bool {
+    TOGGLED_OFF.load(Ordering::Relaxed)
+}
+
 /// A gameplay HUD element that can be controlled independently.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Element {
     /// The small gameplay map, never the pause map.
     Minimap,
+    /// The shortcut's picture beside the native D-pad.
+    Dpad(dpad::Direction),
 }
 
 // The controller publishes its preference. Only the main thread touches screens.

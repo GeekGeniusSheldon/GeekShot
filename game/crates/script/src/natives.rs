@@ -158,6 +158,7 @@ pub static NATIVES: &[NativeSpec] = &[
         rejects: false,
     },
     ui(NativeGroup::Ui, "releaseHudVisibility", 1, release_hud_visibility),
+    ui(NativeGroup::Ui, "dpadIconAnchor", 1, dpad_icon_anchor),
     NativeSpec {
         group: NativeGroup::Ui,
         name: "showActionPrompt",
@@ -389,9 +390,22 @@ fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiR
     };
     let element = match name.as_str() {
         "minimap" => api::services::camera::HudElement::Minimap,
-        _ => return Err(ApiError::argument("unknown HUD element")),
+        name => api::services::camera::DpadHudDirection::parse(name)
+            .map(api::services::camera::HudElement::Dpad)
+            .ok_or_else(|| ApiError::argument("unknown HUD element"))?,
     };
     s.hud_element(cx.main()?, cx.mod_id, element, *visible).map(Value::Handle)
+}
+
+fn dpad_icon_anchor(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
+    require(s, cx, "ui.hud")?;
+    let name = text_arg(args, 0, "the D-pad HUD element")?;
+    let direction = api::services::camera::DpadHudDirection::parse(name)
+        .ok_or_else(|| ApiError::argument("unknown D-pad HUD element"))?;
+    let Some([x, y]) = api::services::camera::dpad_icon_anchor(direction) else {
+        return Ok(Value::Null);
+    };
+    Ok(Value::Record(vec![("x".into(), Value::Number(f64::from(x))), ("y".into(), Value::Number(f64::from(y)))]))
 }
 
 fn release_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiResult<Value> {
@@ -840,6 +854,7 @@ mod tests {
             "showGameHud",
             "setHudVisibility",
             "releaseHudVisibility",
+            "dpadIconAnchor",
         ] {
             assert!(ui.contains(&name), "{name}");
         }

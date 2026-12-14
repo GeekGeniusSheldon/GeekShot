@@ -91,6 +91,22 @@ pub const BOX_RECT: u64 = 0x84;
 pub const BOX_LAYOUT: Field<u64> = Field::new(0x18);
 /// A layout's panes, 0xb0 bytes each in its order: the first is its root pane (a slot's: at the slot's centre).
 pub const LAYOUT_PANES: Field<u64> = Field::new(0x100);
+/// A layout's file resource (the UIL header).
+pub const LAYOUT_RES: Field<u64> = Field::new(0xf8);
+/// The resource's layout name (a guest string).
+pub const RES_NAME: Field<u64> = Field::new(0x18);
+/// The resource's pane names: one string pointer a pane, in the panes' order.
+pub const RES_PANE_NAMES: Field<u64> = Field::new(0x20);
+/// A layout's pane count (its low 16 bits).
+pub const LAYOUT_COUNT: Field<u16> = Field::new(0x13c);
+/// One pane's size in the array.
+pub const PANE_SIZE: u64 = 0xb0;
+/// A pane's layout.
+pub const PANE_LAYOUT: Field<u64> = Field::new(0x18);
+/// The translation across.
+pub const PANE_X: Field<f32> = Field::new(0x4c);
+/// The translation up.
+pub const PANE_Y: Field<f32> = Field::new(0x50);
 
 // ---- the overlays' prompts (their button guides: a key icon and a label, bottom right)
 

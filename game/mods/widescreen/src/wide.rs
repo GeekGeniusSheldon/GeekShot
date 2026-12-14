@@ -655,7 +655,7 @@ impl Layout {
     /// How many panes it has (the count's low 16 bits).
     #[must_use]
     pub fn count(self) -> u32 {
-        layout::LAYOUT_COUNT.read(self.0).map_or(0, |c| c & 0xffff)
+        layout::LAYOUT_COUNT.read(self.0).map_or(0, u32::from)
     }
 
     /// Its pane `i`, `None` past the count.

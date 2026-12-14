@@ -593,8 +593,8 @@ impl Services {
         self.ui.borrow().mods.get(id).map_or((0, 0), |u| (u.shadow.len(), u.ops))
     }
 
-    /// A mod's HUD roots as the Mods tab's HUD layout lists them: each one's key (its mount's `id`, else `#` and its
-    /// place among the mod's HUD roots, `#1` the first mounted), its title, and its own region.
+    /// Each stacked HUD root's key, title and region for the Mods tab's HUD layout.
+    /// A missing `id` falls back to the root's position among this mod's stacked roots, starting at `#1`.
     pub(crate) fn ui_hud_roots(&self, id: &ModId) -> Vec<(String, Option<String>, u8)> {
         let g = self.ui.borrow();
         let Some(u) = g.mods.get(id) else { return Vec::new() };
@@ -602,7 +602,7 @@ impl Services {
             .shadow
             .mounts()
             .filter_map(|(i, s)| match s {
-                Surface::Hud { region, .. } => Some((i, region)),
+                Surface::Hud { region, stack: true, .. } => Some((i, region)),
                 _ => None,
             })
             .collect();
@@ -637,8 +637,12 @@ impl Services {
                 let mut n = 0;
                 let g = self.ui.borrow();
                 let Some(u) = g.mods.get(id) else { continue };
-                let mut roots: Vec<u32> =
-                    u.shadow.mounts().filter(|(_, s)| matches!(s, Surface::Hud { .. })).map(|(i, _)| i).collect();
+                let mut roots: Vec<u32> = u
+                    .shadow
+                    .mounts()
+                    .filter(|(_, s)| matches!(s, Surface::Hud { stack: true, .. }))
+                    .map(|(i, _)| i)
+                    .collect();
                 roots.sort_unstable();
                 roots
                     .into_iter()

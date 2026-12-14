@@ -769,6 +769,11 @@ pub fn with<R>(f: impl FnOnce(&mut Menu) -> R) -> R {
     f(held.get_or_insert_with(|| Menu::new(Script::env().as_deref())))
 }
 
+/// Offscreen captures fill their target, unlike a window present with bars around the picture.
+pub(super) fn offscreen() -> bool {
+    with(|m| m.offscreen)
+}
+
 /// Whether the Insert menu is open. Any thread.
 #[must_use]
 pub fn is_open() -> bool {

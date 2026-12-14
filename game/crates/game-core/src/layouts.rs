@@ -33,12 +33,12 @@ use std::sync::Mutex;
 
 use game_sites::{SiteCx, SiteFn};
 
-use crate::mem;
+use crate::{layout::menus, mem};
 
 /// The resource's name.
-const RES_NAME: u64 = 0x18;
+const RES_NAME: u64 = menus::RES_NAME.offset();
 /// The panes' table.
-const PANES: u64 = 0x20;
+const PANES: u64 = menus::RES_PANE_NAMES.offset();
 /// The kinds' tables: the first, the one after the last, and the space between two.
 const KIND_TABLES: (u64, u64, u64) = (0x40, 0x100, 0x20);
 /// A table's names, objects, hashes and count words.
@@ -63,7 +63,7 @@ const BUILD_INFO_REG: usize = 1;
 const HOLDER_TEMPLATE: u64 = 0xa0;
 /// The template's layout (`[template+0x40]`, `f_807920f0`) and its count of panes (u16, as a built layout keeps it).
 const TEMPLATE_LAYOUT: u64 = 0x40;
-const LAYOUT_PANE_COUNT: u64 = 0x13c;
+const LAYOUT_PANE_COUNT: u64 = menus::LAYOUT_COUNT.offset();
 /// The most panes a layout's table is read for (the game's have tens).
 const MAX_PANES: u32 = 4096;
 

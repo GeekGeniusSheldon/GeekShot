@@ -2395,9 +2395,9 @@ impl Core {
         for (s, d) in &self.mods {
             for r in &d.roots {
                 let surf = d.nodes.get(r).and_then(|n| n.mount);
-                if let Some(Surface::Hud { alone, .. }) = surf
+                if let Some(Surface::Hud { alone, stack, .. }) = surf
                     && (!self.hud_hidden || alone)
-                    && !self.hud_places.get(&(*s, *r)).is_some_and(|p| p.1)
+                    && (!stack || !self.hud_places.get(&(*s, *r)).is_some_and(|p| p.1))
                     && !self.expired.contains(&(*s, *r))
                 {
                     order.push((*s, *r));
@@ -2655,9 +2655,17 @@ impl Core {
             }
         }
         // (HUD roots of a region stacked; the player's region for it first)
-        if let Some(Surface::Hud { region, anchor, margin, .. }) = surface
+        if let Some(Surface::Hud { region, anchor, margin, stack, .. }) = surface
             && let Some(r) = self.roots.get_mut(k)
         {
+            // A screen-space replacement already includes the native HUD's placement.
+            if !stack {
+                if r.at != [0.0, 0.0] {
+                    r.at = [0.0, 0.0];
+                    r.dirty = true;
+                }
+                return;
+            }
             let region = self.hud_places.get(k).and_then(|p| p.0).filter(|r| *r < 9).unwrap_or(region);
             let size = r.size();
             let m = f32::from(margin);

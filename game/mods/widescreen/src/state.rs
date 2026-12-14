@@ -87,6 +87,7 @@ pub(crate) fn forced() -> bool {
 #[must_use]
 pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
     if !RUNNING.load(Ordering::Acquire) {
+        game_core::hud::dpad::projection(1.0, 1.0);
         return Sides::NONE;
     }
     let ratio = picture::ratio();
@@ -108,6 +109,7 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
     QY.store(out.qy.to_bits(), Ordering::Relaxed);
     let menu_scale = if out.keep_mask & picture::KEEP_COMMON == 0 { [out.qx, out.qy] } else { [1.0; 2] };
     game_core::menus::pause_pages::set_menu_projection(menu_scale);
+    game_core::hud::dpad::projection(out.qx, out.qy);
     if let Some(line) = out.line {
         crate::log::say(line);
     }

@@ -239,6 +239,7 @@ output.graphicsHeap	core
 output.graphicsHeapUse	core
 output.afterGraphicsHeap	core
 hud.screenUpdate	core
+hud.dpadIcon	core
 wide.outSize	system/widescreen
 wide.outSizeOther	system/widescreen
 wide.sceneSize	system/widescreen

@@ -288,7 +288,26 @@ struct HeldPrompt {
 }
 
 /// HUD elements supported by the scripting API.
-pub use game_core::hud::Element as HudElement;
+pub use game_core::hud::{Element as HudElement, dpad::Direction as DpadHudDirection};
+
+/// The centre of a suppressed native shortcut in the mod UI's virtual screen coordinates.
+pub fn dpad_icon_anchor(direction: DpadHudDirection) -> Option<[f32; 2]> {
+    let ([w, h], scale) = super::ui::screen_now()?;
+    let point = game_core::hud::dpad::anchor(direction)?;
+    let aspect = (!super::menu_input::offscreen()).then(game_core::camera::lens::picture);
+    Some(dpad_screen_point(point, w as f32, h as f32, aspect, scale))
+}
+
+// Match the renderer's picture_rect in vk_ui.cpp, including which side gets the odd pixel.
+// The native HUD occupies the picture, but mod HUD coordinates span the entire target.
+fn dpad_screen_point([x, y]: [f32; 2], w: f32, h: f32, aspect: Option<f32>, scale: f32) -> [f32; 2] {
+    // vk_replay.cpp blits the source across the full offscreen shot before recording overlays.
+    let Some(aspect) = aspect else { return [x * w / scale, y * h / scale] };
+    let (pw, ph) = if w / h > aspect { ((h * aspect).round(), h) } else { (w, (w / aspect).round()) };
+    let left = ((w - pw) * 0.5).floor();
+    let top = ((h - ph) * 0.5).floor();
+    [(left + x * pw) / scale, (top + y * ph) / scale]
+}
 
 struct HeldElement {
     key: LiveKey,
@@ -447,6 +466,12 @@ fn orthonormal(rows: &[[f64; 4]; 3]) -> bool {
 }
 
 impl CameraService {
+    fn publish_dpad(&self, element: HudElement) {
+        if let HudElement::Dpad(direction) = element {
+            game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
+        }
+    }
+
     fn requested(&self, element: HudElement) -> Option<bool> {
         self.elements
             .iter()
@@ -699,6 +724,9 @@ impl Services {
         element: game_core::hud::Element,
         visible: bool,
     ) -> ApiResult<Handle> {
+        if matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available() {
+            return Err(ApiError::not_available("ui.setHudVisibility"));
+        }
         let mut c = self.camera.borrow_mut();
         c.element_seq += 1;
         let seq = c.element_seq;
@@ -706,10 +734,14 @@ impl Services {
             .elements
             .insert(id, HeldElement { key: LiveKey::default(), element, visible, seq })
             .ok_or_else(|| ApiError::limit("too many HUD element overrides"))?;
+        c.publish_dpad(element);
         drop(c);
         let owner = id.clone();
         let key = self.live_add(main, id, format!("HUD element {element:?}"), move |s, _| {
-            s.camera.borrow_mut().elements.remove(&owner, h);
+            let mut c = s.camera.borrow_mut();
+            if c.elements.remove(&owner, h).is_some() {
+                c.publish_dpad(element);
+            }
         });
         if let Some(entry) = self.camera.borrow_mut().elements.get_mut(id, h) {
             entry.key = key;
@@ -719,8 +751,10 @@ impl Services {
 
     /// Release this mod's override. The newest remaining request wins.
     pub fn hud_element_release(&self, id: &ModId, h: Handle) {
-        let removed = self.camera.borrow_mut().elements.remove(id, h);
-        if let Some(entry) = removed {
+        let mut c = self.camera.borrow_mut();
+        if let Some(entry) = c.elements.remove(id, h) {
+            c.publish_dpad(entry.element);
+            drop(c);
             self.live_end(entry.key);
         }
     }
@@ -1162,6 +1196,7 @@ impl GamePauseApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::bindings::CameraOffset;
     use crate::call::{CallHost, HeapCharge, HeapCounter, Promise, Settlements};
     use crate::disk::MemDisk;
@@ -1169,6 +1204,20 @@ mod tests {
     use crate::perms::Grants;
     use crate::value::{CallbackId, Value};
     use std::sync::Arc;
+
+    #[test]
+    fn dpad_centres_follow_the_picture_inside_the_target() {
+        let aspect = Some(16.0 / 9.0);
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, aspect, 2.0), [540.0, 360.0]);
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, Some(3440.0 / 1440.0), 2.0), [430.0, 360.0]);
+        assert_eq!(dpad_screen_point([0.0, 0.25], 1920.0, 1201.0, aspect, 1.0), [0.0, 330.0]);
+        assert_eq!(dpad_screen_point([1.0, 1.0], 3441.0, 1440.0, aspect, 1.0), [3000.0, 1440.0]);
+    }
+
+    #[test]
+    fn dpad_centres_follow_the_full_offscreen_blit() {
+        assert_eq!(dpad_screen_point([0.25, 0.5], 3440.0, 1440.0, None, 2.0), [430.0, 360.0]);
+    }
 
     #[test]
     fn hud_element_handles_are_owned_and_released_once() {

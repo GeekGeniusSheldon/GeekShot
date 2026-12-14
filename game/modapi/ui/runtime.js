@@ -1602,7 +1602,7 @@
 
   const SURFACE_OF = { Window: "window", World: "world" };
   const SURFACES = ["hud", "window", "settings", "debug", "world", "slot", "map", "pause"];
-  const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "mod",
+  const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "stack", "mod",
     "name", "for", "map"];
   const MAPS = ["pause", "minimap", "both"];
   const PAUSE_MOUNT_OPTS = ["surface", "id"];
@@ -1612,7 +1612,7 @@
     const o = {};
     // (a HUD root's region is the mount's, its root any element)
     if (r.surface === "hud") {
-      for (const k of ["region", "id", "title", "anchor", "margin"])
+      for (const k of ["region", "id", "title", "anchor", "margin", "stack"])
         if (r.opts[k] !== undefined)
           o[k] = r.opts[k];
       if (r.opts.hideWithGame === false)
@@ -1937,6 +1937,8 @@
     if (o.region !== undefined && (!REGIONS.includes(o.region) || o.surface !== "hud"))
       throw new TypeErrorC("mount()'s region is a HUD root's place: " + REGIONS.map((x) => "\"" + x + "\"").join(", ")
         + ", with surface \"hud\"");
+    if (o.stack !== undefined && (o.surface !== "hud" || typeof o.stack !== "boolean"))
+      throw new TypeErrorC("mount()'s stack is a boolean for a HUD root");
     if (o.for !== undefined && !(finite(o.for) && o.for >= 0 && o.for <= 86400))
       throw new TypeErrorC("mount()'s for is the seconds it shows before it unmounts itself (playing its exit), 0 to "
         + "86400");
@@ -1958,7 +1960,7 @@
     }
     wire();
     const r = { element: o.surface === "pause" ? pauseContent(el) : el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
-      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, for: o.for, map: o.map },
+      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, stack: o.stack, for: o.for, map: o.map },
       open: !!o.open, id: 0, shown: false, surface: null, dead: false, debugOpen: false };
     r.fiber = newFiber(ROOT_F, null, "", null, null);
     r.fiber.root = r;
@@ -3048,7 +3050,7 @@
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
     MapAnchor, MapSide,
-    hideGameHud, setHudVisibility, showActionPrompt, project, screen, notify,
+    hideGameHud, setHudVisibility, dpadIconAnchor: (element) => native.dpadIconAnchor(element), showActionPrompt, project, screen, notify,
   };
   for (const k of keysOf(ui))
     freeze(ui[k]);

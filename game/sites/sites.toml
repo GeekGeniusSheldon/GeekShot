@@ -3940,6 +3940,20 @@ signature_offset = 0x0
 signature = "b9400008 12197909"   # (ldr w8, [x0]; and w9, w8, #0xffffffbf)
 builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x0 }
 
+# The D-pad shortcut pictures (game_core::hud::dpad): the draw iterator's next visible subtree.
+[[site]]
+name = "hud.dpadIcon"
+engine = "hos_site_hud_dpad_icon"
+doc = "The native layout draw iterator has loaded pane visibility, before it skips an invisible subtree"
+at = "after"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x0:ptr:pane", "w8:u32:flags"]
+signature_offset = 0x90
+signature = "f9400260 b9400e61 94000000/fc000000 b940a808 36000008/fff8001f 36080008/fff8001f"
+builds.e0f3ccfa = { fn = "f_81559dc0", offset = 0x9c }
+
 # ---- The named locations: a function or a datum of the game's that the game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
 # locations").

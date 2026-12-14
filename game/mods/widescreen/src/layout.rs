@@ -158,32 +158,17 @@ pub const DRAW_DRAWER_REG: usize = 0;
 /// ... and what it draws with (x1).
 pub const DRAW_WITH_REG: usize = 1;
 
-/// A layout's file resource (the UIL header).
-pub const LAYOUT_RES: Field<u64> = Field::new(0xf8);
-/// The resource's layout name (a guest string).
-pub const RES_NAME: Field<u64> = Field::new(0x18);
-/// The resource's pane names: one string pointer a pane, in the panes' order.
-pub const RES_PANE_NAMES: Field<u64> = Field::new(0x20);
-/// A layout's panes (an array of [`PANE_SIZE`] each).
-pub const LAYOUT_PANES: Field<u64> = Field::new(0x100);
-/// A layout's pane count (its low 16 bits).
-pub const LAYOUT_COUNT: Field<u32> = Field::new(0x13c);
-/// One pane's size in the array.
-pub const PANE_SIZE: u64 = 0xb0;
+pub use game_core::layout::menus::{
+    LAYOUT_COUNT, LAYOUT_PANES, LAYOUT_RES, PANE_LAYOUT, PANE_SIZE, PANE_X, PANE_Y, RES_NAME, RES_PANE_NAMES,
+};
 /// A pane's dirty bits (its first word).
 pub const PANE_DIRTY: Field<u32> = Field::new(0);
-/// A pane's layout.
-pub const PANE_LAYOUT: Field<u64> = Field::new(0x18);
 /// A pane's final 3x4 transform, by rows (+0x28 ... +0x54): 12 floats; the translation is each row's last.
 pub const PANE_TRANSFORM: u64 = 0x28;
 /// The transform's across scale (row 0, column 0).
 pub const PANE_XX: Field<f32> = Field::new(0x28);
 /// The transform's up scale (row 1, column 1).
 pub const PANE_YY: Field<f32> = Field::new(0x38);
-/// The translation across.
-pub const PANE_X: Field<f32> = Field::new(0x4c);
-/// The translation up.
-pub const PANE_Y: Field<f32> = Field::new(0x50);
 /// The pane's own width.
 pub const PANE_W: Field<f32> = Field::new(0x58);
 /// The pane's own height.

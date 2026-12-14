@@ -9,7 +9,7 @@
 //! game's values are back after it, so the next draw can show the HUD.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
 use crate::layout::{CANVAS_HALF, CANVAS_HALF_Y};
 use crate::wide::{
@@ -21,9 +21,6 @@ use crate::hud::{DEFAULT_PLACEMENT, IDENTITY, hud_transform};
 use crate::panes::Scope;
 use crate::state::{RUNNING, ui_scales, with_ui};
 use crate::ui::MapMode;
-
-/// The gameplay HUD is hidden (the HUD toggle's key, `hos_gameplay_hud_hidden`).
-static HUD_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// An object's vtable: its first word.
 const VTABLE: u64 = 0;
@@ -58,14 +55,14 @@ pub fn toggle_hud() -> bool {
     if !RUNNING.load(Ordering::Acquire) {
         return false;
     }
-    let was = HUD_HIDDEN.fetch_xor(true, Ordering::Relaxed);
-    crate::log::say(format!("hud: gameplay HUD {}", if was { "visible" } else { "hidden" }));
-    !was
+    let hidden = game_core::hud::toggle_gameplay();
+    crate::log::say(format!("hud: gameplay HUD {}", if hidden { "hidden" } else { "visible" }));
+    hidden
 }
 
 /// The HUD shown again (the mod stopped).
 pub(crate) fn show_hud() {
-    HUD_HIDDEN.store(false, Ordering::Relaxed);
+    game_core::hud::show_gameplay();
 }
 
 /// What [`hud_update_begin`] changed, for [`hud_update_end`] to put back.
@@ -148,7 +145,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         u.previous = Some(SCOPE.with(|c| c.replace(Scope { pause_fit, ..c.get() })));
         return u;
     }
-    let hidden = HUD_HIDDEN.load(Ordering::Relaxed);
+    let hidden = game_core::hud::player_hidden();
     if !game_core::map::is_map_vtable(vtable) {
         if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
