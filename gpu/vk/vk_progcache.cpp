@@ -993,7 +993,9 @@ void program_cache_save(const Program& p, const std::vector<std::vector<uint32_t
             p.stages[k].lane_free = fallback_lanes::spirv_lane_free(spirv[k].data(), spirv[k].size());
         }
     descriptor_arrays_note(p);   // (its indexed descriptor arrays counted: every translated program passes here, vk_programs.cpp)
-    if (rt::on()) rt::scene_program_translated(p, spirv);
+    // (it asks itself whether ray tracing is on; and with it off it still keeps a program the motion capture lists,
+    // #1449: translated in this run it is not in the file yet, and its capturing vertex stage is made from this SPIR-V)
+    rt::scene_program_translated(p, spirv);
     disk_init();
     if (!disk_on || spirv.size() != p.stages.size()) return;
     std::vector<uint8_t> o;

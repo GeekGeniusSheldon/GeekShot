@@ -197,6 +197,19 @@ VkShaderModule scene_xfb_module(const Program& p);
 bool scene_xfb_begin(VkCommandBuffer cmd);
 void scene_xfb_end(VkCommandBuffer cmd);
 void scene_xfb_drop();
+/// (longshot, #1449) The temporal chain's motion capture (vk_temporal.h temporal_capture_take) takes the same capture into a
+/// buffer of its own: whether the device's transform feedback was made (asked for with the ray tracing extensions), and its
+/// begin and end around a draw recorded in an open pass, with the recorder's boundaries scene_xfb_begin has. The pass stays
+/// open: the positions are read at the upscale
+bool xfb_available();
+/// scene_xfb_module by a program's key and variant: a ray tracing lit variant (vk_rt_lit.cpp make: its variant number is the
+/// plain program's XOR 0x5254000000000000 | bits << 48 | 0x4c49) has the plain program's vertex stage, which the program cache keeps
+/// extra 1: the module that also captures the stage's outputs at Locations 6, 8 and 10 (64 bytes a vertex: the motion
+/// capture's flow-map water, vk_temporal.h CaptureFlow); extra 2: the one that also captures its output at Location 6 (32 bytes a
+/// vertex: a fragment-stage scroll, CaptureScroll)
+VkShaderModule scene_xfb_module_of(uint64_t key, uint64_t variant, int extra = 0);
+void xfb_capture_begin(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size);
+void xfb_capture_end(VkCommandBuffer cmd);
 /// vk_main.cpp create_device, unless RX_VK_RT=0: the ray tracing extensions asked for when the device lists them all
 /// (VK_KHR_acceleration_structure, VK_KHR_ray_query, VK_KHR_deferred_host_operations), their feature structures chained for the
 /// query and the device, what is not used of them turned off after the query, and their functions loaded once the device is made

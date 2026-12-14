@@ -134,3 +134,76 @@ TEST_CASE("the actor shaders' push constants are dlss_actor::Push's") {
     CHECK(src_has(chain, "using ActorPush = dlss_actor::Push;"));
     CHECK(src_has(chain, "dlss_actor::index_start("));
 }
+
+// The influences of a vertex that are read, with the slots of a layout as the redraw's shader walks them: the sum of the
+// weights taken (255 is a whole vertex) and the largest joint among them
+static std::pair<int, int> taken_of(uint32_t formats, int sets, const uint8_t joints[2][4], const uint8_t weights[2][4]) {
+    int sum = 0, most = -1;
+    for (int set = 0; set < sets; set++)
+        for (uint32_t j = 0; j < dlss_actor::slots_taken(formats, sets, set); j++) {
+            if (!weights[set][j]) continue;
+            sum += weights[set][j], most = std::max(most, (int)joints[set][j]);
+        }
+    return {sum, most};
+}
+
+TEST_CASE("the actor redraw takes the influences the game takes, not every slot of the layout") {
+    namespace da = dlss_actor;
+    // (Link's arms, hands and legs, Skin_Body: the game's vertex stage takes 7 influences, the layout is two RGBA8 sets
+    // with byte joints. A vertex as the model file has it: the eighth slot is weight 255 on joint 1 in every vertex)
+    const uint32_t body = da::kByteJoints | da::kByteJoints << 1;
+    const uint8_t body_j[2][4] = {{0, 7, 48, 7}, {7, 7, 7, 1}}, body_w[2][4] = {{61, 191, 3, 0}, {0, 0, 0, 255}};
+    CHECK_MESSAGE((taken_of(body, 2, body_j, body_w) == std::pair<int, int>{510, 48}), "every slot read: the vertex twice");
+    const uint32_t body7 = da::with_taken(body, 7);
+    CHECK_MESSAGE((taken_of(body7, 2, body_j, body_w) == std::pair<int, int>{255, 48}), "7 of 8: the whole vertex, once");
+    CHECK_MESSAGE((da::slots_taken(body7, 2, 0) == 4 && da::slots_taken(body7, 2, 1) == 3), "7 of 8: four and three");
+    // (his boots' fur: 3 influences in one RGBA8 set, the fourth slot the same filler)
+    const uint32_t fur = da::kByteJoints;
+    const uint8_t fur_j[2][4] = {{202, 202, 202, 1}, {}}, fur_w[2][4] = {{255, 0, 0, 255}, {}};
+    CHECK_MESSAGE((taken_of(fur, 1, fur_j, fur_w) == std::pair<int, int>{510, 202}), "every slot read: the vertex twice");
+    CHECK_MESSAGE((taken_of(da::with_taken(fur, 3), 1, fur_j, fur_w) == std::pair<int, int>{255, 202}), "3 of 4");
+    // a count the layout holds, or more: nothing left out
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(0, 8), 2, 0) == 4 && da::slots_taken(da::with_taken(0, 8), 2, 1) == 4), "8 of 8");
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(da::kSingle << 1, 5), 2, 1) == 1), "5 of 5: four and the single one");
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(da::kPair << 1, 6), 2, 1) == 2), "6 of 6: four and the pair");
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(da::kSingle | da::kNoWeight, 1), 1, 0) == 1), "a rigid model on one bone");
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(da::kPair << 1, 8), 2, 1) == 2), "more than the layout holds");
+    // fewer than the first set holds: the second set not read at all
+    CHECK_MESSAGE((da::slots_taken(da::with_taken(0, 3), 2, 0) == 3 && da::slots_taken(da::with_taken(0, 3), 2, 1) == 0), "3 in two sets");
+    // not a count (the block's word is 1 to 8): every slot of the layout, as before the count was read
+    for (uint32_t word : {0u, 9u, 16u, 0x3f800000u, 0xffffffffu}) {
+        CAPTURE(word);
+        CHECK(da::with_taken(body, word) == body);
+        CHECK(da::slots_taken(da::with_taken(body, word), 2, 1) == 4u);
+    }
+    CHECK_MESSAGE((da::with_taken(da::with_taken(body, 7), 3) == da::with_taken(body, 3)), "a count replaces the one before");
+    // the bits are what the shader and the ray tracing scene's skinning read
+    CHECK(da::kTakenShift == 16u);
+    CHECK(da::kTakenMask == 15u);
+    CHECK((da::with_taken(0, 7) & (da::kHalfPosition | da::kByteJoints * 3 | da::kSingle * 3 | da::kPair * 3 | da::kNoWeight * 3)) == 0u);
+    const std::string vert = read_repo_file("gpu/vk/shaders/dlss_actor.vert");
+    CHECK(src_has(vert, "const uint limit = ((pc.formats >> 16) & 15u) != 0u ? (pc.formats >> 16) & 15u : 8u;"));
+    CHECK(src_has(vert, "for (uint k = 0u; k < n && taken < limit; k++, taken++) {"));
+    // the chain reads the count where it reads the draw's origin, before it counts the model's bones
+    const std::string chain = read_repo_file("gpu/vk/vk_temporal.cpp");
+    const size_t note = src_at(chain, "void temporal_note_skinned_draw(");
+    REQUIRE(note != std::string::npos);
+    const size_t read = chain.find("ub_read(k.object + 0x30, block, sizeof block)", note);
+    const size_t count = chain.find("dlss_actor::with_taken(k.formats, influences)", note);
+    const size_t bones = chain.find("bones_used(taken)", note), kept = chain.find("d.k = taken;", note);
+    CHECK((read != std::string::npos && count != std::string::npos && bones != std::string::npos && kept != std::string::npos));
+    CHECK((read < count && count < bones && bones < kept));
+    CHECK(src_has(chain, "dlss_actor::slots_taken(k.formats, k.sets, set)"));
+}
+
+TEST_CASE("the bone-count cache is keyed by the model and the influences its draw takes") {
+    using namespace dlss_actor;
+    const uint64_t model = 0x1234567800ull;
+    const uint32_t layout = 0;   // (every slot read)
+    CHECK(bones_key(model, with_taken(layout, 7)) != bones_key(model, with_taken(layout, 8)));
+    CHECK(bones_key(model, with_taken(layout, 7)) != bones_key(model, layout));   // (a draw whose count was not read)
+    CHECK(bones_key(model, with_taken(layout, 7)) == bones_key(model, with_taken(layout, 7)));
+    CHECK(bones_key(model, layout) != bones_key(model + 0x100, layout));
+    const std::string chain = read_repo_file("gpu/vk/vk_temporal.cpp");
+    CHECK(src_has(chain, "mb = s.model_bones.emplace(counted, bones_used(taken)).first;"));
+}

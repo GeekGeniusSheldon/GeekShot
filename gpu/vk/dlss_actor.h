@@ -130,7 +130,7 @@ struct Push {
     int32_t base_vertex;
     uint32_t pos, sets;  // (bytes in a vertex: the position; the joint and weight sets, 1 or 2)
     uint32_t joints[2], weights[2];
-    uint32_t formats;    // (kHalfPosition, kByteJoints << set)
+    uint32_t formats;    // (kHalfPosition, kByteJoints << set, ...; bits 16-19 the influences taken: kTakenShift)
     uint32_t tolerance;  // (depth steps from the scene's within which a pixel is the draw's)
 };
 static_assert(sizeof(Push) == 6 * 8 + 14 * 4 && sizeof(Push) <= 128, "dlss_actor.vert's push constants");
@@ -150,6 +150,37 @@ constexpr uint32_t kPair = 32;
 /// Push::formats: set n has no weights, its one joint weighs 1 (rigid models bound to one bone: Navi's body,
 /// props, held items; with kSingle)
 constexpr uint32_t kNoWeight = 128;
+/// Push::formats, bits 16-19: the influences the game's vertex stage takes of a vertex, counted in order over the sets
+/// (0: all the layout has). The game keeps that count in the draw's object block, the word at 0x30, and the layout can
+/// hold one more slot than it: 7 influences are stored in two RGBA8 sets and 3 in one, and the spare slot is not a weight
+/// (in the model files it is weight 255 on joint 1, in every vertex). The game's stage does not read it. Read here, it
+/// added a whole second copy of the vertex: the draw was drawn again far from where the scene has it, its pixels failed
+/// the depth test, and the mesh kept the camera's motion (Link's arms, hands and legs, 7 of 8; his boots' fur, 3 of 4).
+/// The ray tracing scene has the same bits for the same reason (vk_rt_scene.cpp scene_note_draw, shaders/rt_scene_skin.comp)
+constexpr uint32_t kTakenShift = 16, kTakenMask = 15;
+
+/// The slots set n has by its layout: 1 (kSingle), 2 (kPair) or 4
+inline uint32_t set_slots(uint32_t formats, int set) {
+    return (formats & (kSingle << set)) ? 1u : (formats & (kPair << set)) ? 2u : 4u;
+}
+/// `formats` with the influences the game takes (the object block's word at 0x30): 1 to 8, any other value is not a
+/// count and leaves every slot of the layout read, as before
+inline uint32_t with_taken(uint32_t formats, uint32_t influences) {
+    if (influences < 1 || influences > 8) return formats;
+    return (formats & ~(kTakenMask << kTakenShift)) | influences << kTakenShift;
+}
+/// The bone-count cache's key: the model and the influences a draw takes (formats' bits kTakenShift; 0: every slot)
+inline uint64_t bones_key(uint64_t model, uint32_t formats) {
+    return model ^ (0x9e3779b97f4a7c15ull * (uint64_t)(1u + ((formats >> kTakenShift) & kTakenMask)));
+}
+/// The slots of set `set` that are read: its layout's, less those past the influences the game takes (the sets in order).
+/// What shaders/dlss_actor.vert reads and what vk_temporal.cpp bones_used counts
+inline uint32_t slots_taken(uint32_t formats, int sets, int set) {
+    const uint32_t taken = (formats >> kTakenShift) & kTakenMask, limit = taken ? taken : 8u;
+    uint32_t before = 0;
+    for (int s = 0; s < set && s < sets; s++) before += set_slots(formats, s);
+    return before >= limit ? 0u : std::min(set_slots(formats, set), limit - before);
+}
 
 /// The cameras' buffer, 36 words: this frame's camera (as drawn, jittered), the frame before's (its jitter taken off), this
 /// frame's jitter in clip space, the render size

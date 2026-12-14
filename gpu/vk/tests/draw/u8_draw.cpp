@@ -159,6 +159,10 @@ static bool scene_xfb_wanted(const Program&) { return false; }
 static void scene_xfb_drop() {}
 }
 static void rt_xfb_capture(VkCommandBuffer, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const DrawArgs&, uint32_t) {}
+// (the motion capture after an indexed draw, #1449: a function of its own in vk_draw.cpp, not this check's)
+template <class Query>
+static void motion_capture_after(VkCommandBuffer, const Program&, const NvnState&, const Targets&, VkPrimitiveTopology, const DrawArgs&,
+                                 uint32_t, bool, Query&) {}
 static int st_draws, skipped_at;
 static struct { int draws; } ps;
 #define SKIP_HERE() do { skipped_at = __LINE__; return; } while (0)

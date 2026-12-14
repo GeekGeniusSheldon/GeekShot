@@ -25,7 +25,9 @@ layout(push_constant) uniform P {
     uint joints[2], weights[2];
     uint formats;            // (1: the position RGBA16F, else RGB32F; 2 << set: that set's joints RGBA8UI, else RGBA16UI;
                              // 8 << set: a single influence, an R8 weight and an R8UI (2 << set) or R16UI joint;
-                             // 32 << set: two, RG8 weights and RG8UI joints; 128 << set: no weight, the joint weighs 1)
+                             // 32 << set: two, RG8 weights and RG8UI joints; 128 << set: no weight, the joint weighs 1;
+                             // bits 16-19: the influences the game's vertex stage takes of a vertex, in order over the
+                             // sets (0: all the layout has): the slots past them are not weights (dlss_actor.h kTakenShift))
     uint tolerance;          // (the fragment stage's)
 } pc;
 layout(location = 0) out vec4 before;
@@ -66,6 +68,10 @@ void main() {
                                            : vec4(uintBitsToFloat(vb.w[q]), uintBitsToFloat(vb.w[q + 1u]),
                                                   uintBitsToFloat(vb.w[q + 2u]), 1.0);
     vec3 now = vec3(0.0), then = vec3(0.0);
+    // (the game takes `limit` influences of a vertex; a layout with a slot more, 8 for 7 or 4 for 3, holds no weight there
+    // but a filler of weight 1: read, it drew the mesh in the wrong place, as shaders/rt_scene_skin.comp has it)
+    const uint limit = ((pc.formats >> 16) & 15u) != 0u ? (pc.formats >> 16) & 15u : 8u;
+    uint taken = 0u;
     for (uint s = 0u; s < pc.sets; s++) {
         // A set's influences at any byte offset: four (RGBA8 weights, RGBA8UI or RGBA16UI joints), two (kPair:
         // RG8 / RG8UI), one (kSingle: R8 / R8UI or R16UI), or one weighing 1 (kSingle | kNoWeight: a rigid model on one bone)
@@ -73,7 +79,7 @@ void main() {
         const bool byte_joints = (pc.formats & (2u << s)) != 0u, no_weight = (pc.formats & (128u << s)) != 0u;
         uvec4 j = uvec4(0u);
         vec4 wt = vec4(0.0);
-        for (uint k = 0u; k < n; k++) {
+        for (uint k = 0u; k < n && taken < limit; k++, taken++) {
             j[k] = byte_joints ? byte_at(vb, pc.joints[s] + k) : short_at(vb, pc.joints[s] + 2u * k);
             wt[k] = no_weight ? 1.0 : float(byte_at(vb, pc.weights[s] + k)) / 255.0;
         }

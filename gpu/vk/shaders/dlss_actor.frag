@@ -18,7 +18,7 @@ layout(push_constant) uniform P {
     int base_vertex;
     uint pos, sets;          // (byte offsets in a vertex, the joint and weight sets: 1 or 2)
     uint joints[2], weights[2];
-    uint formats;            // (1: the position RGBA16F, else RGB32F; 2 << set: that set's joints RGBA8UI, else RGBA16UI)
+    uint formats;            // (the vertex stage's: dlss_actor.vert)
     uint tolerance;          // (the fragment stage's)
 } pc;
 layout(location = 0) in vec4 before;

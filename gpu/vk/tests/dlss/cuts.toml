@@ -275,3 +275,167 @@ parts = [
   { block = "inline bool skin_check_needed(" },
   { block = "inline bool hidden_depth_draw_needed(" },
 ]
+
+[capture_scroll]
+source = "gpu/vk/vk_temporal.h"
+block = "struct CaptureScroll {"
+
+[capture_scroll_step]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static bool scroll_step("
+
+[[capture_scroll_step.mutant]]
+name = "the clock's step not taken the nearer way round: the texture slides a whole cycle back when the clock starts again"
+replace = [
+  ["d -= std::nearbyint(d);", ""],
+]
+
+# (the fault seen at Zora's River's falls: one made frame smeared about every 10 s)
+[[capture_scroll_step.mutant]]
+name = "the speed multiplied before the wrap: half a texture repeat in the frame the clock starts again"
+replace = [
+  ["d -= std::nearbyint(d);", ""],
+  ["step[0] = (float)(d * now.speed[0]), step[1] = (float)(d * now.speed[1]);", "for (int k = 0; k < 2; k++) { const double v = d * now.speed[k]; step[k] = (float)(v - std::nearbyint(v)); }"],
+]
+
+[capture_scroll_push]
+source = "gpu/vk/vk_temporal.cpp"
+block = "struct ScrollPush {"
+
+[capture_xfb_patch]
+source = "gpu/vk/vk_rt_scene.cpp"
+block = "bool xfb_patch("
+
+[[capture_xfb_patch.mutant]]
+name = "an input's Location taken for an output's"
+replace = [
+  ["if (loc == want && outputs.count(id)) found = id;", "if (loc == want) found = id;"],
+]
+
+[[capture_xfb_patch.mutant]]
+name = "every capture 16 bytes a vertex, whatever else it holds"
+replace = [
+  ["const uint32_t stride = 16u * (uint32_t)(1 + also.size());", "const uint32_t stride = 16u;"],
+]
+
+[capture_flow_phase_step]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static float flow_phase_step("
+
+# (how it was first written: a step back was taken for a reset. The time is a cycle of 1, so once a minute the river's
+# slide was left out of one frame)
+[[capture_flow_phase_step.mutant]]
+name = "a time that starts again taken for a reset: no slide in that frame"
+replace = [
+  ["const double turns = (double)rate * ((double)time_now - (double)time_then);", "if (!(time_now > time_then)) return 0.0f; const double turns = (double)rate * ((double)time_now - (double)time_then);"],
+]
+
+[[capture_flow_phase_step.mutant]]
+name = "the phase's step not taken the nearer way round"
+replace = [
+  ["const double d = turns - std::nearbyint(turns);", "const double d = turns - std::floor(turns);"],
+]
+
+[capture_flow_push]
+source = "gpu/vk/vk_temporal.cpp"
+block = "struct FlowPush {"
+
+[capture_taken_already]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static bool capture_taken_already("
+
+# (every frame with no captured draw would keep the frame before's captures, and pair a later frame with an old one)
+[[capture_taken_already.mutant]]
+name = "any frame with nothing waiting taken for a second upscale of the same frame"
+replace = [
+  ["return none_waiting && kept_arena >= 0 && kept_frame == frame;", "return none_waiting && kept_arena >= 0;"],
+]
+
+[capture_stale]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static bool capture_stale("
+
+[[capture_stale.mutant]]
+name = "captures of an earlier frame drawn as this frame's"
+replace = [
+  ["return waiting && taken_frame != frame;", "return false;"],
+]
+
+[capture_corners]
+source = "gpu/vk/vk_draw.cpp"
+block = "static uint32_t capture_corners("
+
+[[capture_corners.mutant]]
+name = "an incomplete triangle counted: the next instance's corners are read from the wrong place"
+replace = [
+  ["(count > 0 ? count / 3 * 3 : 0)", "(count > 0 ? count : 0)"],
+]
+
+[[capture_corners.mutant]]
+name = "the count multiplied in 32 bits"
+replace = [
+  ["const uint64_t corners = (uint64_t)(count > 0 ? count / 3 * 3 : 0) * (uint64_t)std::max(1, instances);", "const uint64_t corners = (uint32_t)((uint32_t)(count > 0 ? count / 3 * 3 : 0) * (uint32_t)std::max(1, instances));"],
+]
+
+[capture_stages_unfit]
+source = "gpu/vk/vk_draw.cpp"
+block = "static const char* capture_stages_unfit("
+
+# (the second draw runs the vertex stage once more: each of its writes would be made twice)
+[[capture_stages_unfit.mutant]]
+name = "a vertex stage that writes memory by its address drawn again"
+replace = [
+  ['if (st.info.stores_global_memory) return "its vertex stage writes memory by its address";', ""],
+]
+
+[[capture_stages_unfit.mutant]]
+name = "a vertex stage that writes a texel buffer drawn again"
+replace = [
+  ['if (written(st.info.image_buffer_descriptors)) return "its vertex stage writes a texel buffer";', ""],
+]
+
+[[capture_stages_unfit.mutant]]
+name = "a vertex stage that writes a storage buffer or an image drawn again"
+replace = [
+  ['if (written(st.info.storage_buffers_descriptors)) return "its vertex stage writes a storage buffer";', ""],
+  ['if (written(st.info.image_descriptors)) return "its vertex stage writes an image";', ""],
+]
+
+[[capture_stages_unfit.mutant]]
+name = "a fragment stage's writes taken for the vertex stage's: a program that can be captured refused"
+replace = [
+  ["if (st.nvn_stage != 0) continue;", "if (st.nvn_stage != 0 && st.nvn_stage != 1) continue;"],
+]
+
+[[capture_stages_unfit.mutant]]
+name = "a program with no vertex stage drawn again"
+replace = [
+  ['return vertex ? nullptr : "no vertex stage";', "return nullptr;"],
+]
+
+[capture_device_fit]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static bool capture_device_fit("
+
+[[capture_device_fit.mutant]]
+name = "captures recorded on a device with no 64-bit integers in shaders: nothing draws them"
+replace = [
+  ["return xfb && addresses && int64;", "return xfb && addresses;"],
+]
+
+[capture_flow_light_ready]
+source = "gpu/vk/vk_temporal.cpp"
+block = "static bool flow_light_ready("
+
+# (the river is not drawn in a frame, or no draw comes after it: a picture of an earlier frame is another view)
+[[capture_flow_light_ready.mutant]]
+name = "the picture over the water of an earlier frame read as this frame's"
+replace = [
+  ["under_frame == frame && over_frame == frame", "under_frame == frame"],
+]
+
+[[capture_flow_light_ready.mutant]]
+name = "pictures that were not made read all the same"
+replace = [
+  ["return made && frame != 0", "return frame != 0"],
+]
