@@ -28,9 +28,7 @@
 #ifdef _WIN32
 #include <psapi.h>   // (private_mb)
 #endif
-#ifndef _WIN32
-#include "compute_gate.h"   // (ram_total_mb: a cgroup's memory limit)
-#endif
+#include "compute_gate.h"   // (ram_total_mb: a cgroup's memory limit; the compiler's RAM reserve)
 #include "vk_draw.h"
 #include "vk_new.h"   // (NewNothrow)
 #include "vk_shader.h"
@@ -436,13 +434,18 @@ uint64_t private_mb() {
 #endif
 }
 std::atomic<uint64_t> start_before_mb{0};   // (programs_start_measure: the private memory as start's loads began)
-// (programs_start_over once true: it stays so. The loading threads let go of memory as they stop (Windows takes a freed large
-// block out of PrivateUsage at once): read again, the private memory can be back under the room, and precompile_run would
-// then take a stopped load for a whole one, writing a partial cost and saying the notes were built)
-std::atomic<bool> start_over{false};
+// The first brake reason stays latched, even when memory is freed after readers stop. A pressure reason is the sampled
+// available MB; the two sentinels distinguish no brake and the original private-memory budget brake. Publish both the
+// stop and its reason in one atomic so a reader cannot see a stopped load with the wrong reason.
+constexpr uint64_t kStartNoBrake = UINT64_MAX, kStartPrivateBrake = UINT64_MAX - 1;
+std::atomic<uint64_t> start_brake_reason{kStartNoBrake};
 // (a start the marker took, not program_load's: what of the RAM's room its loads may take before programs_start_over says so)
 uint32_t start_room_mb = 0;
 bool start_by_marker = false;
+// Cache reads run on several workers as well as the render thread. Only one caller may probe at a time, even if
+// querying the OS takes longer than 100 ms. Other readers do not wait for the probe.
+std::atomic<int64_t> start_next_ram_probe_ns{0};
+std::mutex start_probe_mu;
 // (a start the marker took that has not reached the title: its 0 is on file, and the cost it found there, to put back if the
 // game is closed before the title in order: programs_start_closed)
 // (longshot_load_start_cost.txt has one lock: programs_load_decide arms it, programs_start_brake and programs_start_measure
@@ -462,11 +465,16 @@ void programs_load_decide(bool native_mesh) {
     const load_default::Marker kind = load_default::marker_kind(load_fallback_path());
     const std::string cost_path = load_default::start_cost_path(load_fallback_path());
     const uint32_t ram_mb = ram_total_mb(), cost_mb = load_default::start_cost_read(cost_path);
-    const bool marker = load_default::marker_counts(kind, ram_mb, cost_mb, on_windows);
+    const bool fits = load_default::marker_counts(kind, ram_mb, cost_mb, on_windows);
     // (the program_load setting, RX_VK_LOAD, as the switch's text: Auto none, Create "create", Start "start")
     const char* asked = setting_word(settings_start().program_load, {nullptr, "create", "start"});
     const bool preparing = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: the marker left aside, choose)
-    if (kind != load_default::Marker::kNone && !marker && !asked && !preparing) {
+    const bool compressed = env_on("RX_VK_PROGRAM_CACHE_ZSTD");   // (create cannot read compressed records by parts)
+    const bool pressure_skip = !on_windows && !asked && !preparing && !compressed && load_default::pressure_skip_take(load_fallback_path());
+    const bool marker = fits && !pressure_skip;
+    if (pressure_skip && kind != load_default::Marker::kNone)
+        logf("vk: automatic preload skipped for this launch after temporary RAM pressure; the saved startup cost is unchanged");
+    if (kind != load_default::Marker::kNone && !marker && !pressure_skip && !asked && !preparing) {
         const std::string why = cost_mb == load_default::kCostDied
                                     ? std::string("a start before the title began here and did not reach the title")
                                     : std::to_string(ram_mb) + " MB of RAM has no room for every listed program before the title (" +
@@ -477,7 +485,7 @@ void programs_load_decide(bool native_mesh) {
              why.c_str(), cost_path.c_str());
     }
     const load_default::Choice c = load_default::choose(asked, native_mesh, marker,
-                                                        env_on("RX_VK_PROGRAM_CACHE_ZSTD"), precompile_wanted(), preparing);
+                                                        compressed, precompile_wanted(), preparing);
     // (a start the marker took here says so first: one that dies before the title leaves this, and the next is create. Braked
     // at the RAM's room, except the waits' marker's on Windows, whose memory spills into the page file: marker_counts)
     if (!c.create && marker && !asked && !preparing) {   // (a preparation's loads are no start: programs_start_measure)
@@ -497,25 +505,58 @@ void programs_load_decide(bool native_mesh) {
 }
 bool programs_start_over() {
     if (!start_by_marker) return false;
-    if (start_over.load(std::memory_order_relaxed)) return true;
+    if (start_brake_reason.load(std::memory_order_relaxed) != kStartNoBrake) return true;
     const uint64_t before = start_before_mb.load(std::memory_order_relaxed), now = before ? private_mb() : 0;
-    if (!(now > before && now - before > start_room_mb)) return false;
-    start_over.store(true, std::memory_order_relaxed);
-    return true;
+    if (now > before && now - before > start_room_mb) {
+        uint64_t expected = kStartNoBrake;
+        start_brake_reason.compare_exchange_strong(expected, kStartPrivateBrake, std::memory_order_relaxed);
+        return true;
+    }
+    // System/cgroup headroom may disappear even while private growth is inside its budget. Use the compiler's reserve,
+    // and sample no more than once per 100 ms. A missing sample does not disable the private-memory brake.
+    if (!on_windows && before && now_ns() >= start_next_ram_probe_ns.load(std::memory_order_relaxed)) {
+        std::unique_lock lk(start_probe_mu, std::try_to_lock);
+        if (lk.owns_lock() && start_brake_reason.load(std::memory_order_relaxed) == kStartNoBrake &&
+            now_ns() >= start_next_ram_probe_ns.load(std::memory_order_relaxed)) {
+            uint64_t avail = UINT64_MAX;
+            try {
+                const NewNothrow nothrow;
+                avail = probe_load_ram_mb();
+            } catch (const std::bad_alloc&) {}
+            start_next_ram_probe_ns.store(now_ns() + 100000000, std::memory_order_relaxed);
+            if (avail < compute_gate::kReserveMB) {
+                uint64_t expected = kStartNoBrake;
+                start_brake_reason.compare_exchange_strong(expected, avail, std::memory_order_relaxed);
+            }
+        }
+    }
+    return start_brake_reason.load(std::memory_order_relaxed) != kStartNoBrake;
 }
 void programs_start_brake() {
+    const uint64_t reason = start_brake_reason.load(std::memory_order_relaxed);
+    const bool pressure = reason < compute_gate::kReserveMB;
     const uint64_t before = start_before_mb.exchange(0, std::memory_order_relaxed), now = before ? private_mb() : 0;
-    // (what start would have taken is more than this: the next starts judge it by that, and load programs at create)
+    // Only a private-memory-budget stop proves that startup costs more than the nominal room.
     const uint32_t mb = (uint32_t)std::clamp<uint64_t>(std::max<uint64_t>(now > before ? now - before : 0, start_room_mb + 1ull), 1,
                                                        UINT32_MAX - 1);
-    bool wrote = false;
+    bool wrote = false, restored = false;
     {
         std::lock_guard lk(start_mu);
         if (start_closed) return;   // (closed: programs_start_closed put back what this start found)
         start_open = false;
-        wrote = load_default::start_cost_write(load_default::start_cost_path(load_fallback_path()), mb);
+        const std::string marker_path = load_fallback_path(), cost_path = load_default::start_cost_path(marker_path);
+        if (pressure) {
+            restored = load_default::start_cost_restore(cost_path, start_cost_found);
+            wrote = load_default::pressure_skip_write(marker_path);
+        } else wrote = load_default::start_cost_write(cost_path, mb);
     }
-    logf("vk: programs before the title stopped at %u MB of private memory, past the %u MB this PC's RAM has room for "
+    if (pressure)
+        logf("vk: programs before the title stopped with %llu MB of RAM available (%llu MB reserve): the rest are made when "
+             "first drawn; the next automatic launch uses create mode, then later starts reconsider preload%s%s",
+             (unsigned long long)reason, (unsigned long long)compute_gate::kReserveMB,
+             restored ? "" : " (previous startup cost could not be restored)",
+             wrote ? "" : " (temporary-pressure marker could not be written)");
+    else logf("vk: programs before the title stopped at %u MB of private memory, past the %u MB this PC's RAM has room for "
          "(ram_budget.h): the pipelines not made yet are made when first drawn, and the next starts load programs when the game "
          "makes them%s", mb, start_room_mb, wrote ? "" : " (longshot_load_start_cost.txt did not write: they try start again)");
 }
@@ -523,7 +564,8 @@ void programs_start_measure(bool begin) {
     // (a --prepare-shaders run under RX_VK_LOAD=start: its loads compile, and are no start's cost)
     if (programs_load_at_create() || env_on("LONGSHOT_PREPARE_ONLY")) return;
     if (begin) {
-        start_over.store(false, std::memory_order_relaxed);
+        start_brake_reason.store(kStartNoBrake, std::memory_order_relaxed);
+        start_next_ram_probe_ns.store(0, std::memory_order_relaxed);
         start_before_mb.store(std::max<uint64_t>(1, private_mb()), std::memory_order_relaxed);
         return;
     }
@@ -551,9 +593,7 @@ void programs_start_closed() {
         start_open = false;   // (the brake still stops the loads the close waits for: it only writes nothing now)
         // (a start that died and was tried again (start_by_marker's RAM, marker_counts) puts the death back: 0, not
         // kCostDied's UINT32_MAX MB, which no RAM has room for)
-        back = start_cost_found == load_default::kCostNone
-                   ? std::remove(path.c_str()) == 0
-                   : load_default::start_cost_write(path, start_cost_found == load_default::kCostDied ? 0 : start_cost_found);
+        back = load_default::start_cost_restore(path, start_cost_found);
     }
     logf("vk: closed during the loads before the title: not a start that died, %s", back
              ? "longshot_load_start_cost.txt as it was before it"

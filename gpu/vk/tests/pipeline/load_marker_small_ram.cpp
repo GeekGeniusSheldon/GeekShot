@@ -4,6 +4,7 @@
 #include "source_text.h"
 #include "std_all.h"
 #include "load_default.h"
+#include "compute_gate.h"
 #include "setting_text.h"
 using mkwvk::setting_word;
 // (the program_load setting as the game sets it from RX_VK_LOAD: create its Create (1), start its Start (2), else Auto)
@@ -36,6 +37,22 @@ std::atomic<bool> struck_last_session{false};
 // (the PC: Windows or Linux, and the process's private memory as programs_start_over reads it)
 static bool on_windows = false;
 static uint64_t g_private_mb = 0;
+// Linux's free RAM can collapse even before the process's own growth reaches its budget.
+static uint64_t g_available_mb = UINT64_MAX;
+static std::atomic<int64_t> g_clock_ns{0};
+static std::atomic<unsigned> g_probe_count{0};
+static std::atomic<bool> g_block_probe{false}, g_probe_entered{false}, g_probe_release{false};
+uint64_t probe_load_ram_mb() {
+    const unsigned n = ++g_probe_count;
+    if (n == 1 && g_block_probe.load()) {
+        g_probe_entered = true;
+        while (!g_probe_release.load()) std::this_thread::yield();
+    }
+    return g_available_mb;
+}
+int64_t now_ns() { return g_clock_ns.load(); }
+struct NewNothrow { ~NewNothrow() {} };
+
 // (what runs on another thread as the render thread reads the private memory: the window's close, at that point)
 static void (*g_on_sample)() = nullptr;
 uint64_t private_mb() {
@@ -230,6 +247,77 @@ static int fixture_main(int argc, char** argv) {
     NEED(programs_start_over(), "not braked past the RAM's room");
     programs_start_brake();
     NEED(load_default::start_cost_read(load_default::start_cost_path(g_marker)) == 7000, "the brake's cost not what it took");
+    // Another process, the desktop, or the driver's allocations can exhaust available RAM
+    // while the game's private growth is still inside the nominal startup budget.
+    NEED(!start_with("lacked", 32768, nullptr, 12000), "32 GB: the preload marker not followed");
+    g_private_mb = 10000;
+    g_available_mb = 20000;
+    programs_start_measure(true);
+    NEED(!programs_start_over(), "healthy headroom should not brake");
+    g_available_mb = compute_gate::kReserveMB;
+    g_clock_ns += 250000000;
+    NEED(!programs_start_over(), "exactly the compiler reserve should not brake");
+    g_available_mb = UINT64_MAX;
+    g_clock_ns += 250000000;
+    NEED(!programs_start_over(), "unknown headroom should not brake");
+    g_private_mb = 18000;  // 8 GB growth < 17 GB budget
+    g_available_mb = 3072;
+    g_clock_ns += 250000000;
+    g_probe_count = 0;
+    g_block_probe = true;
+    g_probe_entered = false;
+    g_probe_release = false;
+    // Hold the first cache reader in the OS probe, then advance the clock past the old throttle deadline.
+    // The other 15 readers must not begin another probe while the first one owns it.
+    std::atomic<bool> owner_returned{false};
+    std::thread owner([&] {
+        (void)programs_start_over();
+        owner_returned = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!g_probe_entered.load() && !owner_returned.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    if (!g_probe_entered.load()) {
+        // A missing probe must fail the fixture instead of leaving it waiting for a thread that already returned.
+        NEED(owner_returned.load(), "timed out waiting for the first cache reader's RAM probe");
+        owner.join();
+        NEED(false, "first cache reader returned without making a RAM probe");
+    }
+    g_clock_ns += 250000000;
+    std::vector<std::thread> readers;
+    for (unsigned i = 1; i < 16; ++i) readers.emplace_back([] { (void)programs_start_over(); });
+    for (auto& reader : readers) reader.join();
+    const unsigned probes = g_probe_count.load();
+    g_probe_release = true;
+    owner.join();
+    g_block_probe = false;
+    NEED(probes == 1 && g_probe_count == 1, "concurrent cache readers must make one RAM probe even after its deadline");
+    NEED(programs_start_over(), "Linux startup kept preloading under low system RAM");
+    g_available_mb = 16000;
+    NEED(programs_start_over(), "the pressure brake did not stay latched");
+    programs_start_brake();
+    NEED(cost_now() == 12000, "temporary pressure overwrote the last measured startup cost");
+    NEED(start_with("lacked", 32768, "create", (long)cost_now()), "explicit create was not respected");
+    setenv_portable("RX_VK_PROGRAM_CACHE_ZSTD", "1");
+    NEED(!start_with("lacked", 32768, nullptr, (long)cost_now()) && start_by_marker,
+         "compressed cache should preserve the marker and its brake");
+    programs_start_closed();
+    unsetenv_portable("RX_VK_PROGRAM_CACHE_ZSTD");
+    NEED(start_with("lacked", 32768, nullptr, (long)cost_now()), "next automatic startup did not skip preload");
+    NEED(!start_with("lacked", 32768, nullptr, (long)cost_now()), "later healthy startup still cannot reconsider preload");
+    programs_start_closed();
+    // The first-ever measurement must also remain absent after a temporary pressure stop.
+    NEED(!start_with("lacked", 32768, nullptr), "unmeasured automatic preload not followed");
+    g_private_mb = 2000;
+    g_available_mb = 3072;
+    programs_start_measure(true);
+    NEED(programs_start_over(), "low initial headroom did not brake");
+    programs_start_brake();
+    NEED(cost_now() == load_default::kCostNone, "temporary pressure wrote a cost where none was measured");
+    NEED(start_with("lacked", 32768, nullptr), "unmeasured pressure stop did not skip the next start");
+    NEED(!start_with("lacked", 32768, nullptr), "unmeasured pressure stop disabled later preload");
+    programs_start_closed();
+    g_available_mb = UINT64_MAX;
     // a start that reaches the title writes what its loads took (at least 1 MB)
     NEED(!start_with("waits", 65536, nullptr), "the waits' marker not followed on 64 GB");
     g_private_mb = 2000;
