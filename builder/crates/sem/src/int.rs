@@ -4,7 +4,7 @@ use crate::{Fault, Sem};
 use a64::{
     BitfieldOp, CmpRhs, CselOp, DataProc1Op, DataProc2Op, DataProc3Op, Extend, Insn, LogicOp, MoveOp, Reg, Shift,
 };
-use mir::{BinOp, Flag, Pred, Type, UnOp, Value};
+use mir::{BinOp, Flag, Op, Pred, Table, Type, UnOp, Value};
 
 /// The width of a form: X (`sf`) or W.
 fn width(sf: bool) -> Type {
@@ -405,8 +405,11 @@ impl Sem<'_> {
     }
 
     /// CRC32*: the reflected CRC of `bits` bits of `data` on `crc`, bit by bit (CRC-32 or, `castagnoli`, CRC-32C).
+    /// The Arm ARM's CRC32 of `bits` bits of `data` into `crc`: the data's bits are added in, then shifted out one at a
+    /// time. Eight of those steps are one lookup of the low byte's ([`Table::Crc32`]): the remainder of a value is the
+    /// sum of its low byte's and its higher bits' (each step is linear), and the higher bits only move down by eight.
     fn crc32(&mut self, crc: Value, data: Value, bits: u32, castagnoli: bool) -> Value {
-        let poly: u128 = if castagnoli { 0x82f6_3b78 } else { 0xedb8_8320 };
+        let table = if castagnoli { Table::Crc32c } else { Table::Crc32 };
         let low = self.zext(data, Type::I32);
         let mut crc = if bits >= 32 {
             self.bin(BinOp::Xor, crc, low)
@@ -414,17 +417,16 @@ impl Sem<'_> {
             let part = self.and_k(low, (1u128 << bits) - 1);
             self.bin(BinOp::Xor, crc, part)
         };
-        for i in 0..bits {
-            if i == 32 {
+        for i in 0..bits / 8 {
+            if i == 4 {
                 let high = self.lshr_k(data, 32);
                 let high = self.zext(high, Type::I32);
                 crc = self.bin(BinOp::Xor, crc, high);
             }
-            let lsb = self.and_k(crc, 1);
-            let mask = self.un(UnOp::Neg, lsb);
-            let p = self.and_k(mask, poly);
-            let shifted = self.lshr_k(crc, 1);
-            crc = self.bin(BinOp::Xor, shifted, p);
+            let byte = self.and_k(crc, 0xff);
+            let step = self.op(Op::Lookup(table, byte));
+            let shifted = self.lshr_k(crc, 8);
+            crc = self.bin(BinOp::Xor, shifted, step);
         }
         crc
     }

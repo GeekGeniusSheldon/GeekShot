@@ -53,6 +53,40 @@ fn stores_through_one_register_share_a_mark_over_their_span() {
 }
 
 #[test]
+fn a_pair_s_store_shares_its_mark_with_the_others() {
+    const STP_X1_X2_X0_16: u32 = 0xa901_0801; // stp x1, x2, [x0, #16]
+    let mut f = lowered(&[Some(STR_X1_X0), Some(STP_X1_X2_X0_16)]);
+    assert_eq!(marks(&f), [8, 16]);
+    let st = share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [32], "{f}");
+    assert_eq!(st, MarkStats { stores: 2, groups: 1, grouped: 2 });
+    // (an ordered store before the pair keeps its own mark, the pair alone keeps its own)
+    let mut f = lowered(&[Some(STLR_X1_X0), Some(STP_X1_X2_X0_16)]);
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [8, 16], "{f}");
+}
+
+#[test]
+fn a_pair_s_store_into_the_frame_drops_its_mark() {
+    const SUB_SP_SP_64: u32 = 0xd101_03ff; // sub sp, sp, #64
+    const ADD_X0_SP_16: u32 = 0x9100_43e0; // add x0, sp, #16
+    const STP_X1_X2_X0: u32 = 0xa900_0801; // stp x1, x2, [x0]
+    let mut f = lowered(&[Some(SUB_SP_SP_64), Some(ADD_X0_SP_16), Some(STP_X1_X2_X0)]);
+    assert_eq!(marks(&f), [16]);
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert!(marks(&f).is_empty(), "the pair's mark in the block's own frame is left: {f}");
+    // (its second store past the frame's end: the pair's whole span is checked, so it keeps its mark)
+    const ADD_X0_SP_56: u32 = 0x9100_e3e0; // add x0, sp, #56
+    let mut f = lowered(&[Some(SUB_SP_SP_64), Some(ADD_X0_SP_56), Some(STP_X1_X2_X0)]);
+    share_marks(&mut f);
+    f.verify().unwrap();
+    assert_eq!(marks(&f), [16], "the pair's mark past the frame's end is dropped: {f}");
+}
+
+#[test]
 fn the_register_written_between_ends_the_group() {
     let mut f = lowered(&[Some(STR_X1_X0), Some(ADD_X0_1), Some(STR_X2_X0_8)]);
     share_marks(&mut f);
@@ -136,6 +170,38 @@ const ADD_X1_X0_1: u32 = 0x9100_0401; // add x1, x0, #1
 
 fn count(f: &Function, pred: impl Fn(&Op) -> bool) -> usize {
     f.blocks().map(|(_, b)| b.insts.iter().filter(|&&v| pred(&f.inst(v).op)).count()).sum()
+}
+
+#[test]
+fn a_signed_condition_of_a_compare_in_its_block_is_the_operands_compared() {
+    const CMP_X0_X1: u32 = 0xeb01_001f; // cmp x0, x1
+    const CSET_X2_GE: u32 = 0x9a9f_b7e2; // cset x2, ge
+    const CCMP_X0_X1: u32 = 0xfa41_0000; // ccmp x0, x1, #0, eq
+    let mut f = lowered(&[Some(CMP_X0_X1), Some(CSET_X2_GE)]);
+    simplify(&mut f);
+    f.verify().unwrap();
+    let sge = |f: &Function| {
+        count(f, |op| match *op {
+            Op::Cmp(mir::Pred::Sge, a, b) => {
+                matches!(f.inst(a).op, Op::Get(mir::Loc::X(0))) && matches!(f.inst(b).op, Op::Get(mir::Loc::X(1)))
+            }
+            _ => false,
+        })
+    };
+    assert_eq!(sge(&f), 1, "{f}");
+    // (a CCMP's flags are chosen by its condition: its GE stays the flags' formula)
+    let mut f = lowered(&[Some(CMP_X0_X1), Some(CCMP_X0_X1), Some(CSET_X2_GE)]);
+    simplify(&mut f);
+    f.verify().unwrap();
+    assert_eq!(count(&f, |op| matches!(op, Op::Cmp(mir::Pred::Sge, ..))), 0, "{f}");
+    // (the identity itself, for every pair of 8-bit operands: N == V of a - b is a >= b, signed)
+    for a in i8::MIN..=i8::MAX {
+        for b in i8::MIN..=i8::MAX {
+            let r = a.wrapping_sub(b);
+            let (n, v) = (r < 0, (a ^ r) & (!b ^ r) < 0);
+            assert_eq!(n == v, a >= b, "{a} - {b}");
+        }
+    }
 }
 
 #[test]

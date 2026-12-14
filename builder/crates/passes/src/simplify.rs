@@ -9,8 +9,11 @@
 //!    (most flag writes: an ADDS whose flags no branch reads). A location is read by every way the state leaves the
 //!    function or goes to the host: a call, an SVC, a return, a tail call, a trap, an indirect jump.
 //! 4. [`dead_values`]: an instruction that only makes a value nobody reads goes.
+//!
+//! Between 2 and 3, [`signed_compares`]: a signed condition (GE: N equal to V) of a subtraction's flags read in its own
+//! block is the subtraction's operands compared, which LLVM does not see through the flags' formulas.
 
-use mir::{BlockId, Function, Loc, Op, Value};
+use mir::{BinOp, BlockId, Function, Loc, Op, Pred, UnOp, Value};
 use std::collections::HashMap;
 
 /// What [`simplify`] removed.
@@ -39,6 +42,7 @@ impl std::ops::AddAssign for SimplifyStats {
 pub fn simplify(f: &mut Function) -> SimplifyStats {
     let forwarded = forward(f);
     let shared = share_pure(f);
+    signed_compares(f);
     SimplifyStats { forwarded, shared, dead_writes: dead_writes(f), dead_values: dead_values(f) }
 }
 
@@ -76,6 +80,41 @@ pub fn share_pure(f: &mut Function) -> usize {
             && let Some(&y) = subst.get(x)
         {
             *x = y;
+        }
+    }
+    n
+}
+
+/// Each `N == V` of a subtraction `r = a - b` (N: `r < 0`, V: `((a ^ r) & (!b ^ r)) < 0`, as SUBS and CMP make
+/// them) made `a >= b`, signed: the same value (N equals V exactly when `a - b` without wrapping is not negative).
+/// LT, GT and LE are this one's negation and its and with Z, which LLVM folds once GE is a compare. How many.
+pub fn signed_compares(f: &mut Function) -> usize {
+    let zero = |f: &Function, v: Value| matches!(f.inst(v).op, Op::Const { value: 0, .. });
+    let negative = |f: &Function, v: Value| match f.inst(v).op {
+        Op::Cmp(Pred::Slt, x, k) if zero(f, k) => Some(x),
+        _ => None,
+    };
+    // (the operands of the subtraction whose N and V these are)
+    let sub_of = |f: &Function, n: Value, v: Value| -> Option<(Value, Value)> {
+        let r = negative(f, n)?;
+        let Op::Bin(BinOp::Sub, a, b) = f.inst(r).op else { return None };
+        let Op::Bin(BinOp::And, ar, br) = f.inst(negative(f, v)?).op else { return None };
+        let xor_r = |x: Value| match f.inst(x).op {
+            Op::Bin(BinOp::Xor, p, q) if q == r => Some(p),
+            _ => None,
+        };
+        let (Some(pa), Some(pb)) = (xor_r(ar), xor_r(br)) else { return None };
+        let not_b = matches!(f.inst(pb).op, Op::Un(UnOp::Not, x) if x == b);
+        (pa == a && not_b).then_some((a, b))
+    };
+    let mut n = 0;
+    for b in 0..f.block_count() {
+        for v in f.block(BlockId(b as u32)).insts.clone() {
+            let Op::Cmp(Pred::Eq, x, y) = f.inst(v).op else { continue };
+            if let Some((a, b)) = sub_of(f, x, y).or_else(|| sub_of(f, y, x)) {
+                *f.op_mut(v) = Op::Cmp(Pred::Sge, a, b);
+                n += 1;
+            }
         }
     }
     n

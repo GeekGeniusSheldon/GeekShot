@@ -324,9 +324,13 @@ fn share_in(f: &mut Function, b: BlockId) -> MarkStats {
                 sp_reg[usize::from(reg)] = sp_origin.get(&val).copied().filter(|so| so.epoch == sp_epoch);
             }
             Op::Mark { addr, bytes } => {
+                // (a plain store's mark follows it; a pair's (STP) follows its second store, the first at `addr`)
+                let plain = |j: usize| match f.inst(insts[j]).op {
+                    Op::Store { addr: a, space: Space::Guest, order: None, .. } => Some(a),
+                    _ => None,
+                };
                 let plain_store = i > 0
-                    && matches!(f.inst(insts[i - 1]).op,
-                        Op::Store { addr: a, space: Space::Guest, order: None, .. } if a == addr);
+                    && (plain(i - 1) == Some(addr) || (i > 1 && plain(i - 1).is_some() && plain(i - 2) == Some(addr)));
                 if plain_store
                     && let Some(so) = sp_origin.get(&addr).copied()
                     && so.epoch == sp_epoch

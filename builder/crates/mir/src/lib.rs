@@ -428,18 +428,40 @@ pub enum Table {
     AesInvSbox,
     /// RecipSqrtEstimate's results less 256, for its operands 128 to 511 (the Arm ARM's FRSQRTE and URSQRTE): 384 bytes.
     RecipSqrt,
+    /// CRC-32's step of a byte (the reflected polynomial 0xEDB88320, CRC32B ... CRC32X): for each value of the low byte,
+    /// the remainder after its 8 bits are shifted out. 256 `i32`s.
+    Crc32,
+    /// The same of CRC-32C (0x82F63B78, CRC32CB ... CRC32CX).
+    Crc32c,
 }
 
 impl Table {
     /// How many entries it has.
     pub fn entries(self) -> u32 {
         match self {
-            Table::AesSbox | Table::AesInvSbox => 256,
+            Table::AesSbox | Table::AesInvSbox | Table::Crc32 | Table::Crc32c => 256,
             Table::RecipSqrt => 384,
         }
     }
 
-    /// Its bytes.
+    /// The type of its entries, and of a [`Op::Lookup`] in it: `i8`, or `i32` (the CRC tables).
+    pub fn elem(self) -> Type {
+        match self {
+            Table::Crc32 | Table::Crc32c => Type::I32,
+            _ => Type::I8,
+        }
+    }
+
+    /// Its entries, each in the low bits of a `u32` (of `i8` tables, a byte).
+    pub fn words(self) -> Vec<u32> {
+        match self {
+            Table::Crc32 => tables::crc32_steps(0xedb8_8320).to_vec(),
+            Table::Crc32c => tables::crc32_steps(0x82f6_3b78).to_vec(),
+            _ => self.bytes().into_iter().map(u32::from).collect(),
+        }
+    }
+
+    /// Its bytes (of an `i8` table).
     pub fn bytes(self) -> Vec<u8> {
         match self {
             Table::AesSbox => tables::aes_sbox().to_vec(),
@@ -452,6 +474,7 @@ impl Table {
                 inv.to_vec()
             }
             Table::RecipSqrt => (128u32..512).map(|a| (tables::recip_sqrt_estimate(a) - 256) as u8).collect(),
+            Table::Crc32 | Table::Crc32c => unreachable!("{self:?} is a table of i32: words"),
         }
     }
 }
@@ -751,7 +774,7 @@ pub enum Op {
     Splat(Type, Value),
     /// An operation across the lanes of an integer vector: its element type.
     Reduce(Reduce, Value),
-    /// The byte of a [`Table`] at an index (an integer, below the table's length): an `i8`.
+    /// The entry of a [`Table`] at an index (an integer, below the table's length): of the table's [`Table::elem`].
     Lookup(Table, Value),
     /// A load of `ty` from guest memory; atomic when `order` says.
     Load {
@@ -1411,7 +1434,7 @@ impl Function {
             Op::Shuffle(a, _, mask) => {
                 of(a).and_then(|t| Some(Type::Vec(u8::try_from(mask.len()).ok()?, Elem::of(t.elem())?)))
             }
-            Op::Lookup(..) => Some(Type::I8),
+            Op::Lookup(t, _) => Some(t.elem()),
             Op::AtomicRmw { value, .. } => of(value),
             Op::CmpXchg { expected, .. } => of(expected),
             Op::Cmp(_, a, _) => of(a).map(|t| t.with_elem(Type::I1)),

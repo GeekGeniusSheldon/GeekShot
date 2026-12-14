@@ -468,9 +468,24 @@ impl Module {
         }
         out.push_str(&self.globals);
         for t in &self.tables {
-            let bytes: String = t.bytes().iter().map(|b| format!("\\{b:02X}")).collect();
-            let _ =
-                writeln!(out, "{} = private unnamed_addr constant [{} x i8] c\"{bytes}\"", table_name(*t), t.entries());
+            if t.elem() == Type::I8 {
+                let bytes: String = t.bytes().iter().map(|b| format!("\\{b:02X}")).collect();
+                let _ = writeln!(
+                    out,
+                    "{} = private unnamed_addr constant [{} x i8] c\"{bytes}\"",
+                    table_name(*t),
+                    t.entries()
+                );
+            } else {
+                let words: Vec<String> = t.words().iter().map(|w| format!("i32 {}", *w as i32)).collect();
+                let _ = writeln!(
+                    out,
+                    "{} = private unnamed_addr constant [{} x i32] [{}], align 4",
+                    table_name(*t),
+                    t.entries(),
+                    words.join(", ")
+                );
+            }
         }
         for (name, decl) in RUNTIME {
             if self.runtime.contains(name) {
@@ -580,6 +595,8 @@ fn table_name(t: Table) -> &'static str {
         Table::AesSbox => "@lifter.aes_sbox",
         Table::AesInvSbox => "@lifter.aes_inv_sbox",
         Table::RecipSqrt => "@lifter.recip_sqrt",
+        Table::Crc32 => "@lifter.crc32",
+        Table::Crc32c => "@lifter.crc32c",
     }
 }
 
@@ -1287,11 +1304,12 @@ impl<'m, 'f> FnWriter<'m, 'f> {
                 };
                 let p = self.temp();
                 let n = table.entries();
+                let (e, align) = if table.elem() == Type::I8 { ("i8", 1) } else { ("i32", 4) };
                 self.line(format!(
-                    "{p} = getelementptr inbounds [{n} x i8], ptr {}, i64 0, i64 {i}",
+                    "{p} = getelementptr inbounds [{n} x {e}], ptr {}, i64 0, i64 {i}",
                     table_name(table)
                 ));
-                self.line(format!("{dst} = load i8, ptr {p}, align 1"));
+                self.line(format!("{dst} = load {e}, ptr {p}, align {align}"));
             }
             Op::Load { ty, addr, order } => {
                 let p = self.guest_ptr(addr);

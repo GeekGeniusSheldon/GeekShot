@@ -28,6 +28,20 @@ pub(crate) fn aes_sbox() -> [u8; 256] {
     sbox
 }
 
+/// A reflected CRC-32's step of a byte: for each value of the low byte, the remainder after its 8 bits are shifted out,
+/// one bit at a time as the Arm ARM's CRC32 does (`poly`, the reflected polynomial: 0xEDB88320 or 0x82F63B78).
+pub(crate) fn crc32_steps(poly: u32) -> [u32; 256] {
+    let mut t = [0u32; 256];
+    for (i, e) in t.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = (c >> 1) ^ ((c & 1).wrapping_neg() & poly);
+        }
+        *e = c;
+    }
+    t
+}
+
 /// RecipSqrtEstimate (the Arm ARM's): for `a` of 128 to 511 (an operand in [0.25, 1) in units of 1/512), the estimate
 /// of its reciprocal square root, 256 to 511.
 pub(crate) fn recip_sqrt_estimate(a: u32) -> u32 {
