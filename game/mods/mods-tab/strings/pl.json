@@ -176,5 +176,7 @@
  "Next page": "Następna strona",
  "Page {n} of {all}": "Strona {n} z {all}",
  "1 mod did not load. See why in the Mods tab.": "Nie wczytano 1 moda. Powód: karta Mody.",
- "{n} mods did not load. See why in the Mods tab.": "Nie wczytano modów: {n}. Powód: karta Mody."
+ "{n} mods did not load. See why in the Mods tab.": "Nie wczytano modów: {n}. Powód: karta Mody.",
+ "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "Może rysować własne znaczniki na mapie i minimapie, pokazywać lub ukrywać ikony mapy gry oraz przesuwać kursor i piętro mapy",
+ "Can make Navi say one of her lines": "Może sprawić, że Navi powie jedną ze swoich kwestii"
 }

@@ -12,9 +12,10 @@ use crate::qjs::sys::JS_PROP_ENUMERABLE;
 use crate::qjs::{JsResult, ModuleDef, ModuleKind, Val};
 use crate::runtime::ModState;
 
-/// What a worker may import of the API (spec 7.4): no game, only the version and errors, the log, its own files.
+/// What a worker may import of the API (spec 7.4): no game, only the version and errors, the log, its own files, and
+/// `longshot/content` for its `read` (its other members are the content module's, a ContextError in a worker).
 fn worker_module(name: &str) -> bool {
-    matches!(name, "longshot" | "longshot/log" | "longshot/worker" | "longshot/files")
+    matches!(name, "longshot" | "longshot/log" | "longshot/worker" | "longshot/files" | "longshot/content")
 }
 
 /// Whether the content module may import that API module (spec 6.2).
@@ -66,7 +67,8 @@ pub(crate) fn normalize(m: &ModState, base: &str, name: &str) -> JsResult<String
         if m.place == Place::Worker && !worker_module(name) {
             return Err(cx.throw_reference(&format!(
                 "import \"{name}\" in a worker: a worker has no game API; it imports \"longshot\", \"longshot/log\", \
-                 \"longshot/worker\", \"longshot/files\" and its mod's own files (spec 7.4)"
+                 \"longshot/worker\", \"longshot/files\", \"longshot/content\" (its `read`) and its mod's own \
+                 files (spec 7.4)"
             )));
         }
         if m.place == Place::Content && !content_module(name) {

@@ -229,10 +229,6 @@ pub const HUD_SCREEN_REG: usize = 0;
 pub const HUD_PROJECTION: u64 = 0x1b8 + 8;
 /// The four floats of the projections whose zero collapses a draw: across and up of each (by the float's index).
 pub const HUD_PROJECTION_SCALES: [u64; 4] = [0, 5, 16, 21];
-/// UIMapMenuScreen's vtable: it runs both maps (the minimap and the pause menu's).
-pub const MAP_SCREEN_VTABLE: u64 = 0x84c0_8300;
-/// UIMapMenuScreen's IsMiniMap byte: 1 while it draws the minimap.
-pub const MAP_IS_MINIMAP: Field<u8> = Field::new(0x2350);
 /// The gameplay HUD's screens, by vtable: UIPlayerStatusScreen (hearts, magic, items), PlayerStatus3D_00 (the dive
 /// gauge), UIDoCommandScreen (the action prompts), UIActionGuideScreen, UICtrlGuideScreen, UIHorseGaugeScreen.
 pub const GAMEPLAY_HUD_VTABLES: [u64; 6] =

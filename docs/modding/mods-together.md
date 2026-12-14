@@ -246,7 +246,9 @@ profile). Two enabled mods with the same claim are a conflict shown before the g
 of the API that needs a claim (the camera's override, an exclusive input filter) takes it for the mod that makes it, and
 another mod's call is refused with `ClaimError` (`claim`, `holder`) while one holds it or declares it. A mod may take a
 claim it did not declare only while no running mod holds or declares it; it is given back when its handle is released or
-the mod stops, and the Mods tab says what each mod holds or was refused. `claimant(claim)` says which running mod holds a
+the mod stops, and the Mods tab says what each mod holds or was refused. One claim is never taken undeclared:
+`map.game-icons` (`longshot/map`'s `override`, [the map](map.md#the-games-own-icons)), which a mod's manifest must
+name. `claimant(claim)` says which running mod holds a
 claim, or else declares it (or `null`), and `claims()` lists the claims this mod's manifest declares.
 
 ## Game data stays on the PC

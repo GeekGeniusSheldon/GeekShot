@@ -286,6 +286,11 @@ pub unsafe extern "C" fn game_ui_present(
     let hosted = frame.is_some_and(|f| f.roots.iter().any(|r| r.kind == game_ui::draw::root::HOSTED));
     p.hosted = hosted;
     crate::menu_input::presented(hosted, &o);
+    // (the pointer, wheel and click over the pause map that no mod's control took: the built-in map cursor's, once
+    //  each: game_ui::map::CursorFeed)
+    if let Some(m) = o.map_cursor {
+        game_core::map::cursor_input(m.mouse, m.wheel, m.click);
+    }
     let view = frame.map(|f| View(f.view()));
     drop(g);
     // (the compact key or button: the Compact menu row flipped, once for each ask)

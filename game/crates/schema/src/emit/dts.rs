@@ -103,6 +103,24 @@ fn fn_sig(f: &Function, params: &[crate::model::Param]) -> String {
     format!("{}({}): {ret}", f.name, ps.join(", "))
 }
 
+/// A module method's signature on its handle: [`fn_sig`] without the handle, its first parameter (a hand-written `ts`
+/// has its first parameter taken out: `add(layer: MapLayer, marker: M): R` is the handle's `add(marker: M): R`).
+fn method_sig(f: &Function, rest: &[crate::model::Param]) -> String {
+    let Some(ts) = &f.ts else { return fn_sig(f, rest) };
+    let Some(open) = ts.find('(') else { return ts.clone() };
+    let mut depth = 0i32;
+    for (i, c) in ts[open + 1..].char_indices() {
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            ')' if depth == 0 => return format!("{}{}", &ts[..=open], &ts[open + 1 + i..]),
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return format!("{}{}", &ts[..=open], ts[open + 2 + i..].trim_start()),
+            _ => {}
+        }
+    }
+    ts.clone()
+}
+
 fn fn_extra(f: &Function, params: &[crate::model::Param]) -> Vec<String> {
     let mut extra = vec![format!("@permission {}", f.permission), format!("@context {}", f.contexts.join(", "))];
     if let Some(feat) = &f.feature {
@@ -535,7 +553,7 @@ pub fn dts(s: &Schema) -> Result<String, SchemaError> {
             let mut extra = vec![format!("The same as `{}({}, ...)` of `{ns_path}`.", f.path, f.params[0].name)];
             extra.extend(fn_extra(f, rest));
             o += &ts_doc(&doc_lines(&f.doc, &f.since, extra), &inner);
-            o += &format!("{ind}  {};\n", fn_sig(f, rest));
+            o += &format!("{ind}  {};\n", method_sig(f, rest));
         }
         if let Some(d) = &h.dispose {
             let last = d.rsplit('.').next().unwrap_or(d);

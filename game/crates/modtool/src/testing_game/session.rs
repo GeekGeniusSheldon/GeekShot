@@ -93,6 +93,8 @@ pub struct Game {
     pub content_key: Option<String>,
     /// The game's data `content.read` reads (`game.contentData`), the content stage's texts over it.
     pub reader: Arc<super::reader::FakeReader>,
+    /// The map screens (`game.map`): the pause map and the minimap, the layers drawn on them, the cursor.
+    pub map: Arc<super::map::FakeMap>,
     /// The actors with a pack in the fake RomFS (`game.romfs.actors`), `None`: every one.
     pub romfs_actors: Option<Vec<String>>,
     /// The mod's own sites as the fake build placed them (`game.sites`).
@@ -295,6 +297,7 @@ impl Session {
         let programs = Arc::new(super::gfx::FakePrograms::default());
         let memory = Arc::new(super::memory::FakeMemory::default());
         let reader = Arc::new(super::reader::FakeReader::default());
+        let map = Arc::new(super::map::FakeMap::default());
         services.set_hosts(api::services::host::Hosts {
             ui: Some(Arc::clone(&ui) as Arc<dyn api::services::ui::UiSink>),
             world: Some(Arc::clone(&drawn) as Arc<dyn api::services::host::WorldSink>),
@@ -313,6 +316,8 @@ impl Session {
             at_start: Some(Arc::new(super::menu::FakeAtStart) as Arc<dyn api::services::host::SettingsAtStart>),
             // (a mod's screen effects compiled from its .glsl, as the game compiles them)
             shaders: Some(Arc::new(effect_compiler::Plain) as Arc<dyn api::services::host::ShaderCompiler>),
+            // (the map screens a test opens, game.map)
+            map: Some(Arc::clone(&map) as Arc<dyn api::services::map::MapGame>),
             // (the Mods tab draws the permission prompts: a test is the player who answers them, `game.answer`)
             drawn: api::services::host::Drawn {
                 prompts: true,
@@ -320,6 +325,7 @@ impl Session {
                 world: true,
                 models: true,
                 programs: true,
+                map: true,
             },
             ..Default::default()
         });
@@ -329,15 +335,25 @@ impl Session {
         let worker_rings: WorkerRings = Arc::default();
         let made = Arc::clone(&worker_rings);
         let beside = rings.clone();
-        let workers: script::worker::WorkerServices = Arc::new(move |id, root| {
+        // (a worker's content.read: the test's data, the same reader as its mod's)
+        let worker_reader: Arc<dyn api::services::host::ContentReader> = Arc::clone(&reader) as _;
+        let worker_share = services.worker_share();
+        // (the game's build and Longshot's version as the game's host gives every thread: the fake host's are a
+        // thread's, and a worker's turns run on the pool's threads, so a worker's services are given the session's)
+        let build = (host_sys::info::version(), host_sys::info::build_id());
+        let workers: script::worker::WorkerServices = Arc::new(move |id, root, grants| {
             let mut s = Services::new(config(&worker_disk, Arc::new(api::settings::options::MemOptions::default())));
             s.set_mod_root(id, Some(root.to_path_buf()));
+            s.for_worker(id, Some(Arc::clone(&worker_reader)), worker_share.clone(), grants);
+            s.set_read_build(build.0.clone(), build.1.clone());
             let r = beside.beside();
             made.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(r.clone());
             s.set_log_rings(r);
             Box::new(s) as Box<dyn api::bindings::ApiServices>
         });
         let scripts = QuickJsHost::new(script::NATIVES, Box::new(script::ServiceHooks), workers);
+        // (its workers' turns run between the frames only, in the frame's wait: an answer lands at the same frame every run)
+        scripts.workers_hold();
         let fault_rings = rings.clone();
         scripts.set_inspect_log(Box::new(move |id, level, line| {
             let level = match level {
@@ -379,6 +395,7 @@ impl Session {
             content: None,
             content_key: None,
             reader,
+            map,
             romfs_actors: None,
             sites: super::own_sites::Sites::default(),
             sites_not_built: None,
@@ -966,11 +983,15 @@ impl Session {
             (g.world.frame, dt)
         };
         let _ = self.services.perms.get_mut().frame(&self.main);
-        // (the workers' turns run between the frames: what they answer is there at this frame's together step)
-        self.scripts.workers_settle(std::time::Duration::from_secs(5));
-        // (and the content reads: what the reader's thread answered is there at this frame; the fake reader answers
-        // whole, so no read waits on a settle for its parts)
-        let _ = self.services.content_reads_settle(std::time::Duration::from_secs(5));
+        // (the workers' turns run here, between the frames, and only here (the pool is held): what they answer is there
+        //  at this frame's together step. A worker is idle only with no turn running or due and no promise of its
+        //  outstanding (a read on the reader's thread), one condition under the pool's lock, so its reads, the turns
+        //  their answers give it and what those read in turn are all done here, however the threads are scheduled)
+        let wait = std::time::Duration::from_secs(5);
+        self.scripts.workers_settle(wait);
+        // (and the mod's own content reads: what the reader's thread answered is there at this frame; the fake reader
+        // answers whole, so no read waits on a settle for its parts)
+        let _ = self.services.content_reads_settle(wait);
         self.beside_frame();
         {
             let mut host = super::beside::Beside::new(&mut self.scripts, &self.game);

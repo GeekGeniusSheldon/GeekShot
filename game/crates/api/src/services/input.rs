@@ -226,6 +226,15 @@ fn state_of(frame: i64, p: Option<ApiPad>) -> PadState {
     }
 }
 
+/// What the map's cursor takes from the game while it is shown: A (its choice). Its right stick is taken by
+/// [`map_kept`].
+const MAP_TAKES: u32 = game_core::pad::Button::A.bit();
+
+/// The controller as the game reads it while the map's cursor is shown (`map`): its right stick at rest.
+fn map_kept(p: ApiPad, map: bool) -> ApiPad {
+    if map { ApiPad { stick: [p.stick[0], p.stick[1], 0.0, 0.0], ..p } } else { p }
+}
+
 fn host_pad(p: &ApiPad) -> game_core::pad::Pad {
     game_core::pad::Pad { connected: i32::from(p.connected), buttons: p.buttons, stick: p.stick }
 }
@@ -256,6 +265,19 @@ impl InputService {
         self.pad_now
     }
 
+    /// With no action nor filter: while the map's cursor is shown (`map`), the game reads the player's controller with
+    /// its right stick at rest and without A; else what was published for it is let go.
+    fn map_take(&mut self, pad: Option<ApiPad>, map: bool) {
+        if map {
+            let kept = pad.filter(|p| p.connected).map(|p| map_kept(p, true));
+            game_core::pad::set(kept.as_ref().map(host_pad).as_ref(), MAP_TAKES);
+            self.published = true;
+        } else if self.published && self.consumed() == 0 {
+            game_core::pad::set(None, 0);
+            self.published = false;
+        }
+    }
+
     /// The buttons the actions keep from the game: a consuming action's chord while the chord holds it.
     fn consumed(&self) -> u32 {
         self.actions.iter().filter(|(_, _, a)| a.consume && a.held && a.by_pad).fold(0, |c, (_, _, a)| c | a.chord)
@@ -282,6 +304,7 @@ impl Services {
         // (a camera rig looking by the right stick reads the controller too, and a pad filter takes it as its draft:
         // the test runner's holds input.write only while its setup subscribes)
         let want_pad = filters > 0
+            || self.map_cursor_wanted()
             || self.held_by_any_p(Permission::InputRead)
             || self.held_by_any_p(Permission::InputWrite)
             || self.camera.get_mut().wants_stick();
@@ -331,7 +354,11 @@ impl Services {
         self.camera.get_mut().collide_step(main, frame);
         // (an actor a rig follows gone: the game's view)
         self.camera.get_mut().follow_step(main);
+        // (the map's cursor shown on the pause map: the right stick and A are its, kept from the game, whose right
+        //  stick would change the floor under it; the floor goes by the wheel and `map.setFloor`)
+        let map = self.map_cursor_shown();
         if live == 0 && filters == 0 {
+            self.input.get_mut().map_take(pad, map);
             return;
         }
         let buttons = pad.map_or(0, |p| p.buttons);
@@ -423,7 +450,7 @@ impl Services {
             }
         }
         // (the filters, on a draft of the player's controller; what they leave the game reads until the next frame)
-        let consume = self.input.get_mut().consumed();
+        let consume = self.input.get_mut().consumed() | if map { MAP_TAKES } else { 0 };
         if filters > 0
             && let Some(p) = pad
         {
@@ -445,7 +472,10 @@ impl Services {
             let still = scripts.filter_subscribed(FilterId::InputPadIntercept as u16) > 0;
             let i = self.input.get_mut();
             if still {
-                game_core::pad::set(Some(&host_pad(&out)), consume);
+                game_core::pad::set(Some(&host_pad(&map_kept(out, map))), consume);
+                i.published = true;
+            } else if map {
+                game_core::pad::set(Some(&host_pad(&map_kept(p, true))), consume);
                 i.published = true;
             } else if consume != 0 || i.published {
                 game_core::pad::set(None, consume);
@@ -453,7 +483,11 @@ impl Services {
             }
         } else {
             let i = self.input.get_mut();
-            if consume != 0 {
+            if map {
+                let kept = pad.filter(|p| p.connected).map(|p| map_kept(p, true));
+                game_core::pad::set(kept.as_ref().map(host_pad).as_ref(), consume);
+                i.published = true;
+            } else if consume != 0 {
                 game_core::pad::set(None, consume);
                 i.published = true;
             } else if i.published {

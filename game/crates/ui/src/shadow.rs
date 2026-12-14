@@ -29,7 +29,7 @@ pub struct Grants {
 impl Grants {
     fn allows(self, s: Surface) -> bool {
         match s {
-            Surface::Hud { .. } => self.hud,
+            Surface::Hud { .. } | Surface::Map { .. } => self.hud,
             Surface::Window { .. } => self.window,
             Surface::Settings | Surface::Debug => self.settings,
             Surface::World => self.world,
@@ -90,6 +90,25 @@ impl Shadow {
     #[must_use]
     pub fn props(&self, id: u32) -> Option<&Arc<NodeProps>> {
         self.nodes.get(&id).map(|n| &n.props)
+    }
+
+    /// The nodes of `kind` under root `root` (it too), in the tree's order, at most `most`: a map root's `MapAnchor`s,
+    /// which the main thread places each frame.
+    #[must_use]
+    pub fn under(&self, root: u32, kind: Kind, most: usize) -> Vec<(u32, &Arc<NodeProps>)> {
+        let mut out = Vec::new();
+        let mut at = vec![root];
+        while let Some(id) = at.pop() {
+            let Some(n) = self.nodes.get(&id) else { continue };
+            if n.kind == kind {
+                if out.len() >= most {
+                    break;
+                }
+                out.push((id, &n.props));
+            }
+            at.extend(n.children.iter().rev().copied());
+        }
+        out
     }
 
     /// The image files its Images and canvases name.
@@ -399,6 +418,7 @@ impl Shadow {
                     Surface::Settings => (1, count(&|s| s == Surface::Settings)),
                     Surface::Debug => (1, count(&|s| s == Surface::Debug)),
                     Surface::World => (caps::WORLD_ROOTS, count(&|s| s == Surface::World)),
+                    Surface::Map { .. } => (caps::MAP_ROOTS, count(&|s| matches!(s, Surface::Map { .. }))),
                     Surface::Slot { .. } => (caps::SLOT_FILLS, count(&|s| matches!(s, Surface::Slot { .. }))),
                     Surface::Screen => (1, count(&|s| s == Surface::Screen)),
                     Surface::ScreenOverHost => (1, count(&|s| s == Surface::ScreenOverHost)),
@@ -453,6 +473,7 @@ fn surface_name(s: Surface) -> &'static str {
         Surface::Hud { .. } => "HUD",
         Surface::Window { .. } => "window",
         Surface::World => "World root",
+        Surface::Map { .. } => "map root",
         Surface::Slot { .. } => "slot filler",
         Surface::Settings => "settings page",
         Surface::Debug => "debug page",
@@ -469,6 +490,53 @@ mod tests {
 
     fn ok(_: &str) -> R {
         Ok(())
+    }
+
+    #[test]
+    fn a_map_root_needs_ui_hud_and_takes_its_anchors_spots() {
+        let tree = json!([
+            ["create", 1, "Box", null],
+            ["create", 2, "MapAnchor", {"mapPage": "Field", "mapXz": {"x": 1.5, "z": -2}, "mapFloor": -1,
+                "mapOffset": [0, -24]}],
+            ["create", 3, "MapAnchor", {"mapLayer": "notes", "mapMarker": "a"}],
+            ["create", 4, "MapSide", {"side": "left", "gap": 8}],
+            ["create", 5, "MapAnchor", {"mapPos": {"x": 1, "y": 2, "z": 3}}],
+            ["insert", 1, 2, 0], ["insert", 1, 4, 0], ["insert", 4, 5, 0], ["insert", 1, 3, 0],
+            ["mount", 1, "map", {"map": "both"}]
+        ]);
+        let no_hud = Grants { hud: false, ..ALL };
+        let e = Shadow::default().commit(&tree, no_hud, &ok).unwrap_err();
+        assert!(e.why.contains("\"ui.hud\""), "{e}");
+        let mut s = Shadow::default();
+        s.commit(&tree, ALL, &ok).unwrap();
+        assert_eq!(s.mounts().collect::<Vec<_>>(), [(1, Surface::Map { maps: crate::map::maps::BOTH })]);
+        let p = &s.props(2).unwrap().map;
+        assert_eq!(
+            (p.page.as_deref(), p.xz, p.floor, p.offset),
+            (Some("Field"), Some([1.5, -2.0]), Some(-1), [0.0, -24.0])
+        );
+        assert_eq!(s.props(4).unwrap().map.side, crate::map::side::LEFT);
+        assert_eq!(s.props(5).unwrap().map.pos, Some([1.0, 2.0, 3.0]));
+        // (the anchors under the root in the tree's order, the side's too, as many as the cap leaves)
+        let under: Vec<u32> = s.under(1, Kind::MapAnchor, 8).into_iter().map(|(i, _)| i).collect();
+        assert_eq!(under, [2, 5, 3]);
+        assert_eq!(s.under(1, Kind::MapAnchor, 2).len(), 2);
+        // (a map's own props on its own kinds only; the map screen a mount names)
+        let bad = |b: serde_json::Value| Shadow::default().commit(&b, ALL, &ok).unwrap_err().why;
+        assert!(bad(json!([["create", 1, "Box", {"mapPage": "Field"}]])).contains("takes no \"mapPage\""));
+        assert!(bad(json!([["create", 1, "MapAnchor", {"mapFloor": 1.5}]])).contains("whole number"));
+        assert!(bad(json!([["create", 1, "MapSide", {"side": "up"}]])).contains("\"right\", \"left\""));
+        assert!(bad(json!([["create", 1, "Box", null], ["mount", 1, "map", {"map": "world"}]])).contains("\"pause\""));
+        assert!(
+            bad(json!([["create", 1, "Box", null], ["mount", 1, "map", {"region": "top"}]])).contains("no \"region\"")
+        );
+        let mut d = Shadow::default();
+        d.commit(&json!([["create", 1, "Box", null], ["mount", 1, "map", null]]), ALL, &ok).unwrap();
+        assert_eq!(
+            d.mounts().next(),
+            Some((1, Surface::Map { maps: crate::map::maps::PAUSE })),
+            "the pause map by default"
+        );
     }
 
     #[test]

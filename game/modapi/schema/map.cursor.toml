@@ -1,0 +1,34 @@
+# map.cursor: the pause map's own cursor, which the game draws and the stick or the mouse moves (game_core::map's
+# cursor, counted: on while any mod wants it). A nested namespace of `map`, the export `cursor` of "longshot/map".
+
+[namespace]
+name = "map.cursor"
+since = "0.1"
+doc = """The pause map's cursor: a pointer Longshot's UI draws over the area page, moved by the right stick or the mouse \
+and snapping to markers and icons, so the player can pick one (`map.focused`, `map.chosen`). The game's own map has \
+none; it is on while any mod enables it."""
+
+[[function]]
+name = "enable"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """Turns the cursor on for this mod, until `disable` or the mod stops: shown while the pause map is open on an \
+area page. Calling it again changes `snap`. It stays on the map's visible area. While it is shown, the right stick \
+and A are its, not the game's: the floor changes with the mouse wheel or `setFloor`."""
+params = [{ name = "options", type = "MapCursorOptions", optional = true, doc = "How it moves; left out, it snaps." }]
+
+[[function]]
+name = "disable"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = "Turns the cursor off for this mod: hidden once no mod wants it."
+
+[[function]]
+name = "position"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = "Where the cursor is, in HUD pixels: null while it is off or the pause map is not open on an area page."
+returns = { type = "ScreenPoint?", doc = "Its point, or null." }

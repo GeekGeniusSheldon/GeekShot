@@ -48,7 +48,9 @@
   //  a PermissionError naming it; a slot is drawn in another mod's surface, and takes any of the three)
   // (World is drawn in the scene by the world layer, tested against its depth: gfx.world's, docs/modding/ui.md "World";
   //  a debug page is a page of the mod's the player opens from the Mods tab, as its settings page: ui.settings's)
-  const PERMISSION_OF = { hud: "ui.hud", window: "ui.window", settings: "ui.settings", debug: "ui.settings", world: "gfx.world" };
+  // (a map root is drawn over the game's map screens as a HUD root is over the game: ui.hud's)
+  const PERMISSION_OF = { hud: "ui.hud", window: "ui.window", settings: "ui.settings", debug: "ui.settings",
+    world: "gfx.world", map: "ui.hud" };
   const UI_PERMISSIONS = ["ui.hud", "ui.window", "ui.settings"];
   const MAX_ID = 2147483647;
   const RENDER_PASSES = 50;   // re-renders of one flush before it is called an update loop
@@ -1598,9 +1600,10 @@
   // ---- mounts ----
 
   const SURFACE_OF = { Window: "window", World: "world" };
-  const SURFACES = ["hud", "window", "settings", "debug", "world", "slot"];
+  const SURFACES = ["hud", "window", "settings", "debug", "world", "slot", "map"];
   const MOUNT_OPTS = ["surface", "open", "focus", "hideWithGame", "region", "id", "title", "anchor", "margin", "mod",
-    "name", "for"];
+    "name", "for", "map"];
+  const MAPS = ["pause", "minimap", "both"];
   const REGIONS = ["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"];
 
   function mountOpts(r, f) {
@@ -1619,6 +1622,8 @@
       o.mod = r.opts.mod;
       o.name = r.opts.name;
     }
+    if (r.surface === "map")
+      o.map = r.opts.map || "pause";
     return o;
   }
 
@@ -1724,7 +1729,8 @@
   }
 
   /**
-   * mount(element, opts?): shows element on a surface, which its root says (Hud, Window, SettingsPage, DebugPage, World);
+   * mount(element, opts?): shows element on a surface, which its root says (Hud, Window, SettingsPage, DebugPage,
+   * World), or over the game's map screens ({ surface: "map", map: "pause" | "minimap" | "both" });
    * a slot of another mod (or of this one) is { surface: "slot", mod, name }. A window starts closed unless opts.open;
    * open() and close() show and hide it; it takes the game's input only when opts.focus or the player clicks it. The
    * player closing it hides it at once (the game's), isOpen turns false and its onClose hears it after, as a notice;
@@ -1768,6 +1774,9 @@
     if (o.for !== undefined && !(finite(o.for) && o.for >= 0 && o.for <= 86400))
       throw new TypeErrorC("mount()'s for is the seconds it shows before it unmounts itself (playing its exit), 0 to "
         + "86400");
+    if (o.map !== undefined && (!MAPS.includes(o.map) || o.surface !== "map"))
+      throw new TypeErrorC("mount()'s map is the map screen a map root shows on: "
+        + MAPS.map((x) => "\"" + x + "\"").join(", ") + ", with surface \"map\"");
     if (o.surface === "slot" && (typeof o.mod !== "string" || typeof o.name !== "string"))
       throw new TypeErrorC("a slot's mount() names its owner and the slot: { surface: \"slot\", mod: \"owner/mod\", "
         + "name: \"its-slot\" }");
@@ -1777,11 +1786,11 @@
       const surface = o.surface === "slot" ? "slot" : o.surface || SURFACE_OF[host];
       if (surface)
         needSurface(surface, host || { hud: "Hud", window: "Window", settings: "SettingsPage", debug: "DebugPage",
-          world: "World" }[surface]);
+          world: "World", map: "map root" }[surface]);
     }
     wire();
     const r = { element: el, opts: { surface: o.surface, mod: o.mod, name: o.name, focus: o.focus, hideWithGame: o.hideWithGame,
-      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, for: o.for },
+      region: o.region, id: o.id, title: o.title, anchor: o.anchor, margin: o.margin, for: o.for, map: o.map },
       open: !!o.open, id: 0, shown: false, surface: null, dead: false, debugOpen: false };
     r.fiber = newFiber(ROOT_F, null, "", null, null);
     r.fiber.root = r;
@@ -2098,7 +2107,8 @@
     "Scroll", "ButtonPrompt", "Window", "Compare"])
     E[name] = hostElement(name);
   const HostTabs = hostElement("Tabs"), HostList = hostElement("List"), HostCanvas = hostElement("Canvas"),
-    HostWorld = hostElement("World"), HostSlot = hostElement("Slot");
+    HostWorld = hostElement("World"), HostSlot = hostElement("Slot"), HostMapAnchor = hostElement("MapAnchor"),
+    HostMapSide = hostElement("MapSide");
 
   const internal = (fn, label) => {
     fn.internal = true;
@@ -2741,6 +2751,76 @@
   }
   internal(World, "World");
 
+  /** MapAnchor: its children over a spot of the map its map root is on, centred on it and moved there by the host each
+   *  frame (the map scrolled, zoomed, its page slid, its floor changed) with no script running; hidden while its spot
+   *  is off the map, on a page not loaded or a floor not shown. at: { page, xz: [x, z] } (the page's map space),
+   *  { page?, pos } (a point of the world: the page it is on, unless page names one), or marker: { layer, id } (a
+   *  marker of the mod's own map layer, followed as the layer changes); floor (none: every floor); offset [x, y]
+   *  virtual px from the spot (docs/modding/ui.md "The map surface") */
+  function MapAnchor(props) {
+    const p = {};
+    for (const k of keysOf(props))
+      if (k !== "at" && k !== "marker" && k !== "floor" && k !== "offset")
+        p[k] = props[k];
+    const at = props.at, marker = props.marker;
+    const none = (v) => v === undefined || v === null;
+    if (none(at) === none(marker))
+      throw new TypeErrorC("<MapAnchor> takes at ({ page, xz } or { page?, pos }) or marker ({ layer, id }): one of "
+        + "them");
+    if (!none(at)) {
+      if (typeof at !== "object" || isArray(at))
+        throw new TypeErrorC("<MapAnchor>'s at is { page, xz: [x, z] } or { page?, pos: { x, y, z } }");
+      if (!none(at.page)) {
+        if (typeof at.page !== "string" || at.page === "")
+          throw new TypeErrorC("<MapAnchor>'s at.page is a map page's name (\"Field\", a dungeon's)");
+        p.mapPage = at.page;
+      }
+      if (!none(at.xz)) {
+        const v = at.xz;
+        if (isArray(v) && v.length === 2 && finite(v[0]) && finite(v[1]))
+          p.mapXz = [v[0], v[1]];
+        else if (v !== null && typeof v === "object" && finite(v.x) && finite(v.z))
+          p.mapXz = [v.x, v.z];
+        else
+          throw new TypeErrorC("<MapAnchor>'s at.xz is [x, z] or { x, z }: metres on the map's page");
+        if (p.mapPage === undefined)
+          throw new TypeErrorC("<MapAnchor>'s at.xz is a place on a page: give its page too");
+      } else if (!none(at.pos))
+        p.mapPos = vec3(at.pos, "<MapAnchor>'s at.pos");
+      else
+        throw new TypeErrorC("<MapAnchor>'s at needs xz (a place on the page) or pos (a point of the world)");
+    } else {
+      if (typeof marker !== "object" || typeof marker.layer !== "string" || marker.layer === ""
+          || (typeof marker.id !== "string" && !finite(marker.id)))
+        throw new TypeErrorC("<MapAnchor>'s marker is { layer, id }: a layer of the mod's own and a marker's id in it");
+      p.mapLayer = marker.layer;
+      p.mapMarker = StringC(marker.id);
+    }
+    if (!none(props.floor)) {
+      if (!finite(props.floor) || props.floor % 1 !== 0)
+        throw new TypeErrorC("<MapAnchor>'s floor is a whole number (leave it out: every floor)");
+      p.mapFloor = props.floor;
+    }
+    if (!none(props.offset)) {
+      const o = props.offset;
+      if (isArray(o) && o.length === 2 && finite(o[0]) && finite(o[1]))
+        p.mapOffset = [o[0], o[1]];
+      else if (typeof o === "object" && finite(o.x) && finite(o.y))
+        p.mapOffset = [o.x, o.y];
+      else
+        throw new TypeErrorC("<MapAnchor>'s offset is [x, y] or { x, y }, virtual px");
+    }
+    return element(HostMapAnchor, p, null);
+  }
+  internal(MapAnchor, "MapAnchor");
+
+  /** MapSide: its children docked beside the pause map (side "right", the default, or "left"), gap virtual px from it
+   *  (24), at the map's top, cut to the column beside it; not shown on the minimap (docs/modding/ui.md) */
+  function MapSide(props) {
+    return element(HostMapSide, props, null);
+  }
+  internal(MapSide, "MapSide");
+
   /** project(position): where a point of the world is on the screen this frame, in the 1920x1080 virtual space (a picture
    *  wider than 16:9 is 1080 high and wider than 1920), with visible false behind the camera or off the picture and behind
    *  true behind the camera (x and y then far off the picture, on the side of the camera the point is on); null
@@ -2787,6 +2867,7 @@
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
     Canvas, ButtonPrompt: E.ButtonPrompt, Window: E.Window, TabsBase: Tabs, World, Slot: NextSlot, ModPage: NextModPage, Compare: E.Compare,
+    MapAnchor, MapSide,
     hideGameHud, setHudVisibility, showActionPrompt, project, screen, notify,
   };
   for (const k of keysOf(ui))

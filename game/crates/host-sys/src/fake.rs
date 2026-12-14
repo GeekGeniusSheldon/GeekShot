@@ -98,6 +98,23 @@ struct Host {
     /// Each read of the clock moves it on by this (0: it stands until moved): code that waits on a clock it reads
     /// itself, a script's deadline, ends.
     tick: i64,
+    /// The textures made for the game's UI, by slot ([`crate::textures::ui_texture_make`]).
+    ui_textures: BTreeMap<u32, UiTexture>,
+}
+
+/// A texture made for the game's UI, as the stand-in keeps it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiTexture {
+    /// Its pixels' format.
+    pub format: crate::textures::UiFormat,
+    /// Its size.
+    pub width: u32,
+    /// ...
+    pub height: u32,
+    /// Its pixels, rows top first.
+    pub pixels: Vec<u8>,
+    /// Times its slot was made.
+    pub made: u32,
 }
 
 thread_local! {
@@ -698,6 +715,19 @@ impl Default for Render {
             shot_state: 1,
         }
     }
+}
+
+/// The textures made for the game's UI, by slot.
+#[must_use]
+pub fn ui_textures() -> BTreeMap<u32, UiTexture> {
+    with(|h| h.ui_textures.clone())
+}
+
+pub(crate) fn ui_texture_put(slot: u32, format: crate::textures::UiFormat, width: u32, height: u32, pixels: &[u8]) {
+    with(|h| {
+        let made = h.ui_textures.get(&slot).map_or(0, |t| t.made) + 1;
+        h.ui_textures.insert(slot, UiTexture { format, width, height, pixels: pixels.to_vec(), made });
+    });
 }
 
 /// The renderer's state on the rendering sites now.

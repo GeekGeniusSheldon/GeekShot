@@ -290,10 +290,18 @@ impl Ctx<'_> {
             return fail(at, "content's functions run in the content context only (spec 6.2)");
         }
         let settings_get = ns == Some("settings") && name == "get" && contexts == ["mod", "content"];
-        if !settings_get && ns != Some("files") && !matches!(ns, Some(ROOT_NS | "log" | "content")) && !only("mod") {
+        // (content.read in a worker too: a mod builds its data off its main script)
+        let read_in_worker = ns == Some("content.read") && contexts == ["mod", "worker"];
+        if !settings_get
+            && !read_in_worker
+            && ns != Some("files")
+            && !matches!(ns, Some(ROOT_NS | "log" | "content"))
+            && !only("mod")
+        {
             return fail(
                 at,
-                "only longshot, log and files are callable from a worker or the content module (spec 7.4, 6.2)",
+                "only longshot, log, files and content.read are callable from a worker, and only longshot, log, files \
+                 and settings.get from the content module (spec 7.4, 6.2)",
             );
         }
         let raw_params = list(at, f, "params")?;
@@ -1387,13 +1395,18 @@ pub(crate) fn load(root: &Path) -> Result<Schema, SchemaError> {
                     return fail(at, "filter names an options record of types.toml with fields");
                 };
                 let pr = records.iter().find(|r| r.name == payload).expect("checked above");
+                filter_list = fr.fields.iter().any(|x| matches!(&x.ty, Type::List(_)));
                 for x in &fr.fields {
                     if matches!(&x.ty, Type::List(_)) {
-                        filter_list = true;
                         continue;
                     }
                     let xt = x.ty.base();
                     let pf = pr.fields.iter().find(|p| p.name == x.name);
+                    // (beside a list field, a string the payload has not is the service's to match too: the names
+                    // it stands for, `FlagsFilter.prefix`)
+                    if filter_list && pf.is_none() && xt == &Type::String {
+                        continue;
+                    }
                     let mut pt = pf.map(|p| &p.ty);
                     if let Some(Type::Optional(inner)) = pt {
                         if matches!(**inner, Type::Handle(_)) {

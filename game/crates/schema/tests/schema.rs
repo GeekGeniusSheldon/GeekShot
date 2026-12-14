@@ -338,7 +338,7 @@ fn refusals_name_the_place_and_the_reason() {
     repo.edit("game.toml", "contexts = [\"mod\"]", "contexts = [\"mod\", \"worker\"]");
     assert_eq!(
         repo.refused(),
-        "game.toml [[function]] #1: only longshot, log and files are callable from a worker or the content module (spec 7.4, 6.2)"
+        "game.toml [[function]] #1: only longshot, log, files and content.read are callable from a worker, and only longshot, log, files and settings.get from the content module (spec 7.4, 6.2)"
     );
 
     let repo = Repo::new("refusals-unknown-name");

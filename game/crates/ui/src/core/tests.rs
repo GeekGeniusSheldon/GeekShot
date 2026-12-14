@@ -5344,3 +5344,291 @@ fn a_scrolled_thumb_uses_the_scaled_parents_unscrolled_centre() {
     u.tick(&Core::pointer_input([(l + r) * 0.5, (t + b) * 0.5]));
     assert_eq!(u.core.hover_part, Some(paint::FieldPart::Thumb));
 }
+
+/// A map frame with the pause map (or the minimap) up over the middle half of the picture, root (1, 1) on it and the
+/// anchors given (node, point as fractions).
+fn map_frame(minimap: bool, alpha: f32, anchors: &[(u32, [f32; 2])]) -> Msg {
+    let cursor = (!minimap).then_some([0.9, 0.9]);
+    let v = crate::map::MapView { clip: [0.25, 0.25, 0.75, 0.75], round: minimap, alpha, cursor };
+    let mut f = crate::map::MapFrame::default();
+    let i = if minimap { crate::map::view::MINIMAP } else { crate::map::view::PAUSE };
+    f.views[usize::from(i)] = Some(v);
+    f.roots.insert((1, 1), i);
+    for (node, p) in anchors {
+        f.anchors.insert((1, *node), *p);
+    }
+    Msg::Map(Arc::new(f))
+}
+
+/// A map root (1) with two anchors (2 and 4), a 40 x 20 Pressable in each (3 and 5), and a side (6) with one (7).
+fn map_ui(maps: &str) -> Ui {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 40, "height": 20}, "background": "#ff0000"}],
+        ["create", 1, "Box", null],
+        ["create", 2, "MapAnchor", {"mapPage": "Field", "mapXz": [0, 0]}], ["create", 3, "Pressable", {"style": 1, "onPress": true}],
+        ["create", 4, "MapAnchor", {"mapPage": "Field", "mapXz": [9, 9], "mapOffset": [0, -24]}],
+        ["create", 5, "Pressable", {"style": 1, "onPress": true}],
+        ["create", 6, "MapSide", null], ["create", 7, "Pressable", {"style": 1, "onPress": true}],
+        ["insert", 2, 3, 0], ["insert", 4, 5, 0], ["insert", 6, 7, 0],
+        ["insert", 1, 2, 0], ["insert", 1, 4, 0], ["insert", 1, 6, 0],
+        ["mount", 1, "map", {"map": maps}]]));
+    u
+}
+
+#[test]
+fn a_map_root_shows_only_while_its_map_is_up() {
+    let mut u = map_ui("pause");
+    assert!(u.tick(&Input::default()).is_none_or(|f| f.roots.is_empty()), "no map up: not shown");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert_eq!(f.roots.len(), 2, "drawn over the picture as it is, the map cursor's reticle over it");
+    assert_eq!(f.roots[0].kind, root::SCREEN);
+    assert_eq!((f.roots[1].kind, f.roots[1].key), (root::SCREEN, u64::MAX), "the reticle, its own group");
+    let mut down = crate::map::MapFrame::default();
+    down.views[0] = None;
+    u.core.apply(Msg::Map(Arc::new(down)));
+    assert!(u.tick(&Input::default()).expect("a frame without it").roots.is_empty(), "the map closed: hidden");
+}
+
+#[test]
+fn a_map_anchor_sits_centred_on_its_spot_and_follows_it_with_no_layout() {
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5]), (4, [0.3, 0.3])]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.hit((1, 3)).map(|h| h.rect), Some([940.0, 530.0, 980.0, 550.0]), "centred on (960, 540)");
+    // (its offset: 24 virtual px up, 1 px a virtual px at 1080p)
+    assert_eq!(u.core.hit((1, 5)).map(|h| h.rect), Some([556.0, 290.0, 596.0, 310.0]));
+    let laid = u.core.work.layouts;
+    // (the map scrolled: the anchor's spot moved, and it with it)
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.6, 0.5]), (4, [0.3, 0.3])]));
+    assert!(u.tick(&Input::default()).is_some(), "a new frame");
+    assert_eq!(u.core.hit((1, 3)).map(|h| h.rect), Some([1132.0, 530.0, 1172.0, 550.0]));
+    assert_eq!(u.core.work.layouts, laid, "painted again, not laid out");
+    // (its spot off the map, another page or floor: the main thread leaves it out, and it is hidden)
+    u.core.apply(map_frame(false, 1.0, &[(4, [0.3, 0.3])]));
+    u.tick(&Input::default());
+    assert!(u.core.hit((1, 3)).is_none(), "hidden: no control");
+    assert!(u.core.hit((1, 5)).is_some());
+}
+
+#[test]
+fn a_map_roots_drawing_is_cut_to_the_map_and_to_the_minimaps_circle() {
+    let mut u = map_ui("both");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    let map = [480.0, 270.0, 1440.0, 810.0];
+    let cut = |f: &Frame, q: &crate::draw::Quad| f.list.clips[q.clip as usize];
+    let red: Vec<_> = f.list.quads.iter().filter(|q| q.color[0] > 0.5 && q.color[1] < 0.1).collect();
+    assert!(!red.is_empty(), "the anchor's box drawn");
+    let anchor = red.iter().find(|q| q.rect[0] > 900.0 && q.rect[0] < 950.0).expect("the anchor's box");
+    assert_eq!(cut(&f, anchor).rect, map, "cut to the pause map's rect");
+    assert_eq!(cut(&f, anchor).radii, [0.0; 4]);
+    // (the side: docked inside the map's area against its right edge, 24 px in from it and from its top, cut to the
+    //  area less those gaps)
+    let side = u.core.hit((1, 7)).map(|h| h.rect).expect("the side's control");
+    assert_eq!(side, [1376.0, 294.0, 1416.0, 314.0]);
+    let sq = red.iter().find(|q| (q.rect[0] - 1376.0).abs() < 0.5).expect("the side's box");
+    assert_eq!(cut(&f, sq).rect, [504.0, 294.0, 1416.0, 786.0]);
+    // (the minimap, round: its circle; no side there)
+    u.core.apply(map_frame(true, 1.0, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    let red: Vec<_> = f.list.quads.iter().filter(|q| q.color[0] > 0.5 && q.color[1] < 0.1).collect();
+    assert_eq!(red.len(), 1, "the side is not drawn beside the minimap");
+    assert_eq!(cut(&f, red[0]).radii, [270.0; 4], "cut to the circle in the map's rect");
+    assert!(u.core.hit((1, 7)).is_none());
+}
+
+#[test]
+fn a_map_root_fades_with_its_map() {
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    let red = |f: &Frame| {
+        f.list.quads.iter().filter(|q| q.color[0] > 0.1 && q.color[1] < 0.01).map(|q| q.color[3]).fold(0.0, f32::max)
+    };
+    assert!((red(&f) - 1.0).abs() < 1e-4);
+    u.core.apply(map_frame(false, 0.5, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert!((red(&f) - 0.5).abs() < 1e-4, "half faded: {}", red(&f));
+}
+
+#[test]
+fn a_click_on_a_map_control_is_the_mods_and_the_rest_of_the_pause_map_the_cursors() {
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    let o = u.core.output();
+    assert!(o.hits.contains(&[480.0, 270.0, 1440.0, 810.0]), "the pause map's clicks are the UI's: {:?}", o.hits);
+    assert!(o.hits.contains(&[940.0, 530.0, 980.0, 550.0]), "and its controls'");
+    // (on the anchor's Pressable: its onPress, nothing for the cursor)
+    click(&mut u, &Input::default(), [960.0, 540.0]);
+    let evs = u.core.take_events();
+    assert!(evs.iter().any(|e| e.node == 3 && e.kind == Ev::Press), "pressed: {evs:?}");
+    let feed = u.core.output().map_cursor.expect("fed");
+    assert_eq!((feed.mouse, feed.click), (None, false), "the mod's click is not the cursor's");
+    // (elsewhere on the map: the cursor's pointer, click and wheel)
+    let at = Input { pointer: [600.0, 400.0], flags: flag::POINTER_IN, ..Input::default() };
+    u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, wheel: [0.0, -2.0], ..at.clone() });
+    u.tick(&Input { released: button::LEFT, ..at.clone() });
+    let feed = u.core.output().map_cursor.expect("fed");
+    assert_eq!(
+        feed,
+        crate::map::CursorFeed { mouse: Some([600.0, 400.0]), wheel: -2, click: true },
+        "two ticks add up"
+    );
+    assert_eq!(u.core.output().map_cursor, None, "given once");
+    // (off the map: no pointer for the cursor)
+    u.tick(&Core::pointer_input([100.0, 100.0]));
+    assert_eq!(u.core.output().map_cursor.and_then(|f| f.mouse), None);
+    // (the minimap has no cursor: nothing fed, nothing of the picture taken)
+    u.core.apply(map_frame(true, 1.0, &[]));
+    u.tick(&Core::pointer_input([600.0, 400.0]));
+    assert_eq!(u.core.output().map_cursor, None);
+    assert!(!u.core.output().hits.contains(&[480.0, 270.0, 1440.0, 810.0]));
+}
+
+#[test]
+fn the_insert_menu_open_over_the_pause_map_feeds_its_cursor_nothing() {
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    let _ = u.core.output();
+    let at = Input { pointer: [600.0, 400.0], flags: flag::POINTER_IN | flag::MENU_OPEN, ..Input::default() };
+    u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..at });
+    assert_eq!(u.core.output().map_cursor.and_then(|f| f.mouse.zip(Some(f.click))), None, "the menu's");
+}
+
+#[test]
+fn the_map_cursors_reticle_is_drawn_over_the_map_roots_uncut_while_the_cursor_is_on() {
+    let mut u = Ui::new();
+    // (no map root: the reticle alone, at the cursor's point)
+    u.core.apply(map_frame(false, 1.0, &[]));
+    let f = u.tick(&Input::default()).expect("a frame for the reticle");
+    assert_eq!(f.roots.len(), 1);
+    let ring = f.list.quads[f.roots[0].first as usize];
+    let c = [(ring.rect[0] + ring.rect[2]) * 0.5, (ring.rect[1] + ring.rect[3]) * 0.5];
+    assert_eq!(c, [1728.0, 972.0], "on the cursor's point (0.9, 0.9 of the picture)");
+    assert_eq!(f.list.clips[ring.clip as usize].rect, [0.0; 4], "uncut (clip 0): off the map's area too");
+    // (the cursor moves: a new frame, the reticle moved; still: no frame)
+    assert!(u.tick(&Input::default()).is_none(), "nothing moved");
+    let Msg::Map(m) = map_frame(false, 1.0, &[]) else { unreachable!() };
+    let mut m = (*m).clone();
+    m.views[0] = m.views[0].map(|v| crate::map::MapView { cursor: Some([0.5, 0.5]), ..v });
+    u.core.apply(Msg::Map(Arc::new(m)));
+    let f = u.tick(&Input::default()).expect("the reticle moved");
+    let ring = f.list.quads[f.roots[0].first as usize];
+    assert_eq!([(ring.rect[0] + ring.rect[2]) * 0.5, (ring.rect[1] + ring.rect[3]) * 0.5], [960.0, 540.0]);
+    // (over a map root: after its group)
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert_eq!(f.roots.last().map(|r| r.key), Some(u64::MAX), "the reticle last, over the map root");
+    // (the cursor off, or the minimap: none)
+    u.core.apply(map_frame(true, 1.0, &[]));
+    let f = u.tick(&Input::default()).expect("a frame");
+    assert!(f.roots.iter().all(|r| r.key != u64::MAX));
+}
+
+/// A mouse resting over the pause map gives the cursor no pointer: the stick moves it until the mouse moves again (or
+/// clicks); a move between presents is kept until one takes it.
+#[test]
+fn a_still_mouse_over_the_pause_map_leaves_the_cursor_to_the_stick() {
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    let _ = u.core.output();
+    let at = Input { pointer: [600.0, 400.0], flags: flag::POINTER_IN, ..Input::default() };
+    u.tick(&at);
+    assert_eq!(u.core.output().map_cursor.and_then(|f| f.mouse), Some([600.0, 400.0]), "moved there");
+    u.tick(&at);
+    u.tick(&at);
+    assert_eq!(u.core.output().map_cursor.and_then(|f| f.mouse), None, "resting: the stick's");
+    // (a move, then a still tick before the present: the move kept)
+    let moved = Input { pointer: [610.0, 400.0], ..at.clone() };
+    u.tick(&moved);
+    u.tick(&moved);
+    assert_eq!(u.core.output().map_cursor.and_then(|f| f.mouse), Some([610.0, 400.0]));
+    // (a click where it rests: the pointer with it)
+    u.tick(&Input { pressed: button::LEFT, buttons: button::LEFT, ..moved.clone() });
+    let feed = u.core.output().map_cursor.expect("fed");
+    assert_eq!((feed.mouse, feed.click), (Some([610.0, 400.0]), true));
+}
+
+/// A map control reaching into the minimap's cut-away corner takes no press there, and the host is not told to capture
+/// the pointer there; inside the circle it is the control's.
+#[test]
+fn a_minimap_controls_corner_past_the_circle_takes_no_clicks() {
+    let mut u = map_ui("minimap");
+    // (the anchor's 40 x 20 Pressable centred near the map's top-left corner: (499, 281), the map 480..1440 x 270..810)
+    u.core.apply(map_frame(true, 1.0, &[(2, [499.0 / 1920.0, 281.0 / 1080.0])]));
+    u.tick(&Input::default());
+    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
+    let corner = [b[0] + 2.0, b[1] + 2.0];
+    assert!(inside(b, corner));
+    click(&mut u, &Input::default(), corner);
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| e.node == 3 && e.kind == Ev::Press), "no press past the circle: {evs:?}");
+    let hits = u.core.output().hits;
+    assert!(!hits.contains(&b), "no capture there: {hits:?}");
+    // (a control's part inside the circle: the mod's, captured, pressed)
+    u.core.apply(map_frame(true, 1.0, &[(2, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
+    let mid = [(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0];
+    click(&mut u, &Input::default(), mid);
+    assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+    assert!(u.core.output().hits.contains(&b));
+    // (pressed inside, let go past the circle: no onPress)
+    // (on the circle's edge, 45 degrees up-left of its centre: the box half in, half out)
+    u.core.apply(map_frame(true, 1.0, &[(2, [620.0 / 1920.0, 349.0 / 1080.0])]));
+    u.tick(&Input::default());
+    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
+    let on = (0..40)
+        .map(|i| [b[2] - 1.0 - i as f32 * 0.5, b[3] - 1.0 - i as f32 * 0.25])
+        .find(|p| crate::map::inside([480.0, 270.0, 1440.0, 810.0], true, *p))
+        .expect("a point of it in the circle");
+    let off = [b[0] + 1.0, b[1] + 1.0];
+    assert!(!crate::map::inside([480.0, 270.0, 1440.0, 810.0], true, off));
+    u.tick(&Input {
+        pointer: on,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.tick(&Input { pointer: off, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    assert!(!u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press), "let go off the circle");
+}
+
+/// The host tests each click at its own point against the rects the UI last gave, computed wherever the pointer was
+/// then: on the minimap, for a control across the circle's edge, the host's answer (captured or the game's) and the UI's
+/// (a press or none) agree for every click, wherever the pointer was when the rects were made.
+#[test]
+fn the_hosts_capture_and_the_uis_press_agree_for_a_click_away_from_where_the_rects_were_made() {
+    let circle = [480.0, 270.0, 1440.0, 810.0];
+    // (the box half in the circle, 45 degrees up-left of its centre)
+    let frame = || map_frame(true, 1.0, &[(2, [620.0 / 1920.0, 349.0 / 1080.0])]);
+    let mut u = map_ui("minimap");
+    u.core.apply(frame());
+    u.tick(&Input::default());
+    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the control");
+    let corner = [b[0] + 1.0, b[1] + 1.0];
+    let inner = [b[2] - 2.0, b[3] - 2.0];
+    assert!(!crate::map::inside(circle, true, corner) && crate::map::inside(circle, true, inner));
+    let far = [1300.0, 700.0];
+    for (made_at, click_at) in [(corner, inner), (far, corner), (inner, corner), (far, inner), (corner, corner)] {
+        let mut u = map_ui("minimap");
+        u.core.apply(frame());
+        u.tick(&Input::default());
+        // (the rects made with the pointer at `made_at`)
+        u.tick(&Core::pointer_input(made_at));
+        let hits = u.core.output().hits;
+        let host_takes = crate::map::in_rects(&hits, click_at);
+        // (the click at its own point: given to the UI, as the host would only when it takes it; the UI's answer)
+        click(&mut u, &Input::default(), click_at);
+        let pressed = u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press);
+        assert_eq!(host_takes, pressed, "rects made at {made_at:?}, click at {click_at:?}: {hits:?}");
+        let should = click_at == inner;
+        assert_eq!(pressed, should, "made at {made_at:?}, click at {click_at:?}");
+    }
+}

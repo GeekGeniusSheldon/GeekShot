@@ -87,6 +87,7 @@ impl UiThread {
             hand_in(&mut g, msgs, input, width, height);
             let mut out = g.out.clone();
             out.copy = g.out.copy.take(); // (a copy asked for once)
+            out.map_cursor = g.out.map_cursor.take(); // (the map cursor fed once)
             (g.done.take(), out)
         };
         cv.notify_one();
@@ -189,6 +190,11 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
         if out.copy.is_none() {
             out.copy = g.out.copy.take(); // (one not taken yet by a present is kept)
         }
+        // (the map cursor's feed of ticks no present took yet, this tick's after it)
+        out.map_cursor = match (g.out.map_cursor.take(), out.map_cursor) {
+            (Some(a), Some(b)) => Some(a.then(b)),
+            (a, b) => b.or(a),
+        };
         g.out = out;
     }
 }

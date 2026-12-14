@@ -187,6 +187,24 @@ pub struct PaintCx<'a> {
     /// The Choice open as a dropdown in this root, its list drawn over everything: its id, its list's scroll (virtual
     /// px), the screen's size and the pointer (target px).
     pub popup: Option<PopupPaint>,
+    /// A map root's map as placed this frame ([`crate::map`]); none for any other root (its `MapAnchor`s and
+    /// `MapSide`s are then never drawn).
+    pub map: Option<MapPaint<'a>>,
+}
+
+/// A map root's map as painting reads it: everything in target px.
+#[derive(Debug, Clone, Copy)]
+pub struct MapPaint<'a> {
+    /// The map's visible area: what the root draws is cut to it, its rounded corners `radii`.
+    pub clip: [f32; 4],
+    /// [`crate::map::clip_radii`].
+    pub radii: [f32; 4],
+    /// Each `MapAnchor` shown, by its id: its spot's point. One not here is hidden.
+    pub anchors: &'a HashMap<u32, [f32; 2]>,
+    /// The screen's size, for a `MapSide`'s room.
+    pub screen: [f32; 2],
+    /// The map is the pause map: its `MapSide`s show (none beside the minimap).
+    pub sides: bool,
 }
 
 /// An open dropdown as painted: its Choice's id, its list's scroll (virtual px), the screen's size (target px) and its
@@ -238,6 +256,8 @@ struct P<'a, 'b> {
     inert: u32,
     /// The open dropdown met while painting, drawn after everything else: its paint, its Choice's box and props.
     popups: Vec<(PopupPaint, [f32; 4], Arc<NodeProps>)>,
+    /// A map root's clip, the map's (0: not a map root).
+    map_clip: u32,
 }
 
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
@@ -509,11 +529,46 @@ impl P<'_, '_> {
         r.items.iter().position(|i| *i == id).and_then(|i| r.shift.get(i).copied())
     }
 
+    /// A `MapAnchor` or a `MapSide` where the map places it this frame: the room it is cut to (target px), and how far
+    /// it moves from where it was laid out (virtual px); none when it is hidden (an anchor whose spot is not on the map
+    /// shown, a side beside the minimap, either outside a map root).
+    fn map_place(&self, n: &Laid, shift: [f32; 2]) -> Option<([f32; 4], [f32; 2])> {
+        let m = self.cx.map.as_ref()?;
+        let (s, o, v) = (self.cx.scale, self.cx.origin, n.rect);
+        let laid = {
+            let x0 = o[0] + (v[0] - shift[0]) * s;
+            let y0 = o[1] + (v[1] - shift[1]) * s;
+            [x0, y0, x0 + v[2] * s, y0 + v[3] * s]
+        };
+        let mp = &n.props.map;
+        let (room, by) = match n.kind {
+            Kind::MapAnchor => {
+                let at = m.anchors.get(&n.id)?;
+                (m.clip, crate::map::anchor_shift(*at, laid, [mp.offset[0] * s, mp.offset[1] * s]))
+            }
+            Kind::MapSide if m.sides => {
+                let gap = mp.gap.unwrap_or(24.0) * s;
+                let room = crate::map::side_room(m.clip, m.screen, gap);
+                (room, crate::map::side_shift(room, laid, mp.side))
+            }
+            _ => return None,
+        };
+        let s = s.max(1e-6);
+        Some((room, [by[0] / s, by[1] / s]))
+    }
+
     fn transform(&self, n: &Laid, shift: [f32; 2], look: Option<Look>) -> Option<Transform> {
         let vis = &n.computed.visual;
         let (mut tr, sc) = look.map_or((vis.translate, vis.scale), |l| (l.translate(), l.scale()));
         // (an item of a reorderable list held or making way: moved down by the hold's offset, its hits with it)
         tr[1] += self.held_shift(n.id).unwrap_or(0.0);
+        // (a map's anchor on its spot, a side beside the map: moved there, its hits with it)
+        if matches!(n.kind, Kind::MapAnchor | Kind::MapSide)
+            && let Some((_, by)) = self.map_place(n, shift)
+        {
+            tr[0] += by[0];
+            tr[1] += by[1];
+        }
         if tr == [0.0, 0.0] && (sc - 1.0).abs() < 1e-6 {
             return None;
         }
@@ -549,6 +604,14 @@ impl P<'_, '_> {
     /// animates).
     fn node(&mut self, i: usize, shift: [f32; 2], alpha: f32, clip: u32, scrollers: &[Key]) {
         let Some(n) = self.lay.nodes.get(i) else { return };
+        // (a map's anchor or side: hidden off the map, else cut to the map (an anchor) or to the room beside it (a side,
+        //  whatever it is inside), not to its parent's clip)
+        let clip = if matches!(n.kind, Kind::MapAnchor | Kind::MapSide) {
+            let Some((room, _)) = self.map_place(n, shift) else { return };
+            if n.kind == Kind::MapAnchor { self.map_clip } else { self.out.list.clip(0, room, [0.0; 4]) }
+        } else {
+            clip
+        };
         let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
         let Some(t) = self.transform(n, shift, look) else {
             self.body(i, shift, alpha, clip, scrollers, look);
@@ -1410,9 +1473,15 @@ pub fn paint_root(lay: &RootLayout, doc: &ModDoc, cx: &mut PaintCx<'_>) -> Paint
         out: Painted { list: DrawList::new(), bar: DrawList::new(), ..Painted::default() },
         inert,
         popups: Vec::new(),
+        map_clip: 0,
     };
+    // (a map root: everything it draws cut to the map, its sides apart)
+    if let Some(m) = p.cx.map {
+        p.map_clip = p.out.list.clip(0, m.clip, m.radii);
+    }
     if !lay.nodes.is_empty() {
-        p.node(0, [0.0; 2], 1.0, 0, &[]);
+        let clip = p.map_clip;
+        p.node(0, [0.0; 2], 1.0, clip, &[]);
     }
     for (pp, at, props) in std::mem::take(&mut p.popups) {
         p.popup(pp, at, &props);

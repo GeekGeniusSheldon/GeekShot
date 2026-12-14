@@ -1172,6 +1172,17 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.restart();
             Ok(J::Null)
         }
+        "mapOpen" => g.map.open(a),
+        "mapMinimap" => g.map.minimap(a),
+        "mapPage" => g.map.page(a),
+        "mapPlaces" => g.map.places(a),
+        "mapMarkers" => Ok(g.map.markers()),
+        "mapOverrides" => Ok(g.map.overrides()),
+        "mapCursor" => Ok(g.map.cursor_state()),
+        "mapMoveCursor" => g.map.move_cursor(a),
+        "mapChoose" => g.map.choose(),
+        "naviLines" => Ok(g.map.set_navi(a)),
+        "naviSaid" => Ok(g.map.said()),
         "gfxShapes" => Ok(services.map_or(J::Array(Vec::new()), |s| s.world_shapes_of(&ModId::new(g.id.as_str())))),
         "gfxItems" => Ok(g.drawn.items()),
         "gfxEffects" => {

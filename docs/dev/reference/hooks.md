@@ -888,5 +888,10 @@ ABI, but not as a site of the table:
   `game_prompts_pool`, `game_prompts_pool_gone`), and the mod knows the textures' pool by bytes no run writes. The
   texts' icons are sites: the core's callbacks on `text.boxDraw`, `text.boxLayout` and `font.glyphRender`
   (`game_core::prompts`) rewrite a text box's button codes and find the prompts' font where FreeType reads it.
+- **A mod's PNG on the game's map** (`map.layer.file`): the host makes it a texture as the NVN layer makes the game's
+  (`host/nvn_native.c`'s `hos_ui_texture_make`: a pool of guest memory of its own, which the renderer reads and
+  watches as the game's, the texture registered in the game's texture pool past its own descriptors), and the core's
+  map pictures bind its id on the place icon's panes with the game's own bind (`map.paneBind`), as they do a game
+  texture found by name (`game_core::map`'s `pictures/host.rs`).
 - **The SDK's functions** are hooked by symbol (`edits::entry_hooks`, from `host/`'s `ENTRY_HOOK_SYM` lines), not by
   the table: they are found by name in every build.

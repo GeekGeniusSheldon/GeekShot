@@ -168,6 +168,8 @@ pub fn hosts() -> Hosts {
         mods_tab: Some(Arc::new(crate::mods_host::Game)),
         shaders: Some(Arc::new(effect_compiler::Cached::new(mod_effects_cache()))),
         at_start: Some(Arc::new(crate::settings_now::AtStart)),
+        // (the game's own map screens: game_core::map's)
+        map: None,
     }
 }
 
@@ -187,7 +189,7 @@ fn mod_effects_cache() -> Option<std::path::PathBuf> {
 /// `game_program_hooks` and `game_programs_seen`).
 #[must_use]
 pub fn drawn() -> Drawn {
-    Drawn { prompts: true, effects: true, world: true, models: true, programs: true }
+    Drawn { prompts: true, effects: true, world: true, models: true, programs: true, map: false }
 }
 
 static MIXER: OnceLock<Arc<Mixer>> = OnceLock::new();

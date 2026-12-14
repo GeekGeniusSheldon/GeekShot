@@ -399,6 +399,12 @@ impl Build<'_, '_, '_, '_> {
                     s.size.height = Dimension::length(h + title_bar(p));
                 }
             }
+            Kind::MapAnchor | Kind::MapSide => {
+                // (out of the flow, at its root's top-left as wide and tall as its children: painting moves it to its
+                //  spot, or beside the map, each frame with no layout: crate::map)
+                s.position = Position::Absolute;
+                s.inset = Rect { top: length(0.0), left: length(0.0), right: auto(), bottom: auto() };
+            }
             Kind::Tabs if self.cx.bar_tabs != Some(id) => s.padding.top = top_plus(&s, TAB_STRIP),
             Kind::List if s.size.height.is_auto() => {
                 #[allow(clippy::cast_precision_loss)]

@@ -2,7 +2,10 @@
 //! hand (`host/hos_wide_ui.c`'s lists, `RULES` and `classify`).
 //!
 //! A pane is classed once, when it is first placed in a layout (and again after a change of the screen's shape): its
-//! layout's kind, its own rule, and what the HUD's groups and the map need of it ([`Class`]).
+//! layout's kind, its own rule, and what the HUD's groups and the map need of it ([`Class`]). The map screen's
+//! layout and panes are `game_core::layout::map`'s.
+
+use game_core::layout::map::{self as lm, panes as lmp};
 
 /// How a layout is placed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -165,7 +168,7 @@ pub const HELD_LAYOUTS: [&str; 1] = ["MessageDialog_00"];
 pub const HUD_LAYOUTS: [&str; 8] = [
     "PlayerStatus_00",
     "Location_00",
-    "MapMenu_00",
+    lm::MAP_LAYOUT,
     "Talk_00",
     "MessageLog_01",
     "PlayerStatus3D_00",
@@ -245,20 +248,20 @@ pub const RULES: &[(&str, &str, Rule)] = &[
     ("ChallengeMenu_01", "P_TapestryMask_00", Rule::Widen),
     // (the Threads of Time and Map pages slide 20 to 80 units as they change: planned at rest)
     ("ChallengeMenu_01", "N_In_00", Rule::Slide),
-    ("MapMenu_00", "N_MenuIn_00", Rule::Slide),
-    ("MapMenu_00", "N_InChallenge_00", Rule::Slide),
-    ("MapMenu_00", "T_MapTitle_00", Rule::KeepTab),
-    ("MapMenu_00", "P_PicField_00", Rule::KeepTab),
-    ("MapMenu_00", "N_Field_01", Rule::KeepTab),
-    ("MapMenu_00", "Pa_Guide_01", Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::MENU_IN, Rule::Slide),
+    (lm::MAP_LAYOUT, lmp::IN_CHALLENGE, Rule::Slide),
+    (lm::MAP_LAYOUT, lmp::TITLE, Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::PIC_FIELD, Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::FIELD, Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::GUIDE, Rule::KeepTab),
     // (the dungeon map page's floor list and its key, compass and map icons: beside the map, as the title is)
-    ("MapMenu_00", "N_FloorTab_00", Rule::KeepTab),
-    ("MapMenu_00", "N_ItemIcon_00", Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::FLOOR_TABS, Rule::KeepTab),
+    (lm::MAP_LAYOUT, lmp::ITEM_ICONS, Rule::KeepTab),
     // (the map's icons, placed by code over the map, and the world map: kept whole with the map under them. On the
     // minimap the icons' group moves out with it; at the canvas's origin it tells the map page)
-    ("MapMenu_00", "N_MapIcon_00", Rule::KeepOrigin),
-    ("MapMenu_00", "Pa_MapIcon_00", Rule::Keep),
-    ("MapMenu_00", "Pa_WorldMap_00", Rule::Keep),
+    (lm::MAP_LAYOUT, lmp::ICONS, Rule::KeepOrigin),
+    (lm::MAP_LAYOUT, lmp::ICONS_PART, Rule::Keep),
+    (lm::MAP_LAYOUT, lmp::WORLD_MAP, Rule::Keep),
     ("Location_00", "P_DecoFrameLT_00", Rule::TitleFrameLeft),
     ("Location_00", "P_DecoFrameLTSh_00", Rule::TitleFrameLeft),
     ("Location_00", "P_DecoFrameRT_00", Rule::TitleFrameRight),
@@ -292,7 +295,7 @@ impl Class {
         } else {
             LayoutKind::Plain
         };
-        let map_layout = n.layout_is("MapMenu_00");
+        let map_layout = n.layout_is(lm::MAP_LAYOUT);
         let action_layout = n.layout_is("DoCommand_00");
         let custom_group = if n.layout_is("PlayerStatus_00") {
             if n.pane_is("Pa_HeartGauge_00") || n.pane_is("Pa_MpGauge_00") {
@@ -324,8 +327,8 @@ impl Class {
             custom_group,
             // (the visible map, its markers and frame, the visible map's scissor too; the capture roots are its
             // siblings)
-            minimap_group: map_layout && (n.pane_is("N_InOut_00") || n.pane_is("Pa_KeySmall_00")),
-            fitted_inside: map_layout && n.pane_is("N_DungeonMap_00"),
+            minimap_group: map_layout && (n.pane_is(lmp::IN_OUT) || n.pane_is(lmp::KEY_SMALL)),
+            fitted_inside: map_layout && n.pane_is(lmp::DUNGEON_MAP),
         }
     }
 }

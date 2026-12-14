@@ -324,6 +324,265 @@ signature_offset = 0x1c
 signature = "91266108 f9000008 39469808"   # (add x8, x8, #0x998; str x8, [x0]; ldrb w8, [x0, #0x1a6])
 builds.e0f3ccfa = { fn = "f_80aa2ad0" }
 
+# The game's map screens (game_core::map): the pause map and the minimap, their pages, the mods' markers on them, the
+# game's own icons' overrides and Navi's voice lines. UIMapMenuScreen (vtable minimap.class) runs both maps; its icons
+# object (+0x390) holds the page loaded and its icons (game_core::layout::map).
+[[site]]
+name = "map.pageSetup"
+engine = "hos_site_map_page_setup"
+doc = "A map screen (x0, UIMapMenuScreen: the minimap's or the pause map's) is setting a page up"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:screen"]
+# e0f3ccfa: f_834012c0, the page's set-up (its title, its floor tabs, its icons' modes).
+signature_offset = 0x40
+signature = "f94a1008 390002df/ffc003ff"   # (ldr x8, [x0, #0x1420]; strb wzr, [x22, *])
+builds.e0f3ccfa = { fn = "f_834012c0" }
+
+[[site]]
+name = "map.pageLoaded"
+engine = "hos_site_map_page_loaded"
+doc = "A map screen (x19) has loaded its page into its icons, before it sets the floor shown"
+at = "before"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:screen"]
+# e0f3ccfa: f_8113b7a0 (the screen, the page's name), after its call of f_8113b9d0 (the icons, the name), which fills
+# the icons' lists from the maps file: before `mov x0, x19`.
+signature_offset = 0x128
+signature = "f941ca60 aa1403e1 94000000/fc000000 aa1303e0"   # (ldr x0, [x19, #0x390]; mov x1, x20; bl *; mov x0, x19)
+builds.e0f3ccfa = { fn = "f_8113b7a0", offset = 0x134 }
+
+[[site]]
+name = "map.iconUpdate"
+engine = "hos_site_map_icon_update"
+doc = "A map's place icons are about to be updated (x0 its icons object), each frame the map is drawn"
+shape = "data"
+thread = "worker"
+hot = true
+args = ["x0:ptr:icons"]
+# e0f3ccfa: f_80222cf0, the place icons' update (it returns at once with no places).
+signature = "b9437008 7100011f/ffc003ff 5400000b/ff00001f"   # (ldr w8, [x0, #0x370]; cmp w8, *; b.lt *)
+builds.e0f3ccfa = { fn = "f_80222cf0" }
+
+[[site]]
+name = "map.placeListSize"
+engine = "hos_site_map_place_list_size"
+doc = "A map's place list is about to be allocated (mov w1, #0x780: ten entries): the callback sets w1 in its place"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:size"]
+# e0f3ccfa: f_8113efe0, the place list's constructor (x19 the list's header: its capacity, its array).
+signature_offset = 0x18
+signature = "5280f001 52800102 2a1f03e3"   # (mov w1, #0x780; mov w2, #8; mov w3, wzr)
+builds.e0f3ccfa = { fn = "f_8113efe0", offset = 0x18 }
+
+[[site]]
+name = "map.placeListCount"
+engine = "hos_site_map_place_list_count"
+doc = "A map's place list's ten entries are made (x0 the array), its capacity about to be set (mov w8, #0xa): the callback makes the rest and sets w8"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:array", "w8:u32:count"]
+builds.e0f3ccfa = { fn = "f_8113efe0", within = "map.placeListSize", offset = 0x120 }   # (mov w8, #0xa; str x0, [x19, #8]; str w8, [x19])
+
+[[site]]
+name = "map.placeSlotsSize"
+engine = "hos_site_map_place_slots_size"
+doc = "A map's place slots' array is about to be allocated (mov w1, #0x50: ten): the callback sets w1 in its place"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:size"]
+# e0f3ccfa: f_80f9b1d0, the icons' constructor: the slots' array from the heap's allocator (here) or the default heap
+# (map.placeSlotsSizeOther), then its count (map.placeSlotsCount); the slots are made later for that count.
+signature_offset = 0x1ebc
+signature = "52800a01 52800102 f9401908 d63f0100 b4000000/ff00001f 52800148"   # (mov w1, #0x50; mov w2, #8; ldr x8, [x8, #0x30]; blr x8; cbz x0, *; mov w8, #0xa)
+builds.e0f3ccfa = { fn = "f_80f9b1d0", offset = 0x1ebc }
+
+[[site]]
+name = "map.placeSlotsSizeOther"
+engine = "hos_site_map_place_slots_size_other"
+doc = "A map's place slots' array is about to be allocated from the default heap (mov w1, #0x50): the callback sets w1 in its place"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:size"]
+builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.placeSlotsSize", offset = 0x1f10 }   # (mov w1, #0x50; bl *)
+
+[[site]]
+name = "map.placeSlotsCount"
+engine = "hos_site_map_place_slots_count"
+doc = "A map's place slots' count is about to be stored (mov w8, #0xa): the callback sets w8 in its place"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w8:u32:count"]
+builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.placeSlotsSize", offset = 0x1ed0 }   # (mov w8, #0xa; str x0, [x20, #0xe8])
+
+[[site]]
+name = "map.slotNamesSize"
+engine = "hos_site_map_slot_names_size"
+doc = "The names of a map's cloned place slots are about to be allocated (mov w1, #0x2d0: nine): the callback sets w1 in its place"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:size"]
+signature_offset = 0x1f60
+signature = "52805a01 52800102 f9401908 d63f0100 b4000000/ff00001f aa0003e8"   # (mov w1, #0x2d0; mov w2, #8; ldr x8, [x8, #0x30]; blr x8; cbz x0, *; mov x8, x0)
+builds.e0f3ccfa = { fn = "f_80f9b1d0", offset = 0x1f60 }
+
+[[site]]
+name = "map.slotNamesSizeOther"
+engine = "hos_site_map_slot_names_size_other"
+doc = "The names of a map's cloned place slots are about to be allocated from the default heap (mov w1, #0x2d0): the callback sets w1"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["w1:u32:size"]
+builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.slotNamesSize", offset = 0x2420 }   # (mov w1, #0x2d0; bl *)
+
+[[site]]
+name = "map.slotNamesCount"
+engine = "hos_site_map_slot_names_count"
+doc = "The nine names of a map's cloned place slots are made (x0 the array), their count about to be set (mov w8, #9): the callback makes the rest and sets w8"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:array", "w8:u32:count"]
+builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.slotNamesSize", offset = 0x201c }   # (mov w8, #9; strb wzr, [x0, #0x2cb])
+
+[[site]]
+name = "map.chestShown"
+engine = "hos_site_map_chest_shown"
+doc = "A map's chest icon is about to be shown or hidden: the map held (w8) and the compass (w9) just loaded, both not 0 drawing it"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:icons", "x23:u64:index", "w8:u32:map", "w9:u32:compass"]
+# e0f3ccfa: f_802276f0, the chests' update, its loop's first test (ldrb w9, [x19, #0x45b]; then cmp, ccmp, b.ne).
+signature_offset = 0x5c
+signature = "f940c35a 91003114 52800039 72b9c19b 39517668 39516e69"   # (ldr x26, [x26, #0x180]; add x20, x8, #0xc; mov w25, #1; movk w27, *; ldrb w8, [x19, #0x45d]; ldrb w9, [x19, #0x45b])
+builds.e0f3ccfa = { fn = "f_802276f0", offset = 0x70 }
+
+[[site]]
+name = "map.chestDone"
+engine = "hos_site_map_chest_done"
+doc = "A map's chest icon's opened byte was just stored (the chest's flag read): the callback may store another before its look is set from it"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:icons", "x23:u64:index", "x9:ptr:chest"]
+# e0f3ccfa: f_802276f0, the chests' update: the chest's flag stored in its entry (strb w8, [x9, #0x18]), read back
+# (ldrb w8, [x8, #0x18]) for the icon's opened look (f_802f2d90, 1.0 opened).
+signature_offset = 0x288
+signature = "12000108 2f00e400 eb0902ff 9a9f32e9 8b091549 39006128"   # (and w8, w8, #1; movi d0, #0; cmp x23, x9; csel x9, x23, xzr, lo; add x9, x10, x9, lsl #5; strb w8, [x9, #0x18])
+builds.e0f3ccfa = { fn = "f_802276f0", offset = 0x29c }
+
+[[site]]
+name = "map.bossShown"
+engine = "hos_site_map_boss_shown"
+doc = "A map's boss room icon is about to be shown or hidden: the compass (w9) just loaded"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:icons", "w9:u32:compass"]
+# e0f3ccfa: f_80228c00, the boss room's update (with floors, drawn only with the compass).
+signature_offset = 0x84
+signature = "39516008 39516c09 7100011f 7a401924"   # (ldrb w8, [x0, #0x458]; ldrb w9, [x0, #0x45b]; cmp w8, #0; ccmp w9, #0, #4, ne)
+builds.e0f3ccfa = { fn = "f_80228c00", offset = 0x88 }
+
+[[site]]
+name = "map.tabletsShown"
+engine = "hos_site_map_tablets_shown"
+doc = "A map's tablet icons are about to be shown or hidden: the compass (w8) just loaded"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x22:ptr:icons", "w8:u32:compass"]
+# e0f3ccfa: f_80228970, the tablets' update (with floors, drawn only with the compass: cbz w8 hides them).
+signature_offset = 0x40
+signature = "395162c8 7100051f 54000001/ff00001f 39516ec8"   # (ldrb w8, [x22, #0x458]; cmp w8, #1; b.ne *; ldrb w8, [x22, #0x45b])
+builds.e0f3ccfa = { fn = "f_80228970", offset = 0x4c }
+
+[[site]]
+name = "map.minimapTicks"
+engine = "hos_site_map_minimap_ticks"
+doc = "A map's ticks are about to be drawn or left off: its pause byte (w8) just loaded, 0 (the minimap) leaving them off"
+at = "after"
+shape = "data"
+thread = "worker"
+args = ["x19:ptr:icons", "w8:u32:pause"]
+# e0f3ccfa: f_80229040, the ticks' update (ldrb w8, [x19, #0x45c]; cbz w8 past the ticks).
+signature_offset = 0x68
+signature = "39517268 34000008/ff00001f b941c268 f940e669"   # (ldrb w8, [x19, #0x45c]; cbz w8, *; ldr w8, [x19, #0x1c0]; ldr x9, [x19, #0x1c8])
+builds.e0f3ccfa = { fn = "f_80229040", offset = 0x68 }
+
+[[site]]
+name = "map.placeBadges"
+engine = "hos_site_map_place_badges"
+doc = "A map's place icon's heart badges are about to be set (bl to the animation's frame: x0 the badges' animation, s0 the count of its prize hearts collected, x24 the place's index)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:animation", "x19:ptr:icons", "x24:u64:index"]
+# e0f3ccfa: f_80222cf0, the place icons' update: after counting the ticks whose ids are the place's HeartPieceHash0/1
+# (entry + 0xb0, + 0xb8) and collected, f_802f2d90([slot + 0x58], count).
+signature_offset = 0xd08
+signature = "eb08031f 9a9f3308 f8687928 f9402d00 94000000/fc000000"   # (cmp x24, x8; csel x8, x24, xzr, lo; ldr x8, [x9, x8, lsl #3]; ldr x0, [x8, #0x58]; bl *)
+builds.e0f3ccfa = { fn = "f_80222cf0", offset = 0xd18 }
+
+[[site]]
+name = "map.totals"
+engine = "hos_site_map_totals"
+doc = "A map counter is about to read whether its total shows (bl to the GameData bool read: x0 the manager, x1 the answer, w2 the bool)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
+# e0f3ccfa: the three reads of the counters' totals bool (its hash's high half 0xb496): f_80b487a0's here,
+# f_833de7c0's (map.totalsOther) and f_833dfd80's (map.totalsThird).
+signature_offset = 0x40
+signature = "72b692c2 f9400108 aa0803e0 94000000/fc000000"   # (movk w2, #0xb496, lsl #16; ldr x8, [x8]; mov x0, x8; bl *)
+builds.e0f3ccfa = { fn = "f_80b487a0", offset = 0x4c }
+
+[[site]]
+name = "map.totalsOther"
+engine = "hos_site_map_totals"
+doc = "A map counter is about to read whether its total shows (x0 the manager, x1 the answer, w2 the bool)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
+signature_offset = 0xe0
+signature = "72b692c2 f9400100 94000000/fc000000 f94022a0"   # (movk w2, #0xb496, lsl #16; ldr x0, [x8]; bl *; ldr x0, [x21, #0x40])
+builds.e0f3ccfa = { fn = "f_833de7c0", offset = 0xe8 }
+
+[[site]]
+name = "map.totalsThird"
+engine = "hos_site_map_totals"
+doc = "A map counter is about to read whether its total shows (x0 the manager, x1 the answer, w2 the bool)"
+at = "replace"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
+signature_offset = 0x40
+signature = "72b692c2 f9400100 94000000/fc000000 710002ff"   # (movk w2, #0xb496, lsl #16; ldr x0, [x8]; bl *; cmp w23, #0)
+builds.e0f3ccfa = { fn = "f_833dfd80", offset = 0x48 }
+
+[[site]]
+name = "navi.voiceTick"
+engine = "hos_site_navi_voice_tick"
+doc = "Navi's voice tick is about to run (x0 its owner): a line a mod asked for is played here, on the game's thread"
+shape = "data"
+thread = "worker"
+args = ["x0:ptr:owner"]
+# e0f3ccfa: f_8060e670 (a map-notes mod's Navi voice cave: its x0 leads to the voice object, game_core::layout::map's
+# NAVI_PATH). Its first words are an inlined read many functions share: found by those words and its size.
+builds.e0f3ccfa = { fn = "f_8060e670", fingerprint = { words = "39524268 372802e8 f940fa68 b40002a8 b9405109 71008d3f", size = [56, 68] } }   # (ldrb w8, [x19, #0x490]; tbnz w8, #5, *; ldr x8, [x19, #0x1f0]; cbz x8, *; ldr w9, [x8, #0x50]; cmp w9, #0x23)
+
 # The overlays' prompts made clickable (game_core::menus, #2642): each guide's key noted as the game (or a mod) fills it.
 [[site]]
 name = "menu.guideSet"
@@ -4312,3 +4571,30 @@ builds.e0f3ccfa = { fn = "f_80b45cd0" }
 [[location]]
 name = "minimap.class" # UIMapMenuScreen vtable
 builds.e0f3ccfa = { data = 0x84c08300 }
+[[location]]
+name = "navi.voicePlay" # Plays one of Navi's voice lines (game_core::map)
+builds.e0f3ccfa = { fn = "f_8045fbd0" }
+[[location]]
+name = "map.paneRoot" # A layout part's root pane (the part's layout, +0x40) (game_core::map's pictures)
+builds.e0f3ccfa = { fn = "f_8045c040" }
+[[location]]
+name = "map.paneFind" # A pane under a pane by name (pane, name, recursive)
+builds.e0f3ccfa = { fn = "f_8045e300" }
+[[location]]
+name = "map.paneTextures" # A picture pane's textures holder (its +0x20: the textures)
+builds.e0f3ccfa = { fn = "f_8045b700" }
+[[location]]
+name = "map.paneBind" # Binds a texture handle to a picture pane's textures (textures, &handle, texmap, width, height)
+builds.e0f3ccfa = { fn = "f_8150a300" }
+[[location]]
+name = "map.paneScale" # Sets a pane's scale (pane, s0 x, s1 y, s2 z)
+builds.e0f3ccfa = { fn = "f_80b49b20" }
+[[location]]
+name = "map.paneVisible" # Shows or hides a pane (pane, shown)
+builds.e0f3ccfa = { fn = "f_8022aea0" }
+[[location]]
+name = "map.floorRequest" # The pause map asked for its floor shown's picture (screen, 1): the screen's update applies it when loaded
+builds.e0f3ccfa = { fn = "f_80b4a5f0" }
+[[location]]
+name = "map.floorTab" # A floor tab of the pause map chosen or not (tab, chosen, animated)
+builds.e0f3ccfa = { fn = "f_80b49190" }

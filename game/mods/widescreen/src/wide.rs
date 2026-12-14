@@ -999,16 +999,16 @@ pub fn is_conversation_hidden_screen(vtable: u64) -> bool {
     layout::CONVERSATION_HIDDEN_VTABLES.contains(&vtable)
 }
 
-/// Whether `screen` is UIMapMenuScreen, which runs both maps.
+/// Whether `screen` is UIMapMenuScreen, which runs both maps (`game_core::map`'s).
 #[must_use]
 pub fn is_map_screen(screen: u64) -> bool {
-    mem::read::<u64>(screen, 0) == Some(layout::MAP_SCREEN_VTABLE)
+    game_core::map::is_map_screen(screen)
 }
 
 /// Whether UIMapMenuScreen draws the minimap now (its IsMiniMap byte is 1).
 #[must_use]
 pub fn is_minimap(screen: u64) -> bool {
-    layout::MAP_IS_MINIMAP.read(screen) == Some(1)
+    game_core::map::is_minimap(screen)
 }
 
 /// The screen's canvas projections' scales collapsed to 0 for a draw that shows nothing (the update also draws):

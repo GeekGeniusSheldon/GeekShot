@@ -43,11 +43,12 @@ const tools = mount(
 ```
 
 A HUD root, the settings page and any root that is not a `Window` or a `World` say their surface in `mount()`'s options
-(`surface: "hud"`, `"settings"`, `"slot"`); a `Window` is a window unless it says `"debug"` (a
+(`surface: "hud"`, `"settings"`, `"slot"`, `"map"`); a `Window` is a window unless it says `"debug"` (a
 [debug page](#a-debug-page)), and a `World` goes on the world. A HUD root's options: `region`, `id` and `title`
 (its name and label in the Mods tab's HUD layout, where the player may move it to another region or hide it), `anchor`
-and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and its name). Permissions are
-`longshot/ui`'s: `ui.hud`, `ui.window`, `ui.settings`, and `gfx.world` for a `World`.
+and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and its name). A map root's: `map` (which of
+the game's map screens, [below](#the-map-surface)). Permissions are `longshot/ui`'s: `ui.hud` (a map root's too),
+`ui.window`, `ui.settings`, and `gfx.world` for a `World`.
 
 ## The primitives
 
@@ -68,6 +69,7 @@ and `margin`, `hideWithGame`. A slot's: `mod` and `name` (the slot's owner and i
 | `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `titleBar`, `popOut`, `popOutOnTop`, `onClose`, `onMove`, `onResize` |
 | `TabsBase` | the kit's `Tabs`, for now drawn by the engine: use the kit's |
 | `World` | a label over a point of the world: `at` (a point, or an actor the game follows), `offset`, `maxDistance`, `fade`, `occlude` (`"hide"`, `"fade"`, `"none"`, `"depth"`: drawn in the scene), `metres`; display only |
+| `MapAnchor`, `MapSide` | on a map root: its children over a spot of the game's map (`at` a page's place or a point of the world, or `marker` a marker of the mod's own layer; `floor`, `offset`), or a panel docked inside the pause map's edge (`side`, `gap`); [below](#the-map-surface) |
 | `Slot` | a place other mods fill by its `name` (`mount(el, { surface: "slot", mod, name })`), as tall as they are; their controls join its window's focus |
 | `ModPage` | another mod's settings page drawn in its place (`of`: its id), with its own events |
 | `Compare` | a before and after split: its two children over each other, each on its side of a divider the player drags (`value`, 0 to 1, `onChange`; Left and Right while it has the focus) |
@@ -650,6 +652,7 @@ break the order, which is the layout's.
 | `windows()`, `window(title)` | the windows open, back to front, each `{ mod, root, title, open, focused, x, y, width, height }` (target px), and one by its title (open or closed by the player) |
 | `close(window)`, `move(window, dx, dy)`, `resize(window, dx, dy)`, `clickOutside()` | the player presses a window's close box, drags its title bar or its grip, clicks where no window is (the input back to the game) |
 | `worlds()` | each World root and where the game placed it this frame (`visible`, `x`, `y`, `depth`, `alpha`, `point`), through the fake camera |
+| `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px; null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null) and its anchors shown (`{ node, x, y }`, each at its spot's point; one not listed is hidden) |
 | `canvas(target?)` | a Canvas's draw list as the game keeps it, a command an object (`{ op: "circle", x, y, r, fill, ... }`), its colours as `color()` gives them |
 | `image(target?)` | an image as the game has it: `{ src, state, width, height, bytes, why }` (`"ready"`, `"failed"` with the game's reason, `"loading"`) |
 | `host(mod, surface?, window?)`, `menu()`, `help()`, `openDebug(mod?)`, `closeDebug()`, `debugPage()`, `setDebugKey(key)`, `pressDebugKey()` | a page hosted as the Insert menu hosts one (a settings page, its top Tabs' titles on the banner; in a window of a size of its own), the Insert menu round it (`{ compact, density, card, help, banner, tabs, hints }`, pixels), the player opening and closing the debug page, and the debug page mounted (`{ root, title, open }`) |
@@ -761,8 +764,9 @@ mount(element, options?): Mounted
 | `"settings"` | any node | the mod's page, which the host lays into its place: the Insert menu's body is `system/menu`'s, a mod's page in the Mods tab is a `ModPage` of it; one a mod |
 | `"debug"` | a `Window` | the mod's debug page ([below](#a-debug-page)); one a mod |
 | `"slot"` | any node | into another mod's (or its own) `Slot`: `{ mod, name }` ([below](#slots-mods-ui-together)) |
+| `"map"` | any node | over the game's map screens while one is up: `map` `"pause"` (the default), `"minimap"` or `"both"`; its `MapAnchor`s over their spots, its `MapSide`s docked inside the pause map's edge ([below](#the-map-surface)); 8 a mod |
 
-Each needs its permission in `mod.toml`: `ui.hud` for the HUD, `gfx.world` for a World, `ui.window` for a window,
+Each needs its permission in `mod.toml`: `ui.hud` for the HUD and a map root, `gfx.world` for a World, `ui.window` for a window,
 `ui.settings` for a settings or debug page, and any of the three for a slot; without it `mount()` throws
 `PermissionError`. The handle: `update(element)`, `unmount()` (and `[Symbol.dispose]`), and for a window `open()`,
 `close()` and `isOpen` (a window starts closed: `mount(el, { open: true })` opens it at once). `{ for: seconds }`
@@ -969,6 +973,109 @@ When the atlas has no room, it is drawn over the picture as `"hide"` (the log sa
 Game-free tests check the placing, the groups and the caps; only the game shows a label against the real scene: that
 it sits above its actor at any distance, fades at `maxDistance`, hides behind a wall (`"hide"`), dims (`"fade"`), and is
 cut by a pillar in front (`"depth"`), at 16:9 and on an ultrawide.
+
+## The map surface
+
+A map root is drawn over one of the game's map screens, the pause menu's map or the minimap in the HUD, while that map
+is up. Its `MapAnchor`s sit on spots of the map and follow them as the map scrolls, zooms, slides to another page or
+shows another floor; its `MapSide` is a panel at the pause map's edge, for what the player's focused icon is.
+
+```tsx
+import { Box, Icon, Image, MapAnchor, MapSide, Pressable, Text, mount, useState } from "longshot/ui";
+
+function MapPanel({ notes }: { notes: Note[] }) {
+  const [shown, setShown] = useState<Note | null>(null);
+  return (
+    <Box>
+      <MapAnchor at={{ page: "Field", pos: { x: -1203, y: 0, z: 418 } }} floor={2}>
+        <Image src="icons/navi.png" style={s.icon} />
+      </MapAnchor>
+      {notes.map((n) => (
+        <MapAnchor key={n.id} marker={{ layer: "notes", id: n.id }} offset={[0, -24]}>
+          <Pressable onPress={() => setShown(n)}>
+            <Icon mapIcon="MapIconTreasure_00" style={s.icon} />
+          </Pressable>
+        </MapAnchor>
+      ))}
+      {shown && (
+        <MapSide>
+          <Text style={s.title}>{shown.title}</Text>
+          <Text>{shown.text}</Text>
+        </MapSide>
+      )}
+    </Box>
+  );
+}
+
+mount(<MapPanel notes={notes} />, { surface: "map", map: "pause" });   // "minimap" | "both"
+```
+
+`mount(el, { surface: "map", map })` needs `ui.hud`, as a HUD root (8 map roots a mod). `map` is `"pause"` (the default),
+`"minimap"`, or `"both"`: on the pause map while it is up, else on the minimap. The root is any element, laid out over
+the whole screen. It shows only while its map is up, faded with the map as it slides or fades in and out. A game build
+where the map screens are not placed has the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false,
+and there a map root never shows (`has()` them first: [features](api-guide.md#features-has-and-notavailableerror)).
+
+**`MapAnchor`**: its children, centred on a spot of the map.
+
+- `at={{ page, xz: [x, z] }}`: a place on a map page, by the world's X and Z (metres, as the game places its own icons;
+  the same point as `at={{ page, pos }}` with that X and Z).
+- `at={{ page, pos }}`: a point of the world on that page; `at={{ pos }}`: on the page the point is on, and on its floor
+  unless `floor` gives one.
+- `marker={{ layer, id }}`: a marker of one of the mod's own map layers, followed as the layer changes.
+- `floor`: the floor the spot is on (left out: every floor). `offset={[x, y]}`: virtual px from the spot (`[0, -24]`
+  puts it above the spot).
+
+The game places every anchor each frame from where the map is drawn, with no script running: nothing renders again as
+the player scrolls or zooms. An anchor is hidden while its spot is off the map's visible area, on a page the map has not
+loaded, or on a floor it does not show. A mod's map roots place 512 anchors at most, the first in the tree's order. A
+`MapAnchor` or `MapSide` outside a map root never shows.
+
+**`MapSide`**: its children as a panel over the pause map, docked inside the map's visible area against its right edge
+(`side` `"right"`, the default) or its left (`"left"`), `gap` virtual px in from the area's edges (24), at the area's
+top. The game's map runs right to its own controls, so there is no room beside it: the panel covers the map's edge, and
+is cut to the area less the gap, so it never reaches the controls. It does not show on the minimap.
+
+**What is cut**: everything else a map root draws is cut to the map's visible area: its rectangle, and on the minimap
+its circle (a round map's rectangle cut with corners half its shorter side, the circle itself for the minimap's square;
+an anchor's spot is tested against the ellipse exactly).
+
+### Over the game's map, under its controls
+
+The mods' UI is drawn over the game's finished picture: the renderer has no point between the game's map icons and its
+pause-menu controls (the title, the button hints), which the game draws in one pass of its own 2D layer, and its last
+point before the HUD is under the map itself. So a map root is drawn first of the mods' UI: over the World labels,
+under every HUD root, window and the Insert menu. It is kept off the game's controls by where it may draw: the map's
+visible area. On the pause map that is the map less the game's controls round it, each read from where the game draws
+it this frame: the floor list and the area's title (left), the item column (right), the pause menu's tab bar (top) and
+its button hints (bottom). The map's cursor keeps to the same area.
+
+**The map's cursor** is Longshot's own (the game's map has none): while a mod has it on (`cursor.enable()`,
+[map](map.md#the-cursor)) and the pause map is up, the UI draws its reticle where it is: a ring and a dot in the menu
+theme's focus colour, each outlined in its shade, faded with the map. It is drawn over every map root and cut to
+nothing, so no mod's anchor covers it.
+
+### Clicks and the map's cursor
+
+A `Pressable` on a map root takes the pointer's clicks (`onPress` as the button is let go over it), and a `Canvas` with
+`onPointer` hears `"down"`, only on the map's visible shape: a control reaching past the minimap's circle takes no click
+there, and a press let go off the shape is no press. On the minimap the game and the UI test a click against the same
+strips of the control inside the circle, so a click is always one's or the other's; only a sliver at the circle's edge,
+inside it but between the strips, is the game's. Nothing on a map root takes the focus or the keys. While the game's
+built-in map cursor is on (a mod asked for it), the pointer over the pause map is the cursor's: the mouse moved there,
+the wheel (whole steps, a touchpad's small turn one step) and a click elsewhere than on a mod's control move and confirm
+the cursor, never the mouse button's own control in the game as well. A mouse resting over the map leaves the cursor to
+the stick until it moves or clicks again. No mod needs a window of its own over the map for it. With the cursor
+off, a click on the map is the game's, as before.
+
+### What a game run must confirm
+
+Game-free tests check the placing, the cutting, the fade, the hiding rules, the cursor's reticle and the clicks; only
+the game shows the map itself: that an anchor stays on its spot as the pause map scrolls, zooms and slides to another
+page, and as the floor changes; that it hides off the map and in the minimap's corners; that the root fades with the
+map; that the title and button hints are never covered; that the reticle sits on the cursor over every anchor; and
+that a click on the map moves the cursor. While a mod has UI, the log says each map's state as it changes (`mods: UI:
+the map surface: ...`): whether it is up, its area and the panes it was read from, or why it is not up.
 
 ## Slots: mods' UI together
 

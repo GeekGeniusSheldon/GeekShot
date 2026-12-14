@@ -36,6 +36,12 @@ impl RestartNote {
         ));
     }
 
+    /// Something other than a file needs a restart to show all of it (`why`, said in the log): noted.
+    pub fn needed(&self, why: &str) {
+        self.due.store(true, Ordering::Relaxed);
+        host_sys::log::info(&format!("mods: {why}: parts of this change may need a restart to show"));
+    }
+
     /// Whether a change may need a restart to show. Any thread.
     #[must_use]
     pub fn due(&self) -> bool {
@@ -56,5 +62,8 @@ mod tests {
         assert!(note.due());
         note.changed(0, "");
         assert!(note.due(), "stays");
+        let other = RestartNote::new();
+        other.needed("a map mod started");
+        assert!(other.due());
     }
 }

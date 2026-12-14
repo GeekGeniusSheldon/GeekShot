@@ -55,6 +55,9 @@ struct Data {
     map_params: BTreeMap<String, J>,
     /// The map icons `<Icon mapIcon>` shows (`mapIcons`).
     map_icons: Vec<String>,
+    /// What the game's packs say of its items, by actor (`items`: `{ alias?, bundle?, icon? }`; an actor not there
+    /// has no pack).
+    items: BTreeMap<String, J>,
     language: Option<String>,
     /// The content stage's texts (its outputs' `patches/texts-<code>-<n>.json`), over the game's.
     staged: BTreeMap<String, Archive>,
@@ -114,6 +117,9 @@ impl FakeReader {
         }
         if let Some(m) = a.get("mapParams") {
             d.map_params = obj_map(m, |f| f.is_object().then(|| f.clone()));
+        }
+        if let Some(m) = a.get("items") {
+            d.items = obj_map(m, |f| f.is_object().then(|| f.clone()));
         }
         if let Some(m) = a.get("mapIcons") {
             d.map_icons = m.as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_owned)).collect();
@@ -192,6 +198,10 @@ fn json_text(t: Option<String>) -> Option<String> {
 }
 
 impl ContentReader for FakeReader {
+    fn language(&self) -> String {
+        FakeReader::language(self)
+    }
+
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (ErrorClass, String)> {
         match job {
             ReadJob::Row { table, key } => {
@@ -213,6 +223,23 @@ impl ContentReader for FakeReader {
                 let code = self.code(language.as_deref())?;
                 let label = format!("{actor}_Name");
                 Ok(json_text(NAME_FILES.iter().find_map(|f| self.text_in(&code, f, &label, *tags))))
+            }
+            ReadJob::Item { language, actor } => {
+                // (as the game's: the name under the alias, else the actor; the icon the test says the game has)
+                let code = self.code(language.as_deref())?;
+                let Some(it) = self.lock().items.get(actor).cloned() else { return Ok(None) };
+                let alias = it.get("alias").and_then(J::as_str).filter(|a| *a != actor.as_str());
+                let named = |a: &str| self.text_in(&code, NAME_FILES[0], &format!("{a}_Name"), false);
+                let name = alias.and_then(named).or_else(|| named(actor));
+                let bundle: Vec<String> = it
+                    .get("bundle")
+                    .and_then(J::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|b| b.as_str().map(str::to_owned))
+                    .collect();
+                let icon = it.get("icon").and_then(J::as_str);
+                Ok(Some(content::read::item_json(name.as_deref(), icon, alias, &bundle)))
             }
             ReadJob::MapName { language, map, tags } => {
                 let code = self.code(language.as_deref())?;

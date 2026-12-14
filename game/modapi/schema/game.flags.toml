@@ -37,6 +37,30 @@ params = [{ name = "name", type = "string", doc = "The flag's name, as `get` tak
 returns = { type = "bool", doc = "True when `get` would find it." }
 
 [[function]]
+name = "exists"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Whether the game has a flag of that name of any kind: one `get` reads, a float, a text or a BoolExp (`kind` \
+says which). False before the game's flags are made (before the title screen) for any but a BoolExp, and for a \
+name it does not have."""
+params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
+returns = { type = "bool", doc = "True when the game has it." }
+
+[[function]]
+name = "kind"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` \
+and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, and \
+`floatingPoint` none's. \
+Null when the game has none of that name, or its flags are not made yet (before the title screen; a BoolExp is \
+known once the game's list is read)."""
+params = [{ name = "name", type = "string", doc = "The flag's name, as `get` takes it." }]
+returns = { type = "GameFlagKind?", doc = "Its kind, or null." }
+
+[[function]]
 name = "evaluate"
 since = "0.1"
 permission = "state.read"

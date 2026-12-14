@@ -38,6 +38,8 @@ import, it cannot reach.
 | `longshot/rules` | Data rules: damage taken and dealt, an actor's life at spawn, what a chest gives, cutscenes skipped | [Rules](rules.md) |
 | `longshot/input` | The controller: the mod's actions, the pad as the game reads it, a filter on it, presses, rumble, the mouse | [Input](input.md) |
 | `longshot/camera` | The camera: its view each frame, and an override | [Camera](camera.md) |
+| `longshot/map` | The map screens: what they show, the mod's marker layers on them, the game's own icons, points on the screen, the map cursor | [The map](map.md) |
+| `longshot/navi` | Navi's voice lines, played at the mod's ask | [The map](map.md#navi) |
 | `longshot/ui` | The mod's UI in TSX: the HUD, windows, a settings page, labels over the world, slots | [Mods' UI](ui.md) |
 | `longshot/settings` | The settings `mod.toml` declares: `get`, `set`, `changed` | [Settings](settings.md) |
 | `longshot/permissions` | What the player granted, and asking for an optional permission | [Permissions](#permissions-and-optional-permissions) |

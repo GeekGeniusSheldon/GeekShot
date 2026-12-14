@@ -1,0 +1,21 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "local/map-notes"
+name = "Map Notes"
+version = "0.1.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+permissions = ["state.read", "input.read", "map.draw", "ui.hud"]
+requires = ["map.layer", "map.layer.file", "map.cursor", "map.focused", "player.state.position"]
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "note"
+type = "keybind"
+label = "Leave a note here"
+default = "N"
+pad = "minus+ls"
+help = "Leaves a note on the map where Link stands. With the pause map open, the map's cursor picks one; A ticks it done."

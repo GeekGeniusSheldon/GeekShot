@@ -34,7 +34,13 @@ One flag a line, tab-separated, sorted by name; lines starting with `#` are note
 
 A name the player's game does not have (another build, or a line that is wrong) is refused with `UnknownNameError`.
 `flags.has(name)` tells first, for the kinds `get` reads (bool, int, uint, enum) only: it is false for a boolexp or a
-string the game has, so ask `evaluate` (null when it cannot answer) or `text` for those.
+string the game has, so ask `evaluate` (null when it cannot answer) or `text` for those. `flags.exists(name)` tells for
+any kind, and `flags.kind(name)` says which the game keeps, so which call reads it: `boolean`, `integer`, `natural`
+(uint), `enumeration`, `floatingPoint`, `text` (string) or `boolExp`; null for a name the game does not have, or
+before its flags are made (before the title screen; a boolexp is known once the game's list is read).
+
+`flagsChanged`'s `prefix` ([the game's moments](game-events.md#flagschanged)) watches the names of this list beginning
+with it (`"IsGet."`), the bool, int, uint and enum ones the game has.
 
 ## Categories
 

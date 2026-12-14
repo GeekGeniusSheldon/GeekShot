@@ -110,6 +110,12 @@ flagsChanged.on((e) => { for (const c of e.changes) log.info(`${c.flag}: ${c.pre
 - A list holds 1 to 1,024 names (`ArgumentError` otherwise); a name given twice is told once. Its flags count in the
   1,024 the game watches, all mods and both events together (`LimitError` past that).
 - A content flag named by its id (`":Seen"`) is told by its game name, as `flagChanged` tells it.
+- **A prefix** (`{ prefix: "PlayerStatus." }`, with `flags` or in its place) stands for every name of Longshot's
+  [flag list](flag-names.md) beginning with it, as if listed (those this game does not have left out): 1 to 63
+  bytes, matching 1 to 1,024 names, which count as a list's do (an `ArgumentError` for one that begins none or too
+  many). A name that holds a number of the game's files is not in the list (a chest's
+  `IsTreasureBoxOpen.<its placement's id>`): list those in `flags`, from `content.read.placements`' ids, or follow
+  `items.checked`.
 - Each flag listed costs the frame one read of the game's flags, every frame, whether it changed or not, for as long as
   the listener is on: list only the flags the mod needs. A mod that shows its flags a few times a second (a tracker's
   window) costs less reading them with `flags.getMany` when it shows them, a part a frame, or following the
@@ -190,7 +196,7 @@ Ask `has()` first, as above.
 | A map changes with no load | `game.enterMap(map)` alone: both in one frame |
 | The title screen | `game.toTitle()`: the next load's `from` is `null` |
 | A save | `game.saveGame(slot)`: `saveWriting` at the next frame |
-| A flag changes | `game.setFlag(name, value)`: `flagChanged` at the next frame, for a listener that named it, and `flagsChanged` for a listener whose list names it (the flags set in one frame in one call); set the flag before the mod starts, or `on()` refuses the name, as the game does |
+| A flag changes | `game.setFlag(name, value)`: `flagChanged` at the next frame, for a listener that named it, and `flagsChanged` for a listener whose list (or prefix) names it (the flags set in one frame in one call); set the flag before the mod starts, or `on()` refuses the name, as the game does |
 | A song | `game.playSong(song, { source })` (`source` `"buttons"`, the default, or `"microphone"`): the running mods' flags bound to `"ocarina.sung"` set at once (the fake game has a content flag once a test sets it: `game.setFlag(name, false, { kind: "bool" })`), `songPlayed` at the next frame |
 | The game's pause | `game.setGamePaused(true)` (and `false`): `paused` with `game: true` (`false`) at the next frame; `state().mode` is set apart, with `game.setState` |
 | A text shown | `game.allowTextShown()` before the first frame, then `game.showText(text, { file, label })` (the text with its tags, as the draft has it): the filters run at the next frame, and `game.texts` has `{ frame, file, label, text, shown }` |

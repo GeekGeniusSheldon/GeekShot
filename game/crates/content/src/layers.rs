@@ -35,7 +35,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
 use crate::restbl::{self, Fit, FitError, SizeHost};
 use crate::texts::Texts;
@@ -68,6 +68,39 @@ pub fn key(rel: &str) -> String {
 /// Whether `key` is the folder `dir` (a key) or a path under it.
 fn under_or_at(key: &str, dir: &str) -> bool {
     key.strip_prefix(dir).is_some_and(|r| r.is_empty() || r.starts_with('/'))
+}
+
+/// [`Layers::fingerprint`] of one table: FNV-1a 64 over what it serves.
+fn table_print(table: &Table) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |bytes: &[u8]| {
+        for b in bytes.iter().chain(&[0xff]) {
+            h ^= u64::from(*b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for (key, e) in table.iter() {
+        eat(key.as_bytes());
+        eat(&[u8::from(e.is_dir)]);
+        for c in e.copies() {
+            eat(&(c.layer as u64).to_le_bytes());
+            eat(c.host.as_os_str().as_encoded_bytes());
+            eat(&c.size.to_le_bytes());
+            eat(&c.mtime.to_le_bytes());
+            eat(&[u8::from(c.made)]);
+        }
+        if let Some(m) = e.made() {
+            eat(m.as_os_str().as_encoded_bytes());
+            let meta = std::fs::metadata(m).ok();
+            eat(&meta.as_ref().map_or(0, std::fs::Metadata::len).to_le_bytes());
+            let at = meta
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            eat(&at.to_le_bytes());
+        }
+    }
+    h
 }
 
 /// FNV-1a 64 of a key: the opened paths' hash.
@@ -689,6 +722,9 @@ pub struct Layers {
     logged: AtomicU32,
     opens: Opens,
     texts: OnceLock<Texts>,
+    /// The live table's [`Layers::fingerprint`], made once a table (its table held weakly: a freed table's
+    /// allocation is never another's while it is held).
+    print: Mutex<Option<(std::sync::Weak<Table>, u64)>>,
 }
 
 impl std::fmt::Debug for Layers {
@@ -738,7 +774,26 @@ impl Layers {
             logged: AtomicU32::new(0),
             opens: Opens::new(),
             texts: OnceLock::new(),
+            print: Mutex::new(None),
         }
+    }
+
+    /// What the live table serves, as one number: each path's key and, for each layer's copy, its mod's number, its
+    /// file, size and last write, and a made file's (its size and last write read once). It changes when a mod's
+    /// file, a made file (content, an asset patch) or the mods' order changes what is served; made once a table (a
+    /// rebuild's table is another). 0 with no table.
+    #[must_use]
+    pub fn fingerprint(&self) -> u64 {
+        let table = self.live();
+        let mut g = self.print.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((weak, print)) = g.as_ref()
+            && std::sync::Weak::ptr_eq(weak, &Arc::downgrade(&table))
+        {
+            return *print;
+        }
+        let print = table_print(&table);
+        *g = Some((Arc::downgrade(&table), print));
+        print
     }
 
     /// The start's builder: an empty table, published with [`Builder::publish`] before the game's first open.
@@ -961,6 +1016,23 @@ mod tests {
         assert_eq!(layers.resolve("pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
         assert_eq!(layers.resolve("Pack/B.pack"), None, "the game's own");
         assert_eq!(layers.file("Pack/A.pack"), Some(PathBuf::from("/m1/A.PACK")));
+    }
+
+    #[test]
+    fn the_fingerprint_is_kept_for_a_table_and_changes_with_what_it_serves() {
+        host_sys::fake::reset();
+        let layers = Box::new(Layers::new());
+        let none = layers.fingerprint();
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m0/A.pack", 0);
+        b.publish();
+        let one = layers.fingerprint();
+        assert_ne!(one, none);
+        assert_eq!(layers.fingerprint(), one, "the same table");
+        let mut b = layers.builder();
+        add(&mut b, "Pack/A.pack", "/m1/A.pack", 0);
+        b.publish();
+        assert_ne!(layers.fingerprint(), one, "another mod's file served");
     }
 
     #[test]

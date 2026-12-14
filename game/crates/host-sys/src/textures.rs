@@ -53,3 +53,51 @@ pub fn decode(format: u32, width: u32, height: u32, gobs: u32, data: &[u8]) -> D
         Decoded::Never
     }
 }
+
+/// Slots of [`ui_texture_make`], each one texture at a time.
+pub const UI_TEXTURES: u32 = 256;
+/// A side of a [`ui_texture_make`] texture, at most pixels.
+pub const UI_TEXTURE_SIDE: u32 = 256;
+
+/// The pixels of a texture the host makes for the game's 2D UI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiFormat {
+    /// RGBA8 in sRGB, 4 bytes a pixel (a picture).
+    Rgba8Srgb,
+    /// One channel, 1 byte a pixel (a shadow, as the game's own are).
+    R8,
+}
+
+/// Slot `slot`'s texture made (again) of `width` x `height` pixels, rows top first, in guest memory of the slot's own
+/// and registered in the game's texture pool past the game's own descriptors: its id there, the handle the game's UI
+/// binds; `None` when it cannot be (no texture pool yet, a slot or size out of range, pixels of another length). The
+/// stand-in host keeps it ([`crate::fake::ui_textures`]) under id `1_000_000 + slot`.
+#[must_use]
+pub fn ui_texture_make(slot: u32, format: UiFormat, width: u32, height: u32, pixels: &[u8]) -> Option<u32> {
+    let bpp = match format {
+        UiFormat::Rgba8Srgb => 4,
+        UiFormat::R8 => 1,
+    };
+    if slot >= UI_TEXTURES
+        || !(1..=UI_TEXTURE_SIDE).contains(&width)
+        || !(1..=UI_TEXTURE_SIDE).contains(&height)
+        || pixels.len() != (width * height * bpp) as usize
+    {
+        return None;
+    }
+    #[cfg(not(feature = "fake"))]
+    {
+        let f = match format {
+            UiFormat::Rgba8Srgb => 0,
+            UiFormat::R8 => 1,
+        };
+        // SAFETY: `pixels` is a live buffer of width * height * bpp bytes, as the host reads for the format.
+        let id = unsafe { crate::ffi::hos_ui_texture_make(slot, f, width, height, pixels.as_ptr()) };
+        (id != 0).then_some(id)
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::ui_texture_put(slot, format, width, height, pixels);
+        Some(1_000_000 + slot)
+    }
+}

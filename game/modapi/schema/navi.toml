@@ -1,0 +1,31 @@
+# The module "longshot/navi": Navi's voice lines, played at a mod's ask (api::services::map's Navi part over
+# game_core::map's navi_lines and navi_say, queued to the game thread). Docs: docs/modding/map.md#navi.
+
+[namespace]
+name = "navi"
+since = "0.1"
+doc = """Navi's voice: one of her lines, by the game's name for it (`Attention_00`...: `lines()` lists them), played as the game plays them, at a mod's \
+ask: a hint's call, a reminder. Only her own lines, by name: no text, no new sound."""
+
+[[function]]
+name = "lines"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "The names of the lines this game has, which `say` takes; empty when the game build cannot play them."
+returns = { type = "list<string>", doc = "The lines' names." }
+
+[[function]]
+name = "say"
+since = "0.1"
+permission = "navi"
+contexts = ["mod"]
+doc = """Plays one of Navi's lines from the next frame. A mod says one line every 2 seconds at most: a call sooner \
+plays nothing and returns false, as one that `ifIdle` keeps quiet does, and one while the game is not in play."""
+params = [
+  { name = "line", type = "string", doc = "The line's name, one of `lines()`." },
+  { name = "options", type = "NaviSayOptions", optional = true, doc = "Whether she waits until she is quiet; left out, she says it now." },
+]
+returns = { type = "bool", doc = "True when the line is played." }
+throws = ["UnknownNameError"]
+unknown_name = { list = "naviLines", param = "line" }

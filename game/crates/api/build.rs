@@ -85,6 +85,28 @@ fn main() {
         Err(e) => panic!("the API's declarations: {e}"),
     };
     std::fs::write(out.join("longshot.d.ts"), dts).expect("longshot.d.ts is written");
+    // (the names of Longshot's flag list that `get` reads, one a line: what `flagsChanged`'s `prefix` matches)
+    let tsv = std::fs::read_to_string(dir.join("flag-names.tsv")).expect("game/modapi/flag-names.tsv is read");
+    std::fs::write(out.join("flag_names.txt"), watched_flag_names(&tsv)).expect("flag_names.txt is written");
+}
+
+/// The names of the flag list's switches, counters and enums (the kinds `game.flags.get` reads), sorted, one a line.
+fn watched_flag_names(tsv: &str) -> String {
+    let mut names: Vec<&str> = tsv
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .filter_map(|l| {
+            let mut cols = l.split('\t');
+            let (name, kind) = (cols.next()?, cols.next()?);
+            matches!(kind, "bool" | "int" | "uint" | "enum").then_some(name)
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut out = names.join("\n");
+    out.push('\n');
+    out
 }
 
 /// Each TypeScript module of the table's script system mods (`.ts`, `.tsx`, `.mts`; not a `.d.ts`) compiled by the

@@ -342,6 +342,21 @@ impl Out {
     }
 }
 
+/// The texture of an item's icon in the RomFS (`UI/Tex/Icon/<actor>.bntx.zs`): what `content.read.item`'s `icon`
+/// checks is served.
+#[must_use]
+pub fn item_icon_file(actor: &str) -> String {
+    format!("UI/Tex/Icon/{actor}.bntx.zs")
+}
+
+/// What `content.read.item` answers, as JSON text: `{ name, icon, alias, bundle }` (null where `None`).
+#[must_use]
+pub fn item_json(name: Option<&str>, icon: Option<&str>, alias: Option<&str>, bundle: &[String]) -> String {
+    let s = |v: Option<&str>| v.map_or_else(|| "null".to_owned(), |t| json_string(t.as_bytes()));
+    let list: Vec<String> = bundle.iter().map(|b| json_string(b.as_bytes())).collect();
+    format!("{{\"name\":{},\"icon\":{},\"alias\":{},\"bundle\":[{}]}}", s(name), s(icon), s(alias), list.join(","))
+}
+
 /// `s` as a JSON string: `"` and `\` escaped, a control character as `\u00xx`, each byte that does not start a UTF-8
 /// sequence as the escape `\ufffd` (the C's `put_str`), everything else as it is.
 #[must_use]

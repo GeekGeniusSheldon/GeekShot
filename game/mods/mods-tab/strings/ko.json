@@ -176,5 +176,7 @@
  "Next page": "다음 페이지",
  "Page {n} of {all}": "{all}페이지 중 {n}페이지",
  "1 mod did not load. See why in the Mods tab.": "모드 1개를 불러오지 못했습니다. 이유는 모드 탭에 있습니다.",
- "{n} mods did not load. See why in the Mods tab.": "모드 {n}개를 불러오지 못했습니다. 이유는 모드 탭에 있습니다."
+ "{n} mods did not load. See why in the Mods tab.": "모드 {n}개를 불러오지 못했습니다. 이유는 모드 탭에 있습니다.",
+ "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor": "지도와 미니맵에 자체 마커를 그리고, 게임의 지도 아이콘을 표시하거나 숨기며, 지도의 커서와 층을 움직일 수 있습니다",
+ "Can make Navi say one of her lines": "나비가 대사 중 하나를 말하게 할 수 있습니다"
 }

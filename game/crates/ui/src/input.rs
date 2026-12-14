@@ -384,6 +384,10 @@ pub struct Output {
     pub hits: Vec<[f32; 4]>,
     /// The serial of the newest input ticked ([`Input::serial`]): a press given before it is answered here.
     pub seen: u64,
+    /// What the pointer did over the pause map that no mod's control took ([`crate::map::CursorFeed`]), for its host
+    /// to feed the built-in map cursor (`game_core::map::cursor_input`): given to one present only (two ticks before it
+    /// add up), as `copy` is. Not in the C view: the game side's own.
+    pub map_cursor: Option<crate::map::CursorFeed>,
 }
 
 impl Output {

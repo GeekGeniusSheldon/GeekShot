@@ -22,6 +22,7 @@ mod gfx;
 mod hooks;
 mod input;
 mod layered;
+mod map;
 mod memory;
 mod menu;
 mod net;

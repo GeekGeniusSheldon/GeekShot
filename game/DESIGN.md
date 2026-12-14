@@ -465,7 +465,7 @@ reconciler sends its trees again. Ids are 1 to 2^31 - 1, the mod's.
 | `["insert", parent, id, before]` | `id` made a child of `parent` before `before` (0: last) |
 | `["remove", id]` | the node and what is under it gone (unmounted first) |
 | `["reset"]` | every node and style of the mod's gone |
-| `["mount", id, surface, opts]` | a root on `"hud"` (`{region, hideWithGame, id, title, anchor, margin}`), `"window"` (its root a `Window`; `{focus}`), `"settings"`, `"debug"`, `"world"` (its root a `World`) or `"slot"` (`{mod, name}`, made `{hash}` by the main thread before the batch is checked) |
+| `["mount", id, surface, opts]` | a root on `"hud"` (`{region, hideWithGame, id, title, anchor, margin}`), `"window"` (its root a `Window`; `{focus}`), `"settings"`, `"debug"`, `"world"` (its root a `World`), `"slot"` (`{mod, name}`, made `{hash}` by the main thread before the batch is checked) or `"map"` (`{map}`: `"pause"`, the default, `"minimap"` or `"both"`; `ui.hud`) |
 | `["unmount", id]` | off its surface |
 | `["lifetime", id, seconds]` | a mounted root goes after them on the UI thread's clock, playing its exit (`mount(..., { for })`); its mod hears `expire` and unmounts it |
 | `["draw", id, commands]` | a Canvas's commands, whole (today's channel's, colours may be tokens) |
@@ -492,6 +492,8 @@ primitives are Rust's; the kit (`Button`, `Toggle`, `Row`, `Card` ...) is TypeSc
 | `Tabs` | `titles` (texts), `selected`, `onChange` | its panels, one shown |
 | `World` | `at` (`{x, y, z}` or `{actor: {id, generation}}`), `offset`, `maxDistance`, `fade`, `occlude`, `metres` | any |
 | `Compare` | `value` (0 to 1: the divider), the input props, `onChange` | two: before, after, over each other |
+| `MapAnchor` | `mapPage` with `mapXz` (`[x, z]`), or `mapPos` (`{x, y, z}`, `mapPage` optional); or `mapLayer` and `mapMarker`; `mapFloor`, `mapOffset` (`[x, y]`) | any |
+| `MapSide` | `side` (`"right"`, `"left"`), `gap` | any |
 | `Slot` | `name` (other mods fill it), or `of` (a ModPage: that mod's settings root fills it) | none: its fillers', laid out in its width, as tall as they are |
 
 A `Slider` shows its value at its end (`options`, its own text a step, or the number and its `unit`); a `Window` takes
@@ -502,7 +504,10 @@ its `src` is `item:` and the name). **World roots** are placed by the main threa
 point, the actor followed with `actors.read`, `Msg::World`) and painted centred above it; the frame gives each root's
 batches a group (`MkwUiRoot`) the renderer places: a World root at its point on the renderer's picture, scaled about
 it for `metres`, faded by its distance and by the depth test at its point (`vk_world_depth.h`), or drawn in the scene
-into the world layer's atlas (`occlude: "depth"`). **Slots**: a filler root is laid out in its slot's width and painted
+into the world layer's atlas (`occlude: "depth"`). **Map roots** are laid out over the whole screen and shown while
+their map is up; the main thread places the maps and each root's `MapAnchor`s each frame (`api::services::ui_map`, from
+`game_core::map::placement`; `Msg::Map`, sent when anything moved) and the UI thread paints each anchor moved onto its
+spot (no layout), cut to the map, faded with it (`game_ui::map`). **Slots**: a filler root is laid out in its slot's width and painted
 where its owner painted the slot (cut to what of it shows); its controls join the owner's window's focus. **The hosted
 page**: the renderer asks each present for a mod's settings or debug root laid into a rect (`MkwUiInput.host_*`; the
 Insert menu's body is `system/menu`'s), draws its group where it asked, and while it shows gives it the menu's input

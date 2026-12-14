@@ -475,6 +475,27 @@ declare module "longshot/ui" {
     at: WorldPoint | Actor | ActorInfo | ActorEvent | string; offset?: WorldPoint; maxDistance?: number; fade?: number;
     occlude?: "hide" | "fade" | "none" | "depth" | boolean; metres?: number;
   }): UiNode;
+  /** Where a MapAnchor sits: a place on a map page (`xz`, metres in the page's own map space, as
+   *  `content.read.mapFrame` places a page over the world), or a point of the world (`pos`) on the page it is on (or
+   *  on `page` when given). */
+  export type MapAt =
+    | { page: string; xz: readonly [number, number] | { x: number; z: number } }
+    | { page?: string; pos: WorldPoint };
+  /** On a map root (`mount(el, { surface: "map" })`): its children centred over a spot of the map, moved there by the
+   *  game each frame as the map scrolls, zooms, slides its pages and changes floors, with no script running. `at` a
+   *  place or a point, or `marker` a marker of one of the mod's own map layers (`map.layer`), followed as the layer
+   *  changes. `floor`: the floor it is on (left out: every floor). `offset`: virtual px from the spot (`[0, -24]`
+   *  above it). Hidden while its spot is off the map's visible area, on a page not loaded, or on a floor not shown;
+   *  cut to the map (its circle on the minimap). A Pressable in it takes clicks; nothing in it takes the focus. */
+  export function MapAnchor(props: NodeProps & ChildrenProps & (
+    | { at: MapAt; marker?: undefined }
+    | { marker: { layer: string; id: string | number }; at?: undefined }
+  ) & { floor?: number; offset?: readonly [number, number] | { x: number; y: number } }): UiNode;
+  /** On a map root: its children as a panel over the pause map, docked inside its visible area against its right edge
+   *  (`side` "right", the default) or its left ("left"), `gap` virtual px in from the area's edges (24), at its top; cut
+   *  to the area less that gap, so never over the game's own controls round the map (the floor list, the title, the item
+   *  column, the tab bar, the button hints). Not shown on the minimap. The place for what the player's focused icon is. */
+  export function MapSide(props: NodeProps & ChildrenProps & { side?: "right" | "left"; gap?: number }): UiNode;
   /** A place other mods (and this one) fill by its name, with mount(element, { surface: "slot", mod: "<this mod's id>",
    *  name }): as wide as its parent gives it, as tall as what fills it; their controls are in its window's focus. */
   /** epoch: moved on when the host chooses it again (a tab chosen again): the roots filling it hear onOpen. */
@@ -492,9 +513,13 @@ declare module "longshot/ui" {
     ...children: UiNode[]): UiElement<P>;
   export function Fragment(props: { children?: UiNode }): UiNode;
   export interface MountOptions {
-    /** Where it goes: a HUD root (any element), a window or a debug page (a Window), or the settings page. A Window
-     *  root is a window by default; anything else names its surface. */
-    surface?: "hud" | "window" | "settings" | "debug" | "world" | "slot";
+    /** Where it goes: a HUD root (any element), a window or a debug page (a Window), the settings page, or over the
+     *  game's map screens (`"map"`, any element: `ui.hud`). A Window root is a window by default; anything else names
+     *  its surface. */
+    surface?: "hud" | "window" | "settings" | "debug" | "world" | "slot" | "map";
+    /** A map root's map screen: the pause menu's map (the default), the HUD's minimap, or both (the pause map while it
+     *  is up, else the minimap). It shows only while that map is up, faded with it. */
+    map?: "pause" | "minimap" | "both";
     /** A HUD root's cell of the screen (the player may move it to another, or hide it: the Mods tab's HUD layout). */
     region?: "top-left" | "top" | "top-right" | "left" | "center" | "right" | "bottom-left" | "bottom" | "bottom-right";
     /** A HUD root's name among the mod's (the player's place for it is kept by it), and what the HUD layout calls it. */

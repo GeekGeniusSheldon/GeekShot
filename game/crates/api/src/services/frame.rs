@@ -83,6 +83,8 @@ impl Services {
         game_sites::cost_step!("services.progress", self.progress_step(main, scripts));
         // (titleMenuButton.pressed at 36)
         game_sites::cost_step!("services.title_menu", self.title_menu_step(main, scripts));
+        // (map.changed, map.focused and map.chosen at 37 to 39)
+        game_sites::cost_step!("services.map", self.map_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)
@@ -119,6 +121,8 @@ impl Services {
         game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));
         game_sites::cost_step!("services.save_now", game_core::save_now::step(&mut game_core::call::OwnThread));
         game_sites::cost_step!("services.world", self.world_step(main));
+        // (the map layers that changed this frame handed to the game side)
+        game_sites::cost_step!("services.map_layers", self.map_frame_end(main));
         game_sites::cost_step!("services.nav", self.nav_step(main));
         game_sites::cost_step!("services.audio_place", self.audio_place(main));
         game_sites::cost_step!("services.gfx", self.gfx_step(main));
@@ -298,6 +302,21 @@ impl ApiServices for Services {
         self
     }
     fn game_pause_menu(&self) -> &dyn bindings::GamePauseMenuApi {
+        self
+    }
+    fn map(&self) -> &dyn bindings::MapApi {
+        self
+    }
+    fn map_cursor(&self) -> &dyn bindings::MapCursorApi {
+        self
+    }
+    fn map_layer(&self) -> &dyn bindings::MapLayerApi {
+        self
+    }
+    fn map_marker(&self) -> &dyn bindings::MapMarkerApi {
+        self
+    }
+    fn navi(&self) -> &dyn bindings::NaviApi {
         self
     }
     fn effect(&self) -> &dyn bindings::EffectApi {

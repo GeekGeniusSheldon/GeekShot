@@ -468,6 +468,15 @@ unsafe extern "C" {
     /// The entry the button prompts' font needs in a size table whose entry for the game's font is `entry`: `entry`
     /// when that fits, 0 when no prompts' font is served.
     pub fn hos_prompts_font_entry(entry: u32) -> u32;
+
+    // ---- textures the host makes for the game's own 2D UI to bind (host/nvn_native.c, beside its memory pools and textures): a mod's PNG as a map marker's picture (game_core::map) ----
+    /// Slot `slot`'s texture (256 slots, each one texture at a time) made again of `width` x `height` pixels (each side 1
+    /// to 256), rows top first: `format` 0 RGBA8 in sRGB (4 bytes a pixel), 1 one channel (R8, 1 byte: a shadow, as the
+    /// game's own are). Its storage is guest memory of the slot's own, which the renderer reads as any game texture's, and
+    /// it is registered in the game's texture pool past the game's own descriptors. The texture's id there (the handle the
+    /// game's UI binds) once made; 0 when it cannot be (no texture pool yet, a slot or a size out of range, no guest
+    /// memory). A slot made again keeps its id while the game's pool does; its texture before is released.
+    pub fn hos_ui_texture_make(slot: u32, format: u32, width: u32, height: u32, pixels: *const u8) -> u32;
     /// The item carousel ran a frame (host/nn_hid.c): the mouse's motion is no right stick meanwhile, but steps it.
     pub fn hos_mouse_item_choice_shown();
     /// The wheel's notches over the item carousel (host/nn_hid.c presses the row with them), positive away from the player.

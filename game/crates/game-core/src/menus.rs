@@ -458,6 +458,27 @@ fn prompt_at(x: f32, y: f32) -> Option<u32> {
     })
 }
 
+/// The pause menu's button hints shown now (the panel frame's guides, [`panel_frame`]): each one's box in the layout's
+/// units (x0, y0, x1, y1; y up), as the prompts' clicks read them. The map's area keeps above them.
+#[must_use]
+pub fn panel_guides(frame: u64) -> Vec<[f32; 4]> {
+    let (count_at, panes_at) = layout::PAUSE_OVERLAY_GUIDES;
+    if mem::read::<u64>(frame, 0) != Some(layout::PAUSE_OVERLAY_VTABLE) {
+        return Vec::new();
+    }
+    let count = mem::read::<i32>(frame, count_at).unwrap_or(0).clamp(0, 16);
+    let Some(panes) = mem::read_ptr(frame, panes_at) else { return Vec::new() };
+    (0..u64::try_from(count).unwrap_or(0))
+        .filter_map(|i| {
+            let pane = mem::read_ptr(panes, 8 * i)?;
+            let shown = mem::read::<u32>(pane, layout::GUIDE_PANE_FLAGS)? & 1 != 0;
+            let alpha = mem::read::<f32>(pane, layout::GUIDE_PANE_ALPHA)?;
+            let r = pane_rect(pane)?;
+            (shown && alpha > 0.5).then_some([r.x0, r.y0, r.x1, r.y1])
+        })
+        .collect()
+}
+
 /// Whether `overlay` is the system screens' overlay (for the trace's hidden guides).
 fn overlay_is_system(overlay: u64) -> bool {
     mem::read::<u64>(overlay, 0) == Some(layout::SYSTEM_OVERLAY_VTABLE)
@@ -608,7 +629,7 @@ fn tab_spread() -> f32 {
 /// -457 to -2, Items 3 to 458, System 463 to 918; the boxes meet in the gaps between, and the L and R signs (at -990
 /// and 990) take the bar past them. A spread bar's places are taken back to these ([`set_tab_spread`]). -1: none.
 fn tab_at(x: f32, y: f32) -> i32 {
-    if !(900.0..=1080.0).contains(&y) {
+    if !(layout::TAB_BAR_FROM_Y..=1080.0).contains(&y) {
         return -1;
     }
     let x = x / tab_spread();
@@ -668,6 +689,19 @@ static TICKS: AtomicU32 = AtomicU32::new(0);
 static MAP_PAGE: AtomicBool = AtomicBool::new(false);
 /// The game's HUD screen, kept as the screens are seen.
 static HUD_SCREEN: AtomicU64 = AtomicU64::new(0);
+
+/// The panel's frame (`MenuOverlay_00`: the pause menu's tab bar and button hints), and when its update last ran.
+static PANEL_FRAME: AtomicU64 = AtomicU64::new(0);
+static PANEL_FRAME_NS: AtomicI64 = AtomicI64::new(0);
+
+/// The panel's frame screen while it runs (its update within the last 200 ms), on every platform: the layout of the
+/// pause menu's tab bar and its button hints, which the map's area keeps clear of (`map::placement`).
+#[must_use]
+pub fn panel_frame() -> Option<u64> {
+    let at = PANEL_FRAME_NS.load(Ordering::Relaxed);
+    let screen = PANEL_FRAME.load(Ordering::Relaxed);
+    (screen != 0 && at != 0 && host_sys::time::now_ns() - at < 200_000_000).then_some(screen)
+}
 
 fn pause_screen() -> u64 {
     PAUSE_SCREEN.load(Ordering::Relaxed)
@@ -1158,7 +1192,7 @@ impl Mouse {
             let k = wheel.unsigned_abs();
             // (the wheel scrolls a list, or turns the pages)
             let (mut list, mut pan_off) = (!keys, keys);
-            let on_tabs = !hidden && self.hit.y > 900.0 && self.hit.y < 1080.0;
+            let on_tabs = !hidden && self.hit.y > layout::TAB_BAR_FROM_Y && self.hit.y < 1080.0;
             let panel_turn = page >= 0 && (keys || on_tabs);
             if panel_turn {
                 self.panel_wheel(page, wheel, now);
@@ -1556,7 +1590,7 @@ impl Mouse {
                     ));
                 }
             }
-        } else if y > 900.0 && y < 1080.0 {
+        } else if y > layout::TAB_BAR_FROM_Y && y < 1080.0 {
             // (the tabs: Key Items, Threads of Time, Map; L and R. Another tab: L to the left, R to the right, stepped
             // toward it in the tick)
             match panel_tab_at(x) {
@@ -1794,6 +1828,10 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     }
     let vt = peek64(screen);
     note_screen(vt);
+    if vt == layout::PANEL_FRAME_VTABLE {
+        PANEL_FRAME.store(screen, Ordering::Relaxed);
+        PANEL_FRAME_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
+    }
     // (before the mouse menus' gate: the mouse's motion turns the item carousel on every platform, host/nn_hid.c)
     if vt == layout::ITEM_CHOICE_VTABLE {
         host_sys::mouse::item_choice_shown();

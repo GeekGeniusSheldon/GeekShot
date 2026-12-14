@@ -35,6 +35,7 @@ pub mod invincible;
 pub mod items;
 pub mod layouts;
 pub mod magic;
+pub mod map;
 pub mod materials;
 pub mod menus;
 pub mod narration;

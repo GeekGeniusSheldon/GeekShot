@@ -19,7 +19,8 @@ namespaces = ["longshot", "log", "game", "game.flags", "game.pauseMenu", "game.t
               "input.pointer", "camera", "rules", "rules.damageTaken", "rules.damageDealt", "rules.rewards", "rules.skips",
               "rules.actorLife", "rules.prices", "rules.heals", "rules.falls", "rules.rupees", "rules.bottles", "actors",
               "world", "nav", "gfx", "gfx.world", "gfx.programs", "memory", "romfs", "hooks", "content", "content.read", "audio",
-              "files", "settingsHost", "modsHost", "stats", "progress", "benchmark"]
+              "files", "settingsHost", "modsHost", "stats", "progress", "benchmark", "map", "map.cursor",
+              "navi"]
 
 # ---- modules: what a script imports ----
 # The API is reached only by import: there is no global. Each module has named exports and a default export, its
@@ -53,6 +54,7 @@ name = "longshot/ui"
 js = "modapi/ui/runtime.js"
 types = "modapi/ui/longshot-ui.d.ts"
 guide = "ui.md"
+features = ["ui.surface.map", "ui.surface.minimap"]
 doc = """Custom UI (spec 11): components and hooks over the game's primitives (Box, Text, Pressable, List, Slider, \
 Window, World, Slot ...), interned styles with state blocks and the player's theme tokens, and mount() for the HUD, \
 windows, labels in the world, the settings and debug pages and other mods' slots; laid out, shaped and drawn by the \
@@ -254,6 +256,14 @@ doc = "The renderer's frame statistics, read only (`stats.read`): the frame rate
 name = "longshot/progress"
 doc = "The Progress catalogue (what there is to do in the game, each line by a named id) and each line's state in the save being played, evaluated by the game for every mod."
 
+[[module]]
+name = "longshot/map"
+doc = "The game's map screens (the pause map and the minimap): what they show, the mod's own marker layers on them, the game's own icons, where things are on screen, and the map cursor."
+
+[[module]]
+name = "longshot/navi"
+doc = "Navi's voice: the lines this game has, and one played at the mod's ask."
+
 # ---- where script runs ----
 
 [[context]]
@@ -321,12 +331,13 @@ fields = [
 
 [[error]]
 name = "ClaimError"
-doc = """Another mod holds the exclusive claim this call needs (spec 9.8: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups`), or names it in its \
-manifest's `claims`. Nothing was taken. A claim is held from the call that takes it until its handle is released or \
+doc = """Another mod holds the exclusive claim this call needs (spec 9.8: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups`, `map.game-icons`), or names it in its \
+manifest's `claims`; or the call needs a claim the mod's own manifest must name, and it does not (`map.game-icons`: \
+`holder` is then empty). Nothing was taken. A claim is held from the call that takes it until its handle is released or \
 the mod stops."""
 fields = [
-  { name = "claim", type = "string", doc = "The claim, as a manifest names it: `camera`, `input.pad`, `items.rewards`, `items.prices` or `audio.groups`." },
-  { name = "holder", type = "string", doc = "The id of the mod that holds it, or names it in its `claims`." },
+  { name = "claim", type = "string", doc = "The claim, as a manifest names it: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups` or `map.game-icons`." },
+  { name = "holder", type = "string", doc = "The id of the mod that holds it, or names it in its `claims`; empty when the mod's own manifest does not name a claim it must declare." },
 ]
 
 [[error]]
@@ -923,3 +934,19 @@ raw = true
 # (A call of a function a mod's sites.toml names, api::services::calls. As much as memory.write: the game's code follows
 # the pointers it is given unchecked. Raw: what a function gives back can be any of the game's data. Not part of the
 # hooks tiers: hooks.unsafe does not hold it. Added last, so no permission's number moved.)
+
+[[permission]]
+name = "map.draw"
+risk = "low"
+told = "Can draw its own markers on the map and the minimap, show or hide the game's own map icons, and move the map's cursor and floor"
+since = "0.1"
+# (longshot/map: marker layers, overrides of the game's icons (with the claim map.game-icons), the map cursor and the
+# floor shown. Reading the map screens, their coordinates and the game's icons is state.read. Added last with navi, so
+# no permission's number moved.)
+
+[[permission]]
+name = "navi"
+risk = "low"
+told = "Can make Navi say one of her lines"
+since = "0.1"
+# (longshot/navi's say: one of the game's own voice lines, rate limited. Added last, so no permission's number moved.)

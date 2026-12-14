@@ -25,6 +25,10 @@ pub const WINDOWS: usize = 4;
 pub const HUD_ROOTS: usize = 8;
 /// World roots a mod.
 pub const WORLD_ROOTS: usize = 64;
+/// Map roots a mod has mounted (`surface: "map"`).
+pub const MAP_ROOTS: usize = 8;
+/// MapAnchors a mod's map roots place at once (more are hidden, the first in the tree's order kept).
+pub const MAP_ANCHORS: usize = 512;
 /// Roots a mod mounts into slots.
 pub const SLOT_FILLS: usize = 16;
 /// A Choice's or a Slider's options: a mod's choice setting's (`OPTIONS_MAX` of a manifest's settings). They are kept

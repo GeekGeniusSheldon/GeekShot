@@ -96,9 +96,27 @@ impl Button {
     }
 }
 
-/// Records (`true`) or stops recording what the player holds at each read (`hos_pad_watch`).
+/// The input service's watch, and the map cursor's ([`watch_for_map`]): the host records while either wants it.
+static WATCH_SERVICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static WATCH_MAP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn watch_apply() {
+    use std::sync::atomic::Ordering::Relaxed;
+    host_sys::input::pad_watch(WATCH_SERVICE.load(Relaxed) || WATCH_MAP.load(Relaxed));
+}
+
+/// Records (`true`) or stops recording what the player holds at each read (`hos_pad_watch`): the input service's
+/// want (the map cursor keeps its own, [`watch_for_map`]).
 pub fn watch(on: bool) {
-    host_sys::input::pad_watch(on);
+    WATCH_SERVICE.store(on, std::sync::atomic::Ordering::Relaxed);
+    watch_apply();
+}
+
+/// The map cursor's want of the player's reads ([`crate::map::cursor_want`]): its right stick and A.
+pub fn watch_for_map(on: bool) {
+    if WATCH_MAP.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        watch_apply();
+    }
 }
 
 /// The player's controller at the game's last read since watching, before any mod (`hos_pad_last`): read, not read

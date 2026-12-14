@@ -78,6 +78,13 @@ pub struct Promise {
     to: Arc<Settlements>,
 }
 
+impl Drop for Promise {
+    /// Settled (after its settlement is queued and its queue's wake told) or let go: no longer outstanding.
+    fn drop(&mut self) {
+        self.to.outstanding.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 impl Promise {
     /// Settles it with a value.
     pub fn resolve(self, v: Value) {
@@ -144,11 +151,55 @@ pub struct Settlements {
     /// The parts' bytes settled and not yet handed to their mods.
     bytes: AtomicUsize,
     hooks: Mutex<Option<Arc<Hooks>>>,
+    /// Told after each settlement, from the thread that settled: a worker's queue wakes its worker (its runtime has
+    /// no frame to take them at).
+    wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// Promises made on it and not dropped yet: each counts until it is settled (its settlement queued and the wake
+    /// told first) or let go unsettled.
+    outstanding: AtomicUsize,
 }
 
 impl Settlements {
     fn push(&self, id: u64, r: ApiResult<Value>) {
         self.queue.lock().unwrap_or_else(PoisonError::into_inner).push((id, Settled::Whole(r)));
+        self.woken();
+    }
+
+    fn woken(&self) {
+        let wake = self.wake.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        if let Some(w) = wake {
+            w();
+        }
+    }
+
+    /// What is told after each settlement, from the thread that settled it (a worker's queue: its pool, to give the
+    /// worker a turn that takes them).
+    pub fn set_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        *self.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(wake);
+    }
+
+    /// Promises made on it and not settled or let go yet (any thread). Read after a settlement's wake: one counted here
+    /// has either not settled, or its wake was told before it stopped counting.
+    #[must_use]
+    pub fn outstanding(&self) -> usize {
+        self.outstanding.load(Ordering::Acquire)
+    }
+
+    /// Every settlement since the last take, on a worker's thread: a worker's own queue, which no main thread takes.
+    pub fn take_in_worker(&self) -> Vec<(u64, Settled)> {
+        std::mem::take(&mut *self.queue.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// [`Settlements::handed`] and [`Settlements::taken`] on a worker's thread, for its own queue.
+    pub fn handed_in_worker(&self, bytes: usize) {
+        let _ = self.bytes.try_update(Ordering::AcqRel, Ordering::Acquire, |b| Some(b.saturating_sub(bytes)));
+    }
+
+    /// See [`Settlements::handed_in_worker`].
+    pub fn taken_in_worker(&self) {
+        if let Some(h) = self.hooks() {
+            (h.taken)();
+        }
     }
 
     /// A part of `id`'s answer, from any thread: `json` is a JSON array whose members follow the parts before it; at
@@ -156,6 +207,7 @@ impl Settlements {
     pub fn part(&self, id: u64, json: Json, last: bool) {
         self.bytes.fetch_add(json.as_str().len(), Ordering::AcqRel);
         self.queue.lock().unwrap_or_else(PoisonError::into_inner).push((id, Settled::Part { json, last }));
+        self.woken();
     }
 
     /// The parts' bytes settled and not yet handed to the mods (a reader waits past its own bound).
@@ -202,6 +254,7 @@ impl Settlements {
     /// A new promise numbered `id` that settles into this queue.
     #[must_use]
     pub fn promise(self: &Arc<Self>, id: u64) -> Promise {
+        self.outstanding.fetch_add(1, Ordering::AcqRel);
         Promise { id, to: Arc::clone(self) }
     }
 }

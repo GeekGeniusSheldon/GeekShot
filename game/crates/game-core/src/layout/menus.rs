@@ -59,6 +59,12 @@ pub const HUD_FLOORS: u64 = 0x1368;
 
 // ---- a pane and a button ----
 
+/// The tab bars across the top (the pause menu's pages, and the panel's: Key Items, Threads of Time, Map) in the layout's
+/// units, y up from the screen's centre: from here to the top edge (1080), as measured from the menus as drawn. Their
+/// tabs' panes have no box of their own to read (`Pa_Category_*`: parts with no size), so the tabs' clicks and the map's
+/// area (`map::placement`) take this.
+pub const TAB_BAR_FROM_Y: f32 = 900.0;
+
 /// A pane's flags byte: bit 0x20, its owner is one more step away.
 pub const PANE_FLAGS: Field<u8> = Field::new(65);
 /// ... the bit.

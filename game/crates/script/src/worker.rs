@@ -31,9 +31,14 @@ use crate::qjs::{Detached, JsResult, Thrown, Val};
 use crate::runtime::{ModState, ServiceHooks, Shared};
 use crate::watchdog::InterruptHandle;
 
-/// What a worker's runtime calls the API with (`longshot/log`, `longshot/files`): made on its pool thread for each
-/// worker, for the worker's mod and its folder (which `longshot/files` reads: the services' `set_mod_root`).
-pub type WorkerServices = Arc<dyn Fn(&ModId, &std::path::Path) -> Box<dyn ApiServices> + Send + Sync>;
+/// What a worker's runtime calls the API with (`longshot/log`, `longshot/files`, `longshot/content`'s `read`): made on
+/// its pool thread for each worker, for the worker's mod, its folder (which `longshot/files` reads: the services'
+/// `set_mod_root`) and the permissions of [`WORKER_PERMISSIONS`] its mod held when it started the worker.
+pub type WorkerServices =
+    Arc<dyn Fn(&ModId, &std::path::Path, &[api::bindings::Permission]) -> Box<dyn ApiServices> + Send + Sync>;
+
+/// The permissions a worker's calls may need, given it as its mod held them when it started it (`content.read`'s).
+pub const WORKER_PERMISSIONS: [api::bindings::Permission; 1] = [api::bindings::Permission::ContentRead];
 
 /// What a message costs its mod's heap while it waits, beyond its bytes.
 const MSG_COST: usize = 48;
@@ -60,6 +65,10 @@ struct Spec {
     system: bool,
     heap: Arc<HeapCounter>,
     path: String,
+    /// Of [`WORKER_PERMISSIONS`], those its mod held at its start.
+    grants: Vec<api::bindings::Permission>,
+    /// Its promises' queue, which wakes it ([`Pool::wake`]); what it has outstanding keeps it from idle.
+    settlements: Arc<api::call::Settlements>,
 }
 
 struct Worker {
@@ -80,9 +89,22 @@ struct Worker {
     done: bool,
     abandoned: bool,
     told_done: bool,
+    /// An asynchronous call of its settled since its last turn: it has a turn to take them.
+    settled: bool,
 }
 
 impl Worker {
+    /// Idle, under the pool's lock: no turn runs and none is due (a message waiting, a settlement not taken), and no
+    /// promise of its is outstanding (a read on the reader's thread). One condition: a promise settles by queueing
+    /// its answer and waking the worker (`settled`, under this lock) before it stops counting, so a promise counted
+    /// none here has woken the worker already; and a turn's new promises count before the turn ends (`busy`).
+    fn idle(&self) -> bool {
+        !self.busy
+            && (self.done
+                || self.stop
+                || (self.started && self.inbox.is_empty() && !self.settled && self.spec.settlements.outstanding() == 0))
+    }
+
     fn cancel(&self) {
         if let Some(h) = &self.interrupt {
             h.interrupt();
@@ -95,6 +117,8 @@ struct PoolInner {
     workers: Vec<Worker>,
     threads: usize,
     turns: u64,
+    /// No turn starts but in [`Pool::settle`] ([`Pool::hold`]: a fake game's, whose workers run between its frames).
+    held: bool,
 }
 
 /// The workers of every mod, and the threads that run them.
@@ -152,9 +176,10 @@ impl Pool {
                 .workers
                 .iter()
                 .enumerate()
-                .filter(|(_, w)| !w.busy && !w.done && !w.stop && (!w.started || !w.inbox.is_empty()))
+                .filter(|(_, w)| !w.busy && !w.done && !w.stop && (!w.started || !w.inbox.is_empty() || w.settled))
                 .min_by_key(|(_, w)| w.last_turn)
-                .map(|(i, _)| i);
+                .map(|(i, _)| i)
+                .filter(|_| !g.held);
             let Some(i) = pick else {
                 g = self.work.wait(g).unwrap_or_else(PoisonError::into_inner);
                 continue;
@@ -163,6 +188,7 @@ impl Pool {
             let turns = g.turns;
             let w = &mut g.workers[i];
             w.busy = true;
+            w.settled = false;
             w.last_turn = turns;
             let msg = if w.started { w.inbox.pop_front() } else { None };
             if let Some(m) = &msg {
@@ -211,7 +237,9 @@ impl Pool {
         id: i32,
     ) -> (Option<Detached<WorkerRt>>, Option<(String, bool)>) {
         let Some(Detached(wr)) = rt else {
-            let shared = Shared::new(self.tables, self.natives, Box::new(ServiceHooks), Arc::default());
+            // (its promises settle into a queue of its own, which wakes it: it has no frame to take them at)
+            let settlements = Arc::clone(&spec.settlements);
+            let shared = Shared::new(self.tables, self.natives, Box::new(ServiceHooks), settlements);
             *shared.pool.borrow_mut() = Some(Arc::clone(self));
             shared.worker.set(Some((owner, id)));
             let host = RuntimeHost {
@@ -222,7 +250,7 @@ impl Pool {
                 system: spec.system,
                 heap: Some(Arc::clone(&spec.heap)),
             };
-            let services = (self.services)(&spec.mod_id, &spec.root);
+            let services = (self.services)(&spec.mod_id, &spec.root, &spec.grants);
             let made = shared.services.lend(&*services, || {
                 let m = crate::runtime::make(host, &Limits::default(), &shared).map_err(|e| e.to_string())?;
                 // (its runtime is the worker's before its entry runs: its mod may stop it meanwhile)
@@ -251,12 +279,26 @@ impl Pool {
                 }
             };
         };
-        let Some(msg) = msg else { return (Some(Detached(wr)), None) };
         let m = Rc::clone(&wr.state);
+        let settled = m.shared.settlements.take_in_worker();
+        if msg.is_none() && settled.is_empty() {
+            return (Some(Detached(wr)), None);
+        }
         let faults = m.faults_total.get();
         m.shared.services.lend(&*wr.services, || {
             m.cx.update_stack_top();
-            match m.cx.parse_json(&msg, "<message>") {
+            // (its asynchronous calls' answers first, in the order they came; then the message)
+            for (pid, s) in &settled {
+                bind::settle(&m, *pid, s);
+                if let api::call::Settled::Part { json, .. } = s {
+                    m.shared.settlements.handed_in_worker(json.as_str().len());
+                }
+            }
+            if !settled.is_empty() {
+                m.shared.settlements.taken_in_worker();
+            }
+            let Some(msg) = &msg else { return };
+            match m.cx.parse_json(msg, "<message>") {
                 Ok(v) => bind::deliver(&m, "parent-message", &[v]),
                 Err(Thrown) => {
                     m.cx.clear_exception();
@@ -365,24 +407,49 @@ impl Pool {
         }
     }
 
-    /// Waits until every worker is idle ([`Pool::idle`]), at most `limit`: whether they are.
+    /// An asynchronous call of a worker's settled (any thread): it has a turn to take it.
+    fn wake(&self, owner: u64, id: i32) {
+        let mut g = self.lock();
+        if let Some(w) = g.workers.iter_mut().find(|w| w.owner == owner && w.id == id) {
+            w.settled = true;
+        }
+        drop(g);
+        self.work.notify_all();
+    }
+
+    /// Holds every turn until the next [`Pool::settle`], and after each (a fake game's: its workers' turns run
+    /// between its frames only, so what one answers is there at the same frame every run, however fast the threads).
+    /// A turn running when held runs to its end.
+    pub fn hold(&self) {
+        self.lock().held = true;
+    }
+
+    /// Waits until every worker is idle ([`Pool::idle`]), at most `limit`: whether they are. A held pool runs its
+    /// turns meanwhile, and is held again after.
     pub fn settle(&self, limit: std::time::Duration) -> bool {
         let end = std::time::Instant::now() + limit;
         let mut g = self.lock();
+        let held = std::mem::replace(&mut g.held, false);
+        if held {
+            self.work.notify_all();
+        }
         loop {
-            let idle = g.workers.iter().all(|w| !w.busy && (w.done || w.stop || (w.started && w.inbox.is_empty())));
+            let idle = g.workers.iter().all(Worker::idle);
             let now = std::time::Instant::now();
             if idle || now >= end {
+                g.held = held;
                 return idle;
             }
-            g = self.idle.wait_timeout(g, end - now).unwrap_or_else(PoisonError::into_inner).0;
+            // (a promise let go unsettled stops counting with no wake: looked at again soon)
+            let nap = (end - now).min(std::time::Duration::from_millis(5));
+            g = self.idle.wait_timeout(g, nap).unwrap_or_else(PoisonError::into_inner).0;
         }
     }
 
     /// Whether every worker is idle (no turn runs, none waits).
     #[must_use]
     pub fn idle(&self) -> bool {
-        self.lock().workers.iter().all(|w| !w.busy && (w.done || w.stop || (w.started && w.inbox.is_empty())))
+        self.lock().workers.iter().all(Worker::idle)
     }
 }
 
@@ -442,6 +509,20 @@ fn n_start(m: &ModState, args: &[Val]) -> JsResult<Val> {
     }
     let id = top + 1;
     let label = format!("{} (worker {id}, {rel})", m.id);
+    // (the permissions its calls may need, as its mod holds them now)
+    let grants: Vec<api::bindings::Permission> = WORKER_PERMISSIONS
+        .into_iter()
+        .filter(|p| m.shared.services.with(|s| s.is_some_and(|s| s.granted(&m.id, *p))))
+        .collect();
+    // (its promises' queue, made now: it wakes the worker, and counts what it waits for)
+    let settlements = Arc::new(api::call::Settlements::default());
+    let weak = Arc::downgrade(&pool);
+    let owner = m.instance;
+    settlements.set_wake(Arc::new(move || {
+        if let Some(pool) = weak.upgrade() {
+            pool.wake(owner, id);
+        }
+    }));
     let spec = Spec {
         mod_id: m.id.clone(),
         label: label.clone(),
@@ -449,6 +530,8 @@ fn n_start(m: &ModState, args: &[Val]) -> JsResult<Val> {
         system: m.system,
         heap: Arc::clone(m.cx.heap()),
         path: rel,
+        grants,
+        settlements,
     };
     g.workers.push(Worker {
         owner: m.instance,
@@ -468,6 +551,7 @@ fn n_start(m: &ModState, args: &[Val]) -> JsResult<Val> {
         done: false,
         abandoned: false,
         told_done: false,
+        settled: false,
     });
     drop(g);
     pool.work.notify_all();
@@ -638,7 +722,7 @@ mod tests {
         let mut s = Services::for_tests(Arc::clone(&disk));
         let id = ModId::new("app/worker");
         // (the factory is told the worker's mod and folder, as the game's and the fake game's are)
-        let workers: WorkerServices = Arc::new(move |id, root| {
+        let workers: WorkerServices = Arc::new(move |id, root, _grants| {
             let s = Services::for_tests(Arc::clone(&disk));
             s.set_mod_root(id, Some(root.to_path_buf()));
             Box::new(s) as Box<dyn ApiServices>

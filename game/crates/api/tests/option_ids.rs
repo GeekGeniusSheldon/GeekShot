@@ -114,7 +114,9 @@ fn hos_opt_ids_are_each_their_own() {
         names.iter().collect::<std::collections::BTreeSet<_>>().len(),
         "repeated option declaration"
     );
-    for name in ["HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_GAME_PAUSED", "HOS_OPT_RESHADE_SPLIT"] {
+    for name in
+        ["HOS_OPT_DLSS_JITTER_PHASES", "HOS_OPT_BACKGROUND_PAUSED", "HOS_OPT_GAME_PAUSED", "HOS_OPT_RESHADE_SPLIT"]
+    {
         assert!(names.contains(&name), "{name} is not declared in gpu/vk/vk_api.h");
     }
     let mut source = format!("{joined}\nint option_id(int id) {{ switch (id) {{\n");

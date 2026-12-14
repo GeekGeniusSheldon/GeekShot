@@ -154,6 +154,38 @@ runs in the fake game only (`fake: true`):
 each typed in `longshot-testing.d.ts`) is the Insert menu as the renderer hosts it, for the system mods that draw it
 (`settings.host`, [system mods](system-mods.md)); the Mods tab's is `game.modsTab`.
 
+### The map screens: `game.map`
+
+`game.map` is the game's two map screens for [`longshot/map`](map.md). A page's map space is the world's x and z (a
+point of the world is at `[x, z]` on any page); the pause map draws it from (640, 360) HUD pixels at one pixel a metre,
+the minimap from (1180, 140) at a quarter, unless `open` or `minimap` say otherwise (`origin`, `scale`). Each change of
+a screen is `map.changed` at the next frame.
+
+```ts
+"ticks a note when chosen": async (game, assert) => {
+  game.map.places({ "*": { page: "Field" } });               // what pageAt answers, for any map
+  game.map.page("Field", { icons: [{ kind: "chest", xz: [5, 5], placement: "00000000000000a1" }] });
+  game.map.open("Field");                                    // the pause map, on its area page
+  await game.frames(2);
+  assert.equal(game.map.markers.length, 1);                  // the mod's markers, as the game draws them
+  game.map.moveCursor({ x: 650, y: 340 });                   // focused at the next frame
+  game.map.choose();                                         // chosen at the next frame
+  await game.frames(1);
+},
+```
+
+- `open(page, { floor, view, origin, scale })` and `close()`: the pause map; `minimap(page, ...)` the minimap (`null`
+  hides it). A page opens on its first floor unless `floor` says.
+- `page(page, { floors, icons })`: a page's floors and the game's icons on it (`gameIcons`), each `{ kind, xz,
+  placement?, floor?, shown?, done? }`; `places({ map: { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
+- `markers`: every marker the mods' layers hand the game, as it draws them (`{ layer, order, id, page, xz, floor, icon,
+  done, state, pause, minimap, scale }`, a PNG's icon `{ texture }`), read after a frame; `overrides`: the overrides
+  of the game's icons and the counters' totals.
+- `cursor` (`{ on, snap, at }`), `moveCursor({ x, y })` (it must be on and the pause map open; `focused` when what it
+  is on, within 24 pixels, changed) and `choose()` (`chosen`; false when the cursor is on nothing).
+- `naviLines(lines)` and `naviSaid`: Navi's lines (`hey`, `listen`, `look`, `watchOut` until set) and what she was asked
+  to say. `say` plays only in play: put Link in a map first (`enterMap`).
+
 ## In the game
 
 The real game runs a mod's tests in its test mode. `Longshot.exe mod test --game [--save NAME] [--window]` plays your

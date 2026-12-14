@@ -98,6 +98,9 @@ pub enum Msg {
         /// Where (none: not shown: behind the camera, off the picture, too far, its actor gone).
         place: Option<WorldPlace>,
     },
+    /// Where the map screens and everything on them are this frame (the main thread's placing, `crate::map`): sent when
+    /// anything moved.
+    Map(Arc<crate::map::MapFrame>),
     /// Where the player put a HUD root (the Mods tab's HUD layout): another region, or hidden.
     HudPlace {
         /// Its mod's.
@@ -372,6 +375,12 @@ pub struct Core {
     want_focus: Vec<(Key, bool)>,
     /// The World roots' places.
     world: HashMap<Key, WorldPlace>,
+    /// The maps and their roots' and anchors' places ([`Msg::Map`]).
+    map: Arc<crate::map::MapFrame>,
+    /// The built-in map cursor's reticle moved, came or went: a frame is owed.
+    map_cursor_moved: bool,
+    /// What the pointer did over the pause map this tick for the built-in cursor, for the next output.
+    map_feed: Option<crate::map::CursorFeed>,
     /// The player's places for HUD roots: (region, hidden).
     hud_places: HashMap<Key, (Option<u8>, bool)>,
     /// The root the renderer hosts now, and its rect (virtual px: x, y, width, height).
@@ -608,6 +617,9 @@ impl Core {
             cascade: 0,
             want_focus: Vec::new(),
             world: HashMap::new(),
+            map: Arc::default(),
+            map_feed: None,
+            map_cursor_moved: false,
             hud_places: HashMap::new(),
             hosted: None,
             hosted_bar: None,
@@ -682,6 +694,7 @@ impl Core {
     pub fn output(&mut self) -> Output {
         let mut o = self.out.clone();
         o.copy = self.out.copy.take();
+        o.map_cursor = self.out.map_cursor.take();
         self.out.flags &= !(out::BACK | out::CLOSE);
         o
     }
@@ -1084,6 +1097,7 @@ impl Core {
                 }
             }
             Msg::World { mod_serial, id, place } => self.set_world((mod_serial, id), place),
+            Msg::Map(m) => self.set_map(m),
             Msg::HudPlace { mod_serial, id, region, hidden } => {
                 let k = (mod_serial, id);
                 if self.hud_places.get(&k) != Some(&(region, hidden)) {
@@ -1197,6 +1211,48 @@ impl Core {
             self.editor = None;
         }
         self.serial += 1;
+    }
+
+    /// The maps placed anew: the map roots painted again where their anchors are now (none laid out again); a root
+    /// shown or hidden changes the frame.
+    fn set_map(&mut self, m: Arc<crate::map::MapFrame>) {
+        if !m.differs(&self.map) {
+            return;
+        }
+        let shown_changed = m.roots != self.map.roots;
+        let cursor = |f: &crate::map::MapFrame| {
+            f.views[usize::from(crate::map::view::PAUSE)].and_then(|v| v.cursor.map(|c| (c, v.alpha)))
+        };
+        self.map_cursor_moved |= cursor(&m) != cursor(&self.map);
+        self.map = m;
+        for (k, r) in &mut self.roots {
+            if matches!(r.surface, Some(Surface::Map { .. })) || self.map.roots.contains_key(k) {
+                r.repaint = true;
+            }
+        }
+        self.serial += u64::from(shown_changed);
+    }
+
+    /// A map root's map as painting reads it, target px, with its anchors' points in `anchors`; none while it is not
+    /// shown.
+    fn map_paint<'a>(&self, k: Key, anchors: &'a mut HashMap<u32, [f32; 2]>) -> Option<paint::MapPaint<'a>> {
+        let v = *self.map.roots.get(&k)?;
+        let view = self.map.views.get(usize::from(v)).copied().flatten()?;
+        #[allow(clippy::cast_precision_loss)]
+        let size = [self.size[0] as f32, self.size[1] as f32];
+        anchors.clear();
+        for ((s, id), p) in self.map.anchors.range((k.0, 0)..=(k.0, u32::MAX)) {
+            debug_assert_eq!(*s, k.0);
+            anchors.insert(*id, [p[0] * size[0], p[1] * size[1]]);
+        }
+        let clip = crate::map::to_px(view.clip, size);
+        Some(paint::MapPaint {
+            clip,
+            radii: crate::map::clip_radii(clip, view.round),
+            anchors,
+            screen: size,
+            sides: v == crate::map::view::PAUSE,
+        })
     }
 
     /// Root `k`'s place in the world, `None` none (on the HUD).
@@ -1527,7 +1583,8 @@ impl Core {
         if dense && self.dense_now().is_none() {
             self.dense = None;
         }
-        let shown_changed = hidden
+        let shown_changed = std::mem::take(&mut self.map_cursor_moved)
+            || hidden
             || clocked
             || dense
             || before.4 != after.4
@@ -1853,7 +1910,92 @@ impl Core {
         {
             hits.push(r);
         }
+        // (the map roots' controls the pointer reaches, and the pause map itself while the built-in cursor is on: a click
+        //  there is the UI's, which gives what no control took to the cursor (`Output::map_cursor`), never the game's
+        //  bound mouse button as well). Each control's rects are where its presses are taken ([`Self::map_click_rects`]:
+        //  on a round map, strips inside the circle), the same whatever the pointer: the host tests each click at its own
+        //  point against them, so it and the UI agree on whose every click is
+        for k in self.map.roots.keys() {
+            if let Some(r) = self.roots.get(k) {
+                for h in r.painted.hits.iter().filter(|h| {
+                    !h.props.disabled
+                        && (h.kind == Kind::Pressable || h.kind == Kind::Canvas && h.props.want & want::POINTER != 0)
+                }) {
+                    hits.extend(self.map_click_rects(*k, h.visible).unwrap_or_default());
+                }
+            }
+        }
+        if let Some(v) = self.map.views[usize::from(crate::map::view::PAUSE)].filter(|v| v.cursor.is_some()) {
+            #[allow(clippy::cast_precision_loss)]
+            hits.push(crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]));
+        }
         hits
+    }
+
+    /// The top control of the map roots shown at `p` (target px) the pointer reaches: a Pressable, or a Canvas hearing
+    /// the pointer, not disabled. The map roots take no focus and no keys: only these, by the pointer.
+    fn map_hit_at(&self, p: [f32; 2]) -> Option<paint::Hit> {
+        let reaches = |h: &paint::Hit| {
+            !h.props.disabled
+                && (h.kind == Kind::Pressable || h.kind == Kind::Canvas && h.props.want & want::POINTER != 0)
+        };
+        let mut top = None;
+        for k in self.map.roots.keys() {
+            if let Some(r) = self.roots.get(k)
+                && let Some(h) = r.painted.hits.iter().rev().find(|h| {
+                    reaches(h) && self.map_click_rects(*k, h.visible).is_some_and(|rs| crate::map::in_rects(&rs, p))
+                })
+            {
+                top = Some(h.clone());
+            }
+        }
+        top
+    }
+
+    /// Where a control of map root `k` with box `b` (target px) takes clicks: the rects the host is told, and the UI's
+    /// own test of a press and its release ([`crate::map::click_rects`]: on the minimap, strips inside its circle). None
+    /// for a root on no map.
+    fn map_click_rects(&self, k: Key, b: [f32; 4]) -> Option<Vec<[f32; 4]>> {
+        let v = self.map.roots.get(&k).and_then(|&v| self.map.views[usize::from(v)])?;
+        #[allow(clippy::cast_precision_loss)]
+        let clip = crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]);
+        Some(crate::map::click_rects(clip, v.round, b))
+    }
+
+    /// A map root's control pressed: a Pressable held (its `onPress` as it is let go over it), a Canvas told "down".
+    fn map_press(&mut self, p: [f32; 2], h: &paint::Hit) {
+        let k = (h.serial, h.id);
+        if h.kind == Kind::Canvas {
+            let s = self.scale_of(k);
+            self.post(k.0, k.1, Ev::Pointer, Payload::Pointer((p[0] - h.rect[0]) / s, (p[1] - h.rect[1]) / s, "down"));
+        } else {
+            self.press = Some(k);
+            self.dirty_root_of(k);
+        }
+    }
+
+    /// The pause map's pointer, wheel and left click for the built-in cursor while it is on, kept for the output:
+    /// `free` when the pointer is on the picture under no window and no mod's control; `took_press` and `took_wheel`
+    /// when another took them (an open dropdown, a Scroll).
+    fn feed_map_cursor(&mut self, inp: &Input, free: bool, took_press: bool, took_wheel: bool) {
+        let Some(v) = self.map.views[usize::from(crate::map::view::PAUSE)].filter(|v| v.cursor.is_some()) else {
+            return;
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let clip = crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]);
+        let over = |p: [f32; 2]| crate::map::inside(clip, v.round, p);
+        let p = inp.pointer;
+        let on = free && over(p);
+        let wp = inp.wheel_point();
+        let wheel = if !took_wheel && free && over(wp) { crate::map::wheel_steps(inp.wheel[1]) } else { 0 };
+        let click = on && !took_press && inp.pressed & button::LEFT != 0;
+        // (the pointer only as it moves, or with a click: a mouse resting over the map leaves the cursor to the stick)
+        let moved = p != self.last.pointer;
+        let feed = crate::map::CursorFeed { mouse: (on && (moved || click)).then_some(p), wheel, click };
+        self.map_feed = Some(match self.map_feed.take() {
+            Some(a) => a.then(feed),
+            None => feed,
+        });
     }
 
     /// Window `w` is popped out: the host shows it in a system window.
@@ -1998,6 +2140,17 @@ impl Core {
         }
         worlds.sort_by(|a, b| b.1.total_cmp(&a.1));
         order.extend(worlds.iter().map(|w| w.0));
+        // (the map roots while their map is up: over the World labels, under every HUD root and window)
+        for (s, d) in &self.mods {
+            for r in &d.roots {
+                if matches!(d.nodes.get(r).and_then(|n| n.mount), Some(Surface::Map { .. }))
+                    && self.map.roots.contains_key(&(*s, *r))
+                    && !self.expired.contains(&(*s, *r))
+                {
+                    order.push((*s, *r));
+                }
+            }
+        }
         for (s, d) in &self.mods {
             for r in &d.roots {
                 let surf = d.nodes.get(r).and_then(|n| n.mount);
@@ -2218,8 +2371,8 @@ impl Core {
                     r.dirty = true;
                 }
             }
-        } else if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost)) {
-            // (an engine screen: the whole screen, laid out again when it changes or the screen does)
+        } else if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost | Surface::Map { .. })) {
+            // (an engine screen, a map root: the whole screen, laid out again when it changes or the screen does)
             let r = self.roots.entry(k).or_default();
             if was_dirty || r.layout.size != self.screen {
                 self.relayout_in(k, surface, [Some(self.screen[0]), Some(self.screen[1])]);
@@ -2362,6 +2515,7 @@ impl Core {
         let mut f = Frame { width: w, height: h, serial: self.serial, ..Frame::default() };
         f.list = DrawList::new();
         let mut ghosts_hud = false;
+        let mut reticle = false;
         for (at, k) in order.iter().enumerate() {
             if at == hud_end {
                 self.push_ghosts(&mut f, true);
@@ -2370,7 +2524,16 @@ impl Core {
             if fillers.iter().any(|x| x.0 == *k) {
                 continue; // (in its owner's group)
             }
+            // (the map cursor's reticle over the World labels and the map roots, under everything else)
+            let surface = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).and_then(|n| n.mount);
+            if !reticle && !matches!(surface, Some(Surface::World | Surface::Map { .. })) {
+                self.push_map_cursor(&mut f);
+                reticle = true;
+            }
             self.push_root(&mut f, k, hosted);
+        }
+        if !reticle {
+            self.push_map_cursor(&mut f);
         }
         if !ghosts_hud {
             self.push_ghosts(&mut f, true);
@@ -2398,8 +2561,16 @@ impl Core {
         // (the hosted page's density easing: its picture, laid out at the new density, scaled and moved from where it
         //  was, cut to the card's rect on its way)
         let easing = self.dense_now().filter(|_| Some(*k) == hosted);
+        // (a map root fades with its map)
+        let map_alpha = self
+            .map
+            .roots
+            .get(k)
+            .and_then(|v| self.map.views.get(usize::from(*v)).copied().flatten())
+            .map(|v| v.alpha.clamp(0.0, 1.0))
+            .filter(|a| *a < 0.999);
         let mut pushed = Frame::default();
-        let to = if easing.is_some() { &mut pushed } else { &mut *f };
+        let to = if easing.is_some() || map_alpha.is_some() { &mut pushed } else { &mut *f };
         to.push_list(&r.painted.list);
         let mut inside = Vec::new();
         self.fillers_in(*k, 0, &mut inside);
@@ -2419,6 +2590,10 @@ impl Core {
             };
             pushed.list.transform_since(crate::draw::Marks::default(), &t);
             f.push_list_in(&pushed.list, Some(now));
+        } else if let Some(alpha) = map_alpha {
+            let t = Transform { about: [0.0; 2], scale: 1.0, translate: [0.0; 2], alpha };
+            pushed.list.transform_since(crate::draw::Marks::default(), &t);
+            f.push_list(&pushed.list);
         }
         let count = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX) - first;
         let surface = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).and_then(|n| n.mount);
@@ -2474,6 +2649,32 @@ impl Core {
                 ..RootGroup::default()
             });
         }
+    }
+
+    /// The built-in map cursor's reticle, while it is on and the pause map is up: a group of its own, uncut, in the
+    /// theme's focus colour outlined in its shade, faded with the map ([`crate::map::cursor_reticle`]).
+    fn push_map_cursor(&self, f: &mut Frame) {
+        let Some(v) = self.map.views[usize::from(crate::map::view::PAUSE)] else { return };
+        let Some(c) = v.cursor else { return };
+        #[allow(clippy::cast_precision_loss)]
+        let p = [c[0] * self.size[0] as f32, c[1] * self.size[1] as f32];
+        let ink = self.theme.color(crate::style::Color::Token(crate::style::ColorToken::Focus));
+        let shade = self.theme.color(crate::style::Color::Token(crate::style::ColorToken::Shade));
+        let list = crate::map::cursor_reticle(p, self.scale, ink, shade, v.alpha);
+        let first = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX);
+        f.push_list(&list);
+        let count = u32::try_from(f.list.batches.len()).unwrap_or(u32::MAX) - first;
+        let r = crate::map::RETICLE[0] * self.scale * 1.2;
+        f.roots.push(RootGroup {
+            kind: root::SCREEN,
+            key: u64::MAX,
+            rect: [p[0] - r, p[1] - r, p[0] + r, p[1] + r],
+            scale: 1.0,
+            alpha: 1.0,
+            first,
+            count,
+            ..RootGroup::default()
+        });
     }
 
     /// The exits playing of HUD roots (`hud`) or of windows, each its last list as its exit has it now.
@@ -2693,6 +2894,11 @@ impl Core {
             theme_resets: self.theme_resets,
             hits,
             seen: input.serial,
+            // (this tick's over those no output took yet)
+            map_cursor: match (self.out.map_cursor.take(), self.map_feed.take()) {
+                (Some(a), Some(b)) => Some(a.then(b)),
+                (a, b) => b.or(a),
+            },
         };
     }
 
@@ -2977,6 +3183,8 @@ impl Core {
             n > 1
         });
         let caret_on = self.caret_on();
+        let mut map_anchors = HashMap::new();
+        let map = self.map_paint(k, &mut map_anchors);
         let popup_room = self.widgets.popup.map(|pp| self.popup_room(pp.key));
         let editor = match &mut self.editor {
             Some((ek, e, _)) if ek.0 == k.0 => Some((ek.1, e)),
@@ -3021,6 +3229,7 @@ impl Core {
                 room: popup_room.unwrap_or_default(),
                 cursor: pp.cursor,
             }),
+            map,
         };
         let painted = paint::paint_root(&r.layout, doc, &mut cx);
         self.work.paints += 1;
@@ -3734,9 +3943,18 @@ impl Core {
         let over_window = self.window_at(p);
         let over_popup = self.popup_hit_at().is_some_and(|r| inside(r, p))
             && self.widgets.popup.is_some_and(|pk| over_window.is_none_or(|w| self.shows(w, pk.key)));
+        // (on the game's picture, under no window and with the Insert menu shut: a map root's control (a Pressable, a
+        //  Canvas hearing the pointer), else the pause map's cursor)
+        let on_picture = over_window.is_none()
+            && !over_popup
+            && inp.has(flag::POINTER_IN)
+            && !inp.has(flag::MENU_OPEN)
+            && inp.pointer_in == 0;
+        let map_top = if on_picture { self.map_hit_at(p) } else { None };
         let top = over_window
             .filter(|_| !over_popup)
-            .and_then(|w| self.top_hit(w, p, &|h| h.kind.focusable() && !h.props.disabled));
+            .and_then(|w| self.top_hit(w, p, &|h| h.kind.focusable() && !h.props.disabled))
+            .or_else(|| map_top.clone());
         let hover = top.as_ref().map(|h| (h.serial, h.id));
         let hover_tab = top.as_ref().filter(|h| h.kind == Kind::Tabs).and_then(|h| self.tab_at(h, p));
         let part = top.as_ref().and_then(|h| {
@@ -3787,8 +4005,13 @@ impl Core {
             None
         };
         self.drag_to(p);
+        // (the pause map under no window and no mod's control: the built-in map cursor's pointer, wheel and click)
+        self.feed_map_cursor(inp, on_picture && map_top.is_none(), took_press, took_wheel || wheel_to.is_some());
         if inp.pressed & button::LEFT != 0 && !took_press {
             self.left_press(inp, over_window);
+            if let Some(h) = map_top.as_ref() {
+                self.map_press(p, h);
+            }
         }
         if inp.released & button::LEFT != 0 {
             self.left_release(p);
@@ -4385,7 +4608,11 @@ impl Core {
     /// The left button let go: a press over its control, a drag's end.
     fn left_release(&mut self, p: [f32; 2]) {
         if let Some(k) = self.press.take() {
-            let still = self.hit(k).is_some_and(|h| inside(h.visible, p));
+            let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
+            let still = self.hit(k).is_some_and(|h| match root.and_then(|r| self.map_click_rects(r, h.visible)) {
+                Some(rs) => crate::map::in_rects(&rs, p),
+                None => inside(h.visible, p),
+            });
             let kind = self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)).map(|n| n.kind);
             if still && kind == Some(Kind::Pressable) {
                 self.post_if(k, want::PRESS, Ev::Press, Payload::None);
@@ -5083,6 +5310,7 @@ impl Core {
                     Some(Surface::Debug) => "debug",
                     Some(Surface::World) => "world",
                     Some(Surface::Slot { .. }) => "slot",
+                    Some(Surface::Map { .. }) => "map",
                     Some(Surface::Screen | Surface::ScreenOverHost) => "screen",
                     None => continue,
                 };

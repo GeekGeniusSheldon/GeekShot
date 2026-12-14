@@ -23,7 +23,7 @@ use crate::script::ScriptHost;
 use crate::value::{CallbackId, Value};
 
 use super::Services;
-use super::images::{self, ImageSet, image_state};
+use super::images::{self, Image, ImageSet, image_state};
 
 /// UI's mods' serials have the top bit set: their events are told apart from the old channel's in the one queue.
 pub const SERIAL_BIT: u32 = 0x8000_0000;
@@ -75,6 +75,8 @@ pub struct UiMod {
     images: ImageSet,
     /// Its images' srcs and ids, and whether the UI thread has each one's pixels.
     srcs: HashMap<Arc<str>, (u32, bool)>,
+    /// The PNGs its map layers name (`api::services::map`), kept as its tree's are.
+    map_srcs: std::collections::BTreeSet<Arc<str>>,
     live_key: Option<LiveKey>,
     /// Its HUD roots' names and titles (their mounts' `id` and `title`), by root.
     hud: BTreeMap<u32, HudName>,
@@ -144,11 +146,16 @@ fn mounts_read(batch: &mut serde_json::Value, hud: &mut BTreeMap<u32, HudName>) 
 /// UI's state on the main thread.
 #[derive(Debug, Default)]
 pub struct UiService {
-    mods: BTreeMap<ModId, UiMod>,
+    pub(crate) mods: BTreeMap<ModId, UiMod>,
     next: u32,
     hud_hidden: bool,
     told_dropped: u64,
     measurer: Option<game_ui::text::Measurer>,
+    /// The maps' placing the UI thread was last told (`ui_map`).
+    pub(crate) map_sent: Arc<game_ui::map::MapFrame>,
+    /// The map surface's state as last logged (`ui_map`): each map up or not, its page, floor and cursor, the roots
+    /// and anchors.
+    pub(crate) map_said: String,
 }
 
 impl UiService {
@@ -358,7 +365,8 @@ impl Services {
             let mut g = self.ui.borrow_mut();
             let Some(u) = g.mods.get_mut(id) else { return };
             serial = u.serial;
-            let now = u.shadow.srcs();
+            let mut now = u.shadow.srcs();
+            now.extend(u.map_srcs.iter().cloned());
             let mut used = std::collections::BTreeSet::new();
             for s in &now {
                 if let Some((i, _)) = u.srcs.get(s) {
@@ -382,6 +390,49 @@ impl Services {
                 sink.send(Msg::ImageGone { mod_serial: serial, src });
             }
         }
+    }
+
+    /// The PNGs a mod's map layers name (`api::services::map`), made the mod's UI images as its tree's are and kept
+    /// while named (none: those it named let go); each one's texture key, the mod's UI serial and the image's id.
+    pub(crate) fn ui_map_images(
+        &self,
+        main: &MainThread,
+        id: &ModId,
+        files: std::collections::BTreeSet<Arc<str>>,
+    ) -> HashMap<String, u64> {
+        let had = self.ui.borrow().mods.get(id).is_some_and(|u| !u.map_srcs.is_empty());
+        if files.is_empty() && !had {
+            return HashMap::new();
+        }
+        if self.ui_made(main, id).is_err() {
+            return HashMap::new();
+        }
+        if let Some(u) = self.ui.borrow_mut().mods.get_mut(id) {
+            u.map_srcs.clone_from(&files);
+        }
+        self.ui_images_follow(id);
+        let g = self.ui.borrow();
+        let Some(u) = g.mods.get(id) else { return HashMap::new() };
+        files
+            .iter()
+            .filter_map(|f| u.srcs.get(f).map(|(i, _)| (f.to_string(), u64::from(u.serial) << 32 | u64::from(*i))))
+            .collect()
+    }
+
+    /// The PNGs the mods' map layers name that are decoded: each one's texture key (as [`Self::ui_map_images`] gives
+    /// it), width, height and RGBA8 pixels.
+    pub(crate) fn ui_map_pixels(&self) -> Vec<(u64, u32, u32, Arc<[u8]>)> {
+        let g = self.ui.borrow();
+        let mut out = Vec::new();
+        for u in g.mods.values().filter(|u| !u.map_srcs.is_empty()) {
+            for src in &u.map_srcs {
+                let Some((i, _)) = u.srcs.get(src) else { continue };
+                if let Some(Image { state: image_state::READY, w, h, rgba: Some(px), .. }) = u.images.view(*i) {
+                    out.push((u64::from(u.serial) << 32 | u64::from(*i), w, h, px));
+                }
+            }
+        }
+        out
     }
 
     /// An image a mod's tree names, as the game has it now (`mod test`'s `game.ui.image`): `"ready"` (with its size and
@@ -709,6 +760,8 @@ impl Services {
     /// At the frame's end: the images decoded since handed to the UI thread, and the game's HUD followed.
     pub fn ui_frame_end(&mut self, main: &MainThread) {
         let Some(sink) = self.ui_sink() else { return };
+        // (the maps whether or not a mod has UI: the pause map's cursor takes the pointer by them)
+        self.ui_map_frame(&sink);
         if self.ui.borrow().mods.is_empty() {
             return;
         }

@@ -1,0 +1,232 @@
+# The module "longshot/map": the game's map screens, the pause map and the minimap (api::services::map over
+# game_core::map, whose sites run both from one UIMapMenuScreen). Reading them is state.read; drawing on them (marker
+# layers, overrides of the game's icons, the cursor, the floor) is map.draw. The markers are the game's to draw each
+# frame: a mod sets them when they change, and no script runs per frame. Docs: docs/modding/map.md.
+
+[namespace]
+name = "map"
+since = "0.1"
+doc = """The game's map screens: the pause menu's map and the minimap. What each shows (`screen`, `changed`), which \
+page a place of the world is on (`pageAt`), the mod's own markers in layers (`layer`), the game's own icons \
+(`gameIcons`, `override`), where a point of a page is on the screen and back (`toScreen`, `fromScreen`, `markerAt`), \
+and the pause map's cursor (`cursor`, `focused`, `chosen`). See the [map guide](map.md)."""
+ts_types = """
+/** Where a marker is on a page: a point of the world (`pos`, metres), or its X and Z alone (`xz`, the world's, as
+ *  `GameIcon.at` and `fromScreen` give them): the same point either way. */
+export type MapMarkerAt =
+  | { readonly page: string; readonly pos: Vec3 }
+  | { readonly page: string; readonly xz: readonly [number, number] };
+/** A marker's picture: one of the game's map icons by its texture's name (`{ game: "MapIconTreasure_00" }`, as
+ *  `<Icon mapIcon>` names one), or a PNG of the mod's folder (`{ file: "icons/note.png" }`: a larger one made smaller
+ *  to fit 256 pixels a side, centred on a square, its shadow drawn from its outline). */
+export type MapIcon = { readonly game: string } | { readonly file: string };
+/** One marker of a layer. */
+export interface MapMarkerSpec {
+  /** The layer's own name for it: 1 to 64 bytes, unique in the layer. */
+  readonly id: string;
+  /** Where it is. */
+  readonly at: MapMarkerAt;
+  /** The floor it is on, for a page with floors; left out, every floor. */
+  readonly floor?: number;
+  /** Its picture. */
+  readonly icon: MapIcon;
+  /** Its picture once done; left out, the game's checked picture of `icon` where it has one, else `icon` as it is (a
+   *  PNG: with a tick over its lower right corner). */
+  readonly done?: MapIcon;
+  /** `"todo"` (the default), `"done"`, or `"hidden"` (kept, not drawn). */
+  readonly state?: "todo" | "done" | "hidden";
+  /** Which screens show it; left out, both. */
+  readonly show?: { readonly pause?: boolean; readonly minimap?: boolean };
+  /** Its size, 1 the game's own icons' (0.25 to 4); left out, 1. */
+  readonly scale?: number;
+  /** The game's prize-heart badges on it (at most 2): one ticked heart drawn for each done badge, none for a badge not
+   *  done (the game's own look), on the pause map only. Left out, none. */
+  readonly badges?: readonly { readonly done: boolean }[];
+  /** Anything of the mod's (JSON's data, at most 1 KiB), handed back with the marker by `markerAt`, `focused` and
+   *  `chosen`. */
+  readonly data?: Value;
+}
+/** A marker's fields to change (`MapMarker.set`): any of a `MapMarkerSpec`'s but its `id`. */
+export type MapMarkerChanges = { readonly [K in Exclude<keyof MapMarkerSpec, "id">]?: MapMarkerSpec[K] };
+/** What `override` selects: every icon of a kind, one placement's icon, or the area's counters. */
+export type MapOverrideSelect = GameIconKind | { readonly placement: string } | "counters";
+"""
+
+[[function]]
+name = "screen"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """A map screen as it is this frame: its page, its floor, its view and whether it is drawn. Null when the game \
+has not made that screen yet (before play)."""
+params = [{ name = "options", type = "MapScreenOptions", optional = true, doc = "The screen; left out, the pause map while it is open, else the minimap." }]
+returns = { type = "MapScreen?", doc = "The screen now, or null." }
+
+[[function]]
+name = "pageAt"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """The map page (and floor) a point of the world is on: on the page `map` names, else the page a map screen has \
+loaded (the minimap's first), else the smallest page holding it. A page holds the points within its picture's frame \
+in the world, and the floor is the highest starting at or below the point's height (the maps' files' frames, read \
+the first time a page is needed; until then the point is taken to be on that page, on the floor shown). Null when no \
+page holds it (a place with no map, a cave the map leaves out)."""
+params = [
+  { name = "pos", type = "Vec3", doc = "The point, in metres." },
+  { name = "options", type = "PageAtOptions", optional = true, doc = "The map it is in; left out, the map loaded now." },
+]
+returns = { type = "MapPage?", doc = "Its page and floor, or null." }
+
+[[function]]
+name = "layer"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """A layer of the mod's own markers on the map screens, by its name: made empty the first time, the same layer \
+again after (its `order` changed when given). A mod has at most 32 layers (LimitError past them), and its layers name at most 16 PNGs at once. Its markers show on \
+the pause map's area pages and on the minimap, each where its `show` says, over the game's own icons; they are \
+the game's to draw, so a mod sets them when they change (`set`, `add`, a marker's `set`), never each frame. The \
+pictures of the game's own (`{ game }`) are drawn as its icons are; a PNG of the mod's folder (`{ file }`) is read \
+off the game's thread as a UI image is. `has("map.layer.minimap")` says whether the minimap shows a layer's markers \
+in this build, and `has("map.layer.file")` whether a mod's PNG can be a marker's picture (else such a marker is a \
+NotAvailableError)."""
+params = [
+  { name = "name", type = "string", doc = "The layer's name, 1 to 64 bytes: the mod's own, other mods' layers are theirs." },
+  { name = "options", type = "MapLayerOptions", optional = true, doc = "Its order among the layers; left out, 0." },
+]
+returns = { type = "MapLayer", doc = "The layer, live until it is disposed or the mod stops." }
+throws = ["LimitError"]
+features = ["map.layer.minimap", "map.layer.file"]
+
+[[function]]
+name = "add"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+method = true
+doc = """Adds one marker to a layer, or changes the one of that `id` (whose handle this returns again). Checked as \
+`set` checks each: an ArgumentError for a marker that is not one, a LimitError past 512 markers on its page (every \
+mod's layers together) or past 16 PNGs of the mod's layers."""
+ts = "add(layer: MapLayer, marker: import(\"longshot/map\").MapMarkerSpec): MapMarker"
+params = [
+  { name = "layer", type = "MapLayer", doc = "The layer." },
+  { name = "marker", type = "value", doc = "The marker, a `MapMarkerSpec`." },
+]
+returns = { type = "MapMarker", doc = "The marker, live until it is disposed or taken off its layer." }
+throws = ["LimitError"]
+
+[[function]]
+name = "gameIcons"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and \
+facilities, with their placements, where they are, and whether the game shows them now and draws them done. As the \
+page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or \
+walk into its area)."""
+params = [{ name = "page", type = "string", doc = "The page, as `MapScreen.page` names it." }]
+returns = { type = "list<GameIcon>", doc = "Its icons, in the game's order." }
+
+[[function]]
+name = "override"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a \
+kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, \
+whether the area's counters show the totals there are. An override stands until the mod changes it (`show: \
+"game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an \
+ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by \
+its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the \
+game loaded has it). Only one mod changes the game's \
+icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another \
+mod holds it). Reading them (`gameIcons`) needs no claim."""
+ts = "override(select: MapOverrideSelect, options: MapOverrideOptions): void"
+params = [
+  { name = "select", type = "value", doc = "A `GameIconKind`, `{ placement }`, or `\"counters\"`." },
+  { name = "options", type = "MapOverrideOptions", doc = "How they show (`show`, `done`), or for `\"counters\"`, `totals`." },
+]
+throws = ["ClaimError"]
+
+[[function]]
+name = "toScreen"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """Where a point of a page is on the screen now, in HUD pixels: to put a mod's own UI beside a marker (a note's \
+panel). Null when that screen is not open on that page, or the point is outside its map's visible part."""
+ts = "toScreen(at: MapMarkerAt, options?: MapScreenOptions): ScreenPoint | null"
+params = [
+  { name = "at", type = "value", doc = "The point, as a marker's `at` (`{ page, xz }` or `{ page, pos }`)." },
+  { name = "options", type = "MapScreenOptions", optional = true, doc = "The screen; left out, the pause map while it is open, else the minimap." },
+]
+returns = { type = "ScreenPoint?", doc = "The point on the screen, or null." }
+
+[[function]]
+name = "fromScreen"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """The point of the page under a point of the screen, on the open pause map's area page: where a mod's note \
+goes when the player clicks. Null when the pause map is not open on an area page, or the point is not on its map."""
+params = [{ name = "point", type = "ScreenPoint", doc = "In HUD pixels." }]
+returns = { type = "MapPoint?", doc = "The page, the point on it and the floor shown, or null." }
+
+[[function]]
+name = "markerAt"
+since = "0.1"
+permission = "state.read"
+contexts = ["mod"]
+doc = """What is under a point of the open pause map: the nearest marker or game icon within `radius`, as the \
+cursor picks one. A marker of another mod's says only that it is one (`target: "other"`). Null when the pause map \
+is not open, or nothing is near."""
+params = [
+  { name = "point", type = "ScreenPoint", doc = "In HUD pixels." },
+  { name = "options", type = "MarkerAtOptions", optional = true, doc = "How far to look; left out, 24 pixels." },
+]
+returns = { type = "MapTarget?", doc = "What is there, or null." }
+
+[[function]]
+name = "setFloor"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """Shows a floor of the open pause map's page, as the player's floor buttons do (a note on another floor, \
+chosen in the mod's list). False when the pause map is not open on a page with that floor."""
+params = [{ name = "floor", type = "int", doc = "The floor, as `MapScreen.floor` numbers them." }]
+returns = { type = "bool", doc = "True when the floor is shown from the next frame." }
+
+[[event]]
+name = "changed"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 37
+payload = "MapChange"
+doc = """A map screen changed: it opened or closed, its page or floor changed, or the pause map went from its area \
+page to the world page or back. One call a screen and a change, with the screen now and before."""
+
+[[event]]
+name = "focused"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 38
+payload = "MapTarget"
+scope = "mod"
+doc = """The pause map's cursor moved onto a marker or a game icon, or off it (`target: "none"`). Told while the \
+cursor is on (`cursor.enable`, by any mod) and the pause map is open. A marker of another mod's is `target: \
+"other"`, nothing more."""
+
+[[event]]
+name = "chosen"
+since = "0.1"
+permission = "state.read"
+phase = "acquire"
+order = 39
+payload = "MapTarget"
+scope = "mod"
+doc = """The player chose what the pause map's cursor is on (A, or a click): a marker or a game icon; a choice on \
+nothing is the game's (no event). A mod that adds a marker where the player points reads \
+`fromScreen(cursor.position())` on a key of its own. Told as `focused` is."""

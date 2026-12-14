@@ -874,6 +874,7 @@ const life = info && typeof info === "object" && "Life" in info ? info.Life : nu
 const name = await read.actorName("Enemy_Octorok");                     // "Octorok", in the game's language
 const mine = await read.actorName(":Rupee7");                           // your own item, by its id
 const place = await read.mapName("KokiriForest_Child");                 // the place's name the game shows, or null
+const arrows = await read.item("Item_Arrow_10");                        // { name, icon, alias, bundle }, or null
 const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", { language: "fr" });
 ```
 
@@ -904,6 +905,13 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   placement whose `Translate` is not three numbers, or whose id is 0, is left out.
 - **`actorName(actor, { language })`**: what the game calls an actor: its `_Name` label in `ActorMsg/PouchContent.msbt`,
   `ActorMsg/Enemy.msbt` or `ActorMsg/Npc.msbt`, or `null` (most objects have none).
+- **`item(actor, { language })`**: what the game shows of an item, from its pack: `{ name, icon, alias, bundle }`.
+  `alias` is the actor the pack's ActorParam names for its name (`ActorNameRef`, along its parents), when it names
+  another actor (a bundle of arrows is named as the arrow), else `null`; `name` its `_Name` label in
+  `ActorMsg/PouchContent.msbt` under that alias, else under its own name (`null` when neither has one); `icon` the actor
+  whose icon the game has (`UI/Tex/Icon/<icon>.bntx.zs`: its own, else its alias's), which `<Icon item={icon}>` shows,
+  or `null`; `bundle` the actors its PouchContent component says it gives with it (`BundleActor`), empty when none.
+  `null` when the game has no pack for that actor. Your own item by its id too (`:Rupee7`).
 - **`mapName(map, { language })`**: the name of the place a map is, as the game shows it to the player (`state().map`'s
   name: `KokiriForest_Child`). It is the label of the map's name in `LocationMsg/Location.msbt`, with `_MQ`, then
   `_Alternative`, then `_Child` or `_Adult` taken off its end. Failing that, it is the label of the `Banc/` folder the
@@ -986,6 +994,32 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
 - **Each answers with a Promise**, at a later frame. The first read of a table, or of a language's texts, in a session
   reads that file (some 2 MB) on a thread of Longshot's, never in your callback's time; it is then kept for the session,
   so later reads answer at the next frame. Ask in your start or in `update`, keep what you need.
+- **In a worker too** ([workers](workers.md)): a mod that builds its data from many reads (every map's placements, its
+  map pages) does it in a worker, which awaits the reads and posts the result to the mod.
+
+### A cache of what you read
+
+`read.version()` is a token of what `read` answers from: the game's build, the files the mods' layers serve (each
+enabled mod's files, its `romfs`, `romfslite` and asset patches, the content the mods made, and their order),
+Longshot's own version, and the game's language. It is 16 hex digits, made once a session (again after a dev mode's
+reload of the mods' files), and asking costs nothing. While it is the same, every read answers the same; a game update,
+another mod switched on or changed, or another language changes it. When it changes within a session (a dev mode's
+reload), what `read` kept is read again, so its answers follow the token. A mod that builds data from many reads keeps the
+data under it, and builds it again when the token changes:
+
+```ts
+import { read } from "longshot/content";
+import { global } from "longshot/storage";
+
+const version = read.version();
+const kept = global.get("checks") as { version: string; checks: Check[] } | null;
+const checks = kept?.version === version ? kept.checks : await buildChecks();   // many reads, or a worker's
+if (kept?.version !== version)
+  global.set("checks", { version, checks });
+```
+
+`global` keeps it with the mod across the player's saves ([storage](storage.md)); a cache of one save's data goes in
+`save` under the same token.
 
 In the fake game, `game.contentData({ tables: { ActorInfo: [{ __RowId: "Enemy_Octorok", ... }] }, texts: { USen: {
 "ActorMsg/Enemy.msbt": { Enemy_Octorok_Name: "Octorok" } } }, language: "en-US", components: { Enemy_Octorok: {
@@ -999,7 +1033,10 @@ top: -50, bottom: 50, floors: [] } }` is what `read.mapFrame` answers (a floor's
 mapIcon>` shows (made up: one grey, 16 x 16). A picture or an icon not given fails, as one the game has not.
 `mapParams: { InsideTheDekuTree: { MinFloor: -1, Floor: [{ name: "B1", TransY: 0, TBox: [{ InstanceID:
 "00000000000000a1", Trans: [1, 2, 3] }] }] } }` is what `read.mapParam` answers for a page, as written,
-with `page` and `file` filled in as the game's and `menu`, `capture` and `dungeon` `null` unless given. Your content module's texts (`patch`'s too), rows, component changes and changed placements are applied
+with `page` and `file` filled in as the game's and `menu`, `capture` and `dungeon` `null` unless given. `items: {
+Item_Arrow_10: { alias: "Item_Arrow", bundle: ["Item_Arrow"], icon: "Item_Arrow" } }` is what the packs say of the
+items `read.item` asks for (an actor not given has no pack: `null`), its `name` read from `texts` as the game reads
+it. Your content module's texts (`patch`'s too), rows, component changes and changed placements are applied
 over it by the game's own code, as its layers apply them: a `change()` to a placement whose `file` is the change's
 `file` and whose `id` is its placement; a new actor's `read.component` its copied actor's pack, changed, the packs made
 in the game's order. What the game refuses is refused here too: an op on a text, a fraction set into a whole number,

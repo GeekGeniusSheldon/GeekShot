@@ -316,9 +316,11 @@ fields = [
 name = "FlagsFilter"
 since = "0.1"
 options = true
-doc = """Which flags `flagsChanged` tells a listener of. Its one field must be given."""
+doc = """Which flags `flagsChanged` tells a listener of: a list of names, or the names that begin with a prefix, or \
+both. One of the fields must be given."""
 fields = [
   { name = "flags", type = "list<string>", doc = "The flags' names, each as `flags.get` takes it (a game name, or one of your mod's content flags by its id, `\":Seen\"`): 1 to 1,024 of them; a name given twice is told once." },
+  { name = "prefix", type = "string", doc = "Every flag of Longshot's name list ([flag-names.md](flag-names.md)) whose name begins with this, as a list of those names would be (`\"IsGet.\"`): 1 to 63 bytes, matching 1 to 1,024 names. A name that holds a number of the game's files (a chest's `IsTreasureBoxOpen.<id>`) is not in the list: name those in `flags`." },
 ]
 
 [[enum]]
@@ -2919,3 +2921,286 @@ phase = "acquire"
 order = 31
 payload = "PauseMenuPress"
 doc = "The player chose the button (A, or a click)."
+
+# ---- longshot/map: the map screens, the mods' marker layers, the game's own icons and the map cursor
+# (api::services::map over game_core::map; docs/modding/map.md)
+
+[[enum]]
+name = "MapKind"
+since = "0.1"
+doc = "Which of the game's map screens."
+values = [
+  { name = "pause", doc = "The pause menu's map page, in its area or its world view." },
+  { name = "minimap", doc = "The minimap in the HUD." },
+]
+
+[[enum]]
+name = "MapView"
+since = "0.1"
+doc = "What a map screen shows."
+values = [
+  { name = "area", doc = "One area's page (where the icons are). The minimap always shows its area." },
+  { name = "world", doc = "The pause map's world page." },
+]
+
+[[record]]
+name = "MapScreen"
+since = "0.1"
+doc = "A map screen as it is this frame."
+fields = [
+  { name = "kind", type = "MapKind", doc = "Which screen." },
+  { name = "page", type = "string", doc = "The map page loaded into it, as the game's maps file names it (`\"Field\"`, a dungeon's page; what `content.read.mapParam` reads); empty while none is." },
+  { name = "floor", type = "int?", doc = "The floor shown, for a page with floors (a dungeon's, from its lowest); null for one without." },
+  { name = "view", type = "MapView", doc = "Its area page or the world page." },
+  { name = "open", type = "bool", doc = "Drawn now: the pause map's page is up, or the minimap is on the HUD." },
+]
+
+[[record]]
+name = "MapChange"
+since = "0.1"
+doc = "What `map.changed` carries: a map screen as it is now, and as it was before the change."
+fields = [
+  { name = "kind", type = "MapKind", doc = "Which screen." },
+  { name = "page", type = "string", doc = "Its page now (empty: none loaded)." },
+  { name = "floor", type = "int?", doc = "Its floor now, null for a page without floors." },
+  { name = "view", type = "MapView", doc = "Its view now." },
+  { name = "open", type = "bool", doc = "Drawn now." },
+  { name = "was", type = "MapScreen?", doc = "The screen as it was before, null the first time it is seen." },
+]
+
+[[record]]
+name = "MapScreenOptions"
+since = "0.1"
+options = true
+doc = "Which map screen a read is about."
+fields = [
+  { name = "kind", type = "MapKind", doc = "The screen; left out, the pause map while it is open, else the minimap." },
+]
+
+[[record]]
+name = "MapPage"
+since = "0.1"
+doc = "A map page and floor."
+fields = [
+  { name = "page", type = "string", doc = "The page, as the maps file names it." },
+  { name = "floor", type = "int?", doc = "The floor, for a page with floors; else null." },
+]
+
+[[record]]
+name = "PageAtOptions"
+since = "0.1"
+options = true
+doc = "Where `pageAt` looks."
+fields = [
+  { name = "map", type = "string", doc = "The map the position is in (`GameState.map`'s name); left out, the map loaded now." },
+]
+
+[[record]]
+name = "MapLayerOptions"
+since = "0.1"
+options = true
+doc = "A marker layer's place among the layers."
+fields = [
+  { name = "order", type = "int", doc = "Lower draws first, under the others (ties by the mods' load order, then the layer's name); left out, 0." },
+]
+
+[[record]]
+name = "MapAt"
+since = "0.1"
+doc = "A point of a map page: the world's X and Z on it."
+fields = [
+  { name = "page", type = "string", doc = "The page." },
+  { name = "xz", type = "list<number>", doc = "`[x, z]`: the world's X and Z, in metres, as the game keeps its own icons' spots (the page's picture is moved over them by its frame, `content.read.mapFrame`)." },
+]
+
+[[record]]
+name = "MapPoint"
+since = "0.1"
+doc = "A point of a map page, with its floor: what is under a point of the screen."
+fields = [
+  { name = "page", type = "string", doc = "The page." },
+  { name = "xz", type = "list<number>", doc = "`[x, z]` on the page, as `MapAt.xz`." },
+  { name = "floor", type = "int?", doc = "The floor shown, for a page with floors; else null." },
+]
+
+[[enum]]
+name = "GameIconKind"
+since = "0.1"
+doc = "A kind of the game's own map icons."
+values = [
+  { name = "chest", doc = "A treasure chest." },
+  { name = "skull", doc = "A Gold Skulltula's sign." },
+  { name = "heart", doc = "A Piece of Heart or a Heart Container." },
+  { name = "boss", doc = "A dungeon's boss room." },
+  { name = "tablet", doc = "A warp's tablet, or a place's sign the player can travel to." },
+  { name = "facility", doc = "A place's facility: a shop, a house, a well, an entrance." },
+  { name = "other", doc = "Any other icon of the game's." },
+]
+
+[[record]]
+name = "GameIcon"
+since = "0.1"
+doc = "One of the game's own icons on a map page, as the page was last loaded."
+fields = [
+  { name = "kind", type = "GameIconKind", doc = "Its kind." },
+  { name = "placement", type = "string?", doc = "The placement it is of, 16 hex digits (`content.read.placements`' `id`, `items.checked`'s), when it is of one; else null." },
+  { name = "at", type = "MapAt", doc = "Where it is on its page." },
+  { name = "floor", type = "int?", doc = "Its floor, for a page with floors; null for one without, or an icon of every floor." },
+  { name = "shown", type = "bool", doc = "The game shows it now (after the overrides)." },
+  { name = "done", type = "bool", doc = "The game draws it as done (a chest opened, a Piece of Heart taken)." },
+]
+
+[[enum]]
+name = "MapShow"
+since = "0.1"
+doc = "How an override shows the game's icons."
+values = [
+  { name = "game", doc = "As the game decides (the compass, the map, what was seen): the override let go." },
+  { name = "always", doc = "Always, whether the game would show it or not." },
+  { name = "never", doc = "Never." },
+]
+
+[[record]]
+name = "MapOverrideOptions"
+since = "0.1"
+options = true
+doc = "What `map.override` does to the icons it selects, or to the counters."
+fields = [
+  { name = "show", type = "MapShow", doc = "Whether they show: `always`, `never`, or `game`, as the game decides (the override's show let go). Left out, `game`." },
+  { name = "done", type = "bool", doc = "Their done look forced on or off; left out, as the game draws it." },
+  { name = "totals", type = "bool", doc = "With `\"counters\"`: the area's chest and Gold Skulltula counters show the totals there are as well as those found (`3/7`); false, the game's own count." },
+]
+
+[[record]]
+name = "ScreenPoint"
+since = "0.1"
+doc = "A point of the screen, in the HUD's pixels (as `ui.screen()` measures the screen), from its top left."
+fields = [
+  { name = "x", type = "number", doc = "From the left." },
+  { name = "y", type = "number", doc = "From the top." },
+]
+
+[[record]]
+name = "MarkerAtOptions"
+since = "0.1"
+options = true
+doc = "How far `markerAt` looks."
+fields = [
+  { name = "radius", type = "number", doc = "In HUD pixels, 0 to 256; left out, 24." },
+]
+
+[[enum]]
+name = "MapTargetKind"
+since = "0.1"
+doc = "What a point of the pause map, or its cursor, is on."
+values = [
+  { name = "none", doc = "Nothing." },
+  { name = "marker", doc = "One of the mod's own markers: `layer`, `id` and `data` say which." },
+  { name = "other", doc = "Another mod's marker (which one is that mod's to know)." },
+  { name = "game", doc = "One of the game's own icons: `game` says which." },
+]
+
+[[record]]
+name = "MapTarget"
+since = "0.1"
+doc = "What a point of the pause map, or its cursor, is on."
+fields = [
+  { name = "target", type = "MapTargetKind", doc = "The mod's own marker, another mod's, one of the game's icons, or nothing." },
+  { name = "layer", type = "string?", doc = "The mod's marker's layer, by its name; else null." },
+  { name = "id", type = "string?", doc = "The mod's marker's id; else null." },
+  { name = "data", type = "value", doc = "The mod's marker's `data`, as it gave it; else null." },
+  { name = "game", type = "GameIcon?", doc = "The game's icon; else null." },
+]
+
+[[record]]
+name = "MapCursorOptions"
+since = "0.1"
+options = true
+doc = "How the map cursor moves."
+fields = [
+  { name = "snap", type = "bool", doc = "It jumps to the nearest marker or icon in the direction the stick points, rather than gliding over the page; left out, true." },
+]
+
+[[handle]]
+name = "MapLayer"
+since = "0.1"
+release = "dispose"
+doc = """A layer of the mod's markers on the map screens (`map.layer`): drawn over the game's icons, in the layers' \
+order. Its markers are kept by the game, which draws them each frame with no script running: set them when they \
+change, not each frame. Disposed (`dispose()`, a `using` block's end, the mod's stop), its markers go with it."""
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """Replaces the layer's markers with these, matched by `id`: a marker whose id was there already is changed in \
+place (its handle, from `add`, stays good), one that was not is added, and one left out is taken away (its handle \
+stale). The whole list is checked before anything changes: a marker that is not one (a duplicate id, a page or icon \
+that is no name, a file outside the mod's folder) is an ArgumentError, and past 512 markers on one page (every \
+mod's layers together) or 16 PNGs of the mod's layers, a LimitError. A marker on a page the game has no map of is kept and drawn nowhere."""
+ts = "set(markers: readonly import(\"longshot/map\").MapMarkerSpec[]): void"
+params = [{ name = "markers", type = "value", doc = "The markers, each a `MapMarkerSpec`; `[]` clears the layer." }]
+throws = ["LimitError"]
+
+[[handle.function]]
+name = "clear"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = "Takes every marker of the layer away (their handles stale); the layer stays, empty."
+
+[[handle.function]]
+name = "dispose"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Takes the layer and its markers away. A second dispose does nothing."
+
+[[handle]]
+name = "MapMarker"
+since = "0.1"
+release = "dispose"
+doc = """One marker of a layer (`layer.add`). It lives until it is disposed, its layer leaves it out of a `set`, the \
+layer is cleared or disposed, or the mod stops."""
+
+[[handle.function]]
+name = "set"
+since = "0.1"
+permission = "map.draw"
+contexts = ["mod"]
+doc = """Changes the marker: the fields given replace its own, the others stay (`marker.set({ state: "done" })`). \
+Checked as `add` checks a marker; its `id` cannot change."""
+ts = "set(changes: import(\"longshot/map\").MapMarkerChanges): void"
+params = [{ name = "changes", type = "value", doc = "Some of a `MapMarkerSpec`'s fields, without `id`." }]
+throws = ["LimitError"]
+
+[[handle.function]]
+name = "dispose"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Takes the marker off its layer. A second dispose does nothing."
+
+[[enum]]
+name = "GameFlagKind"
+since = "0.1"
+doc = "What kind of flag the game keeps under a name (`game.flags.kind`); flag-names.md's kinds are the same, shortened (`bool`, `int`...)."
+values = [
+  { name = "boolean", doc = "A switch (`bool`): `get` reads 0 or 1." },
+  { name = "integer", doc = "A signed 32-bit counter (`int`): `get` reads it." },
+  { name = "natural", doc = "An unsigned 32-bit number (`uint`): `get` reads it." },
+  { name = "enumeration", doc = "One of a list of names (`enum`): `get` reads its value's hash, `enumValue` its name." },
+  { name = "floatingPoint", doc = "A number with a fraction (`float`), which the API does not read." },
+  { name = "text", doc = "A text (`string`): `text` reads it." },
+  { name = "boolExp", doc = "A rule over other flags that the game never stores (`boolexp`): `evaluate` works it out." },
+]
+
+[[record]]
+name = "NaviSayOptions"
+since = "0.1"
+options = true
+doc = "When Navi says a line."
+fields = [
+  { name = "ifIdle", type = "bool", doc = "Only when she is saying nothing else (nothing is queued, and the call returns false otherwise); left out, false: her line now cuts what she was saying." },
+]

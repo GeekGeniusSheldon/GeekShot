@@ -138,7 +138,7 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
         return u;
     }
     let hidden = HUD_HIDDEN.load(Ordering::Relaxed);
-    if vtable != crate::layout::MAP_SCREEN_VTABLE {
+    if !game_core::map::is_map_vtable(vtable) {
         if (hidden && is_gameplay_hud_screen(vtable)) || (by_a_mod && mod_hides(screen, vtable)) {
             u.collapsed = collapse_projection(screen).map(|saved| (screen, saved));
         }
@@ -201,6 +201,8 @@ mod tests {
     static MOD_SWITCH: Mutex<()> = Mutex::new(());
 
     const MAP: u64 = 0x9100_0000;
+    /// UIMapMenuScreen's vtable, as the location `minimap.class` names it in these tests.
+    const MAP_SCREEN_VTABLE: u64 = 0x84c0_8300;
 
     /// The map screen, as the minimap or the pause menu's map, its two projections as the game has them; and the 2D
     /// layer a mod's `hideGameHud` hides, with the game's action that hides it, on a guest thread.
@@ -211,8 +213,9 @@ mod tests {
         fake::reset();
         locations::reset();
         fake::map(MAP, 0x3000);
-        fake::write_u64(MAP, layout::MAP_SCREEN_VTABLE);
-        fake::write(MAP + layout::MAP_IS_MINIMAP.offset(), &[u8::from(minimap)]);
+        locations::set(Location::minimap_class, MAP_SCREEN_VTABLE);
+        fake::write_u64(MAP, MAP_SCREEN_VTABLE);
+        fake::write(MAP + game_core::layout::map::SCREEN_IS_MINIMAP.offset(), &[u8::from(minimap)]);
         for (i, v) in layout::HUD_PROJECTION_SCALES.into_iter().zip([0.5f32, 0.9, 0.5, -0.9]) {
             fake::write_u32(MAP + layout::HUD_PROJECTION + 4 * i, v.to_bits());
         }

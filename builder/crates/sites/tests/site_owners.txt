@@ -11,7 +11,8 @@
 # camera.update, 2026-12-04; the sound stop queue's lock (sound.stopQueueAdd, #3455) after sound.systemUpdate, 2026-12-07; the sound system's held
 # update (sound.systemHeld) after sound.systemUpdate, 2026-12-09; camera.followSpeed (#3618) after navi.turnHeading, 2026-12-08;
 # the model LOD coefficient's readers (lod.modelCoefRead1-8, #3929) in place of its stores (lod.modelStartCoefDocked and
-# lod.modelStartCoefHandheld), 2026-12-12.
+# lod.modelStartCoefHandheld), 2026-12-12; the map screens' map.* sites and navi.voiceTick (game_core::map) after
+# pauseButtons.gone, 2026-12-13.
 
 text.letterStep	system/text
 opening.request	core
@@ -38,6 +39,27 @@ pauseButtons.screen	core
 pauseButtons.page	core
 pauseButtons.state	core
 pauseButtons.gone	core
+map.pageSetup	core
+map.pageLoaded	core
+map.iconUpdate	core
+map.placeListSize	core
+map.placeListCount	core
+map.placeSlotsSize	core
+map.placeSlotsSizeOther	core
+map.placeSlotsCount	core
+map.slotNamesSize	core
+map.slotNamesSizeOther	core
+map.slotNamesCount	core
+map.chestShown	core
+map.chestDone	core
+map.bossShown	core
+map.tabletsShown	core
+map.minimapTicks	core
+map.totals	core
+map.totalsOther	core
+map.totalsThird	core
+map.placeBadges	core
+navi.voiceTick	core
 menu.guideSet	core
 menu.pauseGuideSet	core
 text.boxDraw	core

@@ -316,7 +316,7 @@ mod tests {
         s.mod_starting(&main, &lib_id, &lib, &Grants::default(), false);
         s.mod_starting(&main, &app_id, &app, &Grants::default(), false);
         s.set_resolved(vec![(lib_id.clone(), lib), (app_id.clone(), app)]);
-        let workers: crate::worker::WorkerServices = Arc::new(|_, _| {
+        let workers: crate::worker::WorkerServices = Arc::new(|_, _, _| {
             Box::new(Services::for_tests(Arc::new(MemDisk::new()))) as Box<dyn api::bindings::ApiServices>
         });
         let mut host = QuickJsHost::new(crate::NATIVES, Box::new(ServiceHooks), workers);

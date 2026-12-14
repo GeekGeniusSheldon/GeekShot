@@ -283,6 +283,12 @@ impl QuickJsHost {
         self.pool.settle(limit)
     }
 
+    /// The workers' turns run only in [`Self::workers_settle`] (a fake game's, `mod test`, between its frames): a
+    /// worker's answer is there at the same frame every run, not a frame early when its threads happen to be quick.
+    pub fn workers_hold(&self) {
+        self.pool.hold();
+    }
+
     /// The control bridge's `mod_eval` started in mod `id`: its serial, or why not.
     pub fn eval_start(
         &mut self,

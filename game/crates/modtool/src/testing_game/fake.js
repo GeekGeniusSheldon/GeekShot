@@ -705,6 +705,9 @@
        *  point } (x and y target px; point its world point, offset included; not visible: behind the camera, too far,
        *  off the picture). */
       worlds: () => call("ui.worlds"),
+      /** The map screens up ({ clip, round, alpha, cursor }: clip target px; null while down) and each map root: the
+       *  map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y }, target px). */
+      maps: () => call("ui.maps"),
       /** A window by its title (open or closed by the player), or null. */
       window: (title) => call("ui.windows").find((w) => w.title === title) ?? null,
       /** The player presses a window's close box (a window as windows() gives it, or its title). */
@@ -857,6 +860,36 @@
       get rumbles() { return call("rumbles"); },
     });
     // (each returns itself, for chaining: game.menu.declare(...).open())
+    // The map screens (game/crates/modtool/src/testing_game/map.rs): a page's map space is the world's x and z; the
+    // pause map draws it from (640, 360) at 1 pixel a metre, the minimap from (1180, 140) at a quarter.
+    const map = Object.freeze({
+      /** The pause map opens on a page ({ floor, view: "area" | "world", origin: [x, y], scale }); null: it closes */
+      open(page, options) { call("mapOpen", { page: page ?? null, options: options ?? {} }); return map; },
+      close() { call("mapOpen", { page: null }); return map; },
+      /** The minimap shows a page ({ floor, origin, scale }); null: it is hidden */
+      minimap(page, options) { call("mapMinimap", { page: page ?? null, options: options ?? {} }); return map; },
+      /** A page's floors and the game's icons on it: { floors: [n], icons: [{ kind, xz, placement?, floor?, shown?,
+       *  done? }] } */
+      page(page, options) { call("mapPage", { page, options: options ?? {} }); return map; },
+      /** What pageAt answers, by map: { [map | "*"]: { page, floor? } } */
+      places(p) { call("mapPlaces", p ?? {}); return map; },
+      /** Every marker the mods' layers hand the game: { layer, order, id, page, xz, floor, icon, done, state, pause,
+       *  minimap, scale }, an icon { game } or { texture } */
+      get markers() { return call("mapMarkers"); },
+      /** The overrides of the game's icons: { icons: [{ kind | placement, show, done }], totals } */
+      get overrides() { return call("mapOverrides"); },
+      /** The cursor: { on, snap, at: { x, y } | null } */
+      get cursor() { return call("mapCursor"); },
+      /** The player moves the cursor there: focused is told at the next frame when what it is on changed */
+      moveCursor(point) { call("mapMoveCursor", point); return map; },
+      /** The player chooses what the cursor is on: chosen at the next frame (false: on nothing, nothing told) */
+      choose() { return call("mapChoose"); },
+      /** Navi's lines from now on */
+      naviLines(lines) { call("naviLines", lines ?? []); return map; },
+      /** What Navi was asked to say: [{ line, ifIdle }] */
+      get naviSaid() { return call("naviSaid"); },
+    });
+
     const menu = Object.freeze({
       declare(decls) { call("menuDeclare", decls ?? []); return menu; },
       /** Every Insert menu row the system mods declare, in declare's shape: { mod, key, kind, label, page, section,
@@ -946,6 +979,8 @@
       /** The Insert menu as the renderer declares it (longshot/settings-host): declarations, rows, texts, whether it is
        *  open, and what the mod asked ("set <key> <value>", "press <key>", "text <key> <text>") */
       get menu() { return menu; },
+      /** The map screens (longshot/map): pages opened, the mods' markers as drawn, the cursor, Navi's lines */
+      get map() { return map; },
       /** The Mods tab (longshot/mods-host): put(tab) gives it, edits() what the mod asked since the last look */
       get modsTab() { return modsTab; },
       /** The game started again for this mod (a new session: a new world, every permission granted, the mod

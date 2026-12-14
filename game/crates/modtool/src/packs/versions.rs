@@ -46,7 +46,14 @@ pub(super) fn current(cx: &BuilderCx<'_>, version: Option<&str>) -> Value {
     });
     let features = api::services::features::present(
         true,
-        api::services::host::Drawn { prompts: true, effects: true, world: true, models: true, programs: true },
+        api::services::host::Drawn {
+            prompts: true,
+            effects: true,
+            world: true,
+            models: true,
+            programs: true,
+            map: false,
+        },
     );
     json!({"version":version.or(local.as_deref()).unwrap_or("main"),"api":api::bindings::API_VERSION,"features":features,"system_mods":systems(),"game_build":game_files::checks::SUPPORTED_BUILD})
 }

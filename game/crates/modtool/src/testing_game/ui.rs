@@ -45,6 +45,8 @@ struct Inner {
     batches: std::collections::HashMap<String, (u64, J)>,
     /// Each World root's place as the main thread last told it (none: not shown), by its mod's serial and its id.
     worlds: std::collections::HashMap<(u32, u32), Option<game_ui::core::WorldPlace>>,
+    /// The maps and their roots' and anchors' places as the main thread last told them (`game.ui.maps`).
+    map: Arc<game_ui::map::MapFrame>,
     /// Where the test last put the pointer on the picture (a hover, a press, a drag, the wheel; none: off it, or never
     /// put): where `game.ui.wheel(null)` turns the wheel. A frame's own present moves no pointer.
     pointer: Option<[f32; 2]>,
@@ -68,6 +70,7 @@ impl Default for Inner {
             theme_resets: 0,
             batches: std::collections::HashMap::new(),
             worlds: std::collections::HashMap::new(),
+            map: Arc::default(),
             pointer: None,
             wheel: None,
         }
@@ -121,6 +124,9 @@ impl UiSink for FakeUi {
             if let Msg::World { mod_serial, id, place } = &m {
                 g.worlds.insert((*mod_serial, *id), *place);
             }
+            if let Msg::Map(f) = &m {
+                g.map = Arc::clone(f);
+            }
             g.core.apply(m);
         });
     }
@@ -150,7 +156,12 @@ impl FakeUi {
                 draw(g, f);
             }
             // (compact: the setting flipped, the menu's page laid out so from the next present, as the game's)
-            let asks = g.core.output().compacts;
+            let first = g.core.output();
+            let asks = first.compacts;
+            // (the pause map's pointer, wheel and click no mod's control took: the built-in cursor's, as the game feeds it)
+            if let Some(m) = first.map_cursor {
+                game_core::map::cursor_input(m.mouse, m.wheel, m.click);
+            }
             if asks.wrapping_sub(g.compacts) % 2 == 1 {
                 g.compact = !g.compact;
             }
@@ -503,6 +514,55 @@ impl FakeUi {
                     })
                     .collect();
                 J::Array(out)
+            })),
+            // (the map screens up and the map roots on them, as the main thread placed them this frame: each view's clip
+            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden))
+            "maps" => Ok(with(|g| {
+                let size = [SIZE[0] as f32, SIZE[1] as f32];
+                let view = |i: usize| {
+                    g.map.views[i].map(|v| {
+                        let c = game_ui::map::to_px(v.clip, size);
+                        json!({ "clip": { "x": c[0], "y": c[1], "width": c[2] - c[0], "height": c[3] - c[1] },
+                            "round": v.round, "alpha": v.alpha,
+                            "cursor": v.cursor.map(|c| json!({ "x": c[0] * size[0], "y": c[1] * size[1] })) })
+                    })
+                };
+                let tree = g.core.tree();
+                let roots: Vec<J> = tree
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|r| r["surface"] == "map")
+                    .map(|r| {
+                        let key = (r["mod"].as_u64().unwrap_or(0) as u32, r["root"].as_u64().unwrap_or(0) as u32);
+                        let on = g
+                            .map
+                            .roots
+                            .get(&key)
+                            .map(|v| if *v == game_ui::map::view::PAUSE { "pause" } else { "minimap" });
+                        // (this root's own anchors: the nodes of its tree, not its mod's other roots')
+                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>) {
+                            if let Some(id) = n["id"].as_u64() {
+                                out.insert(id);
+                            }
+                            for c in n["children"].as_array().into_iter().flatten() {
+                                ids(c, out);
+                            }
+                        }
+                        let mut mine = std::collections::BTreeSet::new();
+                        ids(&r["node"], &mut mine);
+                        let anchors: Vec<J> = g
+                            .map
+                            .anchors
+                            .range((key.0, 0)..=(key.0, u32::MAX))
+                            .filter(|((_, node), _)| mine.contains(&u64::from(*node)))
+                            .map(|((_, node), p)| json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1] }))
+                            .collect();
+                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors })
+                    })
+                    .collect();
+                json!({ "pause": view(0), "minimap": view(1), "roots": roots })
             })),
             // (the player on a window: its close box pressed; its title bar dragged by { dx, dy }; its grip by them)
             "close" | "move" | "resize" => {
