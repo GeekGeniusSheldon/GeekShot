@@ -439,7 +439,11 @@ new values for their params, by the flow's own event names, so the mod ships no 
   The event is written again pointing at its new values (the game's own stay in the file, unused by it).
 - An event is named by its name in the flow (`"Event171"`) or by an `id` an op before it in the same patch gave. Each op's
   `id` is the mod's own (a letter, then letters and digits, at most 24); its event's name in the flow is the mod's name,
-  a `.` and the id, so two mods' ids never meet.
+  a `.` and the id, so two mods' ids never meet. The ops apply in order, so an op that names the id of an op after it
+  (a `next` that points down the list) names none of the patch's events yet when it is applied: when the flow has no
+  event of that name, it is left out, so put the op it names first. When the flow has one, the op goes to the flow's
+  event, and moving the later op first would change that. `Longshot.exe mod check` warns of such an op
+  ([tools](tools.md#check)).
 - A `branch` may not route to itself: when `then`, followed by each event's `next` and by every case of a switch or subflow switch and a fork's
   branches (this patch's checks, an earlier patch's, the flow's own), comes to `before`, that link now goes to the check, and the event would loop forever (the game aborts). Such a check is refused, and the log names the event
   that goes back to `before`. The usual slip is an `action` whose `next` is the `before` of the branch that leads to it:

@@ -179,6 +179,11 @@ The mod as the game would take it, without running it:
 - its images (PNG, as the game decodes them), its glTF models, and its animation files, each made again from the glTF
   beside it so it is the mod's own ([assets](assets.md));
 - its own hook sites (`sites.toml`), by the builder's reader of them;
+- its [typed patches](files.md#typed-patches-changing-keys-not-whole-files) (`patches/`), each read as the game reads
+  it (a file under `node_modules`, which a package leaves out, as a warning); in an
+  [event flow patch](files.md#event-flows), a warning for an op that names an id only a later op gives (the ops apply in
+  order, so the game leaves it out unless the flow has an event of that name). What needs the game's own file (its
+  keys, a flow's events) the game checks as it applies the patch;
 - that it holds no [`data`](#data) output;
 - with `--types`: the API's types written (as `types` writes them) and TypeScript 7's `tsgo --noEmit -p <folder>` run,
   the mod's own (`node_modules/.bin`) else the PATH's. Without tsgo it says so and exits 77.
