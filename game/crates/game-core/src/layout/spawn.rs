@@ -92,7 +92,9 @@ pub const CALL_BELOW_STACK: u64 = 0x100;
 pub const F_PLAY_CLOCK: u32 = 0xe573_f564;
 /// Bool: a save is being loaded.
 pub const F_LOADING: u32 = 0xf5de_ef0a;
-/// Bools: a scene change is in progress (#68's transition flags, not saved).
+/// Bools: a scene change is in progress (#68's transition flags, not saved). The second hash is in neither build's
+/// image, neither as an instruction's immediate nor as a data word, so the flag manager has never registered it: a
+/// read of it answers not-found and the host's own default applies on both builds.
 pub const F_TRANSITIONS: [u32; 4] = [0x9a95_06e7, 0xf863_3c7f, 0xf969_89b6, 0xe19d_fdd6];
 
 // ---- a despawn's respawn record ----

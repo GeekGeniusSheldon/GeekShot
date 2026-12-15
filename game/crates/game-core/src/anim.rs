@@ -83,7 +83,7 @@ pub struct Features {
 /// What this build offers (`game_anim_features`). Any thread.
 #[must_use]
 pub fn features() -> Features {
-    let build = host_sys::info::build_id() == layout::BUILD;
+    let build = crate::layout::holds_for(&host_sys::info::build_id());
     Features {
         read: build,
         hook: build && game_sites::placed("actors.animPlay"),
@@ -1331,6 +1331,21 @@ mod tests {
         assert_eq!(mem::read::<u64>(a, 0), Some(a + 8), "the holder points at its text");
         assert_eq!(intern(&main, "a b"), Err(NameError::Invalid));
         assert!(name_ok("Face_Eye_Blink") && !name_ok("") && !name_ok(&"x".repeat(64)));
+    }
+
+    /// The gate is the build, not the site: both builds whose layout was checked get the animation reads, and a
+    /// build nobody read gets none.
+    #[test]
+    fn the_animation_reads_are_offered_on_every_checked_build() {
+        let _ = anim_world();
+        for build in crate::layout::BUILDS {
+            fake::set_build("test", build);
+            let f = features();
+            assert!(f.read && f.hook && f.rate && f.ask, "{build}: the animation reads");
+        }
+        fake::set_build("test", "another build");
+        let f = features();
+        assert!(!(f.read || f.hook || f.rate || f.ask), "a build nobody read: nothing offered");
     }
 
     #[test]

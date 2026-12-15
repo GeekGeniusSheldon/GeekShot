@@ -3,6 +3,10 @@
 //!
 //! Read from the lifted code of build e0f3ccfa (docs/dev/reference/actors.md#posing):
 //!
+//! Every constant below was read again from the lifted code of build b2881798 on 2026-12-15: the same
+//! displacement on the same role-matched function in both builds, [`MODEL_WORLD`], [`BONE_NAME`] and
+//! [`NO_PARENT`] included.
+//!
 //! - a skeleton object (the site `actors.pose`'s x0) holds its resource at +0, its bones' local transforms at +0x18
 //!   (96 bytes a bone) and their world matrices at +0x20 (64 bytes a bone). Its step makes each bone's world matrix
 //!   from its parent's and its local transform, in the array's order (a parent before its children);

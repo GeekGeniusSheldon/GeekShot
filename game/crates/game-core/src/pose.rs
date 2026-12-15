@@ -89,7 +89,7 @@ pub struct Features {
 /// What this build offers (`game_pose_features`). Any thread.
 #[must_use]
 pub fn features() -> Features {
-    let build = host_sys::info::build_id() == layout::BUILD;
+    let build = crate::layout::holds_for(&host_sys::info::build_id());
     Features { pose: build && game_sites::placed("actors.pose"), hold: build && game_sites::placed("actors.hold") }
 }
 
@@ -1055,6 +1055,18 @@ mod tests {
         fake::set_build("test", "another build");
         let mut p = Poser::new();
         assert!(!p.hold(actor(0), true) && p.bones(actor(0)).is_none());
+    }
+
+    /// Both builds whose skeleton layout was checked pose; a build nobody read poses nothing.
+    #[test]
+    fn both_checked_builds_pose() {
+        let _ = pose_world();
+        for build in crate::layout::BUILDS {
+            fake::set_build("test", build);
+            let mut p = Poser::new();
+            assert!(p.hold(actor(0), true), "{build}: the hold site is ours");
+            assert!(p.hold(actor(0), false), "{build}: and let go again");
+        }
     }
 
     #[test]

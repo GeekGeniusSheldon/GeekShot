@@ -90,7 +90,7 @@ pub struct SpawnFeatures {
 /// What this build offers.
 #[must_use]
 pub fn features() -> SpawnFeatures {
-    let on = host_sys::info::build_id() == layout::BUILD && ROUTINES.iter().all(|l| l.func().is_some());
+    let on = crate::layout::holds_for(&host_sys::info::build_id()) && ROUTINES.iter().all(|l| l.func().is_some());
     SpawnFeatures { spawn: on, despawn: on }
 }
 
@@ -1292,6 +1292,20 @@ mod tests {
         assert_eq!(gate(&GateIn { clock_age_ms: CLOCK_MS, ..open }), Gate::Held);
         assert_eq!(gate(&GateIn { event: Some(true), ..open }), Gate::Held);
         assert_eq!(gate(&GateIn { event: None, ..open }), Gate::Held, "no event manager: nothing done");
+    }
+
+    /// Both builds whose spawner layout was checked make and take away actors; a build nobody read does neither.
+    #[test]
+    fn both_checked_builds_spawn() {
+        let _ = spawn_world();
+        for build in crate::layout::BUILDS {
+            fake::set_build("t", build);
+            let f = features();
+            assert!(f.spawn && f.despawn, "{build}: the spawner");
+        }
+        fake::set_build("t", "another build");
+        let f = features();
+        assert!(!f.spawn && !f.despawn, "a build nobody read: nothing offered");
     }
 
     /// The gate as Link's update reads it: the play clock (a UInt flag of GameDataMgr) ticking, and EventMgr's event
