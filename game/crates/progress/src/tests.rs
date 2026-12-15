@@ -880,15 +880,15 @@ fn marking_a_big_poe_done_bottles_one_and_leaves_the_sale_to_the_game() {
     }
 }
 
-/// Marking the Poe Collector's quest moves his steps on and gives no points (#3912, the review's F2): the points are
-/// the Big Poes sold, and 100 with none sold would read Big Poe 1 done.
+/// Marking the Poe Collector's quest moves his steps on to `Complete` with the points the game has there, all ten Big
+/// Poes' 1000 (#4004): never one sale's 100 with none sold, which would read Big Poe 1 done (#3912, its review's F2).
 #[test]
-fn marking_the_poe_collector_gives_no_points() {
+fn marking_the_poe_collector_gives_all_ten_sales_points() {
     let item = shipped().items.into_iter().find(|i| i.id == "quest.market.the_poe_collector").unwrap();
     let d = complete(&poe_save(0, &[], &["Empty"]), &item).unwrap();
     assert!(item.done(&Save::read(&d).unwrap()));
-    assert_eq!(Save::read(&d).unwrap().values[&value("GhostShop_CouponNum").unwrap()], 0);
-    assert_eq!(poes_done(&d), [0u32; 0], "no Big Poe done");
+    assert_eq!(Save::read(&d).unwrap().values[&value("GhostShop_CouponNum").unwrap()], 1000);
+    assert_eq!(poes_done(&d), (1..=10).collect::<Vec<u32>>(), "all ten Big Poes done");
 }
 
 /// A `tally N F1,F2,…` effect sets the first flags of its list that are not set yet, in its order, until N of them are:
@@ -985,4 +985,16 @@ fn a_big_poe_marked_over_sparse_flags_counts_one_more() {
         Ok((vec![1, 2], vec![1, 0, 1, 0, 0, 0, 0, 0, 0, 0])),
         "Big Poe 2 over the third's flag and 100 points"
     );
+}
+
+#[test]
+fn the_poe_collector_quest_marks_all_ten_sales_not_one() {
+    let (step, points) = ("Step_SubEvent_GhostShop", "GhostShop_CouponNum");
+    // the game reaches Complete only at 1000 points (ten Big Poes sold), never at one sale's 100
+    for from in [0, 100, 500] {
+        let start = if from == 0 { "NotReady" } else { "Playing" };
+        let v = marked("quest.market.the_poe_collector", &[(points, from), (step, value(start).unwrap())]).unwrap();
+        assert_eq!(v[&value(points).unwrap()], 1000, "from {from} points");
+        assert_eq!(v[&value(step).unwrap()], value("Complete").unwrap());
+    }
 }
