@@ -313,3 +313,32 @@ fn ultrawide_on_is_the_screens_shape_as_the_aspect_ratio_has_it() {
     assert!(o.follows_screen((1920, 1080), true));
     assert!(o.follows_screen((3440, 1440), false));
 }
+
+/// A size offered and its picture.
+type Listed = ((u16, u16), (u16, u16));
+
+/// Each size offered and its picture, Custom left out.
+fn pictures(o: &Output) -> Vec<Listed> {
+    let mut c = LsCapabilities::default();
+    o.capabilities(&mut c);
+    c.sizes().iter().filter(|z| z.custom == 0).map(|z| ((z.w, z.h), (z.picture_w, z.picture_h))).collect()
+}
+
+#[test]
+fn a_headsets_pictures_take_an_eyes_shape_and_its_sizes_stay() {
+    // (a 0.9 display, Monitor's shape: with the VR Headset row on, 2560 x 1440 makes the 1296 x 1440 picture the run
+    // makes; a screen's stays 2560 x 1440, none narrower than 5:4. The sizes offered are the same)
+    let list = |headset: bool| {
+        let start = Start { headset, ultrawide: true, size: (2560, 1440), ..Start::default() };
+        pictures(&Output::new(
+            start,
+            Screens { modes: Vec::new(), window: Some((1296, 1440)), main: Some((1296, 1440)) },
+        ))
+    };
+    let (eye, screen) = (list(true), list(false));
+    let sizes = |l: &[Listed]| l.iter().map(|z| z.0).collect::<Vec<_>>();
+    assert_eq!(sizes(&eye), sizes(&screen));
+    let at = |l: &[Listed]| l.iter().find(|z| z.0 == (2560, 1440)).map(|z| z.1);
+    assert_eq!(at(&eye), Some((1296, 1440)));
+    assert_eq!(at(&screen), Some((2560, 1440)));
+}

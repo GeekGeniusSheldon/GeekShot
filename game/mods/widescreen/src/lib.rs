@@ -1,10 +1,10 @@
 //! Widescreen UI, a system mod (`system/widescreen`): the game's picture at the screen's shape, the HUD laid out for
 //! it, and the menus kept in the middle 16:9 or extended to the screen's edges (ported from
 //! `host/hos_wide_ui.c` and the widescreen part of `host/hos_main.c`). Its rows are the Gameplay tab's Ultrawide
-//! menus, HUD layout and the HUD's Custom placement ([`settings`]).
+//! menus, HUD layout and the HUD's Custom placement, and the HUD area's hidden rows ([`settings`]).
 //!
-//! - [`picture`]: the picture for the screen's shape, set by the host's start ([`set_picture`]), and the values the
-//!   sites read;
+//! - [`picture`]: the picture for the screen's shape, set by the host's start ([`set_picture`]), its HUD area
+//!   ([`hud_area`], from the two hidden rows), and the values the sites read;
 //! - [`sites`]: the hook sites `wide.*` and `ui.*`, over [`crate::wide`]'s register logic;
 //! - [`ui`], [`panes`], [`names`], [`hud`]: the HUD's planner (each present, [`present`]) and the game threads' side
 //!   of it;
@@ -37,7 +37,7 @@ pub mod ui;
 pub mod wide;
 
 pub use panes::{GameMem, PaneMem, Scope};
-pub use picture::{Picture, set_picture};
+pub use picture::{HudArea, Picture, hud_area, set_picture};
 pub use screen::{HudUpdate, hud_update_begin, hud_update_end, toggle_hud};
 pub use sides::Sides;
 pub use state::{movie_opened, present};
@@ -60,5 +60,7 @@ api::native_mod!(
         settings::MINIMAP[2],
         settings::RESET_HUD_PLACEMENT,
         settings::FILL_TITLE_SCREEN,
+        settings::HUD_AREA[0],
+        settings::HUD_AREA[1],
     ],
 );

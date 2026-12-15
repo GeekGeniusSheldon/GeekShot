@@ -42,11 +42,13 @@ static inline int hos_output_own_shape(uint32_t w, uint32_t h) {
     return r > game * 1.01 || r < game * 0.99;
 }
 
-/* The screen's ratio as the picture takes it: 5:4 to 48:9. */
-static inline double hos_wide_clamp(double want) {
-    const double surround = 48.0 / 9.0;
+/* The screen's ratio as the picture takes it: 5:4 to 48:9. A headset's picture (the VR Headset row as the run started) may
+   be narrower, down to 3:4: an eye is about square, most a little taller than wide, which no screen's picture is
+   (the widescreen system mod's wide_clamp, its twin). */
+static inline double hos_wide_clamp(double want, int headset) {
+    const double surround = 48.0 / 9.0, narrowest = headset ? 3.0 / 4.0 : 5.0 / 4.0;
     /* Accept the rounded value commonly used for HOS_ASPECT. */
-    return want >= surround - 0.0001 ? surround : want < 5.0 / 4.0 ? 5.0 / 4.0 : want;
+    return want >= surround - 0.0001 ? surround : want < narrowest ? narrowest : want;
 }
 
 /* The most pixels a widescreen picture takes: 5120 x 2160's (a 21:9 screen at the 4K output, native; 7680 x 1440, 48:9 at
@@ -105,13 +107,22 @@ static inline void hos_wide_picture(unsigned ow, unsigned oh, double r, double m
 
 /* The picture an output of ow x oh shows, worked out before or without hos_wide_out: its own shape when it has one, else
    the screen's (sw x sh, 0 x 0 not known) where the Aspect ratio follows it (ultrawide), widened or narrowed when that is
-   more than 1 % off 16:9; otherwise the output itself. */
-static inline void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int sw, int sh, double max_px, unsigned *w,
-                                  unsigned *h) {
+   more than 1 % off 16:9 (narrowed from wider than square; for a headset, from any shape); otherwise the output itself. */
+static inline void hos_wide_shown(unsigned ow, unsigned oh, int ultrawide, int headset, int sw, int sh, double max_px,
+                                  unsigned *w, unsigned *h) {
     const double game = 16.0 / 9.0;
     const double want = hos_output_own_shape(ow, oh) ? (double)ow / oh : ultrawide && sw > 0 && sh > 0 ? (double)sw / sh : 0.0;
     *w = ow, *h = oh;
-    if (want > game * 1.01 || (want > 1.0 && want < game * 0.99)) hos_wide_picture(ow, oh, hos_wide_clamp(want), max_px, w, h);
+    if (want > game * 1.01 || (want > (headset ? 0.0 : 1.0) && want < game * 0.99))
+        hos_wide_picture(ow, oh, hos_wide_clamp(want, headset), max_px, w, h);
+}
+
+/* Whether the renderer is told the picture host/hos_main.c made (hos_wide_out, w x h; 0 x 0 none) rather than one worked out
+   here from the Output resolution and the screen (hos_wide_shown): where an output is chosen, the picture made is that
+   output's; a headset's picture (the VR Headset row as the run started) takes the eye's shape, which the screen here is
+   not, whatever the Output resolution. */
+static inline int hos_wide_reported(int chosen, int headset, unsigned w, unsigned h) {
+    return w && h && (chosen || headset);
 }
 
 #endif

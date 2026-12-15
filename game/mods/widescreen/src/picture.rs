@@ -6,10 +6,15 @@
 //! `aspect_on`) and the Output resolution; [`Picture::for_screen`] makes the picture of it, and the host's start sets
 //! it ([`set_picture`]) before the game makes its render targets. At 16:9 there is none, and every site leaves the
 //! game as it shipped.
+//!
+//! The picture also has a HUD area ([`HudArea`], [`hud_area`]): the part of it the HUD's sides and corners keep
+//! inside, the whole picture unless the mod's two hidden rows say otherwise (`hud_area_width`, `hud_area_height`: a
+//! mod, `--set`, or a headset's view that knows where its lenses are sharp). The present reads it each time, so it
+//! changes while the game runs.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::wide::{output_own_shape, size_words, wide_clamp, wide_picture};
+use crate::wide::{narrower, output_own_shape, size_words, wide_clamp, wide_picture};
 
 /// 16:9, the game's shape.
 pub const SIXTEEN_NINE: f64 = 16.0 / 9.0;
@@ -42,18 +47,21 @@ impl Picture {
     /// The picture for a screen of ratio `want` (0: none known), at an Output resolution of `output` and at most
     /// `max_px` pixels (`game-core`'s `wide_max_px`): `None` for 16:9 (within 1%), the game's own picture. An output of a
     /// shape of its own (21:9, 16:10, 4:3, a 32:9 surround) asks for that shape, over `want`, and keeps its own size
-    /// when the game accepts it (7680 x 2160: [`wide_picture`]) unless `max_set`, an explicit `HOS_WIDE_MAX_PX`.
+    /// when the game accepts it (7680 x 2160: [`wide_picture`]) unless `max_set`, an explicit `HOS_WIDE_MAX_PX`. For a
+    /// `headset` (the VR Headset row, as the run started) the picture may be narrower than 5:4, down to 3:4: an eye's
+    /// shape ([`wide_clamp`]).
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "casts of positive sizes")]
-    pub fn for_screen(want: f64, output: (u32, u32), max_px: f64, max_set: bool) -> Option<Picture> {
+    pub fn for_screen(want: f64, output: (u32, u32), max_px: f64, max_set: bool, headset: bool) -> Option<Picture> {
         let (output_w, output_h) = output;
         let want = if output_own_shape(output_w, output_h) { f64::from(output_w) / f64::from(output_h) } else { want };
-        // (a screen narrower than 16:9 too, 16:10 to 5:4: the picture keeps the game's height and is narrower, the
-        // cameras take its ratio, and the HUD fills its width instead of a middle 16:9 wider than the screen)
-        if !(want > SIXTEEN_NINE * 1.01 || (want > 1.0 && want < SIXTEEN_NINE * 0.99)) {
+        // (a screen narrower than 16:9 too, 16:10 to 5:4 (a headset's eye, to 3:4): the picture keeps the game's height
+        // and is narrower, the cameras take its ratio, and the HUD fills its width instead of a middle 16:9 wider than
+        // the screen)
+        if !(want > SIXTEEN_NINE * 1.01 || narrower(want, headset)) {
             return None;
         }
-        let (ow, oh) = wide_picture(output_w, output_h, wide_clamp(want), max_px, max_set);
+        let (ow, oh) = wide_picture(output_w, output_h, wide_clamp(want, headset), max_px, max_set);
         let scene = ((f64::from(ow) * 0.75 / 8.0 + 0.5) as u32 * 8, oh * 3 / 4);
         let shape = f64::from(ow) / f64::from(oh);
         let squeeze = (SIXTEEN_NINE / shape).min(1.0) as f32;
@@ -75,12 +83,49 @@ impl Picture {
     }
 }
 
+/// The HUD's area: the part of the picture, in its middle, that the HUD's sides and corners keep inside, as shares of
+/// the picture's width and height (1 x 1: the whole picture, as the game draws it). Where the HUD would reach past its
+/// edges (on a narrower picture, the picture's own), its panes stop at them ([`crate::wide::UiShape::in_area`]). The
+/// HUD's size, the menus, the fades and movies are the picture's, as without one.
+///
+/// A headset's picture fills the eye to the lenses' edges, where they are least sharp and the eye has to turn to read;
+/// an area keeps the HUD where the lenses are clear. Any picture can have one (a TV's safe area, too).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HudArea {
+    /// The share of the picture's width.
+    pub w: f32,
+    /// The share of its height.
+    pub h: f32,
+}
+
+impl HudArea {
+    /// The whole picture.
+    pub const WHOLE: HudArea = HudArea { w: 1.0, h: 1.0 };
+    /// The smallest share either way: a HUD smaller than a fifth of the picture could not be read.
+    pub const SMALLEST: f32 = 0.2;
+
+    /// An area of `w` x `h` of the picture, each held to [`HudArea::SMALLEST`] to 1 (not a number: 1).
+    #[must_use]
+    pub fn new(w: f32, h: f32) -> Self {
+        let share = |v: f32| if v.is_nan() { 1.0 } else { v.clamp(Self::SMALLEST, 1.0) };
+        HudArea { w: share(w), h: share(h) }
+    }
+
+    /// Whether it is the whole picture.
+    #[must_use]
+    pub fn whole(self) -> bool {
+        self == Self::WHOLE
+    }
+}
+
 static OUT: AtomicU64 = AtomicU64::new(0);
 static SCENE: AtomicU64 = AtomicU64::new(0);
 static RATIO: AtomicU32 = AtomicU32::new(0);
 static SQUEEZE: AtomicU32 = AtomicU32::new(0);
 static MARGIN: AtomicU32 = AtomicU32::new(0);
 static KEEP_MASK: AtomicU32 = AtomicU32::new(KEEP_ALL);
+/// The HUD area's width and height shares, as `f32` bits in the low and high halves (0: the whole picture).
+static HUD_AREA: AtomicU64 = AtomicU64::new(0);
 
 /// The picture this run draws (`None`: the game's own, 16:9). Set once by the host's start, before the game's first
 /// frame.
@@ -91,6 +136,24 @@ pub fn set_picture(p: Option<Picture>) {
     RATIO.store(p.ratio.to_bits(), Ordering::Relaxed);
     SQUEEZE.store(p.squeeze.to_bits(), Ordering::Relaxed);
     MARGIN.store(p.margin.to_bits(), Ordering::Relaxed);
+}
+
+/// Sets the HUD's area ([`HudArea`]), from the mod's rows at its start and at each change. The next present lays the
+/// HUD out in it.
+pub(crate) fn set_hud_area(area: HudArea) {
+    let bits = if area.whole() { 0 } else { u64::from(area.h.to_bits()) << 32 | u64::from(area.w.to_bits()) };
+    HUD_AREA.store(bits, Ordering::Relaxed);
+}
+
+/// The HUD's area now.
+#[must_use]
+pub fn hud_area() -> HudArea {
+    let bits = HUD_AREA.load(Ordering::Relaxed);
+    if bits == 0 {
+        return HudArea::WHOLE;
+    }
+    #[allow(clippy::cast_possible_truncation, reason = "the two halves of the word")]
+    HudArea { w: f32::from_bits(bits as u32), h: f32::from_bits((bits >> 32) as u32) }
 }
 
 /// The picture's size as the size sites write it (`{w, h}` in two words), 0 for the game's own.
@@ -153,13 +216,13 @@ mod tests {
 
     #[test]
     fn a_16_9_screen_has_the_games_picture() {
-        assert_eq!(Picture::for_screen(16.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false), None);
-        assert_eq!(Picture::for_screen(0.0, (2560, 1440), WIDE_MAX_PX, false), None, "no screen known");
+        assert_eq!(Picture::for_screen(16.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false, false), None);
+        assert_eq!(Picture::for_screen(0.0, (2560, 1440), WIDE_MAX_PX, false, false), None, "no screen known");
     }
 
     #[test]
     fn an_ultrawide_screen_keeps_the_height() {
-        let p = Picture::for_screen(21.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false).unwrap();
+        let p = Picture::for_screen(21.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (3360, 1440));
         assert_eq!(p.scene, (2520, 1080));
         assert!((p.ratio - 3360.0 / 1440.0).abs() < 1e-6);
@@ -173,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_narrower_screen_uses_the_whole_width() {
-        let p = Picture::for_screen(4.0 / 3.0, (2560, 1440), WIDE_MAX_PX, false).unwrap();
+        let p = Picture::for_screen(4.0 / 3.0, (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (1920, 1440));
         assert_eq!(p.scene, (1440, 1080));
         assert_eq!((p.squeeze, p.margin), (1.0, 0.0));
@@ -181,7 +244,7 @@ mod tests {
 
     #[test]
     fn an_output_of_its_own_shape_asks_for_it() {
-        let p = Picture::for_screen(16.0 / 9.0, (2560, 1600), WIDE_MAX_PX, false).unwrap();
+        let p = Picture::for_screen(16.0 / 9.0, (2560, 1600), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (2560, 1600), "16:10 at the output's height");
         assert_eq!(p.scene, (1920, 1200));
     }
@@ -235,7 +298,7 @@ mod tests {
             ("5.333333", 2160, "7680x1440 5760x1080 5.3333 0.3333 0.3333"),
         ];
         for (want, height, expect) in cases {
-            let got = shape(Picture::for_screen(screen(want), (height * 16 / 9, height), WIDE_MAX_PX, false));
+            let got = shape(Picture::for_screen(screen(want), (height * 16 / 9, height), WIDE_MAX_PX, false, false));
             assert_eq!(got, expect, "ratio {want} at {height}");
         }
         // (an output of a 48:9 shape of its own: a surround, whatever the screen says)
@@ -246,7 +309,7 @@ mod tests {
             (7680, 2160, "7680x2160 5760x1620 3.5556 0.5000 0.2500"),
         ];
         for (width, height, expect) in surrounds {
-            let got = shape(Picture::for_screen(screen("1.7778"), (width, height), WIDE_MAX_PX, false));
+            let got = shape(Picture::for_screen(screen("1.7778"), (width, height), WIDE_MAX_PX, false, false));
             assert_eq!(got, expect, "explicit surround {width}x{height}");
         }
         // (HOS_WIDE_MAX_PX at 3840 x 2160's pixels, the cap before: 21:9 at the 4K output below native, and 48:9 at
@@ -259,9 +322,46 @@ mod tests {
             ("1.7778", (7680, 1440), "6528x1224 4896x918 5.3333 0.3333 0.3333"),
         ];
         for (want, output, expect) in capped {
-            let got = shape(Picture::for_screen(screen(want), output, old_cap, true));
+            let got = shape(Picture::for_screen(screen(want), output, old_cap, true, false));
             assert_eq!(got, expect, "HOS_WIDE_MAX_PX=8294400, ratio {want} at {output:?}");
         }
+    }
+
+    #[test]
+    fn a_headset_takes_an_eyes_shape_and_a_screen_does_not() {
+        // (an eye's shape asked for, 0.9 and square, at the output's height: a screen's picture is the game's own,
+        // a headset's is the eye's shape, its scene 3/4 of it, the HUD and movies its whole width)
+        for (want, flat, headset) in [
+            ("0.9", "0x0 0x0 0.0000 0.0000 0.0000", "1296x1440 976x1080 0.9000 1.0000 0.0000"),
+            ("1.0", "0x0 0x0 0.0000 0.0000 0.0000", "1440x1440 1080x1080 1.0000 1.0000 0.0000"),
+            // (narrower than 3:4: kept at 3:4)
+            ("0.5", "0x0 0x0 0.0000 0.0000 0.0000", "1080x1440 808x1080 0.7500 1.0000 0.0000"),
+            // (a 1.1 screen: 5:4 for a screen, its own shape for a headset)
+            ("1.1", "1800x1440 1352x1080 1.2500 1.0000 0.0000", "1584x1440 1192x1080 1.1000 1.0000 0.0000"),
+        ] {
+            let at = |headset| shape(Picture::for_screen(screen(want), (2560, 1440), WIDE_MAX_PX, false, headset));
+            assert_eq!(at(false), flat, "a screen of {want}");
+            assert_eq!(at(true), headset, "a headset of {want}");
+        }
+        // (every shape a screen takes is the same for a headset: the headset's case adds only what is narrower than 5:4)
+        for want in ["1.25", "1.3333", "1.6", "1.7778", "2.3889", "3.5556", "5.333333", "0"] {
+            for height in [1080, 1440, 2160] {
+                let output = (height * 16 / 9, height);
+                assert_eq!(
+                    Picture::for_screen(screen(want), output, WIDE_MAX_PX, false, true),
+                    Picture::for_screen(screen(want), output, WIDE_MAX_PX, false, false),
+                    "ratio {want} at {height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hud_area_is_held_to_its_shares() {
+        assert_eq!(HudArea::new(0.6, 0.5), HudArea { w: 0.6, h: 0.5 });
+        assert_eq!(HudArea::new(0.05, 2.0), HudArea { w: HudArea::SMALLEST, h: 1.0 }, "held");
+        assert!(HudArea::new(1.0, f32::NAN).whole());
+        assert!(!HudArea::new(1.0, 0.99).whole());
     }
 
     #[test]

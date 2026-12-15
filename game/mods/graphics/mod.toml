@@ -386,7 +386,7 @@ help = "The game in an OpenXR headset. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
-abi = ["renderer"]
+abi = ["renderer", "host"]
 place = { tab = "graphics", section = "more", after = "gpu_device" }
 
 [[settings]]

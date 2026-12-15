@@ -1638,12 +1638,14 @@ uint32_t game_shadow_res_wide(uint32_t w, uint32_t h);
 
 // The picture for a screen of ratio `want` (0: none known) at the Output resolution `output_w` x `output_h`, at most
 // `HOS_WIDE_MAX_PX` pixels: 1 with `*out` filled and the widescreen sites given it, 0 for 16:9 (the game's own
-// picture). Once, at the start, before the game makes its render targets; logs the picture as the C's boot did.
+// picture). `headset`: the VR Headset row as the run started (not 0: on), which lets the picture be narrower than
+// 5:4, an eye's shape. Once, at the start, before the game makes its render targets; logs the picture as the C's
+// boot did.
 //
 // # Safety
 //
 // `out` null or writable.
-int game_wide_picture(double want, uint32_t output_w, uint32_t output_h, struct GameWidePicture *out);
+int game_wide_picture(double want, uint32_t output_w, uint32_t output_h, int headset, struct GameWidePicture *out);
 
 // Each present (`host/rx_backend.c`'s `host_wide_sides`, on the presenting thread): the widescreen mod's tick, the
 // HUD's layout planned for the picture's shape, and the menu sides it gives the renderer in `*out`, with the scene

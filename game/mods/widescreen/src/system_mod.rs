@@ -10,7 +10,8 @@ use api::{Mod, ModCx, ModError};
 use game_sites::{Handler, SiteFn, SiteId, chain};
 
 use crate::settings::{
-    self, BUTTONS, FILL_TITLE_SCREEN, HEALTH, HUD_LAYOUT, MINIMAP, RESET_HUD_PLACEMENT, ULTRAWIDE_MENUS, packed,
+    self, BUTTONS, FILL_TITLE_SCREEN, HEALTH, HUD_AREA, HUD_LAYOUT, MINIMAP, RESET_HUD_PLACEMENT, ULTRAWIDE_MENUS,
+    packed,
 };
 use crate::sides::{self, GRACE, WHEEL};
 use crate::sites::HANDLERS;
@@ -110,6 +111,7 @@ fn publish_rows(cx: &mut ModCx<'_>) {
         let p = packed(setting_i64(cx, group[0], 0), setting_i64(cx, group[1], 0), setting_i64(cx, group[2], 100));
         PLACEMENTS[k].store(p, Ordering::Relaxed);
     }
+    picture::set_hud_area(settings::hud_area(setting_i64(cx, HUD_AREA[0], 100), setting_i64(cx, HUD_AREA[1], 100)));
 }
 
 impl Mod for Widescreen {
@@ -174,7 +176,7 @@ mod tests {
         assert_eq!(m.permissions.as_ref(), ["hooks.unsafe", "gfx.seen"]);
         assert_eq!(m.sites.len(), HANDLERS.len());
         assert!(m.sites.iter().all(|s| s.starts_with("wide.") || s.starts_with("ui.")));
-        assert_eq!(m.settings.len(), 13);
+        assert_eq!(m.settings.len(), 15);
         assert_eq!(m.enabled, api::mods::Enabled::Always);
     }
 

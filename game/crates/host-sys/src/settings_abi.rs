@@ -464,7 +464,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 316] = [
     ("nvidia_reflex", "int", &["renderer"], false),
     ("amd_anti-lag_2", "int", &["renderer"], false),
     ("gpu_device", "gpu", &["renderer"], true),
-    ("headset", "int", &["renderer"], true),
+    ("headset", "int", &["renderer", "host"], true),
     ("ultrawide", "aspect", &["renderer", "host"], true),
     ("output_res", "size", &["renderer", "host"], true),
     ("handheld_profile", "int", &["renderer", "host"], true),

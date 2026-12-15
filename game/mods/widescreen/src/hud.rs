@@ -38,6 +38,9 @@ impl HudTransform {
     }
 }
 
+/// The share of the usable picture's half a group placed stays inside (`place_axis`).
+pub const PLACE_MARGIN: f32 = 0.99;
+
 /// A group's placement left as the game has it: no move, 100% (`HOS_HUD_DEFAULT_PLACEMENT`).
 pub const DEFAULT_PLACEMENT: i32 = pack_placement(0, 0, 100);
 
@@ -55,7 +58,7 @@ pub const fn pack_placement(x: i32, y: i32, scale: i32) -> i32 {
 pub fn place_axis(offset: f32, scale: f32, lo: f32, hi: f32, half: f32) -> f32 {
     let center = (lo + hi) * 0.5;
     let half_group = (hi - lo) * 0.5 * scale;
-    let limit = (half * 0.99 - half_group).max(0.0);
+    let limit = (half * PLACE_MARGIN - half_group).max(0.0);
     (center + 2.0 * half * offset).max(-limit).min(limit) - scale * center
 }
 
@@ -75,6 +78,12 @@ pub fn hud_transform(packed: i32, x0: f32, x1: f32, y0: f32, y1: f32, half_x: f3
         return IDENTITY;
     }
     HudTransform { scale, x: place_axis(x, scale, x0, x1, half_x), y: place_axis(y, scale, y0, y1, half_y) }
+}
+
+/// The size a packed placement draws its group at: 1 for the default placement or one out of the rows' ranges.
+#[must_use]
+pub fn placement_scale(packed: i32) -> f32 {
+    hud_transform(packed, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0).scale
 }
 
 #[cfg(test)]
@@ -109,6 +118,15 @@ mod tests {
         let t = hud_transform(pack_placement(0, 0, 125), 100.0, 300.0, 0.0, 0.0, 1920.0, 1080.0);
         assert_eq!(t.scale, 1.25);
         assert!((t.x - (200.0 - 1.25 * 200.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_placements_scale_is_its_size_or_the_games() {
+        assert_eq!(placement_scale(pack_placement(15, -15, 125)), 1.25);
+        assert_eq!(placement_scale(pack_placement(0, 0, 75)), 0.75);
+        assert_eq!(placement_scale(DEFAULT_PLACEMENT), 1.0);
+        assert_eq!(placement_scale(pack_placement(0, 0, 130)), 1.0, "out of the rows' range");
+        assert_eq!(placement_scale(pack_placement(20, 0, 125)), 1.0, "out of the rows' range");
     }
 
     #[test]

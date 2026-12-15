@@ -34,6 +34,12 @@ with one blit in the frame's recording, at most as wide as an eye's recommended 
 thread takes the newest one the replay's timeline says is done, so it never waits for the game, and the game never waits
 for it: with no image free, that frame's picture is left out.
 
+With the row on, the game's picture may be narrower than 5:4, down to 3:4, an eye's shape, when the shape asked for is
+(`HOS_ASPECT`, or the monitor's with the Aspect ratio following it); on a screen the narrowest is 5:4. The Insert menu's
+Output resolution list shows each size's picture at that shape, and the renderer is told the picture the run made, the
+game's own output too. The widescreen system mod's hidden HUD area (`hud_area_width`, `hud_area_height`) keeps the HUD's
+sides and corners in the middle of the picture instead of out at its edges ([its README](../../../game/mods/widescreen/README.md)).
+
 What is drawn at the window is not in it: the Insert menu, mod overlays, the Window scaling filter and the mods'
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
