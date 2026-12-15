@@ -2645,7 +2645,7 @@ impl World {
             anim_alloc(0x100),
             anim_alloc(0x100),
             anim_alloc(0x100 + 0x40 * names.len() as u64),
-            anim_alloc(192 * (names.len() as u64 + 1)),
+            anim_alloc(la_::STATE_STRIDE * (names.len() as u64 + 1)),
         );
         host_sys::fake::write_u64(graph, Location::anim_graph.addr());
         host_sys::fake::write_u64(graph + la_::GRAPH_BLOB.offset(), blob);

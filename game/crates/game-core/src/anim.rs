@@ -848,15 +848,11 @@ fn simple_names(graph: u64, out: &mut Vec<String>) -> Option<()> {
     let count = layout::HEADER_COUNT.read(header).filter(|n| (0..=layout::STATES_MAX).contains(n))?;
     let states = layout::BLOB_STATES.read_ptr(blob)?;
     // (the states' records come first, the header's count is of more than them: where a record's first word is no name's
-    // offset the list ends. A record also names, at STATE_NEXT, the state it goes on to: the `Wait` and the face states
-    // the game plays are met so, in none's first word)
+    // offset the list ends)
     for i in 0..u64::from(count.cast_unsigned()) {
         let at = i * layout::STATE_STRIDE;
         let Some(n) = rd_i32(states, at).and_then(|o| pool_text(header, o)) else { break };
         out.push(n);
-        if let Some(next) = rd_i32(states, at + layout::STATE_NEXT).and_then(|o| pool_text(header, o)) {
-            out.push(next);
-        }
     }
     Some(())
 }
@@ -1281,12 +1277,6 @@ mod tests {
             fake::write(header + 0x100 + u64::from(at), n.as_bytes());
             at += n.len() as u32 + 1;
         }
-        // (the states they go on to, which are in the pool and in no record's first word: `Wait`, `FaceDefault`)
-        for (i, n) in [(0u64, "FaceDefault"), (2, "Wait")] {
-            fake::write_u32(table + i * layout::STATE_STRIDE + layout::STATE_NEXT, at);
-            fake::write(header + 0x100 + u64::from(at), n.as_bytes());
-            at += n.len() as u32 + 1;
-        }
         // (past the states, a record whose first word is no name's offset ends the list)
         fake::write_u32(table + states.len() as u64 * layout::STATE_STRIDE, 0x7fff_0000);
         fake::write_u32(header + layout::HEADER_COUNT.offset(), states.len() as u32 + 3);
@@ -1299,7 +1289,7 @@ mod tests {
         fake::set_build("test", layout::BUILD);
         locations::set(Location::anim_graph, GRAPH);
         put_actor(0, 100);
-        put_controller(0, 9, &["FaceCalm", "FaceGlad", "Idle", "Roll"])
+        put_controller(0, 9, &["FaceCalm", "FaceDefault", "FaceGlad", "Idle", "Roll", "Wait"])
     }
 
     fn rate_of(w: u64, slot: u32) -> f32 {

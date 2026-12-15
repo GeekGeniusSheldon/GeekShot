@@ -408,7 +408,9 @@ with the code index, a write-watch and a function-hit trace, then run:
   `voice` 6, `mask` 8) are Link's, seen by reading the names change in a run.
 - **The names.** A controller names a state graph (+0x48): a resource whose states, sorted, are looked up by a binary
   search of `strcmp` over their names (real strings in the resource's pool, not hashes). A simple graph (one class) holds
-  its states' records in a blob; a composite graph (another class) holds several simple ones. Any state of a slot's graph
+  its states' records in a blob, 48 bytes a record (the game's own name accessor and binary search stride them by
+  `#0x30`; a record's first word is its name's offset, +0x2c a state object's index); a composite graph (another class)
+  holds several simple ones. Any state of a slot's graph
   plays on that slot: no state says which layer it is for, so `faceNames` is the states whose names begin `Face`, the
   game's data's own convention, and `expression` plays one on the face slot. The registry's controllers' graphs together
   are the actor's set. A name the lookup does not find does nothing through the registry; on the direct path it empties the
@@ -440,11 +442,12 @@ with the code index, a write-watch and a function-hit trace, then run:
 Runs (2026-12-01, `dev.py game-tests` of a probe mod, headless from `kokiri-start`; the list is what the reader gave):
 
 - **Reads.** `animation(link)` read nine slots (body 0 `Wait`, face 4 `Wait` before any face, voice 6 and mask 8 with
-  their own); Navi two, a Deku Baba three, a rupee one. The names of Link's graph (119 first words of state records, sorted,
-  then records of another size) include four `Face` states; a state record's word at +48 names the state it goes on to,
-  which is how `Wait`, the default face and the lock-on face were found (not in the records' first words). Whether the list
-  holds every state is not confirmed. The layer list behind the header's +0x6c is not the slots' (Navi's has twelve names
-  for two slots): not used.
+  their own); Navi two, a Deku Baba three, a rupee one. The names of Link's graph include four `Face` states; `Wait`, the
+  default face and the lock-on face were not among the states the reader first listed. (Corrected 2026-12-15: a state
+  record is 48 bytes, not 192: the game's own name accessor and binary search stride them by `#0x30` on both builds.
+  The reader then walked the records at a 192-byte stride, saw only every fourth state and read the next record's first
+  word, 48 bytes on, as a "state it goes on to". `STATE_STRIDE` is 48 and the reader lists the records in order.) The layer
+  list behind the header's +0x6c is not the slots' (Navi's has twelve names for two slots): not used.
 - **The hook.** `animated` told the plays the game asked (slot 4, the default face, cross-fade none, speed 1, no flags) and
   those a mod asked; Link idle makes none for ten seconds.
 - **A play.** `expression` and `play` through the request made the slot hold the asked state at once (read on the same thread

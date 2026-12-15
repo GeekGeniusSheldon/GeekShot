@@ -65,10 +65,9 @@ pub const GRAPH_BLOB: Field<u64> = Field::new(0x10);
 pub const BLOB_HEADER: Field<u64> = Field::new(0x08);
 /// Of the blob: the states' records, [`STATE_STRIDE`] bytes each, the name's offset in the pool first (i32).
 pub const BLOB_STATES: Field<u64> = Field::new(0x10);
-/// A state record's bytes.
-pub const STATE_STRIDE: u64 = 192;
-/// Of a state record: the offset of the name of the state it goes on to (i32, a pool offset as the first word is).
-pub const STATE_NEXT: u64 = 48;
+/// A state record's bytes: the game's name-by-index accessor and its binary search both stride the records by
+/// `#0x30` (the same on e0f3ccfa and b2881798). No field lies past +0x2c of a record.
+pub const STATE_STRIDE: u64 = 48;
 /// Of the header: the state count (i32), more than the states: the first words of the records past them are no names'.
 pub const HEADER_COUNT: Field<i32> = Field::new(0x0c);
 /// Of the header: the offset of the string pool (i32), from the header.
