@@ -63,6 +63,10 @@ between = ["static void event_text(", "int hos_sdl_wait_event("]
 source = "host/posix/display_sdl.c"
 block = "static int popout_event(const HosSdlEvent *e) {"
 
+[[popout_sdl_event.mutant]]
+name = "a pop-out's resize never reaches its size"
+replace = [["            pop_size_now(&p->sz, uw, uh,", "            if (0) pop_size_now(&p->sz, uw, uh,"]]
+
 [popout_ui]
 source = "gpu/vk/vk_ui.cpp"
 parts = [{between = ["constexpr int kRepeatKeys[] = {", "\n"]}, {block = "void utf8_put(std::string& out, uint32_t c) {"},

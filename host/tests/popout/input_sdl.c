@@ -1,13 +1,16 @@
 /* host/posix/display_sdl.c's pop-out keys from SDL2's and SDL3's event bytes (host/hos_sdl.c read_event): fresh presses
-   and marked repeats (model_keys.h); a gone pop-out's focus, leave and close events stay out of the game window's. */
+   and marked repeats (model_keys.h); a gone pop-out's focus, leave and close events stay out of the game window's; its
+   own window's resize is its size (pop_size_now's bookkeeping is ui_pop_size's check). */
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <string.h>
 #include "c_check.h"
 #include "gpu/vk/vk_api.h"
 #include "cut/popout_vk.inc"
+#include "host/hos_sdl.h"
 #include "cut/popout_sdl_top.inc"
  PopTop;
+#include "cut/ui_pop_size.inc"   /* (ui_renderer's cut, not in CUTS: its mutants are that check's to catch) */
 #include "cut/popout_sdl_pop.inc"
  Pop;
 #include "model_keys.h"
@@ -17,7 +20,6 @@ static MkwVkPopout read_pop(Pop *p) {
 #include "cut/popout_sdl_drain.inc"
     return got;
 }
-#include "host/hos_sdl.h"
 static Pop pops[POP_MAX];
 void hos_sdl_text_input(void *window, int on) { (void)window, (void)on; }
 char *hos_sdl_clipboard(void) { return NULL; }
@@ -25,6 +27,12 @@ void hos_sdl_free(void *p) { (void)p; }
 void *window = &pop_lock;
 static uint32_t game_id = 3;
 uint32_t hos_sdl_window_id(void *w) { return w == window ? game_id : 0; }
+static int size_w = 640, size_h = 360;   /* (the pop-out's system window, as SDL says it is; another's none) */
+void hos_sdl_window_size(void *w, int *pw, int *ph) {
+    const int its = w == pops[2].w;
+    *pw = its ? size_w : 0, *ph = its ? size_h : 0;
+}
+static uint32_t GetTickCount(void) { return 5000; }
 static void pop_focus_publish(void) {}
 static void hos_background_focus_changed(void) {}
 static uint32_t sdl_button_bit(int b) { return 1u << (b - 1); }
@@ -81,6 +89,13 @@ int main(void) {
         game_id = 3;
         for (int i = 0; i < 3; i++) CHECK(routed(sdl3[i], sdl2[i], 9) == 1 && routed(sdl3[i], sdl2[i], 3) == 0);
         CHECK(routed(0x100, 0, 0) == 0);   /* (quit: the game's) */
+        /* (a resize: the pop-out's own is the player's size, read from its own window; the game window's is not) */
+        const uint32_t gen = p->sz.gen;
+        size_w = 700 + version, size_h = 400;
+        CHECK(routed(0x207, 6, 3) == 0 && p->sz.gen == gen);
+        CHECK(routed(0x207, 6, 7) == 1 && p->sz.gen == gen + 1);
+        CHECK(p->sz.units_w == size_w && p->sz.units_h == size_h);
+        CHECK(p->sz.user[0] == (float)size_w && p->sz.user[1] == (float)size_h);   /* (no scale read yet: px) */
         game_id = 0;   /* (its own window id unknown: an unknown window's event is the game's) */
         CHECK(routed(0x20f, 13, 9) == 0);
     }
