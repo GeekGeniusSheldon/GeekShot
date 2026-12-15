@@ -796,6 +796,12 @@ pub fn taps() -> Vec<String> {
 struct PadHost {
     watching: bool,
     last: Option<HosPad>,
+    /// The controllers' inputs (`hos_pad_raw`'s bits) a test said are held, whatever the game's read is.
+    raw: Option<u32>,
+    /// The game's input is not the pads' (an exclusive source's): `hos_pad_raw_player` says none.
+    excluded: bool,
+    /// A replay's word given to the game (the HID's order): `hos_pad_raw_player` gives it.
+    given: Option<u32>,
     torn: bool,
     set: Option<(Option<HosPad>, u32)>,
     presses: [i64; 16],
@@ -813,6 +819,46 @@ struct PadHost {
 /// +-32767); `None`: none read since watching began.
 pub fn set_pad(pad: Option<HosPad>) {
     with(|h| h.pad.last = pad);
+}
+
+/// Sets the controllers' inputs held now (`hos_pad_raw`: a bit a `HOS_PAD_*`), the buttons themselves before the
+/// player's bindings; `None`: none said.
+pub fn set_pad_raw(raw: Option<u32>) {
+    with(|h| h.pad.raw = raw);
+}
+
+/// The controllers' inputs held: those a test said ([`set_pad_raw`]), else the inputs of the buttons the game last
+/// read ([`set_pad`]) by the bindings (a test's `setPad({ buttons: { l: true } })` holds the controller's L).
+pub(crate) fn pad_raw() -> u32 {
+    let (raw, last) = with(|h| (h.pad.raw, h.pad.last));
+    raw.unwrap_or_else(|| {
+        let held = last.filter(|p| p.connected != 0).map_or(0, |p| p.buttons);
+        (0..16).filter(|c| held >> c & 1 != 0).fold(0, |all, c| {
+            let at = crate::bindings::pad_input(c);
+            u32::try_from(at).ok().filter(|&a| a < 32).map_or(all, |a| all | 1 << a)
+        })
+    })
+}
+
+/// Sets whether the game's input comes from elsewhere than the pads (an exclusive source, a replay): the chords' read
+/// of them ([`pad_raw_player`]) is then none, the menu's ([`pad_raw`]) as it was.
+pub fn set_pad_excluded(on: bool) {
+    with(|h| h.pad.excluded = on);
+}
+
+/// Sets the word a replay gives the game (the HID's order; `None`: no replay): what the chords read then.
+pub fn set_pad_given(word: Option<u32>) {
+    with(|h| h.pad.given = word);
+}
+
+/// What the chords read (`hos_pad_raw_player`): a replay's word, else none while excluded, else [`pad_raw`]'s.
+pub(crate) fn pad_raw_player() -> crate::devices::ChordSource {
+    use crate::devices::ChordSource;
+    match with(|h| (h.pad.given, h.pad.excluded)) {
+        (Some(w), _) => ChordSource::Given(w),
+        (None, true) => ChordSource::Game,
+        (None, false) => ChordSource::Pads(pad_raw()),
+    }
 }
 
 /// Sets the motion the game is handed (`hos_pad_motion`); `None`: a controller lying still.

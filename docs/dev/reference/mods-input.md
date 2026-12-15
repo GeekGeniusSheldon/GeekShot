@@ -24,11 +24,21 @@ An action, a capture and a press are a mod's own: its stop takes them back (the 
 
 ## Actions
 
-An action is a keybind setting's key or controller chord (64 actions in all, 16 a mod). A key is read with
+An action is a keybind setting's key or controller chord (1,024 actions in all, 128 a mod). A key is read with
 `host_sys::input::key_down`, which reads every key as up while the player's input is not the game's (the Insert menu
 has it, or another window is in front). A key or chord held from such a time gives no press until it is let go. A
-chord is the controller's buttons by name joined with `+`. An action with `consume` keeps its chord's buttons from the
-game while the chord holds it.
+chord is the controller's own buttons by name joined with `+` (`binds::chord`), matched against the controllers' inputs
+as the game's input took them (`hos_pad_raw_player`, before the player's bindings), so a control moved, or Sprint taking
+the left stick's press, leaves it where it was. While an exclusive source (the control bridge's, `HOS_INPUT_EXCLUSIVE`'s
+script) gives the game its input, the word is none and the chord is matched against the inputs that press the buttons
+of the mods' controller read instead (`PadSlots::inputs_pressing`); while a replay does, against those of the recorded
+word the host gives the game, published in the same word at each read (`ChordSource::Given`). The player's pads neither
+hold nor fire an action then. `a`, `b`, `x` and `y` are the inputs the game's faces are on, both slots, either one holding the letter
+(resolved again when the bindings change, from one read of them: `host_sys::bindings::PadSlots`). A chord needing the
+Insert menu's Controller menu button, or Plus and Minus together, is the menu's and never fires; a face also on that button
+is held by its other input (`Chord::without`). An action with
+`consume` keeps from the game the Switch buttons its chord's held inputs press by the bindings now
+(`PadSlots::controls_pressed`), while the chord holds it. The Mods tab's clashes compare chords resolved the same way.
 
 ## The hand-over to the host
 

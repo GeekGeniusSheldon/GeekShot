@@ -38,12 +38,21 @@ if (turbo.held()) { /* ... */ }
 ```
 
 - The key is the setting's value: what the player picks in the mod's settings page (the `Keybind` element's names: `F6`,
-  `A`, `Num1`, `Space`...), or the `default`. `pad` is a controller button or a chord, `PadButton` names joined with `+`
-  (`"l+r"`, `"minus+rs"`, in any case); the action is held while the key is down or every button of the chord is. A mod
+  `A`, `Num1`, `Space`...), or the `default`. `pad` is a controller button or a chord, names joined with `+`
+  (`"l+r"`, `"minus+rs"`, in any case): the controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them, either of
+  them when the player gave one a second (a paddle as a second Y holds `"y"` too). So a chord
+  stays where it is when the player moves a control, or turns Sprint on (which moves the left stick's press to Sprint):
+  `"ls+rs"` is still both sticks' presses. The action is held while the key is down or every button of the chord is.
+  The Insert menu's own buttons are never an action's: a chord holding the Controller menu button (Home by default, or
+  the back paddle or touchpad chosen there) or Plus and Minus together opens the menu, and the log says so once; a face
+  letter whose button is also bound to that one is held by its other button alone. With
+  Touchpad Map and Pause on, the touchpad's click with a finger on it is the game's Map or Pause, not `touchpad`. While
+  the control bridge's exclusive input or a replay drives the game, the chord is read from the buttons the game is
+  given (a replay's recorded ones), not the player's controllers. A mod
   has at most 128 actions at once, and the mods 1,024 together (`LimitError`).
 - `pressed` and `released` fire once a frame at the most, after `update`, on the frame the action changed.
-- `action("turbo", { consume: true })` (needs `input.write`) keeps the chord's buttons from the game while the chord
-  holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's
+- `action("turbo", { consume: true })` (needs `input.write`) keeps from the game the buttons the chord's buttons
+  press (by the player's bindings) while the chord holds the action, so ZL+ZR for turbo does not also make Link do something. The key never reaches the game either way: Longshot's
   own bindings come first, so pick a key the game's controls do not use.
 - The game's log names each action's key and chord as the action is made (`mods: you/turbo: action turbo on key T and
   pad zl+zr`) and its first press (`action turbo pressed, its first time (by key T)`): when a key seems to do nothing,

@@ -24,7 +24,7 @@ use crate::pause_footer::{Footer, Spec as PauseFooter};
 use crate::style::{Direction, Theme, state};
 use crate::text::{EditOutcome, Editor, Fonts};
 use crate::widgets::{
-    Drag, Grip, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, pad_name, popup_row_at, slider_value,
+    Drag, Grip, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, popup_row_at, slider_value,
 };
 
 /// Whether the control under the pointer takes the focus as the pointer moves onto it (as many game menus do), or
@@ -242,8 +242,9 @@ pub const BUILTIN_THEMES: i32 = 3;
 const WAY_BACK_KEY: u16 = 0x79;
 const WAY_BACK_PRESSES: usize = 5;
 const WAY_BACK_SECONDS: f64 = 3.0;
-/// The Switch's sixteen controls in [`Input::pad`]: what a pad Keybind takes.
-const PAD_BUTTONS: u32 = 0xFFFF;
+/// How long a pad Keybind listens with nothing pressed before it stops, ns: a controller's way out, since every one of
+/// its buttons is one to take.
+const PAD_LISTEN_NS: i64 = 5_000_000_000;
 
 /// How long the hosted page's density eases, seconds (the menu's frame's transitions are the same).
 pub const DENSITY_EASE: f32 = 0.18;
@@ -481,11 +482,14 @@ pub struct Core {
     compacts: u32,
     /// The last present's input was the controller's (a `"grab"` hint is its Y).
     pad: bool,
-    /// The Switch's controls held in the last present ([`Input::pad`]): those held as a pad Keybind starts listening.
+    /// The controllers' inputs held in the last present ([`Input::pad`]): those held as a pad Keybind starts listening.
     pad_held: u32,
-    /// A pad Keybind listening: the controls pressed since it began (its chord so far), and those held as it began,
+    /// A pad Keybind listening: the inputs pressed since it began (its chord so far), and those held as it began,
     /// each left out until let go ([`Core::listen_pad`]).
     chord: [u32; 2],
+    /// Since when (the host's clock, ns) a pad Keybind has listened with nothing pressed: [`PAD_LISTEN_NS`] of it
+    /// stops it.
+    chord_quiet_since: Option<i64>,
     /// The themes there are and the player's place in them.
     themes: Arc<[Theme]>,
     chosen: i32,
@@ -774,6 +778,7 @@ impl Core {
             pad: false,
             pad_held: 0,
             chord: [0; 2],
+            chord_quiet_since: None,
             themes: Theme::built_in().into(),
             chosen: 0,
             language: String::new(),
@@ -921,8 +926,9 @@ impl Core {
             self.dirty_root_of(was);
         }
         self.widgets.listening = k;
-        // (a pad Keybind's chord starts empty; the controls held now, the A that started it, wait to be let go)
+        // (a pad Keybind's chord starts empty; the inputs held now, the A that started it, wait to be let go)
         self.chord = [0, self.pad_held];
+        self.chord_quiet_since = None;
     }
 
     fn dirty_root_of(&mut self, k: Key) {
@@ -5826,11 +5832,13 @@ impl Core {
         }
     }
 
-    /// A pad Keybind waiting (`k`) takes a button or a chord of them ([`Input::pad`]): every control pressed while it
-    /// listens, named once all are let go ([`pad_name`]); one held as it began (the A that started it) only once let go
-    /// and pressed again. The controller's moves are no moves meanwhile (B, the D-pad and the shoulders are buttons to
-    /// take); the keyboard's Esc stops it, Delete clears it (`""`), and no other key is a button. The game's window no
-    /// longer in front ([`Input::pad_lost`]) stops it too, with no change: the buttons not seen held were not let go.
+    /// A pad Keybind waiting (`k`) takes a controller input or a chord of them ([`Input::pad`], the buttons themselves):
+    /// every input pressed while it listens, named once all are let go (`binds::chord::name`, the game's faces by their
+    /// letters); one held as it began (the A that started it) only once let go and pressed again. The controller's moves
+    /// are no moves meanwhile (B, the D-pad and the shoulders are inputs to take), so it stops by itself after
+    /// [`PAD_LISTEN_NS`] with no input down (the A that started it held counts as down); the keyboard's Esc stops it, Delete clears it (`""`), and no other key is
+    /// a button. The game's window no longer in front ([`Input::pad_lost`]) stops it too, with no change: the inputs not
+    /// seen held were not let go.
     fn listen_pad(&mut self, k: Key, inp: &Input) {
         let esc = inp.keys.contains(&vk::ESCAPE) || inp.pad_lost;
         if esc || inp.keys.contains(&vk::DELETE) {
@@ -5841,21 +5849,36 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
+        let faces = inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES);
         // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
-        // every control it took go)
+        // every input it took go)
+        let mut quiet = true;
         for pad in inp.pad_trail.iter().chain([inp.pad]) {
-            let pad = pad & PAD_BUTTONS;
+            let pad = pad & binds::chord::INPUTS;
             let [got, held_before] = self.chord;
             let held_before = held_before & pad;
             let held = pad & !held_before;
             let got = got | held;
             self.chord = [got, held_before];
+            // (quiet: no input down at all, the one that started it too, which counts again once let go)
+            quiet &= pad == 0;
             if got != 0 && held == 0 {
                 self.set_listening(None);
-                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(pad_name(got)));
+                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name(got, faces)));
                 self.dirty_root_of(k);
                 return;
             }
+        }
+        // (nothing pressed since it began, and nothing held, the A that started it too: after a while, it stops with no
+        // change)
+        if !quiet || inp.now_ns == 0 {
+            self.chord_quiet_since = None;
+            return;
+        }
+        let since = *self.chord_quiet_since.get_or_insert(inp.now_ns);
+        if inp.now_ns - since >= PAD_LISTEN_NS {
+            self.set_listening(None);
+            self.dirty_root_of(k);
         }
     }
 

@@ -149,6 +149,9 @@ static int mouse_stick(int32_t *x, int32_t *y, int pointing) {
     return 1;
 }
 int game_pause_page_interactive(void) { return 0; }
+typedef int64_t LONG64;
+static void InterlockedExchange64(volatile LONG64 *p, LONG64 v) { *p = v; }
+#include "cut/input_pad_player.inc"
 #include "cut/walk_read_input.inc"
 
 static int fails;

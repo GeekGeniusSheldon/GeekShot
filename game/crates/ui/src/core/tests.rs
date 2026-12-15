@@ -4389,19 +4389,20 @@ fn a_listening_keybind_takes_the_mouse_side_buttons() {
 }
 
 /// A pad Keybind (`pad`: a keybind setting's second field in the Mods tab) takes the controller's buttons, never a key
-/// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The controls pressed while it
-/// listens are its chord, named in `PadButton`'s order once all are let go; the button held as it began (the A that
+/// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The inputs pressed while it
+/// listens are its chord, named by `binds::chord::name` once all are let go; the button held as it began (the A that
 /// started it) is no part of it; the controller's moves do nothing meanwhile (B is a button to take). The keyboard's
 /// Esc stops it, Delete clears it. A key Keybind still takes a key.
 #[test]
 fn a_pad_keybind_keeps_the_let_gos_between_two_ticks() {
     // (presents the UI did not take yet are merged into one tick: Left, nothing, Right was dpadLeft+dpadRight)
-    const A: u32 = 1;
-    const B: u32 = 1 << 1;
-    const L: u32 = 1 << 4;
-    const R: u32 = 1 << 5;
-    const LEFT: u32 = 1 << 12;
-    const UP: u32 = 1 << 13;
+    // (the controller's own inputs, HOS_PAD_*: the game's A on the right one, B on the bottom one, the defaults)
+    const A: u32 = 1 << 1;
+    const B: u32 = 1;
+    const L: u32 = 1 << 9;
+    const R: u32 = 1 << 10;
+    const LEFT: u32 = 1 << 13;
+    const UP: u32 = 1 << 11;
     const RIGHT: u32 = 1 << 14;
     let mut u = Ui::new();
     u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
@@ -4472,10 +4473,11 @@ fn a_pad_keybind_keeps_the_let_gos_between_two_ticks() {
 
 #[test]
 fn a_pad_keybind_takes_a_chord_of_the_controllers_buttons_not_a_key() {
-    const A: u32 = 1;
-    const B: u32 = 1 << 1;
-    const L: u32 = 1 << 4;
-    const R: u32 = 1 << 5;
+    // (the controller's own inputs, HOS_PAD_*: the game's A on the right one, B on the bottom one, the defaults)
+    const A: u32 = 1 << 1;
+    const B: u32 = 1;
+    const L: u32 = 1 << 9;
+    const R: u32 = 1 << 10;
     const F2: u16 = 0x71;
     let mut u = Ui::new();
     u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
@@ -4533,6 +4535,65 @@ fn a_pad_keybind_takes_a_chord_of_the_controllers_buttons_not_a_key() {
     assert!(listens(&mut u), "the key Keybind listens");
     u.tick(&Input { pointer: p, keys: vec![F2], flags: flag::POINTER_IN, ..Input::default() });
     assert_eq!(changes(&mut u, 3), [Payload::Text("F2".into())], "a key Keybind takes a key");
+}
+
+/// A pad Keybind takes the controller's own inputs: one the game's controls are not on (Home, a paddle) is a button
+/// too, a face by the letter of the game's face on it, and with nothing pressed it stops by itself, the controller's way
+/// out (B is a button to take).
+#[test]
+fn a_pad_keybind_names_the_controllers_own_inputs_and_stops_by_itself() {
+    const SOUTH: u32 = 1;
+    const HOME: u32 = 1 << 5;
+    const GL: u32 = 1 << 18;
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let changes = |u: &mut Ui| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    let listens = |u: &mut Ui| u.core.output().flags & out::LISTENS != 0;
+    let at = |pad: u32, now_ns: i64| Input { pad, now_ns, flags: flag::PAD, ..Input::default() };
+    let listen = |u: &mut Ui, now_ns: i64| {
+        u.tick(&Input { nav: navb::CONFIRM, ..at(SOUTH, now_ns) });
+        u.tick(&at(0, now_ns + 1));
+        assert!(listens(u), "listening");
+    };
+    listen(&mut u, 1);
+    u.tick(&at(HOME | GL, 2));
+    u.tick(&at(0, 3));
+    assert_eq!(changes(&mut u), [Payload::Text("home+gl".into())]);
+    // (the Xbox / PC layout: the bottom button is the game's A)
+    listen(&mut u, 10);
+    let xbox = Some([1 << 0, 1 << 1, 1 << 2, 1 << 3]);
+    u.tick(&Input { pad_faces: xbox, ..at(SOUTH, 11) });
+    u.tick(&Input { pad_faces: xbox, ..at(0, 12) });
+    assert_eq!(changes(&mut u), [Payload::Text("a".into())]);
+    // (nothing pressed for five seconds: it stops, with no change)
+    let s = 1_000_000_000;
+    listen(&mut u, 20);
+    u.tick(&at(0, 20 + 4 * s));
+    assert!(listens(&mut u), "still listening after four seconds");
+    u.tick(&at(GL, 20 + 4 * s + 1));
+    u.tick(&at(GL, 20 + 9 * s + 2));
+    assert!(listens(&mut u), "a button held is no quiet");
+    u.tick(&at(0, 20 + 9 * s + 3));
+    assert_eq!(changes(&mut u), [Payload::Text("gl".into())]);
+    listen(&mut u, 30 * s);
+    u.tick(&at(0, 30 * s + 2));
+    u.tick(&at(0, 35 * s + 3));
+    assert!(!listens(&mut u), "five seconds of nothing: it stopped");
+    assert_eq!(changes(&mut u), []);
+    // (the A that started it held on: no quiet while it is down; let go and pressed again, it is taken)
+    u.tick(&Input { nav: navb::CONFIRM, ..at(SOUTH, 40 * s) });
+    u.tick(&at(SOUTH, 40 * s + 1));
+    u.tick(&at(SOUTH, 46 * s));
+    assert!(listens(&mut u), "Confirm held six seconds: still listening");
+    u.tick(&at(0, 46 * s + 1));
+    u.tick(&at(SOUTH, 47 * s));
+    u.tick(&at(0, 47 * s + 1));
+    assert_eq!(changes(&mut u), [Payload::Text("b".into())], "pressed again: taken (B, the Switch's bottom button)");
 }
 
 #[test]

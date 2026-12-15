@@ -717,7 +717,8 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 }
 
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
- *  ("Press a key", "Press a button"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
+ *  ("Press a key", "Press a button": the controller's own buttons, held together for a chord; five seconds with none
+ *  pressed stops it), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
 export function Keybind(p: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode {
   return (
     <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>

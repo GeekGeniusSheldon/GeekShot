@@ -37,6 +37,8 @@ progress = { workspace = true, optional = true }
 mod-manifest.workspace = true
 # (the keys' names, one table: a keybind's key)
 key-names.workspace = true
+# (a controller chord's names, one reader: a keybind's pad, and input.action's match of it)
+binds.workspace = true
 serde_json.workspace = true
 # (the strict reader of the manifest (as JSON), profile.json, trust.json, the stores and a UI batch)
 strict-json.workspace = true

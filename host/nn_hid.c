@@ -741,6 +741,21 @@ static volatile LONG pad_raw_now;   /* the gamepads' inputs at the last read, 1 
 static uint64_t pad_after_menu;     /* (the pads' inputs the Insert menu had, 1 << HOS_PAD_*: each waits until let go) */
 static uint64_t pad_raw_game;       /* (pads_read: the last read's inputs without the menu's Back+Start chord) */
 uint32_t hos_pad_raw(void) { return (uint32_t)pad_raw_now; }
+/* (longshot) What the mods' chords read (input.action), as the game's input took it at the last read: the pads' own
+   inputs (HOS_PAD_*) while they were the game's source (in front, or behind as Controller in background lets them),
+   kind PAD_PLAYER_PADS; a replay's word given to the game (the Switch's buttons, HOS_SW_*), kind PAD_PLAYER_GIVEN; none
+   while an exclusive source (the control bridge's, HOS_INPUT_EXCLUSIVE's script) gave it, or behind with the pads left
+   out, whose buttons the mods' controller read has. One word, so the value and its kind are of one read. */
+enum { PAD_PLAYER_NONE, PAD_PLAYER_PADS, PAD_PLAYER_GIVEN };
+static volatile LONG64 pad_raw_player;
+static void pad_raw_player_set(uint64_t value, int kind) {
+    InterlockedExchange64(&pad_raw_player, (LONG64)((value & 0xffffffffULL) | (uint64_t)kind << 32));
+}
+uint32_t hos_pad_raw_player(int *kind) {
+    const uint64_t v = (uint64_t)InterlockedCompareExchange64(&pad_raw_player, 0, 0);
+    if (kind) *kind = (int)(v >> 32 & 3);
+    return (uint32_t)v;
+}
 
 /* Apply the Insert menu's Stick range to a pad's two sticks (left x, y, right x, y), for XInput and SDL, once, after the
    dead zone: percent of the pad's own range at which a stick counts as fully tilted, 70 to 100 (100, the default: as the
@@ -1525,6 +1540,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     sprint_excluded = 0;
     input_in_front = 0;
     input_source = HS_SOURCE_NONE;
+    pad_raw_player_set(0, PAD_PLAYER_NONE);   /* (set again below where the pads are the game's) */
     pad_aim[0] = pad_aim[1] = 0;
     scripted_input(buttons, taps, stick);
     input_snapshot_active = 0;
@@ -1585,6 +1601,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             uint64_t pb = 0;
             int32_t ps[4] = {0};
             pads_read(&pb, ps, NULL);
+            pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);
             input_source = HS_SOURCE_BEHIND;
             *buttons |= pb | pads_touch_buttons();
             pads_stick_in(stick, ps);   /* (as in front: a scripted or bridge tilt already in stick stays as it is) */
@@ -1616,6 +1633,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
         uint64_t pb = 0;
         int32_t ps[4] = {0};
         pads_read(&pb, ps, &deck_builtin_input);
+        pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);
         down = pb;
         static int menu_was;
         const int menu = hos_input_held();
@@ -1908,6 +1926,7 @@ static void npad_states(Ctx *c) {
     const int reorder = played ? given.reorder : chord;
     if (played) {   /* (the frame's pad, with the cheats' inputs as it had them) */
         word = given.bits;
+        pad_raw_player_set(word & 0xffff, PAD_PLAYER_GIVEN);   /* (the recording's buttons are the chords', each read) */
         memcpy(stick, given.stick, sizeof given.stick);
         __atomic_store_n(&flight_input, given.flight, __ATOMIC_RELAXED);
         __atomic_store_n(&move_stick_held, abs(stick[0]) > 4096 || abs(stick[1]) > 4096, __ATOMIC_RELAXED);

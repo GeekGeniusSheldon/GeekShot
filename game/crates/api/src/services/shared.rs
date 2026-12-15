@@ -79,29 +79,37 @@ pub struct KeyBinding {
     pub clashes: Vec<usize>,
 }
 
-/// A chord's buttons, lower case, sorted, each once (`"l+rs"` and `"RS+L"` are one chord), a keybind setting's names
-/// of the Switch's labels taken as `PadButton`'s (`"LStick"` is `ls`, `"Up"` is `dpadUp`): `None` for an empty one.
+/// A chord's inputs, sorted and each once (`"l+rs"` and `"RS+L"` are one chord, `"LStick"` is `ls`): `None` for an
+/// empty one or a name that is no input (`binds::chord::normal`).
 #[must_use]
-pub fn chord(p: &str) -> Option<Vec<String>> {
-    let name = |s: &str| {
-        let s = s.trim().to_ascii_lowercase();
-        match s.as_str() {
-            "lstick" => "ls".to_owned(),
-            "rstick" => "rs".to_owned(),
-            "up" | "down" | "left" | "right" => format!("dpad{s}"),
-            _ => s,
-        }
-    };
-    let mut b: Vec<String> = p.split('+').map(name).filter(|s| !s.is_empty()).collect();
-    b.sort();
-    b.dedup();
-    (!b.is_empty()).then_some(b)
+pub fn chord(p: &str) -> Option<Vec<&'static str>> {
+    binds::chord::normal(p)
 }
 
-/// Each binding's clashes found: another binding with the same key (any case), or the same chord.
-pub fn find_clashes(list: &mut [KeyBinding]) {
+/// A chord as a clash compares it: its inputs with the game's faces now (`faces`), so two that fire alike are one
+/// (`a+r` and `east+r` under the Nintendo layout); its names when it names a face on no input (never held, but alike
+/// under any layout).
+#[derive(PartialEq, Eq)]
+enum ChordKey {
+    Inputs(binds::chord::Chord),
+    Names(Vec<&'static str>),
+}
+
+fn chord_key(p: &str, faces: binds::chord::Faces, own: u32) -> Option<ChordKey> {
+    match binds::chord::parse(p, faces) {
+        // (as it fires: the menu's own inputs out of its faces; one that is the menu's fires nothing, so clashes with none)
+        Some(c) if !c.is_empty() => super::input::as_fired(&c, own).map(ChordKey::Inputs),
+        _ => chord(p).map(ChordKey::Names),
+    }
+}
+
+/// Each binding's clashes found: another binding with the same key (any case), or a chord of the same inputs as
+/// `input.action` fires them: with the game's faces `faces` and the Insert menu's own inputs `own`
+/// ([`super::input::menu_button_inputs`]).
+pub fn find_clashes(list: &mut [KeyBinding], faces: binds::chord::Faces, own: u32) {
     let keys: Vec<Option<String>> = list.iter().map(|b| b.key.as_ref().map(|k| k.to_ascii_lowercase())).collect();
-    let chords: Vec<Option<Vec<String>>> = list.iter().map(|b| b.pad.as_deref().and_then(chord)).collect();
+    let chords: Vec<Option<ChordKey>> =
+        list.iter().map(|b| b.pad.as_deref().and_then(|p| chord_key(p, faces, own))).collect();
     for i in 0..list.len() {
         let mut c = Vec::new();
         for j in 0..list.len() {
@@ -584,7 +592,7 @@ impl Services {
                 }
             }
         }
-        find_clashes(&mut out);
+        find_clashes(&mut out, host_sys::bindings::faces(), super::input::menu_button_inputs());
         out
     }
 

@@ -478,6 +478,14 @@ parts = [{block = "static int key("},
          {block = "static uint64_t pads_touch_buttons("},
          {block = "static int pads_in_background("}]
 
+[input_pad_player]
+source = "host/nn_hid.c"
+between = ["/* (longshot) What the mods' chords read", "uint32_t hos_pad_raw_player("]
+
+[[input_pad_player.mutant]]
+name = "a replay's word not the chords'"
+replace = [["(uint64_t)kind << 32", "(uint64_t)(kind == PAD_PLAYER_GIVEN ? PAD_PLAYER_NONE : kind) << 32"]]
+
 [walk_read_input]
 source = "host/nn_hid.c"
 block = "static void read_input("

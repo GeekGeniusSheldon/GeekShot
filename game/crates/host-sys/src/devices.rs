@@ -375,7 +375,39 @@ pub fn pad_raw() -> u32 {
     }
     #[cfg(feature = "fake")]
     {
-        0
+        crate::fake::pad_raw()
+    }
+}
+
+/// What the mods' chords read, as the game's input took it at the last read (`host/nn_hid.c` `hos_pad_raw_player`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChordSource {
+    /// The pads' own inputs (`HOS_PAD_*` bits): they were the game's input.
+    Pads(u32),
+    /// A replay's word given to the game: the Switch's buttons, a bit each in the HID's order.
+    Given(u32),
+    /// Neither (an exclusive source's input, the control bridge's or a script's, or the pads behind left out): the
+    /// buttons the mods' controller read has.
+    Game,
+}
+
+/// What the mods' chords read now ([`ChordSource`]).
+#[must_use]
+pub fn pad_raw_player() -> ChordSource {
+    #[cfg(not(feature = "fake"))]
+    {
+        let mut kind = 0;
+        // SAFETY: kind lives for the call.
+        let v = unsafe { crate::ffi::hos_pad_raw_player(&raw mut kind) };
+        match kind {
+            1 => ChordSource::Pads(v),
+            2 => ChordSource::Given(v),
+            _ => ChordSource::Game,
+        }
+    }
+    #[cfg(feature = "fake")]
+    {
+        crate::fake::pad_raw_player()
     }
 }
 

@@ -154,10 +154,10 @@ impl FakeUi {
     pub(super) fn tick(&self, input: &Input) {
         with(|g| {
             let mut input = input.clone();
-            // (the controls held: the test's controller (setPad) as the game last read it, as the game fills it)
-            if let host_sys::input::PadRead::Read(p) = host_sys::input::pad_read() {
-                input.pad |= p.buttons & 0xFFFF;
-            }
+            // (the inputs held: the test's controller (setPad) as the controller's own buttons, by the bindings, and where
+            // the game's faces are, as the game fills them)
+            input.pad |= host_sys::devices::pad_raw() & binds::chord::INPUTS;
+            input.pad_faces = Some(host_sys::bindings::faces());
             let page =
                 (g.host.is_none() && pause_pages::active_page().is_some()).then(pause_pages::hosted_page).flatten();
             let visit = page.as_ref().filter(|p| p.interactive).map(|p| p.visit);

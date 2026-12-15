@@ -1,6 +1,6 @@
 # The host's input checks (tests/README.md): the pads, keyboard and mouse as read_input routes them, the Npad states.
 ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source input_hid_head input_attr
-        input_api_sw_bind input_api_pad input_api_keys input_sprint_blocked input_hid_state input_hid_read input_hid_npad input_glue
+        input_api_sw_bind input_api_pad input_api_keys input_sprint_blocked input_hid_state input_pad_player input_hid_read input_hid_npad input_glue
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -Wno-missing-field-initializers DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(left_stick SOURCES left_stick.c NO_DOCTEST CUTS input_left_stick WARN)
 # (batch 12: typed text to the Insert menu's fields)
@@ -23,7 +23,7 @@ ls_test(input_movie SOURCES input_movie.cpp movie_format.c movie_glue.c NO_DOCTE
 ls_test(keyboard_option SOURCES keyboard_option.cpp CUTS kmo_policy ko_key FLAGS -Wno-unused-function WARN)
 ls_test(gyro_rearm SOURCES gyro_rearm.c NO_DOCTEST CUTS input_gyro_rearm FLAGS -std=c11 -Wno-unused-function WARN)
 # (batch 27-28)
-ls_test(aim_invert SOURCES aim_invert.c NO_DOCTEST CUTS input_api_sw_bind input_api_pad input_api_keys aim_touchpad aim_hid aim_hid_range aim_hid_pads aim_pad_block FLAGS -std=c11 -Wno-unused-function WARN)
+ls_test(aim_invert SOURCES aim_invert.c NO_DOCTEST CUTS input_api_sw_bind input_api_pad input_api_keys aim_touchpad aim_hid aim_hid_range aim_hid_pads input_pad_player aim_pad_block FLAGS -std=c11 -Wno-unused-function WARN)
 ls_test(alt_enter_kmap SOURCES alt_enter.c NO_DOCTEST DEFINES ALT_CASE=0 FLAGS -std=c11 WARN)
 ls_test(alt_syschar_game SOURCES alt_enter.c NO_DOCTEST CUTS alt_syschar_game DEFINES ALT_CASE=1 FLAGS -std=c11 WARN)
 ls_test(alt_syschar_pop SOURCES alt_enter.c NO_DOCTEST CUTS alt_syschar_pop DEFINES ALT_CASE=2 FLAGS -std=c11 WARN)
@@ -63,7 +63,7 @@ ls_test(touchpad_menu SOURCES touchpad_menu.c NO_DOCTEST CUTS pad_buttons_enum p
 ls_test(paddle_names SOURCES paddle_names.c NO_DOCTEST CUTS pad_trigger stick_range pad_used pad_used_poll pad_used_pick pad_used_switch2 FLAGS -std=gnu11 -Wno-unused-function WARN)
 ls_test(trigger_rest SOURCES trigger_rest.c NO_DOCTEST CUTS pad_trigger pad_axes_enum trigger_pull trigger_bits FLAGS -std=gnu11 WARN)
 ls_test(ui_keys_by_keycode SOURCES ui_keys.c NO_DOCTEST CUTS ui_key_vk INCLUDES "${REPO}/host/posix" FLAGS -std=c11 NEEDS linux)
-ls_test(walk_key SOURCES walk_key.c NO_DOCTEST CUTS walk_head walk_code walk_read_input ARGS defaults .
+ls_test(walk_key SOURCES walk_key.c NO_DOCTEST CUTS walk_head walk_code input_pad_player walk_read_input ARGS defaults .
         DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -std=gnu11 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function WARN)
 # (batch 35-36: XInput read off the game's thread; XInput beside SDL in Windows' Xbox mode, #3399)
 set(xi_flags -std=c11 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function -Wno-unused-variable WARN)

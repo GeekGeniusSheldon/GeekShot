@@ -106,6 +106,81 @@ pub fn binding(set: Set, button: i32, slot: i32) -> i32 {
     }
 }
 
+/// A gamepad slot's input for the chords' faces and controls: [`binding`]'s, but in the fake a slot no test bound is
+/// at its default (the Switch's own layout), as the game's table starts.
+fn pad_slot(button: usize, slot: usize) -> i32 {
+    let (b, s) = (i32::try_from(button).unwrap_or(-1), i32::try_from(slot).unwrap_or(-1));
+    #[cfg(feature = "fake")]
+    if fake::with(|f| !f.binds.contains_key(&(Set::Pad as i32, b, s))) {
+        return binds::Table::default().binding(binds::Set::Pad, button, slot);
+    }
+    binding(Set::Pad, b, s)
+}
+
+/// A control's gamepad input (its first slot's, else its second's; -1 none), as [`faces`] reads them.
+#[cfg(feature = "fake")]
+pub(crate) fn pad_input(control: usize) -> i32 {
+    [pad_slot(control, 0), pad_slot(control, 1)].into_iter().find(|&p| p >= 0).unwrap_or(-1)
+}
+
+/// Every control's gamepad inputs (`HOS_PAD_*`, -1 none), by control (`HOS_SW_*`, then the game's own) and slot, from
+/// one read of the bindings the game published (`game_binds_read`): what the chords resolve against, so an edit made
+/// between two slots' reads never shows an input on two controls or on none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PadSlots(pub [[i32; 2]; binds::N]);
+
+impl PadSlots {
+    /// The bindings now.
+    #[must_use]
+    pub fn now() -> Self {
+        #[cfg(not(feature = "fake"))]
+        {
+            let mut b =
+                ffi::GameBinds { pad: [[-1; 2]; 32], key: [[0; 2]; 32], sprint_resets: 0, sprint: 0, sprint_toggle: 0 };
+            // SAFETY: b lives for the call and is a whole GameBinds (game/game.h).
+            unsafe { ffi::game_binds_read(&raw mut b) };
+            Self(b.pad.map(|s| s.map(i32::from)))
+        }
+        #[cfg(feature = "fake")]
+        {
+            Self(std::array::from_fn(|c| [pad_slot(c, 0), pad_slot(c, 1)]))
+        }
+    }
+
+    fn slot(&self, control: usize, slot: usize) -> i32 {
+        self.0.get(control).and_then(|s| s.get(slot)).copied().unwrap_or(-1)
+    }
+
+    /// Where the game's A, B, X and Y are (`binds::Table::faces`): what a chord's `a`, `b`, `x` and `y` name.
+    #[must_use]
+    pub fn faces(&self) -> binds::chord::Faces {
+        binds::faces_of(|c, s| self.slot(c, s))
+    }
+
+    /// The Switch's buttons the gamepads' inputs `raw` (`hos_pad_raw`'s bits) press, a bit each in the HID's order
+    /// (`binds::Table::controls_pressed`).
+    #[must_use]
+    pub fn controls_pressed(&self, raw: u32) -> u32 {
+        binds::controls_pressed_of(raw, |c, s| self.slot(c, s))
+    }
+
+    /// The gamepad inputs that press the Switch's buttons `hid` (a bit each in the HID's order): each one's first
+    /// input, else its second. What a game's word given by a replay or the control bridge holds of the controller.
+    #[must_use]
+    pub fn inputs_pressing(&self, hid: u32) -> u32 {
+        (0..binds::SWITCH_N)
+            .filter(|c| hid >> c & 1 != 0)
+            .filter_map(|c| [self.slot(c, 0), self.slot(c, 1)].into_iter().find(|&p| (0..32).contains(&p)))
+            .fold(0, |all, p| all | 1u32 << p)
+    }
+}
+
+/// Where the game's A, B, X and Y are now ([`PadSlots::faces`]): what a chord's `a`, `b`, `x` and `y` name.
+#[must_use]
+pub fn faces() -> binds::chord::Faces {
+    PadSlots::now().faces()
+}
+
 /// Moves on when the bindings change.
 #[must_use]
 pub fn generation() -> u32 {
@@ -456,8 +531,20 @@ pub fn key_name(vk: i32) -> Option<String> {
 
 #[cfg(not(feature = "fake"))]
 mod ffi {
+    /// The bindings as the game publishes them (game/game.h `GameBinds`, longshot-game's binds.rs).
+    #[repr(C)]
+    pub struct GameBinds {
+        pub pad: [[i8; 2]; 32],
+        pub key: [[u8; 2]; 32],
+        pub sprint_resets: u32,
+        pub sprint: u8,
+        pub sprint_toggle: u8,
+    }
+    const _: () = assert!(size_of::<GameBinds>() == 136);
+
     unsafe extern "C" {
         pub fn game_binds_generation() -> u32;
+        pub fn game_binds_read(out: *mut GameBinds);
         pub fn game_binding(set: i32, button: i32, slot: i32) -> i32;
         pub fn game_binding_is_default(button: i32) -> i32;
         pub fn game_binding_reset(button: i32);

@@ -347,35 +347,6 @@ pub fn key_name(vk: u16) -> Option<String> {
     key_names::name(vk)
 }
 
-/// The Switch's controls by `PadButton`'s order ([`crate::input::Input::pad`]'s bits): their names in a pad Keybind's
-/// value, the API's, which the manifest's check of a keybind's `pad` reads back (`api` `manifest::setting::pad_chord`).
-pub const PAD_NAMES: [&str; 16] = [
-    "a",
-    "b",
-    "x",
-    "y",
-    "l",
-    "r",
-    "zl",
-    "zr",
-    "plus",
-    "minus",
-    "ls",
-    "rs",
-    "dpadLeft",
-    "dpadUp",
-    "dpadRight",
-    "dpadDown",
-];
-
-/// A chord of the controls (`PadButton`'s bits) as a pad Keybind's value: their names joined with `+`, in that order
-/// (`"l+r"`, `"zr"`).
-#[must_use]
-pub fn pad_name(chord: u32) -> String {
-    let names: Vec<&str> = PAD_NAMES.iter().enumerate().filter(|(i, _)| chord >> i & 1 != 0).map(|(_, n)| *n).collect();
-    names.join("+")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -256,8 +256,9 @@ A native (Rust) system mod does the same with `cx.settings().set_locked(key, why
 `Ctrl`, `Alt`, `CapsLock`, `LShift`, `RShift`, `LCtrl`, `RCtrl`, `LAlt`, `RAlt`, `Num*`, `Num+`, `Num-`, `Num.`, `Num/`,
 `; = , - . / ` [ \ ] '`, and the mouse's buttons `MouseLeft`, `MouseRight`, `MouseMiddle`, `Mouse4`, `Mouse5` (one
 table, the `key-names` crate). A `Keybind` listening takes the next key or mouse button pressed (Shift, Ctrl, Alt and
-Caps Lock too); Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: `A`, `B`, `X`, `Y`, `L`, `R`, `ZL`, `ZR`, `Plus`, `Minus`, `Up`, `Down`, `Left`,
-`Right`, `LStick`, `RStick`. The game does not act on a keybind by itself: the mod reads it, or turns it into an action
+Caps Lock too); Esc or Back stops it, Delete clears it (its value `""`: no key). **Buttons**: The controller's own buttons, whatever the player bound the game's controls to: `l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls` and `rs` (the sticks' presses), `dpadUp`, `dpadDown`, `dpadLeft`, `dpadRight`, `home`, the back paddles `gl`, `gr`, `gl2`, `gr2`, and `touchpad` (a DualShock 4's or DualSense's click); `a`, `b`, `x` and `y` are the buttons the game's A, B, X and Y are on, as the Layout preset puts them (the
+`binds::chord` crate module, one reader); `Up`, `Down`, `Left`, `Right`, `LStick` and `RStick` are read as the D-pad's and
+the sticks' presses too. The game does not act on a keybind by itself: the mod reads it, or turns it into an action
 with `input.action(id)` of `longshot/input`, which is held while its key or its buttons are down ([Input](input.md)).
 
 **Secrets**: a `text` with `secret: true` is shown as stars, and the game never writes its value to the log. It is still
@@ -394,8 +395,10 @@ In the menu, a text is typed in printable ASCII, up to 63 characters (the menu's
 the keyboard or the controller (Up and Down choose a character at the caret, the shoulders add and remove one; a number
 and a color likewise, from their own characters); a longer text, or one in another script, is set by the mod or in the launcher (the menu does not open one longer than its
 field, so it is never cut short by an edit). A keybind's key is set from the keyboard; its controller field records a
-button or a chord: press it (or click it), then press the button, or hold the chord's buttons, and let go (`l+r`). Esc
-cancels, Delete clears. A change reaches the mod's [action](input.md) at once.
+button or a chord: press it (or click it), then press the button, or hold the chord's buttons, and let go (`l+r`). Esc,
+or five seconds with no button down (the A that started it counts as down until let go), cancels; Delete clears. A
+face button is saved by the game's letter on it (`a`), any other button by its own name, even with a face moved onto it
+(`l`); with Touchpad Map and Pause on, the touchpad's click is Map's or Pause's and records nothing. A change reaches the mod's [action](input.md) at once.
 
 ## What needs the game to check
 

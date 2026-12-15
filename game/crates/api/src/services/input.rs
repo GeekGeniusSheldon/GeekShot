@@ -39,7 +39,16 @@ pub const RUMBLES_A_SECOND: u32 = 10;
 
 struct Action {
     key: String,
-    chord: u32,
+    /// Its controller chord as the setting keeps it (`binds::chord`'s text; `""` none).
+    pad: String,
+    /// `pad` resolved with the game's faces as they were at `chord_of` (the bindings' generation): empty for none or
+    /// one that can never be held; `None` until resolved.
+    chord: binds::chord::Chord,
+    chord_of: Option<u32>,
+    /// The inputs its chord held at the last step (`Chord::pressing`): what its consume keeps from the game.
+    pressing: u32,
+    /// Its chord holds the Insert menu's own button (or Plus and Minus, Select with Start): said once in the log.
+    menu_said: bool,
     consume: bool,
     held: bool,
     by_pad: bool,
@@ -136,9 +145,51 @@ pub(super) fn button_index(b: PadButton) -> u32 {
     PAD_BUTTONS.iter().position(|x| *x == b).map_or(0, |i| i as u32)
 }
 
-/// A chord's buttons by `PadButton`'s names (any case), joined with `+`; `None` when a name is not one.
-fn parse_chord(text: &str) -> Option<u32> {
-    crate::manifest::setting::pad_chord(text)
+/// Whether a keybind's `pad` is no chord or one (`binds::chord`: names joined with `+`, any case).
+fn chord_ok(text: &str) -> bool {
+    text.is_empty() || binds::chord::valid(text)
+}
+
+impl Action {
+    /// Its chord with the game's faces now (`slots`, one read of the bindings): resolved again when the bindings moved
+    /// (`generation`).
+    fn chord_now(&mut self, generation: u32, slots: &host_sys::bindings::PadSlots) -> binds::chord::Chord {
+        if self.chord_of != Some(generation) {
+            self.chord = if self.pad.is_empty() {
+                binds::chord::Chord::default()
+            } else {
+                binds::chord::parse(&self.pad, slots.faces()).unwrap_or_default()
+            };
+            self.chord_of = Some(generation);
+        }
+        self.chord
+    }
+}
+
+/// The inputs that are the Insert menu's own (`HOS_PAD_*` bits): its Controller menu button (the row's Home, back
+/// paddle or touchpad, `menu_input.rs`). A chord holding one is the menu's, never an action's: the menu opens on it.
+pub(crate) fn menu_button_inputs() -> u32 {
+    let row = host_sys::settings_link::now().map_or(1, |s| s.controller_menu_button);
+    match row {
+        1 => 1 << 5,
+        2 => 1 << 18,
+        3 => 1 << 17,
+        4 => 1 << 31,
+        _ => 0,
+    }
+}
+
+/// Plus and Minus (`HOS_PAD_START`, `HOS_PAD_BACK`): held together, Select with Start, the menu's always.
+const MENU_PAIR: u32 = 1 << 6 | 1 << 4;
+
+/// A chord as an action fires it, with the Insert menu's own inputs `own` ([`menu_button_inputs`]): a face on one of
+/// them and on another input held by the other; `None` for none, or the menu's (one needing them, or Plus and Minus
+/// together). The action step and the Keybinds page's clashes both read it, so they agree.
+pub(crate) fn as_fired(chord: &binds::chord::Chord, own: u32) -> Option<binds::chord::Chord> {
+    if chord.is_empty() {
+        return None;
+    }
+    chord.without(own).filter(|c| c.all & MENU_PAIR != MENU_PAIR)
 }
 
 fn buttons_record(b: u32) -> PadButtons {
@@ -278,9 +329,19 @@ impl InputService {
         }
     }
 
-    /// The buttons the actions keep from the game: a consuming action's chord while the chord holds it.
+    /// The buttons the actions keep from the game, in the API's order: those a consuming action's chord presses by the
+    /// bindings now, while the chord holds it.
     fn consumed(&self) -> u32 {
-        self.actions.iter().filter(|(_, _, a)| a.consume && a.held && a.by_pad).fold(0, |c, (_, _, a)| c | a.chord)
+        let inputs = self
+            .actions
+            .iter()
+            .filter(|(_, _, a)| a.consume && a.held && a.by_pad)
+            .fold(0, |c, (_, _, a)| c | a.pressing);
+        if inputs == 0 {
+            0
+        } else {
+            host_sys::input::api_from_hid(host_sys::bindings::PadSlots::now().controls_pressed(inputs))
+        }
     }
 
     /// A button's end over every mod's presses still held.
@@ -361,7 +422,18 @@ impl Services {
             self.input.get_mut().map_take(pad, map);
             return;
         }
-        let buttons = pad.map_or(0, |p| p.buttons);
+        // (a chord is the controllers' own inputs, whatever the game's controls are bound to (binds::chord), as the game's
+        // input took them: while an exclusive source or a replay gives the game its input, the inputs that press the
+        // buttons of its word, not the player's pads; one read of the bindings for all of it)
+        let generation = host_sys::bindings::generation();
+        let slots = host_sys::bindings::PadSlots::now();
+        let raw = match host_sys::devices::pad_raw_player() {
+            host_sys::devices::ChordSource::Pads(raw) => raw,
+            host_sys::devices::ChordSource::Given(word) => slots.inputs_pressing(word),
+            host_sys::devices::ChordSource::Game => slots
+                .inputs_pressing(pad.filter(|p| p.connected).map_or(0, |p| host_sys::input::hid_from_api(p.buttons))),
+        } & binds::chord::INPUTS;
+        let mut menu_inputs = None;
         let taken = host_sys::input::input_taken();
         // (Shift+F8 reloads every folder mod: an action on F8 is not held while Shift is)
         let shift = host_sys::input::key_down("Shift") == Some(true);
@@ -375,7 +447,22 @@ impl Services {
             let f8_shifted = a.key == "F8" && shift;
             let tapped = !a.key.is_empty() && presses.has(&a.key) && !f8_shifted;
             let held_key = !a.key.is_empty() && host_sys::input::key_held(&a.key) == Some(true) && !f8_shifted;
-            let down = held_key || (a.chord != 0 && buttons & a.chord == a.chord);
+            let chord = a.chord_now(generation, &slots);
+            // (the menu's own button is the menu's: a face on it and on another input is held by the other; a chord that
+            // needs it, or Plus and Minus together, is the menu's, never an action's)
+            let usable = as_fired(&chord, *menu_inputs.get_or_insert_with(menu_button_inputs));
+            let menu = !chord.is_empty() && usable.is_none();
+            if menu && !a.menu_said {
+                a.menu_said = true;
+                host_sys::log::warn(&format!(
+                    "mods: {owner}: action {}'s pad {:?} holds the Insert menu's own button: the menu takes it, never \
+                     the action",
+                    a.setting, a.pad
+                ));
+            }
+            let by_chord = usable.is_some_and(|c| c.held(raw));
+            a.pressing = usable.map_or(0, |c| c.pressing(raw));
+            let down = held_key || by_chord;
             if (tapped || held_key) && !a.down {
                 host_sys::log::info(&format!(
                     "mods: {owner}: action {}'s key {} seen (a tap {tapped}, held {held_key}, the input taken {taken}; \
@@ -392,7 +479,7 @@ impl Services {
             }
             a.down = down;
             let by_key = !taken && held_key;
-            let by_pad = !taken && a.chord != 0 && buttons & a.chord == a.chord;
+            let by_pad = !taken && by_chord;
             // (only a key or chord held while taken waits for its let-go: a scripted run's unfocused window reads
             // taken at every frame no bridge key is held, and an action whose key was up all that while fires at once)
             if taken && down {
@@ -542,15 +629,16 @@ impl Services {
         let found = self.settings.get_mut().keybind(self.storage.get_mut(), id.as_str(), &m, setting);
         let Ok(Some((key, pad))) = found else { return };
         let (key, pad) = (key.unwrap_or_default(), pad.unwrap_or_default());
-        let chord = if pad.is_empty() { Some(0) } else { parse_chord(&pad) };
-        let Some(chord) = chord else {
+        if !chord_ok(&pad) {
             host_sys::log::warn(&format!("mods: {id}: action {setting}'s pad {pad:?} is no chord: it keeps its last"));
             return;
-        };
+        }
         for (_, owner, a) in self.input.get_mut().actions.iter_mut() {
             if owner == id && a.setting == setting {
                 a.key.clone_from(&key);
-                a.chord = chord;
+                a.pad.clone_from(&pad);
+                a.chord_of = None;
+                a.menu_said = false;
             }
         }
         host_sys::log::info(&format!("mods: {id}: action {setting} now on key {key:?} and pad {pad:?}"));
@@ -578,15 +666,11 @@ impl InputApi for Services {
             }
         };
         let (key, pad) = (key.unwrap_or_default(), pad.unwrap_or_default());
-        let chord = if pad.is_empty() {
-            0
-        } else {
-            parse_chord(&pad).ok_or_else(|| {
-                ApiError::argument(format!(
-                    "the setting {setting:?}'s \"pad\" is {pad:?}: PadButton names joined with +, such as \"l+r\""
-                ))
-            })?
-        };
+        if !chord_ok(&pad) {
+            return Err(ApiError::argument(format!(
+                "the setting {setting:?}'s \"pad\" is {pad:?}: controller button names joined with +, such as \"l+r\""
+            )));
+        }
         let consume = options.consume == Some(true);
         if consume && !self.holds_p(&id, Permission::InputWrite) {
             return Err(ApiError::permission("input.write").with_field(0, "input.write"));
@@ -598,7 +682,11 @@ impl InputApi for Services {
             }
             let a = Action {
                 key: key.clone(),
-                chord,
+                pad: pad.clone(),
+                chord: binds::chord::Chord::default(),
+                chord_of: None,
+                pressing: 0,
+                menu_said: false,
                 consume,
                 held: false,
                 by_pad: false,
@@ -762,10 +850,8 @@ mod tests {
 
     #[test]
     fn chords_read_button_names_in_any_case() {
-        assert_eq!(parse_chord("l+R"), Some(1 << 4 | 1 << 5));
-        assert_eq!(parse_chord("dpadUp"), Some(1 << 13));
-        assert_eq!(parse_chord("l+"), None);
-        assert_eq!(parse_chord("q"), None);
+        assert!(chord_ok("l+R") && chord_ok("dpadUp") && chord_ok("Home") && chord_ok(""));
+        assert!(!chord_ok("l+") && !chord_ok("q"));
     }
 
     #[test]
@@ -923,7 +1009,11 @@ mod tests {
                 &ModId::new("system/mod-inspector"),
                 Action {
                     key: "F8".into(),
-                    chord: 0,
+                    pad: String::new(),
+                    chord: binds::chord::Chord::default(),
+                    chord_of: None,
+                    pressing: 0,
+                    menu_said: false,
                     consume: false,
                     held: false,
                     by_pad: false,
@@ -973,7 +1063,11 @@ mod tests {
                 &ModId::new(owner),
                 Action {
                     key: key.into(),
-                    chord: 0,
+                    pad: String::new(),
+                    chord: binds::chord::Chord::default(),
+                    chord_of: None,
+                    pressing: 0,
+                    menu_said: false,
                     consume: false,
                     held: false,
                     by_pad: false,
@@ -1014,6 +1108,229 @@ mod tests {
         s.input_step(&main, &mut e);
         let pressed = EventId::ActionPressed as u16;
         assert!(e.0.contains(&(pressed, a)) && e.0.contains(&(pressed, b)), "both pressed: {:?}", e.0);
+    }
+
+    /// An action on the controller chord `pad` of `owner`, as `input.action` makes one.
+    fn action_on_pad(s: &mut Services, owner: &str, setting: &str, pad: &str) -> Handle {
+        s.input
+            .get_mut()
+            .actions
+            .insert(
+                &ModId::new(owner),
+                Action {
+                    key: String::new(),
+                    pad: pad.into(),
+                    chord: binds::chord::Chord::default(),
+                    chord_of: None,
+                    pressing: 0,
+                    menu_said: false,
+                    consume: false,
+                    held: false,
+                    by_pad: false,
+                    wait_up: false,
+                    pressed_once: false,
+                    down: false,
+                    setting: setting.into(),
+                    live: LiveKey::default(),
+                },
+            )
+            .expect("an action")
+    }
+
+    #[test]
+    fn a_chord_is_the_controllers_own_buttons_with_sprint_on_the_left_stick() {
+        // (#4083: Sprint on takes the left stick's press from the game's LS, so the game reads the right stick's press
+        // alone while the player holds both; Progress's "ls+rs" must still be pressed)
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        const LSTICK: i32 = 7;
+        const RSTICK: i32 = 8;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        binds::bind(Set::Pad, host_sys::bindings::SPRINT, 0, LSTICK);
+        binds::bind(Set::Pad, 4, 0, -1);
+        binds::bind(Set::Pad, 5, 0, RSTICK);
+        let h = action_on_pad(&mut s, "system/progress", "progress_open", "ls+rs");
+        // (Progress runs and holds input.read: the player's reads are watched)
+        let progress = ModId::new("system/progress");
+        s.perms.get_mut().started(progress.as_str(), crate::perms::Grants::from_names(["input.read"]));
+        s.running.get_mut().insert(progress, true);
+        fake::set_pad_raw(Some(1 << LSTICK | 1 << RSTICK));
+        // (the game's read: the right stick's press, HID bit 5; the left stick's went to Sprint)
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 1 << 5, stick: [0; 4] }));
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, h)], "both sticks' presses held: pressed");
+    }
+
+    /// A mod that runs and holds `input.read`, so the player's reads are watched.
+    fn running(s: &mut Services, owner: &str) {
+        let id = ModId::new(owner);
+        s.perms.get_mut().started(id.as_str(), crate::perms::Grants::from_names(["input.read"]));
+        s.running.get_mut().insert(id, true);
+    }
+
+    #[test]
+    fn a_face_letter_is_held_by_either_of_its_inputs_alone_or_in_a_chord() {
+        // (the game's Y on the left face button and, its second slot, a back paddle: a saved "y" fires from either)
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        const WEST: i32 = 2;
+        const LPADDLE1: i32 = 18;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/photo");
+        binds::bind(Set::Pad, 3, 0, WEST);
+        binds::bind(Set::Pad, 3, 1, LPADDLE1);
+        let y = action_on_pad(&mut s, "me/photo", "shoot", "y");
+        let chord = action_on_pad(&mut s, "me/photo", "zoom", "y+minus");
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        let mut e = Fired::default();
+        fake::set_pad_raw(Some(1 << LPADDLE1));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, y)], "the paddle alone: y");
+        e.0.clear();
+        fake::set_pad_raw(Some(1 << LPADDLE1 | 1 << 4));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, chord)], "the paddle with Minus: y+minus");
+    }
+
+    #[test]
+    fn a_chord_holding_the_menus_own_button_is_the_menus() {
+        // (the Controller menu button's default, Home, and Plus with Minus open the Insert menu: no action takes them)
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        let home = action_on_pad(&mut s, "me/m", "home", "home+l");
+        let pair = action_on_pad(&mut s, "me/m", "pair", "plus+minus");
+        let l = action_on_pad(&mut s, "me/m", "l", "l");
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        fake::set_pad_raw(Some(1 << 5 | 1 << 9 | 1 << 6 | 1 << 4));
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, l)], "L alone, never {home:?} or {pair:?}");
+    }
+
+    #[test]
+    fn a_face_also_on_the_menus_button_is_held_by_its_other_input() {
+        // (the game's Y on the left face button and on Home, the Controller menu button: "y" is the left face button's,
+        // and Home stays the menu's)
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        const WEST: i32 = 2;
+        const GUIDE: i32 = 5;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        binds::bind(Set::Pad, 3, 0, WEST);
+        binds::bind(Set::Pad, 3, 1, GUIDE);
+        let y = action_on_pad(&mut s, "me/m", "y", "y");
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        let mut e = Fired::default();
+        fake::set_pad_raw(Some(1 << GUIDE));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [], "Home: the menu's");
+        fake::set_pad_raw(Some(1 << WEST));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, y)], "the left face button: y");
+    }
+
+    #[test]
+    fn a_replays_word_holds_the_chords() {
+        // (a replay gives the game its recorded buttons: they hold the chords, as the inputs bound to them, not the pads)
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        let sticks = action_on_pad(&mut s, "me/m", "sticks", "ls+rs");
+        fake::set_pad_raw(Some(1 << 7 | 1 << 8));
+        fake::set_pad_given(Some(0));
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [], "the player's sticks held, none recorded: nothing");
+        fake::set_pad_given(Some(1 << 4 | 1 << 5)); // (the recording's LS and RS, the HID's bits 4 and 5)
+        fake::set_pad_raw(Some(0));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, sticks)], "the recording's LS and RS: pressed");
+        fake::set_pad_given(None);
+    }
+
+    #[test]
+    fn while_an_exclusive_source_drives_the_game_its_word_holds_the_chords_not_the_pads() {
+        // (the control bridge's exclusive sequence or a replay: the player's pads are not the game's input, so a chord
+        // they hold does nothing, and one the game's word presses fires)
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        let sticks = action_on_pad(&mut s, "me/m", "sticks", "ls+rs");
+        fake::set_pad_excluded(true);
+        fake::set_pad_raw(Some(1 << 7 | 1 << 8));
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [], "the player's sticks held: nothing");
+        // (the game's word: LS and RS, HID bits 4 and 5, which the sticks' presses are bound to)
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 1 << 4 | 1 << 5, stick: [0; 4] }));
+        s.frame_no.set(s.frame_no.get() + 1); // (the next frame: the pad is read once a frame)
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, sticks)], "the source's LS and RS: pressed");
+        fake::set_pad_excluded(false);
+    }
+
+    #[test]
+    fn a_face_letter_is_where_the_games_face_is_and_a_shoulder_its_own_button() {
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        const SOUTH: i32 = 0;
+        const LSHOULDER: i32 = 9;
+        const LTRIGGER: i32 = 15;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        let me = ModId::new("me/photo");
+        s.perms.get_mut().started(me.as_str(), crate::perms::Grants::from_names(["input.read"]));
+        s.running.get_mut().insert(me, true);
+        // (the Xbox / PC preset: the game's A at the bottom; and the player moved the game's L to the left trigger)
+        binds::bind(Set::Pad, 0, 0, SOUTH);
+        binds::bind(Set::Pad, 6, 0, LTRIGGER);
+        let a = action_on_pad(&mut s, "me/photo", "shoot", "a");
+        let l = action_on_pad(&mut s, "me/photo", "zoom", "l");
+        let mut e = Fired::default();
+        let pressed = EventId::ActionPressed as u16;
+        fake::set_pad_raw(Some(1 << SOUTH));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(pressed, a)], "the bottom button is the game's A now");
+        fake::set_pad_raw(Some(1 << LTRIGGER));
+        s.input_step(&main, &mut e);
+        assert!(!e.0.contains(&(pressed, l)), "the left trigger is the game's L, not the controller's L");
+        fake::set_pad_raw(Some(1 << LSHOULDER));
+        s.input_step(&main, &mut e);
+        assert!(e.0.contains(&(pressed, l)), "the controller's own L: {:?}", e.0);
+    }
+
+    #[test]
+    fn a_consuming_chord_keeps_from_the_game_the_buttons_its_inputs_press() {
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        const LTRIGGER: i32 = 15;
+        const RTRIGGER: i32 = 16;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        let me = ModId::new("me/turbo");
+        s.perms.get_mut().started(me.as_str(), crate::perms::Grants::from_names(["input.read", "input.write"]));
+        s.running.get_mut().insert(me, true);
+        // (the player moved the game's ZR to the left trigger and ZL to the right one)
+        binds::bind(Set::Pad, 8, 0, RTRIGGER);
+        binds::bind(Set::Pad, 9, 0, LTRIGGER);
+        let h = action_on_pad(&mut s, "me/turbo", "turbo", "zl");
+        s.input.get_mut().actions.iter_mut().for_each(|(_, _, a)| a.consume = true);
+        let mut e = Fired::default();
+        fake::set_pad_raw(Some(1 << LTRIGGER));
+        s.input_step(&main, &mut e);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, h)]);
+        assert_eq!(s.input.get_mut().consumed(), 1 << button_index(PadButton::Zr), "the game's ZR, on that trigger");
     }
 
     #[test]

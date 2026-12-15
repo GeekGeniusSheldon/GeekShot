@@ -232,45 +232,11 @@ pub(crate) fn key_names() -> Vec<&'static str> {
     key_names::NAMED.iter().map(|n| n.name).collect()
 }
 
-/// The names a controller button may have, by the Switch's own labels.
+/// Whether a keybind's `pad` is a chord: one controller input's name or several joined with `+` (`"ZR"`, `"L+R"`,
+/// `"minus+rs"`, `"home"`), in any case (`binds::chord`, the one reader: `input.action` matches it).
 #[must_use]
 pub fn pad_ok(p: &str) -> bool {
-    pad_chord(p).is_some()
-}
-
-/// The controller's buttons in the API's order (`PadButton`'s): each by its `PadButton` name, and the Mods tab's name
-/// where it has another (`Up`, `LStick`).
-const PAD_NAMES: [(&str, &str); 16] = [
-    ("a", "a"),
-    ("b", "b"),
-    ("x", "x"),
-    ("y", "y"),
-    ("l", "l"),
-    ("r", "r"),
-    ("zl", "zl"),
-    ("zr", "zr"),
-    ("plus", "plus"),
-    ("minus", "minus"),
-    ("ls", "lstick"),
-    ("rs", "rstick"),
-    ("dpadLeft", "left"),
-    ("dpadUp", "up"),
-    ("dpadRight", "right"),
-    ("dpadDown", "down"),
-];
-
-/// A keybind's `pad`: one controller button or a chord of them joined with `+` (`"ZR"`, `"L+R"`, `"minus+rs"`), each
-/// by its `PadButton` name or the Mods tab's (`Up`, `LStick`), in any case. Its buttons' bits in `PadButton`'s order,
-/// `None` when a part is no button. The one reader of a pad: the manifest's check and `input.action` both.
-#[must_use]
-pub fn pad_chord(text: &str) -> Option<u32> {
-    let mut out = 0;
-    for part in text.split('+') {
-        let i =
-            PAD_NAMES.iter().position(|(n, alias)| n.eq_ignore_ascii_case(part) || alias.eq_ignore_ascii_case(part))?;
-        out |= 1 << i;
-    }
-    Some(out)
+    binds::chord::valid(p)
 }
 
 fn color_ok(c: &str) -> bool {
@@ -1445,7 +1411,7 @@ mod tests {
         let k = spec(json!({ "id": "m", "type": "keybind", "label": "M", "default": { "key": "F7", "pad": "L+R" } }));
         assert_eq!(k.unwrap().default_json(), "{\"key\":\"F7\",\"pad\":\"L+R\"}");
         let e =
-            spec(json!({ "id": "t", "type": "keybind", "label": "T", "default": "T", "pad": "zl+home" })).unwrap_err();
+            spec(json!({ "id": "t", "type": "keybind", "label": "T", "default": "T", "pad": "zl+guide" })).unwrap_err();
         assert!(e.contains("a chord joined with +"), "{e}");
     }
 
@@ -1457,15 +1423,9 @@ mod tests {
         for k in ["F0", "F25", "a", "Num", "Esc"] {
             assert!(!key_ok(k), "{k}");
         }
-        assert!(pad_ok("ZR") && !pad_ok("Home"));
+        assert!(pad_ok("ZR") && pad_ok("Home") && pad_ok("gl+touchpad") && !pad_ok("Guide"));
         assert!(pad_ok("zl+zr") && pad_ok("minus+RS") && pad_ok("L+R") && !pad_ok("l+") && !pad_ok("q"));
-        assert_eq!(pad_chord("l+R"), Some(1 << 4 | 1 << 5));
-        assert_eq!(pad_chord("Up"), pad_chord("dpadUp"));
-        // (a pad Keybind's value, the UI's names of each control and of a chord, reads back as its bits)
-        #[cfg(feature = "runtime")]
-        for chord in (0..16).map(|i| 1u32 << i).chain([0x30, 0xC00, 0xFFFF]) {
-            assert_eq!(pad_chord(&game_ui::widgets::pad_name(chord)), Some(chord), "{chord:#x}");
-        }
+        assert!(pad_ok("Up") && pad_ok("dpadUp") && pad_ok("LStick"), "the Mods tab's old names");
     }
 
     #[test]

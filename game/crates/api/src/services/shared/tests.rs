@@ -54,10 +54,11 @@ fn binding(mod_id: &str, action: &str, key: Option<&str>, pad: Option<&str>) -> 
 #[test]
 fn chords_are_sets_of_buttons() {
     assert_eq!(chord("l+rs"), chord("RS + L"));
-    assert_eq!(chord("zl"), Some(vec!["zl".to_owned()]));
+    assert_eq!(chord("zl"), Some(vec!["zl"]));
+    assert_eq!(chord("zl+q"), None, "a name that is no input");
     assert_eq!(chord(""), None);
     assert_eq!(chord("+"), None);
-    assert_eq!(chord("LStick+Up"), chord("dpadup+ls"), "a setting's Switch labels are PadButton's names");
+    assert_eq!(chord("LStick+Up"), chord("dpadup+ls"), "the Mods tab's old names are the inputs'");
 }
 
 #[test]
@@ -68,12 +69,42 @@ fn a_shared_key_or_chord_is_a_clash() {
         binding("c/c", "z", None, Some("a")),
         binding("d/d", "w", Some("G"), Some("l+r")),
         binding("e/e", "v", None, None),
+        // (the right face button: the game's A under the Nintendo layout, so the same inputs as d's)
+        binding("f/f", "u", None, Some("east+r")),
+        binding("g/g", "t", None, Some("a+r")),
     ];
-    find_clashes(&mut list);
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
     assert_eq!(list[0].clashes, vec![1]);
     assert_eq!(list[1].clashes, vec![0, 2]);
     assert_eq!(list[2].clashes, vec![1]);
     assert!(list[3].clashes.is_empty() && list[4].clashes.is_empty(), "nothing bound clashes with nothing");
+    assert_eq!(list[5].clashes, vec![6], "a+r and east+r: the same inputs");
+    assert_eq!(list[6].clashes, vec![5]);
+    // (the Xbox / PC layout: A is the bottom button, so a+r and east+r no longer share)
+    find_clashes(&mut list, [1 << 0, 1 << 1, 1 << 2, 1 << 3], 1 << 5);
+    assert!(list[5].clashes.is_empty() && list[6].clashes.is_empty());
+}
+
+#[test]
+fn a_face_also_on_the_menus_button_clashes_as_it_fires() {
+    // (the game's Y on the left face button and on Home, the menu's: y+r fires from the left face button and R alone,
+    // as west+r does)
+    let mut list = vec![binding("a/a", "x", None, Some("y+r")), binding("b/b", "y", None, Some("west+r"))];
+    find_clashes(&mut list, [1 << 1, 1 << 0, 1 << 3, 1 << 2 | 1 << 5], 1 << 5);
+    assert_eq!(list[0].clashes, vec![1], "the same inputs once Home is the menu's");
+    assert_eq!(list[1].clashes, vec![0]);
+    find_clashes(&mut list, [1 << 1, 1 << 0, 1 << 3, 1 << 2 | 1 << 5], 0);
+    assert!(list[0].clashes.is_empty(), "with Home an action's too, y+r also fires from Home and R");
+}
+
+#[test]
+fn chords_the_menu_keeps_clash_with_none() {
+    // (Home the menu's: two home+r fire nothing, so neither is the other's clash; the action says so in the log)
+    let mut list = vec![binding("a/a", "x", None, Some("home+r")), binding("b/b", "y", None, Some("home+r"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    assert!(list[0].clashes.is_empty() && list[1].clashes.is_empty());
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 0);
+    assert_eq!(list[0].clashes, vec![1], "with Home an action's: the same chord");
 }
 
 #[test]
