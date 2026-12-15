@@ -416,10 +416,15 @@ fn the_guides_blocks_are_filled_and_the_rest_kept() {
                  <!-- generated:permissions --><!-- /generated:permissions -->\n<!-- generated:features --><!-- /generated:features -->\n\
                  <!-- generated:errors --><!-- /generated:errors -->\nEnd.\n";
     let out = emit::guide(&s, guide).unwrap();
-    assert!(out.starts_with(&format!(
-        "Intro.\n<!-- generated:version -->\nThis guide describes API **0.1** (schema sha256 `{}`).\n<!-- /generated:version -->\n",
-        &s.hash[..16]
-    )));
+    assert!(out.starts_with(
+        "Intro.\n<!-- generated:version -->\nThis guide describes API **0.1**.\n<!-- /generated:version -->\n"
+    ));
+    // (the committed Markdown names no schema hash, whole or shortened: two schema changes would conflict on it)
+    let mut other = s.clone();
+    other.hash = "0".repeat(64);
+    assert_eq!(emit::reference(&s), emit::reference(&other));
+    assert_eq!(emit::permissions(&s), emit::permissions(&other));
+    assert_eq!(out, emit::guide(&other, guide).unwrap());
     assert!(out.contains(
         "| `longshot/game` | The game as a whole. | `flag`, `mode`, `near`, `frame` | `none`, `state.read` |"
     ));

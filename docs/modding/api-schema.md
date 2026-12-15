@@ -127,10 +127,16 @@ Why these names:
 
 ## Generated files
 
-Generated files are committed, like the SPIR-V headers in `gpu/vk/shaders/`: each names the schema's SHA-256 (over
-every `game/modapi/schema/*.toml`, LF line endings) in its first lines, and `cargo run -p schema-gen -- --check` fails
-when one differs from what the schema makes now. Never edit one: change the schema and run the generator. The Rust
-bindings are not committed: `api`'s `build.rs` makes them again at each build.
+The generated Markdown is committed, and `cargo run -p schema-gen -- --check` fails when it differs from what the
+schema makes now. Never edit it: change the schema and run the generator. It does not name the schema's SHA-256 (over
+every `game/modapi/schema/*.toml`, LF line endings): that line would change with every schema change, and any two pull
+requests changing the schema would conflict on it. The Rust bindings and the TypeScript declarations name it; neither
+is committed: `api`'s `build.rs` makes the bindings again at each build.
+
+After a rebase, resolve a conflict in a fully generated file (the reference, the permission table) or in one of
+`scripting.md`'s marked generated blocks by taking either side, then running `cargo run -p schema-gen` on the merged
+schema. Merge a conflict in `scripting.md`'s hand-written prose by hand: the generator rewrites only the marked
+blocks, so it cannot restore prose, and `--check` still passes without it.
 
 | File | What it is |
 |---|---|

@@ -15,7 +15,8 @@ pub struct Schema {
     pub root: PathBuf,
     /// The API's version, `major.minor` (`0.1`).
     pub version: String,
-    /// The SHA-256 of the schema's files, hex: what every output names (see [`crate::schema_hash`]).
+    /// The SHA-256 of the schema's files, hex: what the Rust bindings and the TypeScript declarations name; the
+    /// committed Markdown does not, so two schema changes do not conflict on it (see [`crate::schema_hash`]).
     pub hash: String,
     /// The modules a script imports, `longshot` first.
     pub modules: Vec<Module>,

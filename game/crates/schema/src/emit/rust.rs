@@ -459,7 +459,7 @@ pub fn rust(s: &Schema) -> String {
     let _ = writeln!(o, "/// The API version's minor number.\npub const API_VERSION_MINOR: u16 = {minor};");
     let _ = writeln!(
         o,
-        "/// The SHA-256 of the schema's files, which every output names.\npub const SCHEMA_SHA256: &str = {};\n",
+        "/// The SHA-256 of the schema's files, which the bindings and the TypeScript declarations name (not the Markdown).\npub const SCHEMA_SHA256: &str = {};\n",
         lit(&s.hash)
     );
 
