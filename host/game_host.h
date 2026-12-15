@@ -111,6 +111,13 @@ uint64_t hos_guest_tls_get(uint32_t slot);
 void hos_guest_tls_set(uint32_t slot, uint64_t value);
 /* Frees what the host allocated and handed the game side (`hos_romfs_read`'s, `hos_zs_read_romfs`'s buffers). */
 void hos_free(void *p);
+/* The end of the game side's wait for memory at the commit limit (host/mkw_glue.c): the out-of-memory line and notice
+   (waited for), then the game stops with a FATAL line that says out of memory. `n` is the bytes asked for (0: not known),
+   `what` names the allocations. Does not return. */
+void hos_alloc_gave_up(size_t n, const char *what);
+/* hos_alloc_gave_up for the game's Rust allocations (game/crates/host-sys/src/alloc.rs): on Windows the same; on Linux the
+   line and the FATAL with no notice, as Linux's notice is shown through the game's Rust (host/mkw_glue.c). Does not return. */
+void hos_alloc_gave_up_rust(size_t n, const char *what);
 /* The claimed channel's ends handed to their one owner (host/builder_channel.c): 1 with `rd` and `wr` set, 0 none,
    -1 not a usable pair. */
 int bc_take(long long *rd, long long *wr);

@@ -3380,6 +3380,7 @@ dependencies = [
  "game-core",
  "hos-audio-dsp",
  "hos-sync",
+ "host-sys",
  "longshot-game",
  "renhdrum",
  "wide-size",

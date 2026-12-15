@@ -224,6 +224,11 @@ impl CheatSource for Files {
             });
         }
         let mut bytes = Vec::new();
+        // (its buffer with no wait at the commit limit, from 64 KiB (host_sys::alloc::NO_WAIT_FROM; a smaller one
+        // waits as anywhere): refused, the file's load error, the game goes on; the read after it waits as anywhere,
+        // as host_sys::alloc::read_file's)
+        host_sys::alloc::no_wait(|| bytes.try_reserve_exact(usize::try_from(size).unwrap_or(usize::MAX)))
+            .map_err(|e| failed(e.to_string()))?;
         // (at most one byte more than a file may be: one that grew since is refused by the load)
         f.take(MAX_FILE_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| failed(e.to_string()))?;
         Ok(bytes)

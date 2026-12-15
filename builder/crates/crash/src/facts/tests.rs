@@ -347,6 +347,7 @@ fn the_log_says_the_stage_the_failures_and_the_gpu() {
         assert!(!facts(&[line]).start_failed(), "{line}");
     }
     assert!(facts(&["[hos host] mem: Windows is out of memory (RAM and page file): close"]).memory);
+    assert!(facts(&["[hos host] mem: out of memory (RAM and swap): close other programs, or add swap"]).memory);
     assert!(facts(&["[hos host] mem: commit of 0x10000 bytes at 0x1000 failed (error 1455)"]).memory);
     assert!(facts(&["[hos host] boot: LOW MEMORY: 7000 MB of memory"]).low_memory);
     assert!(facts(&["[hos host] [error] vk: FATAL: vkQueueSubmit: VK_ERROR_DEVICE_LOST"]).device_lost);
@@ -426,6 +427,23 @@ fn crash_unclean_quit_clean_and_failed_starts() {
     assert_eq!(v(&crash, &no_vulkan, None), (Verdict::Crash, Cause::Vulkan));
     assert_eq!(
         v(&crash, &facts(&["[hos host] mem: Windows is out of memory (RAM and page file)"]), None).1,
+        Cause::Memory
+    );
+    // (the out-of-memory FATAL alone: another thread claimed the line and had not written it when this one stopped)
+    for line in [
+        "[hos Presentation Thread] FATAL: out of memory (RAM plus swap): the game's Rust allocations (65536 bytes)",
+        "[hos Presentation Thread] FATAL: out of memory (RAM plus the page file): the game's Rust allocations",
+    ] {
+        assert!(facts(&[line]).memory, "{line}");
+        assert_eq!(v(&crash, &facts(&[line]), None).1, Cause::Memory, "{line}");
+    }
+    // (a refusal with plenty of commit left is a size gone wrong, not out of memory)
+    let wrong =
+        "[hos host] FATAL: video: image pool: 4096 bytes of host memory refused for 5 s with 20000 MB of commit left";
+    assert!(!facts(&[wrong]).memory);
+    // (Linux's line, the FATAL after it: out of memory too, not "an unexpected error")
+    assert_eq!(
+        v(&crash, &facts(&["[hos host] mem: out of memory (RAM and swap): close other programs, or add swap"]), None).1,
         Cause::Memory
     );
     assert_eq!(

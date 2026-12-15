@@ -99,7 +99,8 @@ impl PreparedGuide {
         let mut pictures = Vec::with_capacity(TEXTURES);
         for t in &assets.textures {
             let mut data = Vec::new();
-            data.try_reserve_exact(t.length).ok()?;
+            // (no wait at the commit limit: refused, the game's own Guide is the fallback)
+            host_sys::alloc::no_wait(|| data.try_reserve_exact(t.length)).ok()?;
             data.resize(t.length, 0);
             pictures.push(Write { offset: t.offset, data });
         }

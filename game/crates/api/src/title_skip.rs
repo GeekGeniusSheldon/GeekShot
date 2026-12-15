@@ -319,7 +319,8 @@ pub fn served(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
 /// file, or the game's, and its size), or why not.
 fn change_graph(rel: &str, source: impl FnOnce() -> Option<PathBuf>) -> Result<(PathBuf, String), String> {
     let (bytes, from) = match source() {
-        Some(p) => (std::fs::read(&p).ok(), p.display().to_string()),
+        // (no wait at the commit limit for a buffer of 64 KiB or more: a read refused leaves the title as it is)
+        Some(p) => (host_sys::alloc::read_file(&p).ok(), p.display().to_string()),
         None => (host_sys::romfs::read(rel, content::ainb::MAX), "the game's".to_owned()),
     };
     let mut bytes = bytes.ok_or("the title graph could not be read")?;
