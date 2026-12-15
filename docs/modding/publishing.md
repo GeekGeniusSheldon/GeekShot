@@ -236,8 +236,12 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
   size, and the game never fetches anything itself). The signed index describes the newest live version.
   A `description` may hold the manifest's [line breaks](manifest.md#line-breaks), but builders before that rule refuse
   the whole index for one: until every builder players still use reads them, an index carries it on one line (each
-  line break a space). LongshotMods' tools don't fold them yet: for now they leave out a release whose description
-  has a line break.
+  line break a space). LongshotMods' tools do so
+  ([LongshotMods #43](https://git.magicbean.dev/MagicBeanDev/LongshotMods/pulls/43)): a mod's description given in a
+  submission's `[[release]]` table may have line breaks, and the site's `listing.json` keeps them. The tools still
+  refuse a release whose own `mod.toml` has one in its description (a build leaves it out), until a Longshot release
+  reads them: a player's builder reads that `mod.toml` when it installs the release, and a builder from before the rule
+  refuses it.
   The site uses `listing.json` alongside it to show each version's description, Markdown and gallery. The
   name and icon are shared. For the fields read from a release and how to override them, see
   [submitting a mod](submitting.md#3-submit-it). The installed files still come from the pinned release.

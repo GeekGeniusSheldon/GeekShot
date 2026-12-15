@@ -229,8 +229,11 @@ rule counts as newer than every release, and still refuses it). A mod shared str
 such way back: an older builder reads the `mod.toml` of the default branch before its tags, and refuses the whole
 source. Keep line breaks off that branch until the players you share it with have a Longshot with the rule.
 
-For now the Longshot mods index leaves out a release whose `description` has a line break: keep that one on one line in
-a mod you submit there, and put paragraphs in its [`longDescription`](#the-mods-listing).
+For now the Longshot mods index refuses a release whose own `mod.toml` has a line break in its `description`, until a
+Longshot release reads line breaks there: keep that description on one line in a mod you submit to it, and put the
+line breaks in the `description` of its `[[release]]` table in your submission instead
+([LongshotMods #43](https://git.magicbean.dev/MagicBeanDev/LongshotMods/pulls/43)). The website shows them, and the
+signed index carries each as a space. Put longer text in the mod's [`longDescription`](#the-mods-listing).
 
 ## Ids
 
