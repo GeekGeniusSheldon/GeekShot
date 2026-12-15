@@ -4776,7 +4776,7 @@ builds.b2881798 = { data = 0x84e90dd0 }
 [[location]]
 name = "spawn.matchVtable"        # (the matcher that finds a pending create)
 builds.e0f3ccfa = { data = 0x84c795e0 }
-builds.b2881798 = { data = 0x84c7edd0 }
+builds.b2881798 = { data = 0x84c5a768 }  # (not 0x84c7edd0: that cell is the actorSys pointer, a different global)
 [[location]]
 name = "spawn.emptyText"          # (an empty text in read-only data)
 builds.e0f3ccfa = { data = 0x83f04f8c }
@@ -4854,7 +4854,7 @@ builds.b2881798 = { data = 0x84bf0628 }
 [[location]]
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)
 builds.e0f3ccfa = { data = 0x84ea2de0 }
-builds.b2881798 = { data = 0x84c83b28 }
+builds.b2881798 = { data = 0x84e82e10 }  # (1.1.3 put a pointer cell at 0x84c83b28 above this slot: read the slot, not the cell)
 
 # The values the data rules read (a rule site's `value`): each a C variable of the host's, volatile, defined by the
 # host's feature that owns it (`symbol`, of the C type `type`). game-sites' build.rs declares each; the lift's rule code
