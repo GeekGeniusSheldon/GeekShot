@@ -1,6 +1,7 @@
 //! The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers.
 //!
-//! OptimizeChangeBancMgr (vtable 0x84bc1a28) preloads one neighbouring map at a time: its layouts, then every actor
+//! OptimizeChangeBancMgr (vtable 0x84bc1a28, or 0x84ba2a30 in build b2881798) preloads one neighbouring map at a
+//! time: its layouts, then every actor
 //! pack and model in them, set up on its own thread (f_8002f7a0). Its per-frame update (f_832b9880) picks that map among
 //! up to 16 units the current map lists, from Link's position (+0x1ce8) and velocity (+0x1cf4): of the units whose
 //! radius he is in, the one he moves towards while he moves faster than 4 or for a while after (+0x1d38), else the
@@ -192,8 +193,14 @@ fn slot(mgr: u64, k: i32) -> u64 {
 
 /// Whether `mgr` is the manager as this file knows it (`game_ocb_layout`): its vtable, each path pointing at the
 /// manager's own buffer of 0x100 bytes, a state the game has, in-use flags of 0 or 1. `false`: the game's own choice.
+/// The vtable is the run's build's (`layout::vtable_for`), and none on a build that is not one of the two.
 pub fn layout_ok(ld: &impl Load, mgr: u64) -> bool {
-    if mgr == 0 || mgr & 7 != 0 || ld.load(mgr, 8) != layout::VTABLE {
+    layout_ok_for(ld, mgr, layout::vtable_for(&host_sys::info::build_id()))
+}
+
+/// [`layout_ok`] for a manager whose first word is `vtable` (0: a build whose layout this is not).
+fn layout_ok_for(ld: &impl Load, mgr: u64, vtable: u64) -> bool {
+    if vtable == 0 || mgr == 0 || mgr & 7 != 0 || ld.load(mgr, 8) != vtable {
         return false;
     }
     if ld.load(mgr + layout::CURRENT, 8) != mgr + layout::CURRENT_BUF
@@ -354,10 +361,10 @@ fn no_preload() -> bool {
     })
 }
 
-/// Whether this build is the one the manager's layout comes from (read once, said once when it is not).
+/// Whether this build is one the manager's layout comes from (read once, said once when it is not).
 fn build_ok() -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
-    *OK.get_or_init(|| host_sys::info::build_id() == layout::BUILD)
+    *OK.get_or_init(|| layout::vtable_for(&host_sys::info::build_id()) != 0)
 }
 
 /// The state: [`Hold`] (7 words), its [`MovieTime`] (3), the updates seen with a hold, and the hold last said in the
@@ -388,10 +395,11 @@ pub fn ocb_pick(mgr: u64, chosen: u64) -> u64 {
             lines[0] = Some(if ms > 0 && !build {
                 let id = host_sys::info::build_id();
                 format!(
-                    "ocb: build {:.8} is not the one the preload manager's layout comes from ({:.8}): the game's own \
-                     choice",
+                    "ocb: build {:.8} is not one the preload manager's layout comes from ({:.8} or {:.8}): the game's \
+                     own choice",
                     id,
-                    layout::BUILD
+                    layout::BUILD,
+                    layout::BUILD_B2881798
                 )
             } else if hold_ns > 0 {
                 format!(
@@ -492,7 +500,10 @@ mod tests {
     const MGR: u64 = 0x9000_0000;
 
     /// A manager as the game builds it, with units `maps` in use (their layout paths), the one pending `pending`.
+    /// Its vtable is build e0f3ccfa's, so the fake host is put on that build too (a test that wants the other build
+    /// sets it after this).
     fn manager(maps: &[&str], pending: &str) -> Mem {
+        host_sys::fake::set_build("test", layout::BUILD);
         let mut m = Mem::default();
         m.put(MGR, layout::VTABLE, 8);
         m.put(MGR + layout::CURRENT, MGR + layout::CURRENT_BUF, 8);
@@ -520,6 +531,22 @@ mod tests {
         let mut m = manager(&[], "");
         m.put(MGR + layout::STATE, 8, 4);
         assert!(!layout_ok(&m, MGR), "a state the game has not");
+    }
+
+    /// Build b2881798's manager is the same manager with another vtable: its own vtable is the one that passes there,
+    /// and 1.1.1's does not pass on 1.1.3.
+    #[test]
+    fn the_vtable_is_the_builds_and_the_layout_is_the_same() {
+        assert_eq!(layout::vtable_for(layout::BUILD), layout::VTABLE);
+        assert_eq!(layout::vtable_for(layout::BUILD_B2881798), layout::VTABLE_B2881798);
+        assert_eq!(layout::vtable_for("00000000"), 0, "a build the layout is not of");
+        let mut m = manager(&["Field", "Lake"], "Field");
+        m.put(MGR, layout::VTABLE_B2881798, 8);
+        host_sys::fake::set_build("test", layout::BUILD_B2881798);
+        assert!(layout_ok(&m, MGR), "the same layout, the other build's vtable");
+        host_sys::fake::set_build("test", layout::BUILD);
+        assert!(!layout_ok(&m, MGR), "1.1.1's layout does not take 1.1.3's vtable");
+        assert!(layout_ok_for(&m, MGR, layout::VTABLE_B2881798));
     }
 
     #[test]

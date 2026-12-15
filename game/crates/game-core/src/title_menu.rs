@@ -197,7 +197,8 @@ fn settle(s: &mut State, slot: u32, picked: Pick) {
 
 /// Whether the title shows a save: whether its first button is Continue.
 fn has_save() -> bool {
-    let Some(captions) = mem::read_ptr(layout::CAPTIONS_HOLDER, 0).filter(|&c| c != 0) else { return false };
+    let Some(places) = layout::places_for(&host_sys::info::build_id()) else { return false };
+    let Some(captions) = mem::read_ptr(places.captions_holder, 0).filter(|&c| c != 0) else { return false };
     let at = if mem::read::<u8>(captions, MQ_MODE) == Some(1) { HAS_SAVE_MQ } else { HAS_SAVE };
     mem::read::<u8>(captions, at).is_some_and(|v| v != 0)
 }

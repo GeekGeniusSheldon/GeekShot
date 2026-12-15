@@ -304,6 +304,23 @@ pub mod sound_queue {
 pub mod ocb {
     /// The manager's vtable: the build and the class.
     pub const VTABLE: u64 = 0x84bc_1a28;
+    /// The manager's vtable in build b2881798 (its constructor's `str` to the manager's first word).
+    pub const VTABLE_B2881798: u64 = 0x84ba_2a30;
+    /// The build after [BUILD], whose manager layout is the same but for the vtable.
+    pub const BUILD_B2881798: &str = "b28817987aebb30dd74f48b5868d084771b9fcfa";
+
+    /// The manager's vtable on `build` (its id, or its first eight hex digits), or 0 on a build whose layout this is
+    /// not.
+    #[must_use]
+    pub fn vtable_for(build: &str) -> u64 {
+        if build.starts_with("e0f3ccfa") {
+            VTABLE
+        } else if build.starts_with("b2881798") {
+            VTABLE_B2881798
+        } else {
+            0
+        }
+    }
     /// A direct request is in (bit 0 of this byte).
     pub const DIRECT: u64 = 0x28;
     /// The load's state (0 to [`STATE_MAX`]; 1 to 4 loading or loaded, 5 cancelled).

@@ -35,11 +35,11 @@ pub enum Pick {
     Cannot(&'static str),
 }
 
-/// Whether this is the game build the pick's addresses are of (`layout::title::BUILD`): on another, nothing of the
-/// skip's is made.
+/// Whether this is a game build the pick's addresses are of (`layout::title::places_for`): on another, nothing of
+/// the skip's is made.
 #[must_use]
 pub fn this_build() -> bool {
-    host_sys::info::build_id() == layout::BUILD
+    layout::places_for(&host_sys::info::build_id()).is_some()
 }
 
 /// Whether the title's graph has started (its first node set `UI_Debug_IsOpenedTitle`).
@@ -60,17 +60,17 @@ pub fn opened() -> bool {
 /// its list still being read is [`Pick::Unready`], never a list without a save: the list is read whole before the pick
 /// ([`route`]).
 pub fn pick(c: &mut impl Caller, quest: Option<bool>, record: u32, records: u32, fallback: bool) -> Pick {
-    if !this_build() {
+    let Some(places) = layout::places_for(&host_sys::info::build_id()) else {
         return Pick::Cannot("this is not the game build the save list's addresses are of");
-    }
+    };
     if !opened() {
         return Pick::NotYet;
     }
-    if !(layout::RECORD.exists() && layout::FIND_STRUCT.exists() && layout::SET_INT.exists()) {
+    if !(places.record.exists() && places.find_struct.exists() && places.set_int.exists()) {
         return Pick::Cannot("this game build has not the save list's functions");
     }
     let (Some(captions), Some(blackboard)) =
-        (mem::read_ptr(layout::CAPTIONS_HOLDER, 0), mem::read_ptr(layout::BLACKBOARD_HOLDER, 0))
+        (mem::read_ptr(places.captions_holder, 0), mem::read_ptr(places.blackboard_holder, 0))
     else {
         return Pick::NotYet;
     };
@@ -98,7 +98,7 @@ pub fn pick(c: &mut impl Caller, quest: Option<bool>, record: u32, records: u32,
         if !mem::write::<u64>(out, 0, 0) {
             return Pick::NotYet;
         }
-        match call::title::record(c, sp, captions, out, i) {
+        match call::title::record(c, sp, captions, out, i, places.record) {
             Ok(true) => {}
             Ok(false) => break,
             Err(_) => return Pick::Cannot("the save list's records could not be read"),
@@ -113,8 +113,8 @@ pub fn pick(c: &mut impl Caller, quest: Option<bool>, record: u32, records: u32,
     }
     match route(&list, same_quest, record, fallback) {
         Route::Wait => Pick::Unready,
-        Route::Select { slot, asked: true } => set_selected(c, sp, blackboard, slot),
-        Route::Select { slot, asked: false } => match set_selected(c, sp, blackboard, slot) {
+        Route::Select { slot, asked: true } => set_selected(c, sp, blackboard, slot, places),
+        Route::Select { slot, asked: false } => match set_selected(c, sp, blackboard, slot, places) {
             Pick::Picked => Pick::FellBack { record: slot, master_quest },
             other => other,
         },
@@ -180,13 +180,13 @@ pub fn route(list: &[Seen], same_quest: bool, record: u32, fallback: bool) -> Ro
 
 /// The list's record of `slot` made its pick, as the card does: `CaptionData.SelectedSavePathIndex` set through the
 /// blackboard.
-fn set_selected(c: &mut impl Caller, sp: u64, blackboard: u64, slot: u32) -> Pick {
+fn set_selected(c: &mut impl Caller, sp: u64, blackboard: u64, slot: u32, places: layout::Places) -> Pick {
     // (the struct's handle: 16 bytes cleared at the frame's base)
     if !mem::write_bytes(sp, 0, &[0u8; 16]) {
         return Pick::NotYet;
     }
-    match call::title::find_struct(c, sp, blackboard, sp, layout::CAPTION_DATA) {
-        Ok(true) => match call::title::set_int(c, sp, blackboard, slot, sp, layout::SELECTED_SAVE) {
+    match call::title::find_struct(c, sp, blackboard, sp, layout::CAPTION_DATA, places.find_struct) {
+        Ok(true) => match call::title::set_int(c, sp, blackboard, slot, sp, layout::SELECTED_SAVE, places.set_int) {
             Ok(()) => Pick::Picked,
             Err(_) => Pick::Cannot("the game data's int could not be set"),
         },
@@ -231,14 +231,26 @@ pub mod fake {
         records: &[(u64, u32)],
         mq: bool,
     ) -> std::rc::Rc<std::cell::Cell<Option<(u64, u64)>>> {
+        game_on(layout::E0F3CCFA, layout::BUILD, opened, records, mq)
+    }
+
+    /// [`game`] on `places`, the addresses of `build`: the two holders it reads through and the three functions it
+    /// calls.
+    pub fn game_on(
+        places: layout::Places,
+        build: &str,
+        opened: bool,
+        records: &[(u64, u32)],
+        mq: bool,
+    ) -> std::rc::Rc<std::cell::Cell<Option<(u64, u64)>>> {
         fake::reset();
-        fake::set_build("test", layout::BUILD);
+        fake::set_build("test", build);
         locations::reset();
         for (at, len) in [(MGR, 0x10_0000), (HOLDER, 0x1000), (STACK, 0x1_0000), (REC, 0x1000), (CAPTIONS, 0x1000)] {
             fake::map(at, len);
         }
-        fake::map(layout::CAPTIONS_HOLDER & !0xfff, 0x2000);
-        fake::map(layout::BLACKBOARD_HOLDER & !0xfff, 0x2000);
+        fake::map(places.captions_holder & !0xfff, 0x2000);
+        fake::map(places.blackboard_holder & !0xfff, 0x2000);
         // (GameDataMgr's bool container: one flag, UI_Debug_IsOpenedTitle)
         locations::set(Location::flags_manager, HOLDER);
         fake::write_u64(HOLDER, HOLDER + 0x100);
@@ -252,8 +264,8 @@ pub mod fake {
         let h = crate::flags::hash(layout::TITLE_OPENED.as_bytes());
         fake::write_u32(table + u64::from(h % 4) * 8, h);
         fake::write(entries + c.value, &[u8::from(opened)]);
-        fake::write_u64(layout::CAPTIONS_HOLDER, CAPTIONS);
-        fake::write_u64(layout::BLACKBOARD_HOLDER, BLACKBOARD);
+        fake::write_u64(places.captions_holder, CAPTIONS);
+        fake::write_u64(places.blackboard_holder, BLACKBOARD);
         fake::write(CAPTIONS + layout::MANAGER_MQ, &[u8::from(mq)]);
         fake::write(CAPTIONS + layout::MANAGER_STATE, &[layout::MANAGER_READY]);
         for &(i, slot) in records {
@@ -264,20 +276,20 @@ pub mod fake {
             fake::write_u64(r + 240, 0x1234);
         }
         let count = records.iter().map(|(i, _)| i + 1).max().unwrap_or(0);
-        fake::add_function(layout::RECORD.0, move |a| {
+        fake::add_function(places.record.0, move |a| {
             if a[0] != CAPTIONS || a[2] >= count {
                 return CallResult::default();
             }
             fake::write_u64(a[1], REC + a[2] * 0x400);
             CallResult { x0: 1, ..CallResult::default() }
         });
-        fake::add_function(layout::FIND_STRUCT.0, |a| CallResult {
+        fake::add_function(places.find_struct.0, |a| CallResult {
             x0: u64::from(a[0] == BLACKBOARD && a[2] == u64::from(layout::CAPTION_DATA)),
             ..CallResult::default()
         });
         let set = std::rc::Rc::new(std::cell::Cell::new(None));
         let noted = std::rc::Rc::clone(&set);
-        fake::add_function(layout::SET_INT.0, move |a| {
+        fake::add_function(places.set_int.0, move |a| {
             if a[0] == BLACKBOARD && a[3] == u64::from(layout::SELECTED_SAVE) {
                 noted.set(Some((a[1], a[3])));
             }
@@ -289,7 +301,7 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::fake::{CAPTIONS, REC, STACK, game, game_with};
+    use super::fake::{CAPTIONS, REC, STACK, game, game_on, game_with};
     use super::*;
     use host_sys::fake;
 
@@ -483,6 +495,16 @@ mod tests {
         let set = game_with(true, &[(0, 6), (1, 13)], true);
         assert_eq!(pick_quest(Some(true), 6, 50), Pick::Picked, "the title's list is Master Quest's");
         assert_eq!(set.get(), Some((6, u64::from(layout::SELECTED_SAVE))));
+    }
+
+    /// Build b2881798 moved the two holders and the three functions. The fake stands at its addresses alone, so a
+    /// constant still of e0f3ccfa anywhere on the pick's path fails the test rather than passing on the old one.
+    #[test]
+    fn the_next_build_is_picked_with_its_own_places() {
+        let set = game_on(layout::B2881798, layout::BUILD_B2881798, true, &[(0, 2), (1, 4)], false);
+        assert!(this_build());
+        assert_eq!(pick_on(4), Pick::Picked);
+        assert_eq!(set.get(), Some((4, u64::from(layout::SELECTED_SAVE))));
     }
 
     #[test]
