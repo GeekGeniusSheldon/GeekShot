@@ -59,7 +59,15 @@ int setting_value(const char *field, int otherwise) {
 }
 static uint64_t pads_down;   /* (by position, 1 << HOS_PAD_*: every pad merged) */
 static int32_t pads_stick[4];
-int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck) { (void)deck; *buttons |= pads_down; memcpy(stick, pads_stick, sizeof pads_stick); return 2; }
+static int pads_r2, pads_touch;   /* (the SDL poll's R2 pull and touchpad press, given with its buttons) */
+int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck, int *r2_pull, int *touch_presses) {
+    (void)deck;
+    *buttons |= pads_down;
+    memcpy(stick, pads_stick, sizeof pads_stick);
+    if (r2_pull) *r2_pull = pads_r2;
+    if (touch_presses) *touch_presses = pads_touch;
+    return 2;
+}
 static void player_used(void) {}
 static void binds_load(void) {}
 static void binds_fresh(void) {}
@@ -134,5 +142,29 @@ int main(void) {
     menu_open = 0; CHECK(game(s) == 0);
     pads_down |= PAD(WEST) | PAD(DOWN); CHECK(game(s) == (SW(Y) | SW(DOWN)));
     pads_down = 0; CHECK(game(s) == 0);
+    /* (review F15) R2's pull is the reading's, as its buttons and the pads open are: taken with them, and kept with them
+       while pads_read's 2 ms cache gives them again, never read afresh beside them */
+    pads_r2 = 700, pads_down = PAD(RTRIGGER);
+    CHECK(game(s) == SW(ZR) && pads_r2_seen == 700 && pads_open_seen == 2);
+    pads_r2 = 0, pads_down = 0;   /* (the poll moves on within the cache: the reading stays as one) */
+    {
+        uint64_t buttons = 0;
+        memset(s, 0, sizeof s);
+        game_pads(&buttons, s);
+        CHECK(buttons == SW(ZR) && pads_r2_seen == 700);
+    }
+    CHECK(game(s) == 0 && pads_r2_seen == 0);   /* (past the cache: the new reading's, all of it) */
+    /* (and the touchpad's Map and Pause press: the reading's, kept with its buttons through the cache too) */
+    pads_touch = 2, pads_down = PAD(WEST);
+    CHECK(game(s) == SW(Y) && pads_touch_seen == 2);
+    pads_touch = 0, pads_down = 0;
+    {
+        uint64_t buttons = 0;
+        memset(s, 0, sizeof s);
+        game_pads(&buttons, s);
+        CHECK(buttons == SW(Y) && pads_touch_seen == 2);
+    }
+    CHECK(game(s) == 0 && pads_touch_seen == 0);
     return LS_DONE();
 }
+int hos_headset_pads(uint64_t *raw, int32_t stick[4]) { (void)raw; (void)stick; return 0; }   /* (host/headset_pad.c: no headset) */

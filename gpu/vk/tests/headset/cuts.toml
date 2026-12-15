@@ -106,3 +106,50 @@ name = "a thread started after the close"
 replace = [
   ["close_asked = true;", ""],
 ]
+
+[headset_controls]
+source = "gpu/vk/headset_controls.h"
+whole = true
+
+[[headset_controls.mutant]]
+name = "Touch's A and B swapped"
+replace = [
+  ["LS_HAND(\"input/a/click\", \"input/b/click\", squeeze, nullptr)", "LS_HAND(\"input/b/click\", \"input/a/click\", squeeze, nullptr)"],
+]
+
+[[headset_controls.mutant]]
+name = "a hand's path without its slash"
+replace = [
+  ["\"/user/hand/right/\" : \"/user/hand/left/\"", "\"/user/hand/right\" : \"/user/hand/left\""],
+]
+
+[[headset_controls.mutant]]
+name = "an extension's profile always offered"
+replace = [
+  ["return !p.extension || extension_on(p.extension);", "return true;"],
+]
+
+[[headset_controls.mutant]]
+name = "the Pico profile's name misspelt"
+replace = [
+  ["/interaction_profiles/bytedance/pico4_controller", "/interaction_profiles/bytedance/pico_4_controller"],
+]
+
+[[headset_controls.mutant]]
+name = "Reverb's grip on a path it doesn't have"
+replace = [
+  ["\"XR_EXT_hp_mixed_reality_controller\", LS_TOUCH(\"input/squeeze/value\")", "\"XR_EXT_hp_mixed_reality_controller\", LS_TOUCH(\"input/squeeze/click\")"],
+]
+
+[[headset_controls.mutant]]
+name = "Index's Menu on a trackpad click it doesn't have"
+replace = [
+  ["\"input/trackpad/force\")", "\"input/trackpad/click\")"],
+]
+
+[[headset_controls.mutant]]
+name = "an orientation only estimated still aimed"
+replace = [
+  ["return (location_flags & (kOrientationValid | kOrientationTracked)) == (kOrientationValid | kOrientationTracked);",
+   "return (location_flags & kOrientationValid) != 0;"],
+]

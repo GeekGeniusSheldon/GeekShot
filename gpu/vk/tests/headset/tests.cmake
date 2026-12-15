@@ -4,3 +4,4 @@ ls_test(headset_close_gpu SOURCES headset_close_gpu.cpp CUTS headset_close_gpu F
         -Wno-missing-field-initializers)
 ls_test(headset_start_close SOURCES headset_start_close.cpp NO_DOCTEST CUTS headset_life headset_start_close NEEDS unix
         FLAGS -Wall -Wextra -Wno-unused-parameter)
+ls_test(headset_controls SOURCES headset_controls.cpp CUTS headset_controls FLAGS -Wall -Wextra)

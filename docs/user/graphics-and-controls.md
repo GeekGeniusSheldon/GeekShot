@@ -204,7 +204,7 @@ preset.
 | | Touchpad opens Map and Pause | Off, On | Off |
 | | Hookshot: squeeze to fire | Off, On | Off |
 | | Hookshot: let go to cancel | Off, On | Off |
-| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard) | |
+| | Motion | Opens the Motion page: Motion controls (Off, On; On), Motion sensitivity X (10% to 600%) and Y (10% to 300%, in steps of 10; 100%), Invert motion X and Y (Off, On; Off), Motion deadzone (Low, Standard, High; Standard), Aim hand (Off, Left, Right; Right: shown with VR Headset on, [Headset](advanced.md#headset)) | |
 | | DualSense: accent each note | Off, On | On |
 | | Lift weak rumble | 0% to 100%, in steps of 5 | 0% |
 | | Xbox direct rumble | Off, On | Off |
@@ -596,7 +596,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   (and Edge) and the Steam Deck's own controls (Windows, Linux and SteamOS), whose motion Longshot reads beside Steam:
   Steam keeps your layout for the buttons and sticks, and Longshot turns the controller's gyro on even when that layout
   doesn't use it. With several of them on, the one whose buttons or sticks you used last aims. Set the pad down for a
-  second if the aim creeps.
+  second if the aim creeps. With the VR Headset on, **Aim hand** makes a VR controller aim the same way (Right by
+  default; [Headset](advanced.md#headset)).
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
   keys tilt the stick only Walk speed of the way. With Toggle, one press walks and the next runs.
 - **Sprint** (Controls tab, off by default): your character runs the game's own run, the one after a roll, without the

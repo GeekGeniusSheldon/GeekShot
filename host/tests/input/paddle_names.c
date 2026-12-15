@@ -10,6 +10,7 @@ enum { MAX_PADS = 2 };
 typedef struct { uint16_t vendor, product; int64_t used_ns; uint64_t input_sig; } Pad;
 static const Pad ELITE = {0x045e, 0x0b00, 0, 0}, SWITCH2_PRO = {0x057e, 0x2069, 0, 0};
 static Pad pads[MAX_PADS];
+#include "cut/pad_trigger.inc"
 #include "cut/pad_used.inc"
 /* one pad's sticks as the poll takes them, Stick range at 70% */
 #define HOS_SETTING(field, otherwise) 70

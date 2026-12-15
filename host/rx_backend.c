@@ -812,6 +812,8 @@ static HMODULE vk_module;   /* (the last back end loaded: rx_close_asked) */
 /* (longshot) its mkwvk_texture_decode (hos_texture_decode), set once the module is loaded: before its start, which can take
    minutes (the shaders prepared) */
 static void *texture_decoder;
+/* (longshot) its headset's controllers (gpu/vk/vk_headset_controls.cpp, looked up by name as the decoder is): host/headset_pad.c */
+static void *headset_pad_fn, *headset_rumble_fn;
 /* (#2434) the renderer from just before its start, for rx_startup_view: the start-up screen is presented from inside the
    start, while vk is still NULL */
 static void *startup_renderer;
@@ -902,6 +904,8 @@ static const MkwVkRenderer *load_vulkan(const char *dll) {
     vk_module = m;
     hos_start_mark("renderer");   /* (its library loaded) */
     (void)InterlockedExchangePointer((PVOID *)&texture_decoder, (void *)GetProcAddress(m, "mkwvk_texture_decode"));   /* (longshot) */
+    (void)InterlockedExchangePointer((PVOID *)&headset_pad_fn, (void *)GetProcAddress(m, "mkwvk_headset_pad"));
+    (void)InterlockedExchangePointer((PVOID *)&headset_rumble_fn, (void *)GetProcAddress(m, "mkwvk_headset_rumble"));
     mkwvk_init_fn init = (mkwvk_init_fn)(void *)GetProcAddress(m, "mkwvk_init");
     if (!init) {
         hos_log("rx: %s has no mkwvk_init: nothing is drawn", path);
@@ -983,6 +987,17 @@ int hos_texture_decode(uint32_t format, uint32_t width, uint32_t height, uint32_
     void *const d = InterlockedCompareExchangePointer((PVOID *)&texture_decoder, NULL, NULL);
     if (!d) return InterlockedOr(&started, 0) ? -3 : -2;
     return ((mkwvk_texture_decode_fn)d)(format, width, height, block_height_log2, data, size, rgba);
+}
+/* (longshot) the headset's controllers now (vk_api.h mkwvk_headset_pad_fn): 1 filled, 0 none (no renderer yet, an older one, or
+   no headset session running). Any thread */
+int hos_headset_read(MkwVkHeadsetPad *out) {
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_pad_fn, NULL, NULL);
+    return f ? ((mkwvk_headset_pad_fn)f)(out) : 0;
+}
+/* (longshot) each hand's vibration, 0 to 1 (vk_api.h mkwvk_headset_rumble_fn). Any thread */
+void hos_headset_vibrate(float left, float right) {
+    void *const f = InterlockedCompareExchangePointer((PVOID *)&headset_rumble_fn, NULL, NULL);
+    if (f) ((mkwvk_headset_rumble_fn)f)(left, right);
 }
 void rx_resize(int width, int height) { vk ? vk->resize(width, height) : wgr_resize(width, height); }
 const char *rx_describe(void) { return vk ? vk->describe() : wgr_describe(); }

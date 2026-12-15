@@ -522,7 +522,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   motion: [
     "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
-    "motion_deadzone",
+    "motion_deadzone", "headset_aim_hand",
   ],
   controller_speaker: [
     "pad_speaker_enabled",

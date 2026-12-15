@@ -52,7 +52,7 @@ uint8_t *hos_zs_read_romfs(const char *rel, size_t *n, size_t limit);   /* zs.c 
 uint8_t *hos_zs_decode(const uint8_t *z, size_t zn, size_t *n, size_t limit);
 int hos_zs_romfs_stream(const char *rel, int (*fn)(void *arg, const uint8_t *piece, size_t n), void *arg);
 int hos_zs_keep(const char *path, const uint8_t *data, size_t n);   /* zs.c: hos_zs_write, nothing written when the file holds that */
-int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);   /* pad_sdl.c */
+int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses);   /* pad_sdl.c */
 void hos_sdl_pad_first(char *out, size_t cap, int *type, int *sdl);
 
 #define FONT_PATH "font2/scalable/external.nin_ounce_nvn2.bfotf.zs"   /* (as hos_mods_romfs's keys: lower case) */
@@ -134,7 +134,7 @@ static int choose_face(const char *dir) {
     uint64_t b = 0;
     int32_t s[4] = {0};
     for (int i = 0; i < 30 && !name[0]; i++) {
-        hos_sdl_pads(&b, s, NULL);
+        hos_sdl_pads(&b, s, NULL, NULL, NULL);
         hos_sdl_pad_first(name, sizeof name, &type, &sdl);
         if (!name[0]) Sleep(50);
     }

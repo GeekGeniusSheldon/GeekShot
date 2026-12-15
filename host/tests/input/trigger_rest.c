@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "c_check.h"
+#include "cut/pad_trigger.inc"   /* (HOS_PAD_TRIGGER_PRESSED: the press point the threshold case checks) */
 #include "cut/pad_axes_enum.inc"
 ;
 #define HOS_PAD_LTRIGGER 15

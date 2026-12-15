@@ -38,6 +38,76 @@ What is drawn at the window is not in it: the Insert menu, mod overlays, the Win
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
 
+## The controllers
+
+The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`
+makes one action set on the session: each hand's aim pose, trigger, grip, stick, stick click, the two face buttons and the
+left Menu button, and its vibration, with bindings suggested for every controller `gpu/vk/headset_controls.h` lists (Touch,
+Touch Plus and Pro, Index, Vive, Cosmos, Focus 3, Windows Mixed Reality, Reverb G2, Odyssey, Pico 4, the simple controller).
+A profile an extension brings is turned on at the instance's start only where the runtime lists that extension. The
+runtime binds the one in the player's hands; the log names it (`vk: headset: controllers: the left hand's is ...`). The
+thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
+
+`host/headset_pad.c` takes that copy as a pad's (`mkwvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
+`host/nn_hid.c pads_read`, before the player's Button mapping, so its page binds them as any pad's:
+
+| Controller | Pad | The game, by default |
+|---|---|---|
+| Right lower (A), right upper (B) | bottom, right face button | A, B |
+| Left lower (X), left upper (Y) | left, top face button | X, Y |
+| Triggers | triggers | ZL, ZR |
+| Grips | shoulders | L, R |
+| Sticks, their clicks | sticks, their clicks | the sticks |
+| Left Menu | Start | Plus |
+
+The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. They give no Back
+(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Button mapping page puts the game's Minus
+or D-pad on one of their buttons, and the menu opens from the keyboard. While they are there the pads count with the
+game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
+ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a
+pad's R2 for the Hookshot's Squeeze to fire and Let go to cancel (`hos_headset_hookshot`), the deeper of it and the
+pads', taken from the same reading as its buttons, where the player's pads reach the game (`read_input` read them: not
+with an exclusive source's word, nor behind other windows with them not counting). ZR falling as what could hold it
+changed is no let-go (`headset_pad.h hs_zr_fell_with_source`): the input's source (the window going behind, where
+the keys stop counting and the pads count only as they do there; an exclusive source beginning, ending, or handing over
+to the other: the control bridge's and `HOS_INPUT_EXCLUSIVE`'s script are two sources, `headset_pad.h HS_SOURCE_*`), or a
+VR hand gone. With ZR still held (a pad's trigger past its press point, `host/pad_trigger.h`, a key, a Toggle), or let go with
+the same source and every hand there, the Hookshot is the player's as before; a release in the very read a hand goes is
+taken for that hand's, and an exclusive bridge press's end, which ends its exclusive input at the same read
+(`host/control.c`), is never a let-go. No poll's age decides for another
+source, and each value is read with those it is combined with: the pads' pull comes with their buttons and count from
+one reading of the SDL poll (`pad_sdl.c hos_sdl_pads`: a stalled builder's none of them, SDL's own their last), cached
+together by `pads_read`; a pad gone from that reading (unplugged, or the builder's stalled) is one fewer source; and the
+VR controller's pull and hands come with its buttons. The pads' background counting holds the controllers a second
+past a late headset frame (`hos_headset_live`), though their input goes stale at 200 ms. A VR controller's aim
+readings are handed out while the headset still has their hand as the Aim hand, there with its aim tracked, and their
+pose no older than 100 ms by the headset's own clock (`hos_headset_aim_live`), whatever the pads' poll is doing; a pad's
+go with its own poll. A touchpad's Map and Pause press comes with the pads' buttons in the same reading too, and lets go after 100 ms
+without a poll, as it always has. A replay's frames go by the assist, which starts again after; a recording's don't.
+
+**Aim hand** (Controls > Motion, key `headset_aim_hand`: Off, Left, Right) makes that controller's aim a pad's motion sensors
+(`host/pad_sdl.c motion_poll`, `host/headset_pad.h`): the turn between two of its poses as the gyroscope, the room's up in its
+frame as the accelerometer, over the poses' own times, smoothed, through the motion rows' filter, sensitivity and inversion.
+Each new pose is a reading of its own, held still or not, and the reading the game gets covers that pose's time. It takes
+turns with the sources that give motion (a pad with its sensors on, the HID reader's controller) as they do with each
+other: whichever was used last aims, and a press on a pad without a gyroscope leaves the aim where it is. A recenter, and
+an orientation the runtime only estimates or keeps from before (not tracked: `headset_controls.h aim_usable`), start it
+again from the next tracked pose rather than read the jump as a flick.
+
+The game's vibration on each side goes to the controller in that hand (`mkwvk_headset_rumble`), with the Controls page's
+Vibration, Vibration strength and Test vibration as the pads have them. The headset's thread plays it, on every controller
+the runtime has, used or not: a player on a gamepad with the headset on feels it in the gamepad, and the VR controllers
+buzz where they lie. The Controls page's vibration line still tells only SDL's pads. The motion and the vibration go
+through SDL's pad poll (`host/pad_sdl.c`); with no SDL controllers (`HOS_NO_SDL`, no SDL found, or its controller support
+not starting) a thread of their own polls those two as often (`VR controllers (no SDL)`, only with the row on).
+
+With the row off none of this is made: no action set, no thread, no pad. What still runs is a check of the row as the run
+started (`HOS_SETTING_START`, a call to `game_settings_at_start()` and a test) where the host would ask the controllers:
+each controller read and its test of whether the pads count behind other windows (`pads_read`, `pads_in_background`), the
+Hookshot's read of the trigger pull, once a frame; and in SDL's pad poll, every 4 ms, the vibration's and, with Motion
+controls on, the Aim hand's. Each vibration value the game sends also keeps its side's strongest motor in a float, stored
+atomically (`hos_headset_rumble_side`), headset or not.
+
 ## The thread
 
 It ends a frame each time the runtime asks for one, with one quad layer: the screen, 70 degrees wide from 3.5 m, level, set

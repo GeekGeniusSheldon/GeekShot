@@ -1,5 +1,5 @@
 # The host's input checks (tests/README.md): the pads, keyboard and mouse as read_input routes them, the Npad states.
-ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS input_hid_head input_attr
+ls_test(input_background SOURCES input_background.cpp input_background.c NO_DOCTEST CUTS hs_source input_hid_head input_attr
         input_api_sw_bind input_api_pad input_api_keys input_sprint_blocked input_hid_state input_hid_read input_hid_npad input_glue
         LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -Wno-missing-field-initializers DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(left_stick SOURCES left_stick.c NO_DOCTEST CUTS input_left_stick WARN)
@@ -36,6 +36,7 @@ ls_test(pads_route_outputs SOURCES pads_route.c NO_DOCTEST CUTS pads_remote_macr
 ls_test(hid_imu SOURCES hid_imu.c NO_DOCTEST INCLUDES "${REPO}/host" FLAGS -std=c11 WARN)
 ls_test(hid_bias SOURCES hid_bias.c NO_DOCTEST CUTS input_hid_bias FLAGS -std=c11 WARN)
 ls_test(motion SOURCES motion.c NO_DOCTEST INCLUDES "${REPO}/host" LIBS m FLAGS -std=c11 WARN)
+ls_test(motion_pose SOURCES motion_pose.c NO_DOCTEST CUTS motion_filter LIBS m FLAGS -std=c11 WARN)
 ls_test(motion_background SOURCES motion_background.cpp CUTS motion_counts WARN)
 # (batch 31-32: the mouse: native look's host half, - and = on the game's sensitivity, the mouse as the right stick)
 ls_test(mouse_native SOURCES mouse_native.c NO_DOCTEST CUTS mouse_native_c INCLUDES "${CMAKE_CURRENT_LIST_DIR}/mouse_stub" "${REPO}/host/posix"
@@ -59,8 +60,8 @@ ls_test(text_keyboard_keys SOURCES text_policy_keys.c NO_DOCTEST CUTS text_enums
 # (batch 35-36: the touchpad's own bit; a trigger presses once let go for a second, #2327)
 ls_test(touchpad_menu SOURCES touchpad_menu.c NO_DOCTEST CUTS pad_buttons_enum pad_buttons_poll FLAGS -std=gnu11 -Wno-unused-function WARN)
 # (the Controller page's back buttons: named for the controller used last)
-ls_test(paddle_names SOURCES paddle_names.c NO_DOCTEST CUTS stick_range pad_used pad_used_poll pad_used_pick pad_used_switch2 FLAGS -std=gnu11 -Wno-unused-function WARN)
-ls_test(trigger_rest SOURCES trigger_rest.c NO_DOCTEST CUTS pad_axes_enum trigger_pull trigger_bits FLAGS -std=gnu11 WARN)
+ls_test(paddle_names SOURCES paddle_names.c NO_DOCTEST CUTS pad_trigger stick_range pad_used pad_used_poll pad_used_pick pad_used_switch2 FLAGS -std=gnu11 -Wno-unused-function WARN)
+ls_test(trigger_rest SOURCES trigger_rest.c NO_DOCTEST CUTS pad_trigger pad_axes_enum trigger_pull trigger_bits FLAGS -std=gnu11 WARN)
 ls_test(ui_keys_by_keycode SOURCES ui_keys.c NO_DOCTEST CUTS ui_key_vk INCLUDES "${REPO}/host/posix" FLAGS -std=c11 NEEDS linux)
 ls_test(walk_key SOURCES walk_key.c NO_DOCTEST CUTS walk_head walk_code walk_read_input ARGS defaults .
         DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -std=gnu11 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-unused-function WARN)

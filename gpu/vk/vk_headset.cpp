@@ -23,6 +23,7 @@
 
 #include "headset_rules.h"
 #include "longshot_env.h"
+#include "vk_headset_controls.h"
 #include "vk_headset_picture.h"
 #include "vk_internal.h"
 #include "vk_paths.h"
@@ -81,6 +82,7 @@ struct State {
     XrSession session = XR_NULL_HANDLE;
     XrSpace room = XR_NULL_HANDLE, head = XR_NULL_HANDLE;
     XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    PFN_xrGetInstanceProcAddr proc = nullptr;   // (the runtime's: the controllers ask it for their own calls)
     VkFormat format = VK_FORMAT_UNDEFINED;
     std::vector<std::string> instance_exts, device_exts;   // (kept: the renderer's lists hold their pointers)
     std::promise<void> ended;
@@ -95,6 +97,7 @@ struct State {
     uint64_t shown = 0;          // (the picture in the screen's swapchain: Picture::value)
     bool placing = true;         // (the screen is set in front of the head at the next frame shown)
     XrTime place_at = 0;         // (and again from then on: the runtime's recenter; 0 none)
+    XrTime aims_jump_at = 0;     // (the same recenter, for the controllers: their poses jump from then on; 0 none)
     rules::Pose place{{}, {0, 0, -rules::kScreenMetres}};
 };
 State& st() {
@@ -171,14 +174,22 @@ bool connect() {
 #else
         return give_up("the OpenXR loader (libopenxr_loader.so.1) is not installed, or cannot be opened");
 #endif
-    const char* const ext = XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
+    std::vector<const char*> exts{XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
+    controls::instance_extensions(proc, exts);   // (the controllers' profiles that come from an extension)
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(ci.applicationInfo.applicationName, "Longshot");
     std::strcpy(ci.applicationInfo.engineName, "Longshot");
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ci.enabledExtensionCount = 1;
-    ci.enabledExtensionNames = &ext;
-    if (const XrResult r = create(&ci, &s.instance); XR_FAILED(r)) {
+    ci.enabledExtensionCount = (uint32_t)exts.size();
+    ci.enabledExtensionNames = exts.data();
+    XrResult made = create(&ci, &s.instance);
+    if (made == XR_ERROR_EXTENSION_NOT_PRESENT && exts.size() > 1) {   // (a runtime that lists a controller's extension and refuses it: without them)
+        logf_at(log_warn, "vk: headset: the runtime refused its controllers' extensions (%d): those controllers fall to its others", (int)made);
+        controls::no_extensions();
+        ci.enabledExtensionCount = 1;
+        made = create(&ci, &s.instance);
+    }
+    if (const XrResult r = made; XR_FAILED(r)) {
         s.instance = XR_NULL_HANDLE;
         say_no_process();
 #ifdef _WIN32
@@ -195,6 +206,7 @@ bool connect() {
         if (!xrDestroyInstance) s.instance = XR_NULL_HANDLE;
         return give_up("the OpenXR runtime lacks a function");
     }
+    s.proc = proc;
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};
     sg.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     if (const XrResult r = xrGetSystem(s.instance, &sg, &s.system); XR_FAILED(r))
@@ -247,6 +259,7 @@ bool make_session() {
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     if (XR_SUCCEEDED(r)) r = xrCreateReferenceSpace(s.session, &rs, &s.head);
     if (XR_FAILED(r)) return give_up("no reference spaces", (int)r);
+    controls::make(s.proc, s.instance, s.session);   // (without them the headset goes on)
 
     uint32_t n = 0;
     xrEnumerateSwapchainFormats(s.session, 0, &n, nullptr);
@@ -436,6 +449,8 @@ bool frame() {
     const XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     if (!ok(held(xrBeginFrame, s.session, &bi), "xrBeginFrame")) return false;
     if (fs.shouldRender) place(fs.predictedDisplayTime), say_eyes(fs.predictedDisplayTime);
+    if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
+    controls::frame(s.room, fs.predictedDisplayTime);
     if ((fs.shouldRender || !s.screen.chain) && !show_newest()) return false;
     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
     q.space = s.room;
@@ -468,6 +483,7 @@ void session_state(XrSessionState state) {
     case rules::Act::End:
         ok(held(xrEndSession, s.session), "xrEndSession");
         s.running = false;
+        controls::stopped();
         break;
     case rules::Act::Quit:
         s.over = true;
@@ -486,7 +502,9 @@ void events() {
             session_state(((const XrEventDataSessionStateChanged*)&ev)->state);
         } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const auto* e = (const XrEventDataReferenceSpaceChangePending*)&ev;
-            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) s.place_at = std::max<XrTime>(e->changeTime, 1);
+            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) s.place_at = s.aims_jump_at = std::max<XrTime>(e->changeTime, 1);
+        } else if (ev.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            controls::profile_changed();
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             s.over = true;
             logf_at(log_warn, "vk: headset: the OpenXR runtime is going: the game goes on in its window, a restart brings the headset back");

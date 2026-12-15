@@ -28,6 +28,11 @@ between = ["enum { SPRINT_BLOCKED", "\n"]
 source = "host/nn_hid.c"
 parts = [{between = ["static uint64_t flight_input;", "\n\n"]}, {block = "static int pad_sprint_down("}]
 
+# (headset_pad.h's input sources alone: read_input records one, input_background checks which)
+[hs_source]
+source = "host/headset_pad.h"
+block = "enum { HS_SOURCE_NONE"
+
 [input_hid_read]
 source = "host/nn_hid.c"
 parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
@@ -36,6 +41,7 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {between = ["/* (the item carousel's steps)", "/* (end of the item carousel's steps) */"]},
          {between = ["static SRWLOCK tap_lock = SRWLOCK_INIT;", "void hos_hid_tap("]}, {block = "void hos_hid_tap("},
          {block = "static void host_taps(void) {"}, {block = "static void pads_stick_in("},
+         {block = "static uint64_t pads_touch_buttons("},
          {block = "static int pads_in_background("}, {block = "static int mouse_vk_slot("},
          {between = ["static int mouse_armed[5], mouse_counts[5];", "/* screen: one of the game's"]},
          {block = "static void mouse_buttons_arm_screen("}, {block = "static void mouse_buttons_arm("},
@@ -43,6 +49,38 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
          {block = "static void read_input("}]
+
+[[input_hid_read.mutant]]
+name = "the touchpad's press not given"
+replace = [["    return (pads_touch_seen & 1 ? 1ULL << B_MINUS : 0) | (pads_touch_seen & 2 ? 1ULL << B_PLUS : 0);", "    return 0;"]]
+
+[[input_hid_read.mutant]]
+name = "the touchpad's Map and Pause swapped"
+replace = [["(pads_touch_seen & 1 ? 1ULL << B_MINUS : 0) | (pads_touch_seen & 2 ? 1ULL << B_PLUS : 0)", "(pads_touch_seen & 1 ? 1ULL << B_PLUS : 0) | (pads_touch_seen & 2 ? 1ULL << B_MINUS : 0)"]]
+
+[[input_hid_read.mutant]]
+name = "the touchpad's press over the Insert menu"
+replace = [["    if (!pads_touch_seen || hos_input_held()) return 0;", "    if (!pads_touch_seen) return 0;"]]
+
+[[input_hid_read.mutant]]
+name = "the exclusive script's input recorded as the bridge's"
+replace = [["        input_source = HS_SOURCE_SCRIPT;", "        input_source = HS_SOURCE_BRIDGE;"]]
+
+[[input_hid_read.mutant]]
+name = "the bridge's exclusive input recorded as the script's"
+replace = [["        input_source = HS_SOURCE_BRIDGE;", "        input_source = HS_SOURCE_SCRIPT;"]]
+
+[[input_hid_read.mutant]]
+name = "the read's source left from the read before"
+replace = [["    input_in_front = 0;\n    input_source = HS_SOURCE_NONE;", "    input_in_front = 0;"]]
+
+[[input_hid_read.mutant]]
+name = "in front not recorded"
+replace = [["    input_source = HS_SOURCE_FRONT;", "   "]]
+
+[[input_hid_read.mutant]]
+name = "the pads behind recorded as in front"
+replace = [["            input_source = HS_SOURCE_BEHIND;", "            input_source = HS_SOURCE_FRONT;"]]
 
 [[input_hid_read.mutant]]
 name = "Ctrl+Space also fires the normal Space binding"
@@ -62,7 +100,7 @@ replace = [["if (vk == 0x20 && pause_space_reserved) continue;", "if (i != HOS_K
 
 [[input_hid_read.mutant]]
 name = "the pads are read behind another window without Controller in background"
-replace = [["return env ? !env_value_off(env) : menu != 0;", "return 1;"]]
+replace = [["return env ? !env_value_off(env) : menu != 0 || hos_headset_live();", "return 1;"]]
 
 [input_hid_npad]
 source = "host/nn_hid.c"
@@ -357,6 +395,19 @@ between = ["            uint64_t sig = 0;\n            for (int k = BTN_A; k <= 
 source = "host/pad_sdl.c"
 block = "enum { AX_LX"
 
+# (a pad's trigger as a press, one rule for pad_sdl.c and what reads a trigger as one: trigger_rest checks its edge)
+[pad_trigger]
+source = "host/pad_trigger.h"
+whole = true
+
+[[pad_trigger.mutant]]
+name = "a trigger at 8000 read as pressed"
+replace = [["((axis) > 8000)", "((axis) >= 8000)"]]
+
+[[pad_trigger.mutant]]
+name = "a trigger at 8001 read as let go"
+replace = [["((axis) > 8000)", "((axis) > 8001)"]]
+
 [trigger_pull]
 source = "host/pad_sdl.c"
 between = ["#define TRIGGER_REST_NS", "/* one poll: controllers plugged in or gone"]
@@ -386,7 +437,7 @@ block = "static void pad_used("
 
 [[pad_used.mutant]]
 name = "a trigger alone does not mark its controller used"
-replace = [["(pull[t] > 8000) << (40 + t)", "(pull[t] > 32767) << (40 + t)"]]
+replace = [["HOS_PAD_TRIGGER_PRESSED(pull[t]) << (40 + t)", "(pull[t] > 32767) << (40 + t)"]]
 
 [[pad_used.mutant]]
 name = "a worn stick's drift marks its controller used"
@@ -424,6 +475,7 @@ parts = [{block = "static int key("},
          {between = ["static int mouse_vk_slot(", "static int bound_down("]}, {block = "static int bound_down("},
          {block = "static void pads_stick_in("}, {block = "static uint64_t hud_pad_mask("},
          {block = "static uint64_t bound_pad_buttons("}, {block = "static void hud_shortcut("}, {block = "static void oc_notes("},
+         {block = "static uint64_t pads_touch_buttons("},
          {block = "static int pads_in_background("}]
 
 [walk_read_input]
@@ -503,3 +555,20 @@ replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its press
 [[ff_held.mutant]]
 name = "the hold works with Enable cheats off"
 replace = [["if (mode <= 0 || hos_input_held() || !ff_cheats_on()) return 0;", "if (mode <= 0 || hos_input_held()) return 0;"]]
+
+# (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
+[motion_filter]
+source = "host/hos_motion.h"
+whole = true
+
+[[motion_filter.mutant]]
+name = "a new pose read as a repeat"
+replace = [["if (!new_sample && m->stats_ready", "if (m->stats_ready"]]
+
+[[motion_filter.mutant]]
+name = "a new pose given the repeats' time too"
+replace = [["    if (new_sample) m->pending_dt = 0;   /* (its dt is the whole time since the sample before) */\n", ""]]
+
+[[motion_filter.mutant]]
+name = "the poll's time published for a pose"
+replace = [["sample_dt > 0 ? (int64_t)(sample_dt * 1e9 + 0.5) : poll_ns", "poll_ns"]]
