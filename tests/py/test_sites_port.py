@@ -961,5 +961,116 @@ class PointKind(unittest.TestCase):
         self.assertIn("bl", p.point_faults[0][2])
 
 
+class ClassTableNames(unittest.TestCase):
+    """A function with no signature, no words that travel and nobody calling it, reached only through a table the
+    game built for one of its own classes.  None of that table's other slots has a row to align it on, but its
+    accessor slots answer names, and names are text the recompile keeps."""
+
+    TARGET, OLD_TBL, NEW_TBL, RIVAL = 0x803000, 0x9000, 0x9100, 0x9200
+
+    class Index:
+        """The parts of a build's code index the class-table route asks about."""
+
+        def __init__(self, fns, slots, refs, strings):
+            self.fns, self.slots, self.refs, self.strings = fns, slots, refs, strings
+
+        def functions(self):
+            return self.fns
+
+        def fn_slots(self, fn):
+            return [(tbl, slot) for tbl, per in self.slots.items() for slot, f in per.items() if f == fn]
+
+        def tbl_slots(self, tbl):
+            return self.slots.get(tbl, {})
+
+        def stored(self, tbl, slot):
+            return self.slots.get(tbl, {}).get(slot)
+
+        def refs_from(self, fn):
+            return [(pc, t) for f, pc, t in self.refs if f == fn]
+
+        def to_of(self, which, target):
+            return [(f, pc) for f, pc, t in self.refs if t == target]
+
+        def string_at(self, addr):
+            return self.strings.get(addr)
+
+        def strings_named(self, text):
+            return [a for a, t in self.strings.items() if t == text]
+
+    def setUp(self):
+        p = sites_port.Port.__new__(sites_port.Port)
+        # old build: one class table whose slot 40 answers what every class answers, slot 152 its own name,
+        # slot 160 what it derives from, and slot 312 the function the row is looking for
+        self.old_strings = {0x83000: "ExecuteEveryFrame", 0x83100: "SeqOneShotSortShortCut", 0x83200: "Sequence"}
+        p.old = self.Index(
+            {0x801000: 3, 0x801010: 3, 0x801020: 3, self.TARGET: 32},
+            {self.OLD_TBL: {40: 0x801000, 152: 0x801010, 160: 0x801020, 312: self.TARGET}},
+            [(0x801000, 0, 0x83000), (0x801010, 0, 0x83100), (0x801020, 0, 0x83200)],
+            self.old_strings)
+        # new build: the same table at another address, and a second class table that shares only the
+        # answer-every-frame accessor
+        self.new_strings = {0x84000: "ExecuteEveryFrame", 0x84100: "SeqOneShotSortShortCut", 0x84200: "Sequence"}
+        self.new_slots = {self.NEW_TBL: {40: 0x901000, 152: 0x901010, 160: 0x901020, 312: 0x903000},
+                          self.RIVAL: {40: 0x901000, 312: 0x904000}}
+        p.new = self.Index(
+            {0x901000: 3, 0x901010: 3, 0x901020: 3, 0x903000: 32, 0x904000: 30},
+            self.new_slots,
+            [(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200)],
+            self.new_strings)
+        p.reasons, p.near_miss = {}, {}
+        self.port = p
+
+    def rebuilt(self, slots=None, strings=None, refs=None):
+        self.port.new = self.Index(
+            {0x901000: 3, 0x901010: 3, 0x901020: 3, 0x903000: 32, 0x904000: 30},
+            slots if slots is not None else self.new_slots,
+            refs if refs is not None else [(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200)],
+            strings if strings is not None else self.new_strings)
+
+    def rebuilt_old(self, strings):
+        self.port.old = self.Index(
+            {0x801000: 3, 0x801010: 3, 0x801020: 3, self.TARGET: 32},
+            {self.OLD_TBL: {40: 0x801000, 152: 0x801010, 160: 0x801020, 312: self.TARGET}},
+            [(0x801000, 0, 0x83000), (0x801010, 0, 0x83100), (0x801020, 0, 0x83200)],
+            strings)
+
+    def test_the_class_is_found_by_the_names_its_table_answers(self):
+        got, why = self.port.name_anchor(self.TARGET)
+        self.assertEqual(got, 0x903000)
+        self.assertIn("names", why or "")
+
+    def test_a_name_the_parent_class_shares_still_counts_where_it_is_said_twice(self):
+        """A recompile can keep the same text and move where it is said: what it is said at is not the point, the
+        accessor answering it is. Only the class's own name has to be one class's own."""
+        self.rebuilt(strings={**self.new_strings, 0x84500: "Sequence"})
+        self.rebuilt_old(strings={**self.old_strings, 0x83500: "Sequence"})
+        self.assertEqual(self.port.name_anchor(self.TARGET)[0], 0x903000)
+
+    def test_a_name_every_class_answers_does_not_name_a_table(self):
+        """Nothing here is one class's own name: every text is said in two places in both builds, so the table that
+        wins the slots is still not identified, and the row waits for a person."""
+        self.rebuilt(strings={**self.new_strings, 0x84300: "SeqOneShotSortShortCut",
+                              0x84400: "Sequence", 0x84500: "ExecuteEveryFrame"})
+        self.rebuilt_old(strings={**self.old_strings, 0x83300: "SeqOneShotSortShortCut",
+                                  0x83400: "Sequence", 0x83500: "ExecuteEveryFrame"})
+        self.assertIsNone(self.port.name_anchor(self.TARGET))
+        self.assertIn("other classes answer too", "; ".join(self.port.reasons[self.TARGET]))
+
+    def test_the_table_answered_only_by_every_classs_name_is_not_enough(self):
+        """The update renamed the node and dropped what it derives from: only the name every class shares still
+        answers there, and it answers at every class table, so nothing is settled."""
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 312: 0x903000}, self.RIVAL: {40: 0x901000, 312: 0x904000}},
+                     strings={0x84000: "ExecuteEveryFrame"})
+        self.assertIsNone(self.port.name_anchor(self.TARGET))
+        self.assertIn("names", "; ".join(self.port.reasons[self.TARGET]))
+
+    def test_a_slot_naming_no_function_there_is_reported_not_guessed(self):
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 152: 0x901010, 160: 0x901020, 312: None},
+                            self.RIVAL: {40: 0x901000}})
+        self.assertIsNone(self.port.name_anchor(self.TARGET))
+        self.assertIn("no function", "; ".join(self.port.reasons[self.TARGET]))
+
+
 if __name__ == "__main__":
     unittest.main()

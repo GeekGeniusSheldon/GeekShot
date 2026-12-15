@@ -787,7 +787,10 @@ new build's code does not read the same way.
 3. Each of the core's rows is then placed by something the table already carries: its own signature; the calls into it,
    replayed at the same instruction of a caller already placed; its [fingerprint](#fingerprints); the table that names
    its address, aligned by the slots whose functions are already placed, or by matching those slots' functions to the new
-   build one for one; a run of look-alike functions, aligned member by member; its opening words; the strings it reads.
+   build one for one; a table of the game's own making that no row aligns, recognised by the names its own slots answer,
+   since a class table holds a short accessor for the class's name, for what it derives from, and for its parameters'
+   names, and those texts survive a recompile at the same slots; a run of look-alike functions, aligned member by
+   member; its opening words; the strings it reads.
    A [named location](#named-locations) that holds data is placed by what it holds: text found in the same part of the
    new image, and where a section repeats the same text, the rank it has among those repeats if the two builds repeat it
    the same number of times in the same order; a run of pointers by the distances between the places it points at, since

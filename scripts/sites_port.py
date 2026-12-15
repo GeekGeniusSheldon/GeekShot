@@ -759,6 +759,9 @@ class Port:
         hit = self.slot_anchor(target)
         if hit is not None:
             yield hit[0], hit[1], False
+        hit = self.name_anchor(target)
+        if hit is not None:
+            yield hit[0], hit[1], False
         hit = self.call_anchor(target)
         if hit is not None:
             yield hit[0], hit[1], False
@@ -962,6 +965,68 @@ class Port:
             how = f"a table slot: {votes} of its table's other {len(slots)} slots name"
             how += " functions placed at the same place in theirs" if not loose else " the same functions there, by how they start"
             return got, how
+        return None
+
+    def name_anchor(self, target):
+        """A table the game built for one of its own classes.  Its slots hold the class's methods, and some of them
+        are short accessors that only answer a name: the class's own, what it derives from, and what its parameters
+        are called.  None of those methods has a row, so `slot_anchor` has no placed slot to align the table on; the
+        names do.  A name is text, and a recompile keeps text: ask what this table's slots answer, find the same
+        texts there, take the functions that answer them there and the tables that hold those functions at the same
+        slots, then read this function's slot in the one that wins.  Names every class answers ("execute every
+        frame" and its like) agree at hundreds of tables, so the winner has to be ahead of all of them, and ahead on
+        a name that one class answers in each build; the function it names then has to read like the one here, which
+        `_once` goes on to check."""
+        for tbl, mine in self.old.fn_slots(target):
+            slots = self.old.tbl_slots(tbl)
+            named = {}                              # slot -> the names the function in that slot answers
+            for s, f in slots.items():
+                for _pc, t in self.old.refs_from(f):
+                    text = self.old.string_at(t)
+                    if text and len(text) <= 40 and "\n" not in text and "%" not in text:
+                        named.setdefault(s, set()).add(text)
+            if len(named) < 2:
+                self.note(target, f"its table's {len(slots)} slots answer {len(named)} names, too few to be known by")
+                continue
+            votes = Counter()
+            once = Counter()                        # votes carried by a name only one class answers
+            for s, texts in named.items():
+                for text in texts:
+                    here = self.old.strings_named(text)
+                    there = self.new.strings_named(text)
+                    if not here or len(there) > 4:
+                        continue                    # a whole sentence of game text is not a name
+                    single = len(here) == 1 and len(there) == 1
+                    for a2 in there:
+                        for holder, _pc in self.new.to_of("refs", a2):
+                            if self.new.functions().get(holder, 99) > 8:
+                                continue            # a name is answered by an accessor, not by code that uses it
+                            for ntbl, nslot in self.new.fn_slots(holder):
+                                if nslot == s:
+                                    votes[ntbl] += 1
+                                    if single:
+                                        once[ntbl] += 1
+            best, votes_n = (votes.most_common(1) or [(None, 0)])[0]
+            if best is None:
+                self.note(target, "none of the names its table answers is answered at a table's same slot there")
+                continue
+            if len(votes) > 1 and votes_n == votes[votes.most_common(2)[1][0]]:
+                self.note(target, f"{len(votes)} tables answer the same names at the same slots there")
+                continue
+            if votes_n < 2:
+                self.note(target, f"its table is answered there on {votes_n} of its {len(named)} name slots, fewer than 2")
+                continue
+            if not once[best]:
+                self.note(target, f"its table wins on {votes_n} name slots, but every name it answers there is a name "
+                                  "other classes answer too")
+                continue
+            got = self.new.stored(best, mine)
+            if got is None or got not in self.new.functions():
+                self.note(target, "its table lines up there, but the slot that named it holds no function there")
+                continue
+            return got, (f"the names its table answers: {votes_n} of its {len(named)} slots are answered at the same "
+                         f"slots there, {once[best]} of them by a name only this class answers here and there, which "
+                         f"names that table ahead of {len(votes) - 1} others, and its slot {mine} names a function")
         return None
 
     def call_anchor(self, target):
