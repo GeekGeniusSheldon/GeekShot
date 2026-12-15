@@ -4986,6 +4986,50 @@ for (const k of ["seed", "warn_at", "pick", "mode"]) {
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
+/// The settings a test gives the system mods before the start are the player's stored values, as the profile's are:
+/// each is kept whatever locks its row as the game starts (audio's Mute in background, locked while gameplay's Pause in
+/// background is on), as the player's own Mods tab change is refused only while the row shows locked.
+#[test]
+fn a_system_mods_setting_given_before_the_start_is_kept_though_its_row_locks_as_the_game_starts() {
+    let s = a_mod(
+        "start-settings-locked",
+        r#"import { update } from "longshot/game";
+import log from "longshot/log";
+import settings from "longshot/settings";
+let n = 0;
+update.on(() => {
+  if (++n === 1) log.info(`mute ${settings.get("system/audio:mute_in_background")}`);
+});"#,
+        r#"export default {
+  "both given before the first start": async (game, assert) => {
+    game.systemMod("gameplay").setSetting("pause_in_background", true);
+    game.systemMod("audio").setSetting("mute_in_background", true);
+    game.enterMap("test-field");
+    await game.frames(2);
+    assert.ok(game.logs.some((l) => l.text === "mute true"), JSON.stringify(game.logs.map((l) => l.text)));
+  },
+  "given before a new game's start, the lock's setting kept from the last": async (game, assert) => {
+    game.systemMod("gameplay").setSetting("pause_in_background", true);
+    game.enterMap("test-field");
+    await game.frames(2);
+    game.fresh().enterMap("test-field");
+    game.systemMod("audio").setSetting("mute_in_background", true);
+    await game.frames(2);
+    assert.ok(game.logs.some((l) => l.text === "mute true"), JSON.stringify(game.logs.map((l) => l.text)));
+  },
+};"#,
+    );
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["state.read", "settings.read"],
+  "dependencies": ["system/gameplay", "system/audio"], "reads": ["system/audio:mute_in_background"] }"#;
+    s.write("mod.toml", crate::testing::toml_of(manifest));
+    let r = run_dir(&s, None);
+    let failed: Vec<String> =
+        r.tests.iter().filter(|t| t.status != Status::Passed).map(|t| format!("{}: {}", t.name, t.message)).collect();
+    assert_eq!(r.tests.len(), 2, "{r:#?}");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
 /// `content.read` answers with the content stage's layers over the test's `contentData`, as the game reads the files
 /// the mods' layers serve (docs/modding/content.md, "Testing in the fake game"): a placement `change()`d, a new actor's
 /// rows and components (its copied actor's, changed), a changed game actor's own rows and components.

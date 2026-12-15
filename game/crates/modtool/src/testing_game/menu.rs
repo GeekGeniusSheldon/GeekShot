@@ -884,10 +884,15 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
         let mut x = setting_of(d)?;
         x.as_object_mut().map(|o| o.remove("place"));
         let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        // (`hint`, `locked`: what the row says beside its help, as the settings service gives them; a locked row is
+        // not editable)
+        let locked = said(d, "locked");
         out.push(api::settings::SettingRow {
             value: spec.default.to_string(),
             is_default: true,
-            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true),
+            editable: d.get("editable").and_then(J::as_bool).unwrap_or(true) && locked.is_empty(),
+            hint: said(d, "hint"),
+            locked,
             spec,
         });
     }

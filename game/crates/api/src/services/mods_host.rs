@@ -105,7 +105,7 @@ pub fn setting_json(r: &SettingRow) -> J {
         "id": s.id, "label": s.label, "help": s.help, "type": ty, "options": [], "optionCount": count, "min": min,
         "max": max,
         "step": step, "unit": unit, "maxLength": max_length, "secret": secret, "value": value,
-        "isDefault": r.is_default, "editable": r.editable,
+        "isDefault": r.is_default, "editable": r.editable, "hint": r.hint, "locked": r.locked,
     })
 }
 
@@ -903,7 +903,14 @@ mod tests {
 
     fn row(v: serde_json::Value) -> SettingRow {
         let spec = crate::manifest::setting::read(&v, true).expect("a setting");
-        SettingRow { spec, value: "null".into(), is_default: true, editable: true }
+        SettingRow {
+            spec,
+            value: "null".into(),
+            is_default: true,
+            editable: true,
+            hint: String::new(),
+            locked: String::new(),
+        }
     }
 
     #[test]

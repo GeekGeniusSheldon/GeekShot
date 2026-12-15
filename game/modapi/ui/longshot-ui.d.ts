@@ -632,7 +632,15 @@ declare module "longshot/ui" {
     readonly id: string; readonly type: "toggle" | "choice" | "slider" | "number" | "text" | "keybind" | "color";
     readonly label: string; readonly help: string | null; readonly options: readonly string[] | null;
     readonly min: number | null; readonly max: number | null; readonly step: number | null;
-    readonly unit: string | null; readonly maxLength: number | null; readonly secret: boolean; readonly restart: boolean;
+    readonly unit: string | null; readonly displayScale: number | null; readonly maxLength: number | null;
+    readonly secret: boolean; readonly restart: boolean;
+  } | null;
+  /** What a declared setting's row says beside its help now, as the Insert menu's row says it: `hint`, a choice's line
+   *  of help of the option shown (its `setHints`, else its `hints`); `locked`, why the row is locked (its `setLocked`,
+   *  else its `lockedBy` while that other setting is on), empty when it is not; `shown`, the value a `lockedBy` shows
+   *  meanwhile, null for its own. Null while the game cannot say. The kit's SettingRow reads it each frame. */
+  export function settingState(id: string): {
+    readonly hint: string; readonly locked: string; readonly shown: unknown;
   } | null;
 
   // ---- hooks: as longshot/ui's ----

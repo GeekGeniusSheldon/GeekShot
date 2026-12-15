@@ -1108,7 +1108,9 @@ declare module "longshot/testing" {
      *  `setFlag(name, "Step01", { kind: "enum" })`. */
     setGameDataList(list: { enums?: Record<string, string[]>; boolExps?: Record<string, (string | number)[][]> }): this;
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its
-     *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values: throws. */
+     *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values, or its
+     *  row locked (lockedBy while that setting is on, setLocked): throws, as the Mods tab takes no such change. Given
+     *  before the game starts (or after fresh()), it is the player's stored value: kept whatever locks its row then. */
     setSetting(id: string, value: Value): this;
     /** A declared setting's value now: what settings.get gives the mod. */
     setting(id: string): Value;

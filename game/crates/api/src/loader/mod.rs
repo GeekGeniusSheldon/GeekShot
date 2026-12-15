@@ -3919,7 +3919,8 @@ impl Loader {
             Edit::Setting { id, key, json } => {
                 if !services.menu_setting(main, &id, &key, json.as_deref()) {
                     log(&format!(
-                        "mods: {id}: the Mods tab's value of its setting {key} is not one of its values: kept as it was"
+                        "mods: {id}: the Mods tab's value of its setting {key} is not one of its values, or its row is \
+                         locked: kept as it was"
                     ));
                 }
             }

@@ -10,6 +10,7 @@ import type { Component, Projected as ProjectedPoint, UiNode } from "longshot/ui
 import { Badge, Button, Checkbox, Column, Row, SettingRow, TextInput } from "longshot/ui/kit";
 import player from "longshot/player";
 import log from "longshot/log";
+import settings from "longshot/settings";
 
 const s = styles({
   list: { size: { width: 300, height: 200 } },
@@ -123,7 +124,29 @@ function Settings() {
 
 // the declared settings as their standard rows: <SettingRow>, bound as useSetting binds them
 function SettingRows() {
-  return <Column><SettingRow id="loud" /><SettingRow id="case" /></Column>;
+  return (
+    <Column>
+      <SettingRow id="loud" /><SettingRow id="case" /><SettingRow id="quiet" /><SettingRow id="corner" />
+      <SettingRow id="size" /><SettingRow id="note" /><SettingRow id="speed" />
+      <SettingRow id="rate" /><SettingRow id="fine" /><SettingRow id="wait" />
+    </Column>
+  );
+}
+
+// SettingRows whose help, with its lock's reason, is longer than a control's help may be: cut to fit, the reason kept
+// (a choice whose option's line alone fills the help, locked too)
+function LongLock() {
+  useEffect(() => {
+    settings.setLocked("quiet", "Off while it is long. ".repeat(46).trimEnd());
+    settings.setHints("corner", ["Long hint. ".repeat(93).trimEnd(), "Short."]);
+    settings.setLocked("corner", "Locked now.");
+    return () => {
+      settings.setLocked("quiet", null);
+      settings.setLocked("corner", null);
+      settings.setHints("corner", null);
+    };
+  }, []);
+  return <Column><SettingRow id="quiet" /><SettingRow id="corner" /></Column>;
 }
 
 // a slot of the mod's own, filled by a mount on it, after the window's own children
@@ -285,7 +308,7 @@ type Cases = { readonly [name: string]: Component };
 const WINDOWS: Cases = { keys: Keys, idle: Idle, effects: Effects, throws: Throws, order: Order, frame: Ticker,
   game: Rupees, purse: Purse, tens: Tens, hang: Hang, slots: Slots, chat: Chat, refused: Refused, canvas: Drawing,
   pictures: Pictures, many: Many, huds: Huds, project: Projected, memo: Memoed };
-const PAGES: Cases = { settings: Settings, settingrows: SettingRows };
+const PAGES: Cases = { settings: Settings, settingrows: SettingRows, longlock: LongLock };
 
 function Pick({ of }: { of: Cases }) {
   const [name] = useSetting("case");

@@ -539,13 +539,35 @@ impl Services {
         self.settings.borrow().publish_menu(&self.storage.borrow());
     }
 
+    /// What mod `id`'s row of its setting `key` says beside its help now, for its `<SettingRow>`
+    /// (`native.settings.state`): `{hint, locked, shown}` as JSON text ([`crate::settings::RowState`]; `shown` null
+    /// unless a lock shows a value of its own). `None` while the settings or the storage are in use (a call from
+    /// inside theirs).
+    #[must_use]
+    pub fn setting_state_json(&self, id: &str, key: &str) -> Option<String> {
+        let settings = self.settings.try_borrow().ok()?;
+        let storage = self.storage.try_borrow().ok()?;
+        let s = settings.row_state(&storage, id, key);
+        Some(serde_json::json!({ "hint": s.hint, "locked": s.locked, "shown": s.shown }).to_string())
+    }
+
     /// The Mods tab's value of a setting of a mod's page, made on the main thread: `false` when it is not one of its
-    /// values or not editable now (a save's only while a playthrough is open and its mod runs).
+    /// values or not editable now (a save's only while a playthrough is open and its mod runs; none while its row is
+    /// locked).
     pub fn menu_setting(&mut self, _main: &MainThread, id: &str, key: &str, json: Option<&str>) -> bool {
         let Some(m) = self.manifest(id) else { return false };
         let save = m.setting(key).is_some_and(|(_, s)| s.scope == Scope::Save);
         let editable = !save || (self.runs(&ModId::new(id)) && self.storage.get_mut().save_open());
         self.settings.get_mut().player_set(self.storage.get_mut(), id, &m, key, json, editable)
+    }
+
+    /// As [`Services::menu_setting`], for a value the player stored before the game started (a test's start
+    /// settings): kept whatever locks its row as the game starts.
+    pub fn start_setting(&mut self, _main: &MainThread, id: &str, key: &str, json: Option<&str>) -> bool {
+        let Some(m) = self.manifest(id) else { return false };
+        let save = m.setting(key).is_some_and(|(_, s)| s.scope == Scope::Save);
+        let editable = !save || (self.runs(&ModId::new(id)) && self.storage.get_mut().save_open());
+        self.settings.get_mut().player_kept(self.storage.get_mut(), id, &m, key, json, editable)
     }
 
     /// A live effect a service set up for a mod: its undo runs when the mod stops (newest first), unless the mod takes

@@ -626,7 +626,7 @@ impl Session {
         // once the mod has started)
         let settings: Vec<(String, String)> = settings
             .into_iter()
-            .filter(|(key, json)| !self.services.menu_setting(&self.main, id.as_str(), key, Some(json.as_str())))
+            .filter(|(key, json)| !self.services.start_setting(&self.main, id.as_str(), key, Some(json.as_str())))
             .collect();
         // (a permission it requires and lacks: checked at each game's start before a kept plan is taken, as the loader
         // checks it before the plan's key; such a start keeps nothing)
@@ -698,7 +698,7 @@ impl Session {
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {
-            self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+            self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         // (the title skip, as game_init arms it: the mod's system.titleSkip toggle as the game starts)
         // (the built-in mods' loading set, `api::system::set_loading`, is the game's alone and one for the process: a
@@ -760,7 +760,7 @@ impl Session {
             self.services.set_mod_root(&id, Some(root.clone()));
             self.services.mod_starting(&self.main, &id, &m, &grants, true);
             for (key, json) in settings {
-                self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+                self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
             }
             if let Err(e) =
                 self.services.rules_start(&id).and_then(|()| self.services.handlers_start(&id, &mut self.scripts))
@@ -832,7 +832,7 @@ impl Session {
         self.services.set_mod_root(id, Some(root.clone()));
         self.services.mod_starting(&self.main, id, m, &Grants::from_names(names.iter().copied()), system);
         for (key, json) in settings {
-            self.services.menu_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
+            self.services.start_setting(&self.main, id.as_str(), &key, Some(json.as_str()));
         }
         if let Err(e) = self.services.rules_start(id).and_then(|()| self.services.handlers_start(id, &mut self.scripts))
         {

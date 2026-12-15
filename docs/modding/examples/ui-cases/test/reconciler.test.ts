@@ -149,8 +149,143 @@ export default {
     game.setSetting("loud", false);
     await game.frames(1);
     assert.equal(toggleOn(game, "Loud"), false);
-    assert.equal(game.ui.find({ kind: "TextInput" }).value, "settingrows");
+    assert.equal(game.ui.find({ kind: "TextInput", label: "Case" }).value, "settingrows");
     assert.ok(game.ui.find("Case"), "the text setting's row is labelled");
+  },
+
+  "SettingRow takes no change of the player's once its row locks, though the press came before the row showed it": async (
+    game, assert) => {
+    await start(game, "settingrows");
+    const quiet = game.ui.find({ kind: "Pressable", label: "Quiet" });
+    game.setSetting("loud", true);   // (locked now; the row learns it at its next frame, after the press below)
+    game.ui.activate(quiet);
+    await game.frames(2);
+    assert.equal(game.setting("quiet"), false, "the press refused");
+    assert.ok(game.ui.find({ kind: "Pressable", label: "Quiet" }).props.disabled, "greyed out since");
+  },
+
+  "a SettingRow's field locked while typed into shows the lock's value, and its Enter sets nothing": async (
+    game, assert) => {
+    await start(game, "settingrows");
+    game.ui.host("local/ui-cases");   // (drawn in the Insert menu's card, so it takes a click)
+    await game.frames(3);
+    const note = () => game.ui.find({ kind: "TextInput", label: "Note" });
+    game.ui.click(note());
+    await game.frames(1);
+    game.ui.type("typed");
+    await game.frames(1);
+    assert.equal(note().value, "typed", "what was typed, as it is typed");
+    game.setSetting("loud", true);
+    await game.frames(2);
+    assert.ok(note().props.disabled, "greyed out");
+    assert.equal(note().value, "loud", "the lock's value, what was typed let go");
+    game.ui.key(0x0d);
+    await game.frames(2);
+    assert.equal(game.setting("note"), "", "nothing set");
+  },
+
+  "a SettingRow's slider shows its value as its manifest's displayScale says": async (game, assert) => {
+    await start(game, "settingrows");
+    await game.frames(3);   // (the page's rows come over a few frames)
+    const speed = game.ui.find({ kind: "Slider", label: "Speed" });
+    assert.equal(speed.props.displayScale, 0.1, "10 kept, 1.0 x shown");
+    assert.equal(speed.props.unit, "x");
+  },
+
+  "a SettingRow's number shows its value as its manifest's displayScale says, and what is typed is read so": async (
+    game, assert) => {
+    await start(game, "settingrows");
+    game.ui.host("local/ui-cases");   // (drawn in the Insert menu's card, so it takes a click)
+    await game.frames(3);
+    const rate = () => game.ui.find({ kind: "TextInput", label: "Rate" });
+    assert.equal(rate().value, "4.0", "40 kept, 4.0 shown as the Insert menu shows it");
+    game.setSetting("rate", 25);
+    await game.frames(2);
+    assert.equal(rate().value, "2.5");
+    game.ui.click(rate());
+    await game.frames(1);
+    game.ui.key(0x41, { ctrl: true });   // (all of it, typed over)
+    game.ui.type("1.5");
+    game.ui.key(0x0d);
+    await game.frames(2);
+    assert.equal(game.setting("rate"), 15, "1.5 typed: 15 kept");
+  },
+
+  "a SettingRow's number at a large displayScale keeps every place of what is typed": async (game, assert) => {
+    await start(game, "settingrows");
+    game.ui.host("local/ui-cases");
+    await game.frames(3);
+    game.ui.click(game.ui.find({ kind: "TextInput", label: "Fine" }));
+    await game.frames(1);
+    game.ui.key(0x41, { ctrl: true });
+    game.ui.type("1.25");
+    game.ui.key(0x0d);
+    await game.frames(2);
+    assert.equal(game.setting("fine"), 0.00000125, "1.25 at 1000000: 0.00000125 kept, not 0.000001");
+  },
+
+  "a SettingRow's number keeps a long value typed at a small displayScale whole": async (game, assert) => {
+    await start(game, "settingrows");
+    game.ui.host("local/ui-cases");
+    await game.frames(3);
+    game.ui.click(game.ui.find({ kind: "TextInput", label: "Wait" }));
+    await game.frames(1);
+    game.ui.key(0x41, { ctrl: true });
+    game.ui.type("1234567890.123");
+    game.ui.key(0x0d);
+    await game.frames(2);
+    assert.equal(game.setting("wait"), 1234567890123, "1234567890.123 at 0.001: every one of its 13 places kept");
+  },
+
+  "SettingRow names its control and says what the Insert menu's row says: the option's line, why it is locked": async (
+    game, assert) => {
+    // (each control named by its setting's label: the help box's title, and the focus's name)
+    await start(game, "settingrows");
+    const corner = () => game.ui.find({ kind: "Choice", label: "Corner" });
+    assert.equal(corner().props.help, "Where it shows.\n\nAt the left edge.", "its help, then the option's line");
+    game.setSetting("corner", 1);
+    await game.frames(2);
+    assert.equal(corner().props.help, "Where it shows.\n\nAt the right edge.");
+    assert.equal(game.ui.find({ kind: "Slider", label: "Size" }).props.unit, "%", "its unit, so its value shows");
+    const quiet = () => game.ui.find({ kind: "Pressable", label: "Quiet" });
+    assert.equal(quiet().props.help, "Turns it down.");
+    assert.ok(!quiet().props.disabled, "unlocked");
+    // (locked while Loud is on: greyed out, why said under its help, its lock's value shown, its own kept)
+    game.setSetting("quiet", true);
+    game.setSetting("loud", true);
+    await game.frames(2);
+    assert.equal(quiet().props.help, "Turns it down.\n\nOff while Loud is on.");
+    assert.ok(quiet().props.disabled, "greyed out");
+    assert.equal(toggleOn(game, "Quiet"), false, "the lock's value");
+    assert.equal(game.setting("quiet"), true, "its own kept as it is");
+    game.setSetting("loud", false);
+    await game.frames(2);
+    assert.ok(!quiet().props.disabled, "unlocked again");
+    assert.equal(toggleOn(game, "Quiet"), true, "its own again");
+  },
+
+  "a SettingRow's help longer than a control's may be is cut to fit, its lock's reason kept": async (game, assert) => {
+    // (its help, a blank line and a reason of 1011 bytes: 1027, past the 1024 a control's help may be; as the Insert
+    // menu's, the setting's own help gives way, too little room left for it)
+    await start(game, "longlock");
+    await game.frames(2);
+    assert.deepEqual(game.faults, [], "no fault");
+    const help: string = game.ui.find({ kind: "Pressable", label: "Quiet" }).props.help;
+    const bytes = [...help].reduce((n, ch) => {
+      const c = ch.codePointAt(0)!;
+      return n + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
+    }, 0);
+    assert.ok(bytes <= 1024, `${bytes} bytes of UTF-8`);
+    assert.equal(help, "Off while it is long. ".repeat(46).trimEnd(), "the reason whole");
+    // (a locked choice whose option's line alone nearly fills the help: the line cut, the reason kept whole)
+    const corner: string = game.ui.find({ kind: "Choice", label: "Corner" }).props.help;
+    const cornerBytes = [...corner].reduce((n, ch) => {
+      const c = ch.codePointAt(0)!;
+      return n + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
+    }, 0);
+    assert.ok(cornerBytes <= 1024, `${cornerBytes} bytes of UTF-8`);
+    assert.ok(corner.startsWith("Long hint."), "the option's line, cut");
+    assert.ok(corner.endsWith("…\n\nLocked now."), JSON.stringify(corner.slice(-40)));
   },
 
   "a slot is filled by a mount on it, after its own children": async (game, assert) => {

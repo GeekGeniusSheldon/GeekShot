@@ -8,7 +8,7 @@
 
 import {
   Box, ButtonPrompt, ChoiceBase, Icon, KeybindBase, Pressable, Scroll, SliderBase, TabsBase, Text, TextInputBase,
-  settingSpec, styles, memo, useEffect, useRef, useSetting, useState,
+  settingSpec, settingState, styles, memo, useEffect, useFrame, useRef, useSetting, useState,
 } from "longshot/ui";
 import type { Hint, InputProps, StyleRef, UiNode } from "longshot/ui";
 
@@ -773,65 +773,172 @@ export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; 
 /** A declared setting's value as it is kept (longshot/settings): a keybind's is an object */
 type Kept = boolean | number | string | { key: string | null; pad: string | null } | null;
 
+/** The most bytes of UTF-8 a control's help takes (the UI refuses more: the commit faults) */
+const HELP_BYTES = 1024;
+
+/** `s`'s length in bytes of UTF-8, as the UI counts it */
+function utf8Bytes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+  }
+  return n;
+}
+
+/** `s` in `max` bytes: whole when it fits, else cut on a character (on a space when one is in its second half) and
+ *  ended with "…" */
+function cutTo(s: string, max: number): string {
+  if (utf8Bytes(s) <= max)
+    return s;
+  let out = "", n = 0;
+  for (const ch of s) {
+    const b = utf8Bytes(ch);
+    if (n + b > max - 3)   // (room for the "…", 3 bytes)
+      break;
+    out += ch;
+    n += b;
+  }
+  const space = out.search(/\s\S*$/);
+  return (space > out.length / 2 ? out.slice(0, space) : out).trimEnd() + "…";
+}
+
+/** A control's help: the `parts` (the empty ones left out), each after a blank line, in {@link HELP_BYTES}; too long,
+ *  the later ones are kept first: why it is locked whole, the option's line cut to the room that leaves, then the help
+ *  (a part with less room than a few words left out) */
+function fitHelp(parts: readonly string[]): string {
+  const given = parts.filter((t) => t !== "");
+  const all = given.join("\n\n");
+  // (a UTF-16 unit is 3 bytes of UTF-8 at most, a pair 4: short text fits uncounted)
+  if (all.length * 3 <= HELP_BYTES || utf8Bytes(all) <= HELP_BYTES)
+    return all;
+  const out: string[] = [];
+  let room = HELP_BYTES;
+  for (let i = given.length - 1; i >= 0; i--) {
+    const space = room - (out.length === 0 ? 0 : 2);
+    if (space < 32)
+      break;
+    const part = cutTo(given[i]!, space);
+    out.unshift(part);
+    room = space - utf8Bytes(part);
+  }
+  return out.join("\n\n");
+}
+
+/** A row's state beside its help (settingState's), the same when its texts and its shown value are */
+type RowState = { readonly hint: string; readonly locked: string; readonly shown: unknown } | null;
+const sameState = (a: RowState, b: RowState) =>
+  a === b || (a !== null && b !== null && a.hint === b.hint && a.locked === b.locked
+    && JSON.stringify(a.shown) === JSON.stringify(b.shown));
+
 /** One of the mod's declared settings (its manifest's "settings", by id) as its standard row, bound to its value as
- *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider, a keybind a Keybind; a number, a text
- *  and a colour a TextInput whose Enter sets it */
+ *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider (its value times its `displayScale`,
+ *  its unit beside it), a keybind a Keybind; a number, a text and a colour a TextInput whose Enter sets it. Its control
+ *  is named by the setting's label and says what the Insert menu's row says: its help, then a choice's line of help of
+ *  the option shown (`hints`, `setHints`), then why it is locked (`lockedBy`, `setLocked`), that last kept whole when
+ *  they are too long; while locked it is greyed out, takes no change of the player's (one already on its way too) and
+ *  shows the lock's value (a HelpLine shows them in a window of the mod's own) */
 export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
   const spec = settingSpec(p.id);
-  const [value, set] = useSetting(p.id) as [Kept, (v: Kept) => void];
+  const [kept, set] = useSetting(p.id) as [Kept, (v: Kept) => void];
+  // (read again each frame, which needs no permission: its mod's setHints and setLocked, and another mod's setting
+  // that locks it, tell no event)
+  const [state, setState] = useState<RowState>(() => settingState(p.id));
   const [draft, setDraft] = useState<string | null>(null);
+  useFrame(() => {
+    const now = settingState(p.id);
+    if (!sameState(state, now))
+      setState(now);
+    // (locked while typed into: what was typed is let go, the field shows the lock's value)
+    if ((now?.locked ?? "") !== "" && draft !== null)
+      setDraft(null);
+  });
+  // (the player's change: refused when the row is locked as it comes, though the row has not shown it yet, a press
+  // queued before its frame's read; the mod's own settings.set is its own)
+  const playerSet = (v: Kept) => {
+    const now = settingState(p.id);
+    if ((now?.locked ?? "") !== "") {
+      setDraft(null);
+      if (!sameState(state, now))
+        setState(now);
+      return;
+    }
+    set(v);
+  };
   if (spec === null)
     throw new TypeError(`<SettingRow id="${p.id}">: its manifest (mod.toml) declares no setting "${p.id}"`);
-  const help = spec.help ?? undefined;
-  const typed = (parse: (t: string) => Kept | undefined, hidden: boolean) => (
-    <Field label={spec.label} style={p.style}>
-      <TextInput help={help} maxLength={spec.maxLength ?? undefined}
-        placeholder={hidden && value ? "(set)" : undefined}
-        value={draft ?? (hidden || value === null || value === undefined ? "" : String(value))}
-        onChange={(t: string) => setDraft(t)}
-        onSubmit={(t: string) => {
-          setDraft(null);
-          const v = parse(t);
-          if (v === undefined) return;
-          try {
-            set(v);
-          } catch {
-            // (not one of its values: the row shows the value it keeps)
-          }
-        }} />
-    </Field>
-  );
+  const disabled = (state?.locked ?? "") !== "";
+  const value = state !== null && state.shown !== null && state.shown !== undefined ? state.shown as Kept : kept;
+  const help = fitHelp([spec.help ?? "", state?.hint ?? "", state?.locked ?? ""]) || undefined;
+  const label = spec.label;
+  const typed = (parse: (t: string) => Kept | undefined, hidden: boolean, show: (v: Kept) => string = String) => {
+    const shown = hidden || value === null || value === undefined ? "" : show(value);
+    return (
+      <Field label={label} style={p.style}>
+        <TextInput label={label} help={help} disabled={disabled} maxLength={spec.maxLength ?? undefined}
+          placeholder={hidden && value ? "(set)" : undefined}
+          value={!disabled && draft !== null ? draft : shown}
+          onChange={(t: string) => setDraft(t)}
+          onSubmit={(t: string) => {
+            setDraft(null);
+            // (Enter on the value as it shows sets nothing: a scaled number's places are not its whole value)
+            if (!hidden && t === shown)
+              return;
+            const v = parse(t);
+            if (v === undefined) return;
+            try {
+              playerSet(v);
+            } catch {
+              // (not one of its values: the row shows the value it keeps)
+            }
+          }} />
+      </Field>
+    );
+  };
   switch (spec.type) {
     case "toggle":
-      return <Checkbox label={spec.label} help={help} value={value === true} onChange={(v) => set(v)} style={p.style} />;
+      return (
+        <Checkbox label={label} help={help} disabled={disabled} value={value === true} onChange={(v) => playerSet(v)}
+          style={p.style} />
+      );
     case "choice":
       return (
-        <Field label={spec.label} style={p.style}>
-          <Choice help={help} options={spec.options ?? []} value={typeof value === "number" ? value : 0}
-            onChange={(i: number) => set(i)} />
+        <Field label={label} style={p.style}>
+          <Choice label={label} help={help} disabled={disabled} options={spec.options ?? []}
+            value={typeof value === "number" ? value : 0} onChange={(i: number) => playerSet(i)} />
         </Field>
       );
     case "slider":
       return (
-        <Field label={spec.label} style={p.style}>
-          <Slider help={help} min={spec.min ?? 0} max={spec.max ?? 1} step={spec.step ?? undefined}
-            value={typeof value === "number" ? value : spec.min ?? 0} onChange={(v: number) => set(v)} />
+        <Field label={label} style={p.style}>
+          <Slider label={label} help={help} disabled={disabled} min={spec.min ?? 0} max={spec.max ?? 1}
+            step={spec.step ?? undefined} unit={spec.unit ?? undefined} displayScale={spec.displayScale ?? undefined}
+            value={typeof value === "number" ? value : spec.min ?? 0} onChange={(v: number) => playerSet(v)} />
         </Field>
       );
     case "keybind": {
-      const kept = value !== null && typeof value === "object" ? value : null;
+      const bound = value !== null && typeof value === "object" ? value : null;
       return (
-        <Field label={spec.label} style={p.style}>
-          <Keybind help={help} value={kept && kept.key ? kept.key : ""}
-            onChange={(k: string) => set({ key: k === "" ? null : k, pad: kept ? kept.pad : null })} />
+        <Field label={label} style={p.style}>
+          <Keybind label={label} help={help} disabled={disabled} value={bound && bound.key ? bound.key : ""}
+            onChange={(k: string) => playerSet({ key: k === "" ? null : k, pad: bound ? bound.pad : null })} />
         </Field>
       );
     }
-    case "number":
+    case "number": {
+      // (shown times its displayScale with as many places as it has, as the Insert menu shows it: 40 at 0.1 is 4.0;
+      // what is typed is read back so, 1.5 keeping 15)
+      const scale = spec.displayScale ?? null;
+      const places = scale === null ? 0 : (String(scale).split(".")[1] ?? "").length;
       return typed((t) => {
         const n = Number(t);
-        return t.trim() !== "" && Number.isFinite(n) ? n : undefined;
-      }, false);
+        if (t.trim() === "" || !Number.isFinite(n))
+          return undefined;
+        // (to 15 significant places, as many as a number holds exactly: 1.5 / 0.1 keeps 15, not 15.000000000000002,
+        // and 1.25 / 1000000 or 1234567890.123 / 0.001 every place)
+        return scale === null ? n : Number((n / scale).toPrecision(15));
+      }, false, (v) => scale !== null && typeof v === "number" ? (v * scale).toFixed(places) : String(v));
+    }
     case "color":
       return typed((t) => t, false);
     default:

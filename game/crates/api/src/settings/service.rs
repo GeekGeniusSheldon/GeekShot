@@ -635,8 +635,25 @@ pub struct SettingRow {
     pub value: String,
     /// Nothing valid is stored: its default.
     pub is_default: bool,
-    /// The player may change it now (a save's only while a playthrough is open and its mod runs).
+    /// The player may change it now (a save's only while a playthrough is open and its mod runs; never while locked).
     pub editable: bool,
+    /// The line of help of the option shown now, empty for none ([`RowState::hint`]).
+    pub hint: String,
+    /// Why the row is locked now, empty when it is not ([`RowState::locked`]).
+    pub locked: String,
+}
+
+/// What a mod's row says beside its help now, as the Insert menu's rows say it: the Mods tab's rows and the kit's
+/// `<SettingRow>` read it ([`Settings::row_state`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RowState {
+    /// A choice's line of help of the option shown: its mod's `setHints`, else its declaration's; empty for none.
+    pub hint: String,
+    /// Why it is locked: its mod's `setLocked`, else its `lockedBy` while that other setting is on; empty when it is
+    /// not. The player's changes are refused meanwhile.
+    pub locked: String,
+    /// The value it shows while a `lockedBy` with a `value` locks it (its own is kept as it is).
+    pub shown: Option<J>,
 }
 
 /// One row of the game's own settings, as the menu draws it (`game.h`'s menu rows).
@@ -1165,8 +1182,24 @@ impl Settings {
     }
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it
-    /// is not one of its values, or not editable now.
+    /// is not one of its values, or not editable now (a locked row takes no change of the player's, as the Insert
+    /// menu's takes none).
     pub fn player_set(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        m: &ModManifest,
+        key: &str,
+        json: Option<&str>,
+        editable: bool,
+    ) -> bool {
+        let locked = row_spec(m, key).is_some() && !self.row_state(storage, id, key).locked.is_empty();
+        !locked && self.player_kept(storage, id, m, key, json, editable)
+    }
+
+    /// As [`Self::player_set`], for a value the player stored before the game started (a test's start settings, as
+    /// the profile's own): kept whatever locks its row as the game starts, as a lock leaves the row's own value.
+    pub fn player_kept(
         &mut self,
         storage: &mut Storage,
         id: &str,
@@ -1250,12 +1283,48 @@ impl Settings {
         save_open: bool,
     ) -> SettingRow {
         let (v, stored) = self.value_of(storage, id, ver, &s, Kept::of(s.store));
+        // (the hint of the value the row shows: its kept one, as the tab shows it)
+        let RowState { hint, locked, shown } = self.row_state_of(storage, id, &s.id, Some(&v));
         SettingRow {
-            value: setting::json_of(&s, &v),
+            value: setting::json_of(&s, shown.as_ref().unwrap_or(&v)),
             is_default: !stored,
-            editable: s.scope != SettingScope::Save || (running && save_open),
+            editable: (s.scope != SettingScope::Save || (running && save_open)) && locked.is_empty(),
+            hint,
+            locked,
             spec: s,
         }
+    }
+
+    /// What mod `id`'s row `key` says beside its help now ([`RowState`]): nothing for a setting not declared (a mod
+    /// that does not run, a host's row).
+    #[must_use]
+    pub fn row_state(&self, storage: &Storage, id: &str, key: &str) -> RowState {
+        self.row_state_of(storage, id, key, None)
+    }
+
+    /// [`Self::row_state`], its hint of `value` (the run's when `None`: a system mod's setting switch's, else the kept
+    /// one) unless a lock shows a value of its own.
+    fn row_state_of(&self, storage: &Storage, id: &str, key: &str, value: Option<&J>) -> RowState {
+        let Some((i, n)) = self.native_spec(id, key) else { return RowState::default() };
+        let (d, s) = (&n.decls[i], &n.specs[i]);
+        let k = (id.to_owned(), key.to_owned());
+        let declared = self.declared_lock(storage, id, d);
+        let shown = declared.and_then(|l| l.value.clone());
+        let locked = self.locked_now.get(&k).cloned().or_else(|| declared.map(|l| l.why.clone())).unwrap_or_default();
+        let hint = match &d.kind {
+            SettingKind::Choice { hints, .. } => {
+                // (the option shown: the lock's while it shows one)
+                let v = shown
+                    .clone()
+                    .or_else(|| value.cloned())
+                    .unwrap_or_else(|| self.run_value(storage, id, n.ver, s, Kept::of(d.store)));
+                let at = usize::try_from(i64::of_value(&from_json(s, &v))).ok();
+                let hints = self.hints_now.get(&k).unwrap_or(hints);
+                at.and_then(|at| hints.get(at)).copied().unwrap_or("").to_owned()
+            }
+            _ => String::new(),
+        };
+        RowState { hint, locked, shown }
     }
 
     /// A mod's HUD layout as its store keeps it (JSON text: `services::shared::hud_layout_of` reads it).
@@ -2100,6 +2169,56 @@ mod tests {
             );
             assert!(parse(text.as_bytes(), Reader::Player).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_mods_tab_row_says_its_hint_and_why_it_is_locked_and_takes_no_change_while_locked() {
+        // (settings with no place: rows of the mod's page in the Mods tab alone, as the tab reads them)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"mooki/marks","name":"M","version":"1.0.0","settings":[
+                  {"id":"show","type":"toggle","label":"Show","help":"Marks pots."},
+                  {"id":"extra","type":"toggle","label":"Extra","help":"Marks crates.",
+                   "lockedBy":{"setting":"show","why":"On while Show is on.","value":true}},
+                  {"id":"style","type":"choice","label":"Style","help":"How a mark looks.",
+                   "options":[{"label":"Dot","hint":"A small dot."},{"label":"Ring","hint":"A ring round it."}]}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "mooki/marks", &m);
+        let row = |s: &Settings, st: &Storage, key: &str| {
+            let rows = s.rows("mooki/marks", &m, true, true, st);
+            crate::services::mods_host::setting_json(rows.iter().find(|r| r.spec.id == key).unwrap())
+        };
+        let style = row(&s, &st, "style");
+        assert_eq!((style["help"].as_str(), style["hint"].as_str()), (Some("How a mark looks."), Some("A small dot.")));
+        s.set(&main, &mut st, "mooki/marks", &m, "style", &J::from(1)).unwrap();
+        assert_eq!(row(&s, &st, "style")["hint"], "A ring round it.", "the option chosen's");
+        s.script_set_hints("mooki/marks", &m, "style", Some(&["Now a dot.".into(), "Now a ring.".into()])).unwrap();
+        assert_eq!(row(&s, &st, "style")["hint"], "Now a ring.", "its mod's hints now");
+        let extra = row(&s, &st, "extra");
+        assert_eq!((extra["locked"].as_str(), extra["editable"].as_bool()), (Some(""), Some(true)), "unlocked");
+        assert_eq!(extra["hint"], "", "a toggle has none");
+        // (locked by its other setting: why, the value it shows meanwhile, and the player's change refused)
+        s.set(&main, &mut st, "mooki/marks", &m, "show", &J::from(true)).unwrap();
+        let extra = row(&s, &st, "extra");
+        assert_eq!(extra["locked"], "On while Show is on.");
+        assert_eq!((extra["value"].as_bool(), extra["editable"].as_bool()), (Some(true), Some(false)));
+        assert!(!s.player_set(&mut st, "mooki/marks", &m, "extra", Some("false"), true), "refused while locked");
+        assert_eq!(s.value(&st, "mooki/marks", &m, "extra").unwrap(), "false", "its own value kept as it was");
+        // (locked by its mod: the same)
+        s.set(&main, &mut st, "mooki/marks", &m, "show", &J::from(false)).unwrap();
+        s.script_set_locked("mooki/marks", &m, "style", Some("Set by the run.")).unwrap();
+        let style = row(&s, &st, "style");
+        assert_eq!((style["locked"].as_str(), style["editable"].as_bool()), (Some("Set by the run."), Some(false)));
+        assert!(!s.player_set(&mut st, "mooki/marks", &m, "style", Some("0"), true), "refused while locked");
+        assert!(s.player_set(&mut st, "mooki/marks", &m, "extra", Some("true"), true), "unlocked: the player's again");
     }
 
     #[test]

@@ -454,6 +454,40 @@ export default {
     assert.equal(all(game, /: A\d+$/).length, 12);
   },
 
+  "a setting's help says its option's line and why it is locked, and a locked row is greyed out": async (game: Game,
+    assert: Assert) => {
+    // (`hint`: the line of help of the option chosen now; `locked`: why its row is locked now, as the Insert menu says)
+    await start(game, { mods: [{ id: "local/marks", name: "Marks", page: { settings: [
+      { kind: "choice", key: "style", label: "Style", help: "How a mark looks.", choices: ["Dot", "Ring"],
+        hint: "A small dot." },
+      { kind: "toggle", key: "extra", label: "Extra", help: "Marks crates.", locked: "On while Show is on." },
+      { kind: "toggle", key: "show", label: "Show", help: "Marks pots." }] } }] });
+    await press(game, "local/marks");
+    assert.equal(key(game, "@setting:style").props.help, "How a mark looks.\n\nA small dot.");
+    assert.equal(key(game, "@setting:extra").props.help, "Marks crates.\n\nOn while Show is on.");
+    assert.ok(key(game, "@setting:extra").props.disabled, "greyed out: no change of the player's");
+    assert.equal(key(game, "@setting:show").props.help, "Marks pots.", "its help alone");
+    assert.ok(!key(game, "@setting:show").props.disabled);
+  },
+
+  "a locked choice whose option's line fills the help keeps why it is locked whole": async (game: Game,
+    assert: Assert) => {
+    // (a hint may be 1024 bytes alone: it is cut, not the reason after it)
+    const hint = "Long hint. ".repeat(93).trimEnd();
+    await start(game, { mods: [{ id: "local/marks", name: "Marks", page: { settings: [
+      { kind: "choice", key: "style", label: "Style", help: "How a mark looks.", choices: ["Dot", "Ring"], hint,
+        locked: "Locked now." }] } }] });
+    await press(game, "local/marks");
+    const help: string = key(game, "@setting:style").props.help;
+    const bytes = [...help].reduce((n, ch) => {
+      const c = ch.codePointAt(0)!;
+      return n + (c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4);
+    }, 0);
+    assert.ok(bytes <= 1024, `${bytes} bytes of UTF-8`);
+    assert.ok(help.startsWith("Long hint."), "the option's line, cut");
+    assert.ok(help.endsWith("…\n\nLocked now."), JSON.stringify(help.slice(-40)));
+  },
+
   "a choice's every option, and long options in parts of a bounded size": async (game: Game, assert: Assert) => {
     const long = (c: string) => Array.from({ length: 1024 }, (_, i) => `${c}${String(i).padStart(99, "0")}`);
     const settings = ["a", "b", "c"].map((c) => ({ kind: "choice", key: c, label: c.toUpperCase(), choices: long(c) }));

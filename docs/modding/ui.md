@@ -782,7 +782,31 @@ use `open()`, `close()` and `isOpen`. A window starts closed unless mounted with
 other than `"pause"`, `{ for: seconds }` unmounts the root after that long and plays its exit
 ([Animation](#animation)). Call `mount()` at module level, in a handler or in an effect, outside component rendering.
 
-`<SettingRow id>` of the kit places one of the mod's declared settings on a page as its standard row, bound to it.
+`<SettingRow id>` of the kit places one of the mod's declared settings on a page as its standard row, bound to it. Its
+control is named by the setting's `label`, and its help says what the Insert menu's row says: `help`, then a choice's
+line of help of the option chosen (`hints`, `setHints`), then why it is locked (`lockedBy`, `setLocked`), the reason kept
+whole when they are too long together. While locked it is greyed out, shows the lock's `value` and takes no change of
+the player's: a field being typed into stops, and a press already on its way is refused (the mod's own `settings.set`
+still sets it). A slider shows its value times its `displayScale`, its `unit` beside it. In a
+`Window` (a debug page has no help card) put a `HelpLine` under the rows to show that help:
+
+```tsx
+function Debug() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Window title="Marks" onOpen={() => setOpen(true)} onClose={() => setOpen(false)}>
+      {open ? (
+        <Column>
+          <SettingRow id="show_marks" />
+          <SettingRow id="style" />
+          <HelpLine placeholder="Select a row to see what it does." />
+        </Column>
+      ) : null}
+    </Window>
+  );
+}
+mount(<Debug />, { surface: "debug" });
+```
 
 ### Pause page bodies
 

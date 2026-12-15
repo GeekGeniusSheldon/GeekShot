@@ -541,7 +541,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         true,
                     );
                     if !ok {
-                        return Err(format!("setSetting(\"{key}\", {value}): not one of the setting's values"));
+                        return Err(format!(
+                            "setSetting(\"{key}\", {value}): not one of the setting's values, or its row is locked"
+                        ));
                     }
                 }
                 _ => {
@@ -570,7 +572,9 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                         true,
                     );
                     if !ok {
-                        return Err(format!("setSetting(\"{id}\", {value}): not one of the setting's values"));
+                        return Err(format!(
+                            "setSetting(\"{id}\", {value}): not one of the setting's values, or its row is locked"
+                        ));
                     }
                 }
                 _ => {

@@ -512,6 +512,14 @@ pub struct Core {
     help_over: Option<Key>,
     /// The last control reported to `onHelp`, with the pause visit that owns its clear notification.
     helped: Option<(Key, Option<u64>)>,
+    /// Its label and help as they were told: told again when they change while the player stays at it.
+    helped_texts: (String, String),
+    /// The Boxes that came to ask (`onHelp`) since the last tell: told what shows now though it did not change.
+    help_new: Vec<Key>,
+    /// The Boxes a change of the help had no room for in the event queue: told what their root shows once there is.
+    /// Each with the pause visit of the help its root showed when it was owed: a clear belongs to that visit, as the
+    /// clear told at once does.
+    help_owed: Vec<(Key, Option<u64>)>,
     /// The Scrolls and Lists that follow their end the player scrolled away from it.
     unfollowed: std::collections::HashSet<Key>,
     /// Each Scroll's `selected` child last scrolled into view.
@@ -660,6 +668,39 @@ fn inside(r: [f32; 4], p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[2] && p[1] >= r[1] && p[1] < r[3]
 }
 
+/// The Boxes a change of the help had no room for (`owed`), each told what its root shows now: `now`'s label and help
+/// in the root of the control shown, with its visit; nothing elsewhere, with the visit the Box was owed under (a pause
+/// page's clear is dropped with its visit, as one told at once is). One `told` this frame, gone or no longer asking is
+/// let go; the ones the queue still has no room for are given back.
+fn tell_owed(
+    mods: &BTreeMap<u32, ModDoc>,
+    events: &mut Vec<Event>,
+    owed: Vec<(Key, Option<u64>)>,
+    now: Option<(Key, Option<u64>)>,
+    (label, help): (&str, &str),
+    told: &[Key],
+) -> Vec<(Key, Option<u64>)> {
+    let mut left: Vec<(Key, Option<u64>)> = Vec::new();
+    for (k, owed_visit) in owed {
+        if told.contains(&k) || left.iter().any(|(l, _)| *l == k) {
+            continue;
+        }
+        let Some(d) = mods.get(&k.0) else { continue };
+        if !d.nodes.get(&k.1).is_some_and(|n| n.props.want & want::HELP != 0) {
+            continue;
+        }
+        if events.len() >= crate::caps::EVENTS {
+            left.push((k, owed_visit));
+            continue;
+        }
+        let shows = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == d.root_of(k.1));
+        let ((label, help), pause_visit) = shows.map_or((("", ""), owed_visit), |(_, visit)| ((label, help), visit));
+        let payload = Payload::Help(label.to_owned(), help.to_owned());
+        events.push(Event { mod_serial: k.0, node: k.1, kind: Ev::Help, payload, pause_visit });
+    }
+    left
+}
+
 impl Core {
     /// An empty UI, the Modern dark theme, the bundled fonts.
     #[must_use]
@@ -747,6 +788,9 @@ impl Core {
             again: false,
             help_over: None,
             helped: None,
+            helped_texts: (String::new(), String::new()),
+            help_new: Vec::new(),
+            help_owed: Vec::new(),
             unfollowed: std::collections::HashSet::new(),
             revealed: HashMap::new(),
             work: Work::default(),
@@ -1278,6 +1322,15 @@ impl Core {
             Change::Mount(id, _) => {
                 self.widgets.closed.remove(&(mod_serial, *id));
             }
+            // (a Box that asks now and did not before: a HelpLine drawn after the focus settled, as a debug page draws
+            //  its rows once open; its props set again as it is drawn again ask nothing new)
+            Change::Create(id, _, p) | Change::Props(id, p) if p.want & want::HELP != 0 => {
+                let k = (mod_serial, *id);
+                let asked = matches!(c, Change::Props(..)) && self.props_want(k, want::HELP);
+                if !asked && !self.help_new.contains(&k) {
+                    self.help_new.push(k);
+                }
+            }
             Change::Lifetime(id, secs) => {
                 self.lifetimes.insert((mod_serial, *id), self.clock + f64::from(*secs));
             }
@@ -1336,6 +1389,8 @@ impl Core {
         self.lifetimes.retain(|k, _| k.0 != s);
         self.expired.retain(|k| k.0 != s);
         self.pop_want.retain(|k, _| k.0 != s);
+        self.help_new.retain(|k| k.0 != s);
+        self.help_owed.retain(|(k, _)| k.0 != s);
         self.popped.retain(|k, _| k.0 != s);
         self.pop_sized.retain(|k, _| k.0 != s);
         self.world.retain(|k, _| k.0 != s);
@@ -1649,6 +1704,11 @@ impl Core {
         }
         self.pad = input.has(flag::PAD);
         self.pad_held = input.pad;
+        // (a field disabled while typed into, as a SettingRow's row locking: the edit ends, so the keys type no more
+        //  into it and it shows its value again)
+        if self.editor.as_ref().is_some_and(|(k, _, _)| !self.node_enabled(*k)) {
+            self.end_edit(true);
+        }
         let bar_moved = self.ease_hint_bar(input);
         let previous_host = (self.hosted, self.hosted_alpha, self.pause_body);
         let had_footer_focus = self.pause_footer.focus().is_some();
@@ -3351,36 +3411,68 @@ impl Core {
             .or_else(|| self.window_focus.and(self.focus))
             .filter(|&k| !self.pause_body.is_some_and(|body| body.input_page.is_none() && self.in_pause_body(k)))
             .map(|k| (k, self.input_visit(k)));
-        if now == self.helped {
+        let mut new = std::mem::take(&mut self.help_new);
+        let owed = std::mem::take(&mut self.help_owed);
+        // (read where they are: nothing is copied on a frame where nothing changed)
+        let (label, help) = now
+            .and_then(|(k, _)| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)))
+            .map_or(("", ""), |n| (n.props.label.as_deref().unwrap_or(""), n.props.help.as_deref().unwrap_or("")));
+        if now == self.helped && self.helped_texts.0 == label && self.helped_texts.1 == help {
+            // (no change: only a Box that came to ask since, in the root of the control shown, is told it; one
+            //  elsewhere has nothing to hear yet. One the full queue has no room for waits for the next frame)
+            if let Some(((serial, id), visit)) = now
+                && let Some(d) = self.mods.get(&serial)
+            {
+                let root = d.root_of(id);
+                let events = &mut self.events;
+                new.retain(|&(s, box_id)| {
+                    let asks = s == serial
+                        && d.nodes.get(&box_id).is_some_and(|n| n.props.want & want::HELP != 0)
+                        && d.root_of(box_id) == root;
+                    if !asks {
+                        return false;
+                    }
+                    if events.len() >= crate::caps::EVENTS {
+                        return true;
+                    }
+                    let payload = Payload::Help(label.to_owned(), help.to_owned());
+                    events.push(Event { mod_serial: s, node: box_id, kind: Ev::Help, payload, pause_visit: visit });
+                    false
+                });
+                self.help_new = new;
+            }
+            self.help_owed = tell_owed(&self.mods, &mut self.events, owed, now, (label, help), &[]);
             return;
         }
+        // (another control, or the same one's label or help changed while the player stays at it: a SettingRow's
+        //  follows the option chosen and its lock)
         let was = std::mem::replace(&mut self.helped, now);
-        let texts = now.and_then(|(k, _)| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1))).map(|n| {
-            (n.props.label.as_deref().unwrap_or("").to_owned(), n.props.help.as_deref().unwrap_or("").to_owned())
-        });
+        self.helped_texts = (label.to_owned(), help.to_owned());
         let mut told = Vec::new();
+        let mut skipped = Vec::new();
         for (k, visit) in [was, now].into_iter().flatten() {
             let Some(d) = self.mods.get(&k.0) else { continue };
             let root = d.root_of(k.1);
             // (the root's: what shows now when it is the root now's control is in, else nothing)
+            let shows = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == root);
             let ((label, help), pause_visit) =
-                if let Some((_, active)) = now.filter(|(w, _)| w.0 == k.0 && d.root_of(w.1) == root) {
-                    (texts.clone().unwrap_or_default(), active)
-                } else {
-                    (Default::default(), visit)
-                };
+                if let Some((_, active)) = shows { ((label, help), active) } else { (("", ""), visit) };
             for (id, n) in &d.nodes {
-                if n.props.want & want::HELP != 0
-                    && d.root_of(*id) == root
-                    && !told.contains(&(k.0, *id))
-                    && self.events.len() < crate::caps::EVENTS
-                {
+                if n.props.want & want::HELP != 0 && d.root_of(*id) == root && !told.contains(&(k.0, *id)) {
                     told.push((k.0, *id));
-                    let payload = Payload::Help(label.clone(), help.clone());
-                    self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload, pause_visit });
+                    if self.events.len() < crate::caps::EVENTS {
+                        let payload = Payload::Help(label.to_owned(), help.to_owned());
+                        self.events.push(Event { mod_serial: k.0, node: *id, kind: Ev::Help, payload, pause_visit });
+                    } else {
+                        // (no room: told what its root shows once there is, under the visit it would have had)
+                        skipped.push(((k.0, *id), pause_visit));
+                    }
                 }
             }
         }
+        let mut owed = tell_owed(&self.mods, &mut self.events, owed, now, (label, help), &told);
+        owed.extend(skipped);
+        self.help_owed = owed;
     }
 
     fn finish_output(&mut self, input: &Input) {

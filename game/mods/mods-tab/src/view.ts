@@ -92,6 +92,27 @@ export function join(...parts: string[]): string {
   return fitHelp(first, rest);
 }
 
+/** A setting row's help box: its help, its option's line and why it is locked (the empty ones left out), each after a
+ *  blank line, in {@link HELP_BYTES}; too long, the later ones are kept first: why it is locked whole, the option's line
+ *  cut to the room that leaves, then the help (a part with less room than a few words left out). */
+export function settingHelp(help: string, hint: string, locked: string): string {
+  const given = [help, hint, locked].map((p) => p.trim()).filter((p) => p !== "");
+  const all = given.join("\n\n");
+  if (all.length * 3 <= HELP_BYTES || utf8Bytes(all) <= HELP_BYTES)
+    return all;
+  const out: string[] = [];
+  let room = HELP_BYTES;
+  for (let i = given.length - 1; i >= 0; i--) {
+    const space = room - (out.length === 0 ? 0 : 2);
+    if (space < 32)
+      break;
+    const part = cutTo(given[i]!, space);
+    out.unshift(part);
+    room = space - utf8Bytes(part);
+  }
+  return out.join("\n\n");
+}
+
 /** A help box's text: `first` and `after` (said on its line, kept whole: a mod's author), then the `kept` parts (the
  *  empty ones left out), each after a blank line, in {@link HELP_BYTES}. A mod's description (up to 1024 bytes) and
  *  the lines said after it can be more, so `first` is cut to the room the others leave, and only when they alone are

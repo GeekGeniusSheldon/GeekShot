@@ -2366,6 +2366,27 @@ fn wasd_are_the_arrows_on_a_hosted_page_but_not_in_a_text_field() {
     assert_eq!(u.core.focused().1, Some((1, 4)), "typing: W is a letter");
 }
 
+/// A text field disabled while it is typed into (a SettingRow's row locking) stops taking the keys: the edit ends,
+/// and the field shows its value again, not what was typed.
+#[test]
+fn a_text_field_disabled_while_typed_into_ends_its_edit() {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 2, {"flexDirection": "column"}], ["create", 1, "Box", {"style": 2}],
+        ["style", 1, {"size": {"height": 60}}],
+        ["create", 4, "TextInput", {"style": 1, "value": "kept", "onChange": true}],
+        ["insert", 1, 4, 0], ["mount", 1, "settings", null]]));
+    let host = Some(Host { rect: [100.0, 100.0, 900.0, 700.0], mod_id: "test".into(), surface: 1, ..Host::default() });
+    let menu =
+        |keys: Vec<u16>| Input { flags: flag::MENU_OPEN | flag::HOSTED, host: host.clone(), keys, ..Input::default() };
+    u.tick(&menu(vec![]));
+    u.core.set_focus(Some((1, 4)));
+    u.tick(&Input { nav: navb::CONFIRM, ..menu(vec![]) });
+    assert!(u.core.editor.is_some(), "typing into it");
+    u.commit(json!([["set", 4, {"disabled": true}]]));
+    u.tick(&menu(vec![]));
+    assert!(u.core.editor.is_none(), "its edit ended as it was disabled");
+}
+
 /// One highlight, by the input's mode: with the keys and the pad the focus lights its whole row (a focusRow Box);
 /// with the pointer neither the row nor its control is lit.
 #[test]
@@ -6050,6 +6071,173 @@ fn a_box_that_asks_hears_the_help_of_the_control_the_player_is_at_in_its_root() 
 }
 
 #[test]
+fn a_box_that_asks_after_the_focus_settled_hears_the_help_shown_now() {
+    // (a debug page renders its rows and a HelpLine only once it is open: the HelpLine's Box comes after the focus is
+    //  on the first row, and must still hear that row's help, not wait for the focus to move)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Pressable", {"style": 1, "label": "First", "help": "Does one thing.", "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    let helps = |u: &mut Ui| {
+        u.core
+            .take_events()
+            .into_iter()
+            .filter(|e| e.kind == Ev::Help && e.node == 4)
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    assert!(helps(&mut u).is_empty(), "no Box asks yet");
+    u.commit(json!([["create", 4, "Box", {"onHelp": true}], ["insert", 1, 4, 0]]));
+    u.tick(&Input::default());
+    assert_eq!(helps(&mut u), vec![Payload::Help("First".into(), "Does one thing.".into())], "told on its first frame");
+    // (its props set again, as a HelpLine is drawn again with what it heard: told nothing more, or it would never rest)
+    u.commit(json!([["set", 4, {"onHelp": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    assert!(helps(&mut u).is_empty(), "nothing changed, nothing told");
+}
+
+#[test]
+fn a_box_that_asks_while_the_event_queue_is_full_is_told_once_there_is_room() {
+    // (a HelpLine mounted on a frame whose queue its layout and other events filled: it hears the help a frame later,
+    //  not left on its placeholder until the focus moves)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Pressable", {"style": 1, "label": "First", "help": "Does one thing.", "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    u.core.take_events();
+    u.commit(json!([["create", 4, "Box", {"onHelp": true}], ["insert", 1, 4, 0]]));
+    let serial = u.core.helped.expect("the focus is shown").0.0;
+    let filler = || Event { pause_visit: None, mod_serial: serial, node: 2, kind: Ev::Press, payload: Payload::None };
+    u.core.events.resize_with(crate::caps::EVENTS, filler);
+    u.tick(&Input::default());
+    let helps = |u: &mut Ui| {
+        u.core
+            .take_events()
+            .into_iter()
+            .filter(|e| e.kind == Ev::Help && e.node == 4)
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    assert!(helps(&mut u).is_empty(), "no room on that frame");
+    u.tick(&Input::default());
+    assert_eq!(helps(&mut u), vec![Payload::Help("First".into(), "Does one thing.".into())], "told on the next");
+    u.tick(&Input::default());
+    assert!(helps(&mut u).is_empty(), "and only once");
+}
+
+#[test]
+fn a_help_change_the_full_queue_cut_short_ends_with_each_box_hearing_what_its_root_shows() {
+    // (the focus goes to another window on a frame with room for one event at most, then back before there is room:
+    //  each HelpLine ends on what its own window shows, the first's on its control's help, the other's on nothing)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["create", 1, "Window", {"title": "One"}],
+        ["create", 2, "Pressable", {"style": 1, "label": "A", "help": "In one.", "onPress": true}],
+        ["create", 4, "Box", {"onHelp": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 4, 0], ["mount", 1, "window", {"focus": true}],
+        ["create", 11, "Window", {"title": "Two"}],
+        ["create", 12, "Pressable", {"style": 1, "label": "B", "help": "In two.", "onPress": true}],
+        ["create", 14, "Box", {"onHelp": true}],
+        ["insert", 11, 12, 0], ["insert", 11, 14, 0], ["mount", 11, "window", null]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    u.core.take_events();
+    let serial = u.core.helped.expect("the focus is shown").0.0;
+    let mut heard: HashMap<u32, Payload> = HashMap::new();
+    let mut listen = |u: &mut Ui| {
+        for e in u.core.take_events().into_iter().filter(|e| e.kind == Ev::Help) {
+            heard.insert(e.node, e.payload);
+        }
+    };
+    u.core.set_focus(Some((serial, 12)));
+    let filler = || Event { pause_visit: None, mod_serial: serial, node: 2, kind: Ev::Press, payload: Payload::None };
+    u.core.events.resize_with(crate::caps::EVENTS - 1, filler);
+    u.tick(&Input::default());
+    listen(&mut u);
+    u.core.set_focus(Some((serial, 2)));
+    u.core.events.resize_with(crate::caps::EVENTS - 1, filler);
+    u.tick(&Input::default());
+    listen(&mut u);
+    for _ in 0..3 {
+        u.tick(&Input::default());
+        listen(&mut u);
+    }
+    assert_eq!(heard.get(&4), Some(&Payload::Help("A".into(), "In one.".into())), "its window's control: {heard:?}");
+    assert_eq!(heard.get(&14), Some(&Payload::Help(String::new(), String::new())), "nothing in its window: {heard:?}");
+}
+
+#[test]
+fn a_change_of_the_help_shown_while_the_event_queue_is_full_is_told_once_there_is_room() {
+    // (the focus leaves every control on a frame whose queue is full: the HelpLine hears that nothing shows a frame
+    //  later, not the old help kept until the focus comes back)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Pressable", {"style": 1, "label": "First", "help": "Does one thing.", "onPress": true}],
+        ["create", 3, "Pressable", {"style": 1, "label": "Second", "help": "Does another.", "onPress": true}],
+        ["create", 4, "Box", {"onHelp": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["insert", 1, 4, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    u.core.take_events();
+    let serial = u.core.helped.expect("the focus is shown").0.0;
+    u.core.set_focus(None);
+    let filler = || Event { pause_visit: None, mod_serial: serial, node: 2, kind: Ev::Press, payload: Payload::None };
+    u.core.events.resize_with(crate::caps::EVENTS, filler);
+    u.tick(&Input::default());
+    let helps = |u: &mut Ui| {
+        u.core
+            .take_events()
+            .into_iter()
+            .filter(|e| e.kind == Ev::Help && e.node == 4)
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    assert!(helps(&mut u).is_empty(), "no room on that frame");
+    u.tick(&Input::default());
+    assert_eq!(helps(&mut u), vec![Payload::Help(String::new(), String::new())], "told on the next");
+    u.tick(&Input::default());
+    assert!(helps(&mut u).is_empty(), "and only once");
+}
+
+#[test]
+fn a_box_that_asks_hears_the_help_of_the_control_the_player_stays_at_when_it_changes() {
+    // (a SettingRow's help follows the option chosen and its lock while the focus stays on it: a HelpLine says the new
+    //  help, not the one the row had when the focus came)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 300, "height": 60}}],
+        ["create", 1, "Window", {"title": "W"}],
+        ["create", 2, "Pressable", {"style": 1, "label": "Corner", "help": "At the left edge.", "onPress": true}],
+        ["create", 4, "Box", {"onHelp": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 4, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    let helps = |u: &mut Ui| {
+        u.core
+            .take_events()
+            .into_iter()
+            .filter(|e| e.kind == Ev::Help && e.node == 4)
+            .map(|e| e.payload)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(helps(&mut u).last(), Some(&Payload::Help("Corner".into(), "At the left edge.".into())));
+    u.commit(json!([["set", 2, {"style": 1, "label": "Corner", "help": "At the right edge.", "onPress": true}]]));
+    u.tick(&Input::default());
+    assert_eq!(helps(&mut u), vec![Payload::Help("Corner".into(), "At the right edge.".into())], "its new help");
+    u.commit(json!([["set", 2, {"style": 1, "label": "Corner", "help": "At the right edge.", "onPress": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    assert!(helps(&mut u).is_empty(), "the same help again: nothing told");
+}
+
+#[test]
 fn a_hosted_pages_dropdown_stays_in_its_card_above_the_hint_bar_with_the_pointer_and_the_keys() {
     // (a page's card full (the top 100 to 1000) and compact (the bottom half, 540 to 1000), its hint bar 80 high; a
     //  Choice at the card's bottom, its list of 6 too long to fit under it)
@@ -8259,6 +8447,38 @@ fn pause_blank_space_never_presses_a_nearby_button() {
     assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
     click(&mut u, &frame, middle(rect));
     assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+#[test]
+fn a_pause_page_help_clear_the_full_queue_put_off_keeps_its_visit() {
+    // (the focus leaves the pause page for a window on a frame whose queue is full: the clear its HelpLine is owed
+    //  still belongs to the page's visit, so it is dropped with that visit as the clear told at once would be)
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 1, {"size": {"width": 120, "height": 50}}],
+        ["create", 1, "Box", {"onHelp": true}],
+        ["create", 2, "Pressable", {"style": 1, "help": "Page"}],
+        ["insert", 1, 2, 0], ["mount", 1, "pause", {"id": "test"}]
+    ]));
+    let frame = overlapping_pause_footer();
+    u.tick(&frame);
+    let serial = u.core.helped.expect("the page's control is shown").0.0;
+    u.core.take_events();
+    u.commit(json!([
+        ["create", 10, "Window", {"title": "Notes", "x": 450, "y": 260}],
+        ["create", 11, "Pressable", {"style": 1, "help": "Window"}],
+        ["create", 12, "Box", {"onHelp": true}],
+        ["insert", 10, 11, 0], ["insert", 10, 12, 0], ["mount", 10, "window", {"focus": true}]
+    ]));
+    let filler = || Event { pause_visit: None, mod_serial: serial, node: 11, kind: Ev::Press, payload: Payload::None };
+    u.core.events.resize_with(crate::caps::EVENTS, filler);
+    u.tick(&frame);
+    assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Help), "no room on that frame");
+    u.tick(&frame);
+    let helps: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Help).collect();
+    let clear = helps.iter().find(|e| e.node == 1).expect("the page's HelpLine is told the focus left");
+    assert_eq!(clear.payload, Payload::Help(String::new(), String::new()));
+    assert_eq!(clear.pause_visit, Some(7), "the page's visit, as the clear told at once has");
 }
 
 #[test]

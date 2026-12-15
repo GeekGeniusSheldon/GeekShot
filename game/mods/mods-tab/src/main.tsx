@@ -29,7 +29,7 @@ import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
 import { LIST, about, failedLine, join, listStatus, modHelp, modName, nameOf, partOf, partOfFocus, placeLabel,
-  restartLine, riskMark, rowIdOf, safeLine, settingOfFocus, statusText, up } from "./view.ts";
+  restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
 /** The slot of the menu's tree the tab is drawn in (its Mods tab's body), and its owner. */
@@ -350,7 +350,8 @@ function SettingInput({ cx, modId, s }: { cx: Cx; modId: string; s: ModsHostSett
   const options = useHost(() => s.type === "choice" ? host.options(modId, s.id) : [],
     [host.stateChanged, host.profileChanged], [modId, s.id, s.type]) ?? [];
   // (Delete on it: its default)
-  const props = { label: s.label, ...focusOf(cx, `@setting:${s.id}`, join(s.help ?? "")),
+  // (its help, then the line of help of the option shown, then why it is locked, as the Insert menu's help card says them)
+  const props = { label: s.label, ...focusOf(cx, `@setting:${s.id}`, settingHelp(s.help ?? "", s.hint, s.locked)),
     disabled: !s.editable || !cx.writable,
     onReset: () => set(null) };
   switch (s.type) {

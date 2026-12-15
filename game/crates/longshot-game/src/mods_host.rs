@@ -167,6 +167,8 @@ mod tests {
             value: value.into(),
             is_default: false,
             editable: true,
+            hint: String::new(),
+            locked: String::new(),
         }
     }
 

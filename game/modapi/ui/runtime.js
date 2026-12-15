@@ -2387,6 +2387,13 @@
     return JSONC.parse(native.settings.spec(StringC(id)));
   }
 
+  /** settingState(id): what one of the mod's declared settings' rows says beside its help now, as the Insert menu's
+   *  row says it ({ hint, locked, shown }: a choice's line of help of the option shown, why it is locked, and the value
+   *  a lock shows, null for its own), null while the game cannot say: the kit's SettingRow reads it each frame */
+  function settingState(id) {
+    return JSONC.parse(native.settings.state(StringC(id)));
+  }
+
   /** measure(text, style?): text's size as the game lays it out ({ width, height }, virtual px): its fonts, its
    *  shaping and its line height, in a style (an id of styles(), an object, or an array of them: their properties
    *  merged, later ones winning), on one line per line of the text */
@@ -3044,7 +3051,7 @@
 
   // (UI's: docs/modding/ui.md; its kit is longshot/ui/kit, TypeScript over these)
   const ui = {
-    h, Fragment, mount, createPausePage, PauseMenu, memo, share: shareValue, styles, measure, settingSpec,
+    h, Fragment, mount, createPausePage, PauseMenu, memo, share: shareValue, styles, measure, settingSpec, settingState,
     useState, useReducer, useRef, useMemo, useEffect, useGame, useSetting, useEvent, useHost, useSyncExternalStore, useFrame,
     useCanvas, createCanvas, Box: E.Box, Text: E.Text, Image: E.Image, Icon: E.Icon, Pressable: E.Pressable, List: VirtualList,
     SliderBase: E.Slider, ChoiceBase: E.Choice, KeybindBase: E.Keybind, TextInputBase: E.TextInput, Scroll: E.Scroll,
