@@ -486,8 +486,8 @@ export function Pages(p: { at: string; keep?: readonly string[]; style?: StyleRe
 
 /** A page: the room its surface gives it, whole, its children down (a `Tabs` filling it, or a `PageBody`); `hints`:
  *  what the controller bar shows while the focus is in it */
-export function Page(p: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode {
-  return <Box style={withStyle(s.page, p.style)} hints={p.hints}>{p.children}</Box>;
+export function Page(p: { style?: StyleRef; hints?: readonly Hint[]; banner?: boolean; children?: UiNode }): UiNode {
+  return <Box style={withStyle(s.page, p.style)} hints={p.hints} banner={p.banner}>{p.children}</Box>;
 }
 
 /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,

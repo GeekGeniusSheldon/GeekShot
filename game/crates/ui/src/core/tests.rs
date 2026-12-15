@@ -2636,6 +2636,32 @@ fn translate_and_scale_move_a_node_and_its_children_as_painted() {
 }
 
 #[test]
+fn a_click_beside_a_banner_dialog_button_does_not_press_it() {
+    let mut u = Ui::new();
+    u.commit(json!([
+        ["style", 2, {"flexDirection": "column"}],
+        ["create", 1, "Box", {"banner": true, "style": 2}],
+        ["style", 1, {"alignSelf": "end", "size": {"width": 360, "height": 48}}],
+        ["create", 2, "Pressable", {"style": 1, "onPress": true, "focusKey": "@no", "autoFocus": true}],
+        ["create", 3, "Pressable", {"style": 1, "onPress": true, "focusKey": "@yes"}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "settings", null]
+    ]));
+    for compact in [false, true] {
+        let input = menu_input(compact, 0);
+        u.tick(&input);
+        let quit = u.core.hit((1, 3)).unwrap().visible;
+        let p = middle(quit);
+        let beside = [quit[0] - 60.0, p[1]];
+        assert!(inside(u.core.window_frame((1, 1)).unwrap(), beside));
+        assert!(u.core.top_hit((1, 1), beside, &Hit::pointer_target).is_none());
+        click(&mut u, &input, beside);
+        assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press), "blank space pressed a button");
+        click(&mut u, &input, p);
+        assert!(u.core.take_events().iter().any(|e| e.node == 3 && e.kind == Ev::Press));
+    }
+}
+
+#[test]
 fn a_click_on_a_rows_name_focuses_its_control() {
     // (a Field: its label, then its control on the same line. The label is no control: a click on it focuses the
     // control beside it, as an HTML label's does; the Insert menu's rows are Fields)

@@ -343,6 +343,8 @@ declare module "longshot/ui" {
    *  Menu theme the player chose: for a warning or a question no mod's theme may hide. Give it a background of its own
    *  (the kit's BuiltinTheme does). */
   export function Box(props: NodeProps & ChildrenProps & {
+    /** At the menu's settings root, use the room under the banner action and draw your own card. */
+    banner?: boolean;
     focusRow?: boolean; focusEnter?: boolean; onOpen?: () => void; density?: number; inert?: boolean; page?: string;
     part?: "track" | "thumb" | "fill" | "step" | "handle"; builtinTheme?: boolean;
     onReorder?: (move: { from: number; to: number }) => void; onGrab?: (item: number) => void; reorderSplit?: number;
@@ -729,7 +731,7 @@ declare module "longshot/ui/kit" {
   export function Section(props: FlexProps & { title: string; rule?: boolean; collapsible?: boolean; id?: string;
     shut?: boolean; value?: string; valueStyle?: StyleRef; reveal?: boolean }): UiNode;
   /** A page: the room its surface gives it, whole, its children down (a Tabs filling it, or a PageBody). */
-  export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; children?: UiNode }): UiNode;
+  export function Page(props: { style?: StyleRef; hints?: readonly Hint[]; banner?: boolean; children?: UiNode }): UiNode;
   /** A window's controller bar, as the Insert menu's own looks (the game draws that one for the menu alone): solid,
    *  48 px tall, each hint its key cap or button glyph on the sand, then its label in sand; the whole width. inset: its
    *  hints' start from the left edge (default 22); a hint's also: a second action's glyph beside its first, for one

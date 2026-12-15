@@ -1967,6 +1967,106 @@ export default {
     assert.deepEqual(game.menu.asked, ["press quit", "press restart"]);
   },
 
+  "Back and Cancel both return from Quit to a working settings page": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    for (const exit of ["Back", "Cancel"]) {
+      const before = focusedKey(game);
+      game.ui.click(input(game, "@power"));
+      await game.frames(2);
+      game.ui.pick(2);
+      await drawn(game);
+      assert.equal(focusedKey(game), "@no");
+      if (exit === "Back") {
+        game.ui.nav("down");
+        await drawn(game);
+        assert.equal(focusedKey(game), "@save", "Back works away from Cancel");
+        game.ui.nav("back");
+      } else {
+        game.ui.click(input(game, "@no"));
+      }
+      await drawn(game);
+      assert.ok(!game.ui.query({ focusKey: "@no" }), exit + " closes the question");
+      assert.equal(focusedKey(game), before, exit + " restores the previous settings row");
+      game.ui.nav(exit === "Back" ? "down" : "up");
+      await drawn(game);
+      assert.equal(focusedKey(game), exit === "Back" ? "fullscreen_monitor" : "fullscreen", exit + " restores navigation");
+    }
+    assert.deepEqual(game.menu.asked, []);
+  },
+
+  "the power dialog follows the theme's full and compact card colors while open": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    game.ui.click(input(game, "@power"));
+    await game.frames(2);
+    game.ui.pick(2);
+    await drawn(game);
+    const background = () => game.ui.look(scrollOf(game).parent).background;
+    assert.deepEqual(background(), game.ui.color("$card"));
+    for (const compact of [true, false]) {
+      // The fake host resizes the page. Push the corresponding setting as the game does.
+      game.ui.nav("compact");
+      game.menu.setRow("compact_menu", { value: compact ? 1 : 0 });
+      await drawn(game);
+      assert.equal(game.ui.menu().compact, compact);
+      assert.deepEqual(background(), game.ui.color(compact ? "$cardCompact" : "$card"));
+    }
+  },
+
+  "the power dialog fits its contents under Exit, including after a resize and in compact": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "",
+        confirm: "Restart the game now? Unsaved progress is lost." },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    const pick = async (index: number) => {
+      game.ui.click(input(game, "@power"));
+      await game.frames(2);
+      game.ui.pick(index);
+      await drawn(game);
+    };
+    const dialog = () => {
+      const m = game.ui.menu();
+      const height = m.hints.y + m.hints.height;
+      const px = Math.min(m.banner.width / 1920, height / 1080);
+      const first = game.ui.layout(input(game, "@no"));
+      assert.ok(first.x * px > m.banner.width / 2, `the buttons are under Exit: ${JSON.stringify(first)}`);
+      const box = game.ui.layout(scrollOf(game).parent);
+      const right = (box.x + box.width) * px;
+      assert.ok(Math.abs(m.banner.width - height * 0.025 - right) <= 1, `right edge aligned with Exit: ${right}`);
+      assert.ok(box.y * px >= m.banner.height && box.y * px < m.banner.height * 2.5, "under the banner");
+      const last = game.ui.layout(game.ui.query({ focusKey: "@yes" }) ?? input(game, "@no"));
+      assert.ok(Math.abs(box.y + box.height - last.y - last.height) < 32, "ends just after the last button");
+      assert.ok((box.y + box.height) * px <= m.hints.y, "above the hints");
+      return box;
+    };
+    await pick(2);
+    assert.equal(focusedKey(game), "@no", "Cancel has the focus");
+    const question = dialog();
+    await press(game, "@save");
+    const saving = dialog();
+    assert.ok(saving.width < question.width && saving.height < question.height, "Saving shrinks both ways");
+    game.menu.status({ save: { run: 1, state: "failed", why: "busy" } });
+    await drawn(game);
+    assert.ok(dialog().width > saving.width, "a longer message has room");
+    game.ui.click(input(game, "@no"));
+    await drawn(game);
+    await pick(1);
+    for (const [width, height] of [[3440, 1440], [1280, 720]] as const) {
+      game.ui.host(MENU, "settings", { width, height });
+      await game.frames(20);
+      dialog();
+      game.ui.nav("compact");
+      await game.frames(20);
+      dialog();
+    }
+    game.ui.nav("back");
+    await drawn(game);
+    assert.ok(game.ui.query({ focusKey: "@power" }), "Back returns to the menu");
+    assert.deepEqual(game.menu.asked, ["press save"]);
+  },
+
   "the power menu's Save and Quit quits only once the save is written, and not when it fails": async (game: Game,
     assert: Assert) => {
     await started(game, [

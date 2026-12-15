@@ -221,6 +221,8 @@ pub enum Surface {
     /// The whole screen, over everything else: the engine's own screens alone (the start-up screen,
     /// `longshot-game` `screens`). No batch mounts it ("screen" is no surface a mod names): the engine sends its mount.
     Screen,
+    /// The menu frame's page and help cards. A dialog under the banner draws its own card instead.
+    MenuCards,
     /// The whole screen as `Screen`, but drawn by the host over the page it hosts (the Insert menu's prompts, which its
     /// page scrolls under): the engine's alone, as `Screen`.
     ScreenOverHost,
@@ -242,7 +244,7 @@ impl Surface {
             Surface::Window { .. } => "ui.window",
             Surface::Settings | Surface::Debug => "ui.settings",
             Surface::Pause { .. } => "ui.pausemenu",
-            Surface::Screen | Surface::ScreenOverHost => "engine",
+            Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost => "engine",
         }
     }
 }
@@ -442,6 +444,7 @@ pub struct NodeProps {
     pub epoch: u32,
     /// A Choice's `banner`: drawn as its icon (`name`) in the host's banner, at its action's place, a menu of its
     /// options (its value -1: none chosen); reached from the hosted page's top Tabs like a last tab.
+    /// On a hosted settings root Box, place the page under that action instead of in the usual card.
     pub banner: bool,
     /// `hints`: what the host's controller bar shows while the focus is in it (its nearest given wins).
     pub hints: Option<Arc<[Hint]>>,
@@ -845,7 +848,7 @@ impl NodeProps {
                     self.hints = if off { None } else { Some(hints(v, k)?) };
                 }
                 "banner" => {
-                    only(&[K::Choice])?;
+                    only(&[K::Choice, K::Box])?;
                     self.banner = !off && boolean(v, k)?;
                 }
                 "density" => {

@@ -240,9 +240,11 @@ function Menu() {
   if (whole.includes(chosen))
     last.current = chosen;
   const next = menuOpen && whole.includes(chosen) ? TABS.find((tab) => !whole.includes(tab.key))?.key : undefined;
-  const q = gameQuestion(status)
-    // (never while the menu is closed: its effect, which quits or restarts, must not run then)
-    ?? (view.power && menuOpen ? <PowerQuestion p={view.power} save={status.save} go={go} /> : null)
+  const question = gameQuestion(status);
+  // Never mount the power dialog's effect while closed or while a game question takes priority.
+  const power = menuOpen && !question ? view.power : null;
+  const q = question
+    ?? (power ? <PowerQuestion p={power} save={status.save} go={go} /> : null)
     ?? (view.asking ? <Asked a={view.asking} go={go} /> : null);
   // (the menu closed: the power menu's dialog is over, and nothing follows its save)
   useEffect(() => {
@@ -257,7 +259,8 @@ function Menu() {
   // (a page a link opened is drawn in its tab's panel, the tab bar still shown: choosing that tab again (a click, or
   //  Confirm on its title) takes it back to the tab's top, as a browser's tab or a phone's tab bar does)
   return (
-    <Page hints={view.page && BIND_PAGES[view.page.id] ? [{ action: "key", keyName: "Del", label: t("Reset") }] : undefined}>
+    <Page banner={!!power} hints={view.page && BIND_PAGES[view.page.id]
+      ? [{ action: "key", keyName: "Del", label: t("Reset") }] : undefined}>
       <Box style={q ? own.gone : st.fill}>
         <Tabs titles={TABS.map((tab) => t(tab.label))} selected={TABS.findIndex((tab) => tab.key === last.current)}
           style={st.fill} onChange={(i) => go({ kind: "tab", tab: i })}>

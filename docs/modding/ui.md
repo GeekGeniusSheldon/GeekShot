@@ -519,6 +519,9 @@ What each part gives, and where it lives:
   right end (the Insert menu's power menu: `<ChoiceBase banner name="power" options={["Save", "Restart", "Quit"]} value={-1}
   onChange={...} />`). The `power` icon is drawn in the theme's danger colour. It is the tab bar's last stop: E past the last tab or Right on it reaches it, Q or Left goes
   back; Confirm or a click opens its options as a dropdown under it, right-aligned; value -1 chooses none.
+  For a dialog opened from this menu, `banner` on the hosted settings root (`Page` or `Box`) hides the usual page and
+  help cards. Its content can use the area below the banner, above the hints. The Exit dialog uses a `Card` with
+  `alignSelf: "end"` to fit its contents against the action's right edge.
 - **Headings and searches** (engine): a page's focus starts at its first row, not on what is over its rows: a
   `Section`'s title, a sub-page's Back, or a control whose `focusKey` starts `@search`. Up from the first row reaches
   them.

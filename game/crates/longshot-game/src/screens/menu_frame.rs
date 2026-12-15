@@ -266,6 +266,7 @@ fn help_style(f: &FrameIn, v: &dyn Fn(f32) -> f32) -> String {
 struct Built {
     tree: Tree,
     root: u32,
+    cards: u32,
     over: u32,
     ribbon: Option<u32>,
 }
@@ -305,8 +306,9 @@ fn build(f: &FrameIn) -> Built {
     let mut t = Tree::default();
     // (no backdrop of its own: the game stays visible round the cards; the root is clear and draws at full opacity)
     let root = t.node(0, "Box", r#""size":{"width":"100%","height":"100%"}"#, "");
-    // (the page's card, under the page)
-    t.node(root, "Box", &page_card_style(f, &v), "");
+    // The UI can hide both cards in the same tick a banner dialog replaces the page.
+    let cards = t.node(0, "Box", r#""size":{"width":"100%","height":"100%"}"#, "");
+    t.node(cards, "Box", &page_card_style(f, &v), "");
     // (the banner: the logo and its name at the left, the build's name at the right; the page's tabs between, drawn
     // by the renderer from the hosted page's bar)
     // A window resize takes effect on this present, just like the hosted tab and
@@ -388,7 +390,7 @@ fn build(f: &FrameIn) -> Built {
     // (the help card: the focused control's name and help, and how a text field is typed into)
     let hint = f.typing.then(|| tr("Type it: Enter sets it, Esc puts it back."));
     if f.hosted && (!f.label.is_empty() || !f.help.is_empty() || hint.is_some()) {
-        let b = t.node(root, "Box", &help_style(f, &v), "");
+        let b = t.node(cards, "Box", &help_style(f, &v), "");
         if !f.label.is_empty() {
             t.text(
                 b,
@@ -543,7 +545,7 @@ fn build(f: &FrameIn) -> Built {
         );
         t.text(p, &format!("\"fontSize\":{:.1},\"color\":\"$sand\"", v(19.0 * d)), label);
     }
-    Built { tree: t, root, over, ribbon }
+    Built { tree: t, root, cards, over, ribbon }
 }
 
 /// The batch of the frame's line while it hosts no page, "The menu is starting." in the column, its root's id with it
@@ -636,7 +638,7 @@ impl MenuFrame {
             ops = built.tree.restyle(&self.tree, &mut self.styles, &mut self.next_style);
         }
         if ops.is_none() {
-            mount = Some((built.root, built.over));
+            mount = Some((built.root, built.cards, built.over));
             let n = u32::try_from(built.tree.nodes.len()).unwrap_or(u32::MAX);
             self.styles = (1..=n).collect();
             self.next_style = n.saturating_add(1);
@@ -658,7 +660,8 @@ impl MenuFrame {
                 changes.push(Change::Draw(ribbon, Arc::new(ribbon_draw(size))));
             }
         }
-        if let Some((root, over)) = mount {
+        if let Some((root, cards, over)) = mount {
+            changes.push(Change::Mount(cards, Surface::MenuCards));
             changes.push(Change::Mount(root, Surface::Screen));
             changes.push(Change::Mount(over, Surface::ScreenOverHost));
         }
@@ -815,6 +818,55 @@ mod tests {
             let other = other.tree.ops();
             assert!(!other.contains(r#""font":"display""#));
             assert!(other.contains(LOGOS[0].1));
+        }
+    }
+
+    #[test]
+    fn only_a_banner_dialog_replaces_the_page_cards() {
+        use game_ui::{
+            core::{Core, Host},
+            draw::root,
+            input::Input,
+        };
+
+        let mut core = Core::new();
+        let f = input(true, false, 1920.0);
+        let mut host = Host { mod_id: "test".into(), surface: 1, ..Host::default() };
+        f.screen().place_page(&mut host, 1.0);
+        let tick = Input { host: Some(host), ..Input::default() };
+        let frame = build(&f);
+        MenuFrame::default().tick(Some(f), &mut |m| core.apply(m));
+        let mut shadow = Shadow::default();
+        let grants = Grants { settings: true, ..Grants::default() };
+        for (dialog, batch) in [
+            (false, serde_json::json!([["create", 1, "Box", null], ["mount", 1, "settings", null]])),
+            (true, serde_json::json!([["set", 1, {"banner":true}]])),
+            (false, serde_json::json!([["set", 1, {"banner":false}]])),
+            (
+                false,
+                serde_json::json!([
+                    ["unmount", 1],
+                    ["create", 2, "Choice", {"banner":true, "name":"power", "label":"Exit", "options":["Quit"]}],
+                    ["mount", 2, "settings", null]
+                ]),
+            ),
+        ] {
+            let changes = shadow.commit(&batch, grants, &|_| Ok(())).unwrap();
+            core.apply(Msg::Batch { mod_serial: 1, id: Arc::from("test"), name: Arc::from("Test"), changes });
+            let drawn = core.tick(&tick, 1920, 1080).unwrap();
+            // Vulkan draws SCREEN first, then HOSTED and OVER_HOSTED, regardless of the roots' list order.
+            let group = |id| drawn.roots.iter().find(|r| r.key == (u64::from(SERIAL) << 32 | u64::from(id)));
+            assert!(drawn.roots.iter().any(|r| r.kind == root::HOSTED));
+            assert_eq!(group(frame.root).unwrap().kind, root::SCREEN);
+            assert_eq!(group(frame.over).unwrap().kind, root::OVER_HOSTED);
+            assert_eq!(core.layout_of(SERIAL, frame.cards).is_some(), !dialog);
+            if dialog {
+                assert!(group(frame.cards).is_none());
+            } else {
+                let cards = group(frame.cards).unwrap();
+                assert_eq!(cards.kind, root::SCREEN);
+                assert!(cards.count > 0);
+            }
         }
     }
 

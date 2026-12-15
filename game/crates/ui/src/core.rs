@@ -208,6 +208,8 @@ pub struct Host {
     /// The banner's action's place, pixels (left, top, right, bottom): a `banner` Choice of the hosted page is drawn
     /// and clicked there (the Insert menu's power menu).
     pub action: Option<[f32; 4]>,
+    /// Room under the banner action for a settings root with `banner`, in pixels (left, top, right, bottom).
+    pub banner_dialog: Option<[f32; 4]>,
     /// The page's density: everything in it and in the banner's titles at this scale (0: 1, the full size; the Insert
     /// menu's compact: [`COMPACT_DENSITY`]). Insert menu changes ease. Pause pages follow the fitted canvas immediately.
     pub density: f32,
@@ -469,6 +471,8 @@ pub struct Core {
     hosted_bar: Option<[f32; 4]>,
     /// The host's banner action's place (`Host::action`), while it hosts a page.
     hosted_action: Option<[f32; 4]>,
+    /// The hosted page draws its own card under the banner action this tick.
+    banner_dialog: bool,
     hosted_alpha: f32,
     pause_body: Option<PauseBody>,
     pause_coverage: std::cell::RefCell<Option<pause_input::Coverage>>,
@@ -768,6 +772,7 @@ impl Core {
             hosted: None,
             hosted_bar: None,
             hosted_action: None,
+            banner_dialog: false,
             hosted_alpha: 1.0,
             pause_body: None,
             pause_coverage: std::cell::RefCell::default(),
@@ -2073,6 +2078,7 @@ impl Core {
             self.release_page_captures();
         }
         self.pause_body = next_body;
+        let was_dialog = std::mem::take(&mut self.banner_dialog);
         self.hosted = input.host.as_ref().and_then(|h| {
             let want = match h.pause_page {
                 Some(id) => Surface::Pause { id },
@@ -2081,20 +2087,29 @@ impl Core {
             };
             let root_of = |id: &str| {
                 let (s, d) = self.mods.iter().find(|(_, d)| &*d.id == id)?;
-                let r = d.roots.iter().find(|r| d.nodes.get(r).and_then(|n| n.mount) == Some(want))?;
-                Some((*s, *r))
+                d.roots.iter().find_map(|r| {
+                    let n = d.nodes.get(r)?;
+                    (n.mount == Some(want)).then_some(((*s, *r), n.kind == Kind::Box && n.props.banner))
+                })
             };
-            let (s, r) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
-            let rect = self.pause_body.map_or(h.rect, |body| body.inner(self.scale));
+            let (root, banner) = h.fallback.as_deref().and_then(root_of).or_else(|| root_of(&h.mod_id))?;
+            let dialog = h.banner_dialog.filter(|_| want == Surface::Settings && banner);
+            self.banner_dialog = dialog.is_some();
+            let rect = self.pause_body.map_or(dialog.unwrap_or(h.rect), |body| body.inner(self.scale));
             let v = |i: usize| rect[i] / self.scale.max(1e-3);
             // (its bottom at the hint bar's top while the bar shows: the rows scroll above it, never under it; or the
             //  whole page moved up by it, its card with it)
             let bar = self.bar_in / self.scale.max(1e-3);
-            let (top, bottom) = if h.lift { (v(1) - bar, v(3) - bar) } else { (v(1), v(3) - bar) };
-            Some(((s, r), [v(0), top, (v(2) - v(0)).max(0.0), (bottom - top).max(0.0)]))
+            let top = if h.lift && !self.banner_dialog { v(1) - bar } else { v(1) };
+            let bottom = v(3) - bar;
+            Some((root, [v(0), top, (v(2) - v(0)).max(0.0), (bottom - top).max(0.0)]))
         });
         let hosted = self.hosted.map(|h| h.0);
-        self.host_density(input, was_hosted);
+        if self.banner_dialog || was_dialog {
+            // Never ease a dialog across the screen from the previous page's card.
+            self.dense = None;
+        }
+        self.host_density(input, was_hosted.filter(|_| !self.banner_dialog && !was_dialog));
         let bar = input.host.as_ref().and_then(|h| h.bar).filter(|_| hosted.is_some());
         let action = input.host.as_ref().and_then(|h| h.action).filter(|_| hosted.is_some());
         if action != self.hosted_action {
@@ -2751,7 +2766,10 @@ impl Core {
                 continue;
             }
             for r in &d.roots {
-                if matches!(d.nodes.get(r).and_then(|n| n.mount), Some(Surface::Screen | Surface::ScreenOverHost)) {
+                let surface = d.nodes.get(r).and_then(|n| n.mount);
+                if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost))
+                    || (surface == Some(Surface::MenuCards) && !self.banner_dialog)
+                {
                     order.push((*s, *r));
                 }
             }
@@ -2940,7 +2958,10 @@ impl Core {
                     r.dirty = true;
                 }
             }
-        } else if matches!(surface, Some(Surface::Screen | Surface::ScreenOverHost | Surface::Map { .. })) {
+        } else if matches!(
+            surface,
+            Some(Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost | Surface::Map { .. })
+        ) {
             // (an engine screen, a map root: the whole screen, laid out again when it changes or the screen does)
             let r = self.roots.entry(k).or_default();
             if was_dirty || r.layout.size != self.screen {
@@ -4406,6 +4427,10 @@ impl Core {
     }
 
     fn labelled_in<'h>(&self, hits: impl Iterator<Item = &'h Hit>, w: Key, p: [f32; 2]) -> Option<Key> {
+        // The space beside a banner dialog is room for it to grow. Only a direct hit may press its buttons.
+        if self.banner_dialog && self.hosted.is_some_and(|h| h.0 == w) {
+            return None;
+        }
         // A mod page has no prescribed settings rows. Only its actual pointer targets
         // (including any labels wrapped in a Pressable) handle a click, on release.
         if self.pause_clip(w).is_some() {
@@ -6564,7 +6589,7 @@ impl Core {
                     Some(Surface::World) => "world",
                     Some(Surface::Slot { .. }) => "slot",
                     Some(Surface::Map { .. }) => "map",
-                    Some(Surface::Screen | Surface::ScreenOverHost) => "screen",
+                    Some(Surface::Screen | Surface::MenuCards | Surface::ScreenOverHost) => "screen",
                     None => continue,
                 };
                 let laid = self.roots.get(&(*s, *r)).map(|r| &r.layout).filter(|l| !l.nodes.is_empty());

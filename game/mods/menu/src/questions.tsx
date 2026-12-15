@@ -2,36 +2,43 @@
 // changes? and its countdown, from its status), and the menu's asking (a row's `confirm`, a binding another control
 // uses: Rebind or Cancel); and the power menu's dialog (Save, Restart, Quit).
 
-import { Text, styles, useEffect } from "longshot/ui";
+import { Scroll, Text, styles, useEffect } from "longshot/ui";
 import type { UiNode } from "longshot/ui";
-import { Button, Column, Note, Page, PageBody, Row, Section } from "longshot/ui/kit";
+import { Button, Card, Column, Note, Page, PageBody, Row, Section } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
 import type { SettingsHostStatus } from "longshot/settings-host";
+import { useRow } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
 import { listOf, questionOf } from "./view.ts";
 import type { Asking, Power } from "./view.ts";
 import { settle, st } from "./shared.ts";
 import type { Go } from "./shared.ts";
 
-/** (the buttons set apart from the text above them) */
-const own = styles({ answers: { margin: { top: "$space.3" } } });
+const own = styles({
+  answers: { margin: { top: "$space.3" } },
+  dialog: { alignSelf: "end", maxSize: "100%",
+    padding: { left: "$space.2", right: "$space.2", top: "$space.5", bottom: "$space.5" } },
+  content: { margin: { top: 0 }, flexShrink: 0 },
+});
 
-/** A question in the page's stead: its title, its text, a line under it, and its buttons, side by side or (`stacked`)
- *  one under another. */
-function Question({ title, text, hint, stacked, children }: { title: string; text: string; hint?: string;
-  stacked?: boolean; children?: UiNode }) {
-  return (
-    <Page>
-      <PageBody>
-        <Section title={title} collapsible={false}>
-          <Note>{text}</Note>
-          {hint ? <Note tone="muted">{hint}</Note> : null}
-          {stacked ? <Column gap="$space.1" style={[st.line, own.answers]}>{children}</Column>
-            : <Row style={[st.line, own.answers]}>{children}</Row>}
-        </Section>
-      </PageBody>
-    </Page>
+function PowerCard({ children }: { children?: UiNode }) {
+  const compact = !!useRow("compact_menu")?.value;
+  return <Card over compact={compact} style={own.dialog}><Scroll>{children}</Scroll></Card>;
+}
+
+/** The power menu's questions fit their contents under Exit. Other questions use the usual page. */
+function Question({ title, text, hint, banner, children }: { title: string; text: string; hint?: string;
+  banner?: boolean; children?: UiNode }) {
+  const content = (
+    <Section title={title} collapsible={false} style={banner ? own.content : undefined}>
+      <Note>{text}</Note>
+      {hint ? <Note tone="muted">{hint}</Note> : null}
+      {banner ? <Column gap="$space.1" style={[st.line, own.answers]}>{children}</Column>
+        : <Row style={[st.line, own.answers]}>{children}</Row>}
+    </Section>
   );
+  return banner ? <PowerCard>{content}</PowerCard>
+    : <Page><PageBody>{content}</PageBody></Page>;
 }
 
 /** The game's question waiting (Restart Needed, Keep changes?), over everything, or null; the restart's default is
@@ -110,7 +117,7 @@ export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostSta
   if (state === null) {
     const restart = p.then === "restart";
     return (
-      <Question title={title} text={p.question} stacked>
+      <Question title={title} text={p.question} banner>
         <Button focusKey="@no" autoFocus onPress={done}>{t("Cancel")}</Button>
         <Button focusKey="@save" onPress={() => go({ kind: "power", power: { ...p, run: askSave() } })}>
           {t(restart ? "Save and Restart" : "Save and Quit")}
@@ -124,7 +131,7 @@ export function PowerQuestion({ p, save, go }: { p: Power; save: SettingsHostSta
   const text = state === "saved" ? t("Game saved.")
     : state === "failed" ? failure(save.why) : t("Saving…");
   return (
-    <Question title={title} text={text}>
+    <Question title={title} text={text} banner>
       <Button focusKey="@no" autoFocus onPress={done}>{t(state === "saving" && p.then ? "Cancel" : "OK")}</Button>
     </Question>
   );
