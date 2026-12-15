@@ -277,6 +277,7 @@ class Fingerprint(unittest.TestCase):
         p.wrote, p.near_miss, p.taken_back = {}, {}, []
         p.off_shift, p.why_addr = {}, {}
         p.fp_by_addr, p.sig_by_addr, p.reasons = {}, {}, {}
+        p.checks_dropped = []
         return p
 
     def test_the_fingerprint_is_restated_from_that_build_at_the_same_part(self):
@@ -337,6 +338,7 @@ class GuardWords(unittest.TestCase):
         p.wrote, p.near_miss, p.taken_back = {}, {}, []
         p.off_shift, p.why_addr = {}, {}
         p.fp_by_addr, p.sig_by_addr, p.reasons = {}, {}, {}
+        p.checks_dropped = []
         return p
 
     def test_a_guard_that_changed_kind_leaves_the_row_to_a_person(self):
@@ -362,6 +364,178 @@ class GuardWords(unittest.TestCase):
             entry = tomllib.loads(handle.read().decode())["site"][0]["builds"][self.NEW]
         self.assertEqual(entry["guards"][0]["signature"], "aa0803e0")
 
+
+
+    def test_a_guard_that_changed_kind_is_left_out_of_an_entry_that_words_pin(self):
+        """The point is still pinned by the signature, so the entry keeps the guard that reads and says plainly
+        which one this build's code does not leave; only a place nothing pins waits for a person."""
+        old = [0xD65F03C0, 0, 0, 0, 0xD65F03C0, 0xD503201F, 0xAA1603E0]
+        new = [0xD65F03C0, 0, 0, 0, 0xD65F03C0, 0xD503201F, 0xAA1603E0]
+        p = self.port(path := self.table(self), old, new)
+        p.rows[0]["guards"] = [{"offset": 0x8, "signature": "aa1603e0"},
+                               {"offset": 0x4, "signature": "14000000/fc000000"}]
+        self.assertEqual(p.write(), 1)  # the entry is written
+        self.assertEqual(p.taken_back, [])
+        self.assertEqual(len(p.checks_dropped), 1)
+        import tomllib
+        with open(path, "rb") as handle:
+            entry = next(r for r in tomllib.load(handle)["site"] if r["name"] == "actors.answers")["builds"][self.NEW]
+        self.assertEqual([g["offset"] for g in entry["guards"]], [0x8])
+        self.assertEqual(entry["guards"][0]["signature"], "aa1603e0")
+
+class NamesCarriedAcross(unittest.TestCase):
+    """A table can name a function that has no row of its own: a fingerprint asks who calls one, a point sits after
+    a call to another. That name belongs to the build that wrote it, so an entry for another build has to carry that
+    build's name for the same function, found through the placed function doing the calling."""
+
+    OLD, NEW = "e0f3ccfa", "b2881798"
+
+    class Index:
+        def __init__(self, fns, calls):
+            self.fns, self.calls = fns, calls
+
+        def functions(self):
+            return self.fns
+
+        def calls_out(self, fn):
+            return [(t, pc) for f, pc, t in self.calls if f == fn]
+
+        def at(self, which, caller, pc):
+            return next((t for f, at, t in self.calls if f == caller and at == pc), None)
+
+    def setUp(self):
+        p = sites_port.Port.__new__(sites_port.Port)
+        p.old_build, p.new_build = self.OLD, self.NEW
+        # no code behind these addresses on purpose: the counterpart route reads words and must answer nothing
+        p.old_image, p.new_image = image(self, [0xD65F03C0] * 16), image(self, [0xD65F03C0] * 16)
+        # the caller of 312 instructions and the callee of 231 it reaches at +0x20, and the same pair in the new build
+        p.old = self.Index({0x801000: 312, 0x803000: 231}, [(0x801000, 0x801020, 0x803000)])
+        p.new = self.Index({0x802000: 312, 0x804000: 230}, [(0x802000, 0x802020, 0x804000)])
+        p.fn_map, p.data_map = {0x801000: 0x802000}, {}
+        p.reasons, p.near_miss, p.wrote = {}, {}, {}
+        p.off_shift, p.why_addr = {}, {}
+        p.fp_by_addr, p.sig_by_addr, p.taken_back = {}, {}, []
+        p.checks_dropped = []
+        self.port = p
+
+    def test_a_point_names_the_callee_this_build_has(self):
+        got = self.port.point_restated('{ call = "f_803000", shift = 1 }', 0x802000, 0x801000)
+        self.assertEqual(got, '{ call = "f_804000", shift = 1 }')
+
+    def test_a_point_refuses_when_that_call_reaches_nothing_there(self):
+        self.port.new = self.Index({0x802000: 312}, [])
+        self.assertIsNone(self.port.point_restated('{ call = "f_803000", shift = 1 }', 0x802000, 0x801000))
+
+    def test_a_point_refuses_when_the_function_there_is_not_of_a_like_size(self):
+        self.port.new = self.Index({0x802000: 312, 0x804000: 12}, [(0x802000, 0x802020, 0x804000)])
+        self.assertIsNone(self.port.point_restated('{ call = "f_803000", shift = 1 }', 0x802000, 0x801000))
+
+    def test_a_fingerprints_caller_is_carried_with_that_builds_name(self):
+        row = {"kind": "site", "name": "actors.guard",
+               "fingerprint": {"calls": ["f_803000", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], "size": [180, 210]}}
+        self.port.new = self.Index({0x802000: 192, 0x804000: 230},
+                                   [(0x802000, 0x802020, 0x804000), (0x802000, 0x802030, 0x802990)])
+        carried, why = self.port.fingerprint_carried(row, 0x802000, 0x801000)
+        self.assertEqual(carried, '{ calls = ["f_804000", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], size = [180, 210] }')
+        self.assertIn("callee", why or "")
+
+    def test_a_fingerprint_refuses_when_that_build_calls_something_else(self):
+        row = {"kind": "site", "name": "actors.guard", "fingerprint": {"calls": ["f_803000"], "size": [180, 210]}}
+        self.port.new = self.Index({0x802000: 192, 0x804000: 230}, [(0x802000, 0x802090, 0x804000)])
+        carried, why = self.port.fingerprint_carried(row, 0x802000, 0x801000)
+        self.assertIsNone(carried)
+        self.assertIn("nothing placed", why or "")
+
+
+class NamelessCallee(unittest.TestCase):
+    """A row can lean on a function that has no row of its own: a point sits after a call to one, a fingerprint
+    asks who calls one. Nothing places such a function directly, so its counterpart in the other build has to be
+    agreed by its own code, by being the only function whose code agrees, and by being called from the caller that
+    does have a row."""
+
+    BASE = 0x100000
+    BODY = ([0xA9B77BFD, 0xA9B86BFC, 0xD10006FF, 0x910003FD, 0x90000008, 0xF9400108,
+             0xB9400109, 0x3940010A, 0x94000015, 0x1E280922, 0x1E204120, 0xBD01326A]
+            + [0xD65F03C0] * 4)   # sixteen words, so every fake function starts on a 0x40 boundary
+
+    def new_image(self, tie=False):
+        """The other build: a caller, a gap, the callee at +0x80, and at +0xC0 either something unrelated or, in
+        the tie, the same code twice."""
+        return image(self, [0xD65F03C0] * 16 + [0xD503201F] * 16 + self.BODY
+                     + (self.BODY if tie else [0xAA0103E0] * 16), base=self.BASE)
+
+    def setUp(self):
+        class Index:
+            def __init__(self, fns, calls):
+                self.fns, self.calls = fns, calls
+
+            def functions(self):
+                return self.fns
+
+            def calls_out(self, fn):
+                return [(t, pc) for f, pc, t in self.calls if f == fn]
+
+            def at(self, which, caller, pc):
+                return next((t for f, at, t in self.calls if f == caller and at == pc), None)
+
+        b = self.BASE
+        self.caller, self.callee, self.counterpart, self.lookalike = b, b + 0x40, b + 0x80, b + 0xC0
+        p = sites_port.Port.__new__(sites_port.Port)
+        p.old_image = image(self, [0xD65F03C0] * 16 + self.BODY + [0xD65F03C0] * 16, base=b)
+        p.new_image = self.new_image()
+        p.old = Index({self.caller: 16, self.callee: 16}, [])
+        p.new = Index({self.caller: 16, self.counterpart: 16, self.lookalike: 16},
+                      [(self.caller, b + 0x10, self.counterpart)])
+        p.fn_map, p.data_map = {}, {}
+        p.reasons, p.near_miss, p.wrote = {}, {}, {}
+        p.off_shift, p.why_addr = {}, {}
+        p.fp_by_addr, p.sig_by_addr, p.taken_back = {}, {}, []
+        p.checks_dropped = []
+        self.port = p
+
+    def test_the_callee_is_the_function_whose_own_code_agrees_and_is_called(self):
+        self.assertEqual(self.port.callee_counterpart(self.callee, self.caller), self.counterpart)
+
+    def test_a_callee_nobody_there_calls_is_refused(self):
+        self.port.new.calls = []
+        self.assertIsNone(self.port.callee_counterpart(self.callee, self.caller))
+
+    def test_two_functions_of_the_same_code_are_not_resolved_by_guessing(self):
+        """The tie is the case the rule exists for: a family of look-alikes has no one answer, and a wrong one
+        hooks a different function quietly."""
+        self.port.new_image = self.new_image(tie=True)
+        self.assertIsNone(self.port.callee_counterpart(self.callee, self.caller))
+
+    def test_a_point_names_a_callee_found_this_way(self):
+        got = self.port.point_restated('{ call = "f_%x", shift = 1 }' % self.callee, self.caller, self.caller)
+        self.assertEqual(got, '{ call = "f_%x", shift = 1 }' % self.counterpart)
+
+
+class RowKeys(unittest.TestCase):
+    """What the row reader hands on. A row's `fingerprint` is how it tells its function from the look-alikes
+    beside it; a tool that reads the rows but drops that key plans around fingerprints without saying so."""
+
+    TEXT = ("[[site]]\nname = \"actors.guard\"\n"
+            'fingerprint = { calls = ["f_80addea0", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], size = [180, 210] }\n'
+            "builds.e0f3ccfa = { fn = \"f_80addb90\", offset = 0x1c }\n")
+
+    def game(self):
+        d = tmpdir(self)
+        (d / "sites").mkdir()
+        (d / "sites" / "sites.toml").write_text(self.TEXT)
+        return str(d)
+
+    def test_a_rows_fingerprint_reaches_the_tool(self):
+        rows = sites_port.read_tables(self.game())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["fingerprint"]["calls"], ["f_80addea0", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"])
+        self.assertEqual(rows[0]["fingerprint"]["size"], [180, 210])
+
+    def test_the_shipped_tables_fingerprints_are_all_visible(self):
+        seen = [r for r in sites_port.read_tables(os.path.join(ROOT, "game")) if r.get("fingerprint")]
+        self.assertGreaterEqual(len(seen), 1)
+        for r in seen:
+            self.assertTrue(r["fingerprint"], r["name"])
 
 
 class EntryOffsets(unittest.TestCase):
@@ -668,6 +842,123 @@ class PointAlignment(unittest.TestCase):
         pc, why = self.port(old, new).point_align(0x1000, 37 * 4, 0x1000, 0x1000 + 37 * 4, 0.62)
         self.assertIsNone(pc, "no offset should be invented for code a patch changed")
         self.assertIn("changed", why)
+
+
+class PointKind(unittest.TestCase):
+    """The kind of instruction a point sits on is part of the row, not an accident of the offset: the builder refuses
+    a hook whose point is not the kind its form hooks (builder/crates/sites/src/place.rs, `needs`), and a build stops
+    there. So a port that writes or moves a point has to keep that true, and an entry that already got it wrong has
+    to be moved to where the row's own check says the code went."""
+
+    OLD, NEW = "e0f3ccfa", "b2881798"
+    BODY = [0xD503237F, 0xD100C3FF, 0xA9017BFD, 0xB9402001, 0xF9400114, 0x94000020,
+            0xB9400A88, 0xF9402A69, 0xAA0003F3, 0xB9401A6A, 0xF100015F, 0xD65F03C0]
+    SIG = "d100c3ff a9017bfd b9402001"
+
+    def table(self, test, entry, signature=True):
+        d = tmpdir(test)
+        path = d / "sites.toml"
+        head = '[[site]]\nname = "save.list"\nat = "after"\n'
+        if signature:
+            head += f'signature_offset = 0x4\nsignature = "{self.SIG}"\n'
+        path.write_text(head + f"builds.{self.OLD} = {{ fn = \"f_1000\", offset = 0xc }}\n"
+                               f"builds.{self.NEW} = {entry}\n")
+        return str(path)
+
+    def port(self, path, new_words, new_entry, signature=True):
+        class Index:
+            def functions(self):
+                return {0x1000: len(self.words)}
+
+            words = PointKind.BODY
+
+        p = sites_port.Port.__new__(sites_port.Port)
+        p.old_build, p.new_build = self.OLD, self.NEW
+        p.old_image, p.new_image = image(self, self.BODY), image(self, new_words)
+        p.old = p.new = Index()
+        row = {"kind": "site", "name": "save.list", "file": path, "at": "after",
+               "builds": {self.OLD: {"fn": "f_1000", "offset": 0xc}, self.NEW: dict(new_entry)}}
+        if signature:
+            row["signature"], row["signature_offset"] = self.SIG, 0x4
+        p.rows = [row]
+        p.fn_map, p.data_map = {0x1000: 0x1000}, {}
+        p.wrote, p.near_miss, p.taken_back = {}, {}, []
+        p.off_shift, p.why_addr = {}, {}
+        p.fp_by_addr, p.sig_by_addr, p.reasons = {}, {}, {}
+        p.checks_dropped, p.point_faults = [], []
+        return p
+
+    def entry(self, path):
+        with open(path, "rb") as handle:
+            return next(r for r in tomllib.load(handle)["site"] if r["name"] == "save.list")["builds"][self.NEW]
+
+    def test_a_word_is_read_as_the_kind_its_form_hooks(self):
+        for word, kind in ((0x94000020, "bl"), (0x14000015, "b"), (0x540004E1, "b.cond"), (0x35000140, "cbz"),
+                           (0x36000140, "tbz"), (0xD63F0100, "blr"), (0xD61F0000, "br"), (0xD65F03C0, "ret"),
+                           (0xD4200000, "trap"), (0xB9402001, "op"), (0xD503237F, "op"), (0xF9400114, "op")):
+            self.assertEqual(sites_port.insn_kind(word), kind, hex(word))
+
+    def test_a_point_on_a_call_is_not_a_match_even_when_its_words_are(self):
+        """The words at the other build's point read exactly the same, and it is still the wrong place: the row
+        hooks after an instruction, and a call is not one."""
+        path = self.table(self, '{ fn = "f_1000", offset = 0x14 }')
+        p = self.port(path, self.BODY, {"fn": "f_1000", "offset": 0x14})
+        self.assertTrue(p.at_fits(p.rows[0], p.new_image, 0x1000 + 0xC)[0])
+        fits, why = p.at_fits(p.rows[0], p.new_image, 0x1000 + 0x14)
+        self.assertFalse(fits)
+        self.assertIn("bl", why)
+        ok, why = p.point_shape(0x1000, 0x14, 0x1000, row=p.rows[0])
+        self.assertFalse(ok, "identical words at a place the form cannot hook are not a match")
+        self.assertIn("plain instruction", why)
+        # the same place is a perfectly good point for a row that replaces a call
+        self.assertTrue(p.at_fits({"at": "replace"}, p.new_image, 0x1000 + 0x14)[0])
+
+    def test_a_point_past_the_instruction_count_is_still_inside_the_function(self):
+        """The lift counts instructions and a table counts bytes: a function of 12 instructions holds a point at
+        +0x18, and reading the two units as one sent a whole class of real points to "outside one of the two"."""
+        path = self.table(self, '{ fn = "f_1000", offset = 0x18 }')
+        p = self.port(path, self.BODY, {"fn": "f_1000", "offset": 0x18})
+        ok, why = p.point_shape(0x1000, 0x18, 0x1000, row=p.rows[0])
+        self.assertTrue(ok, why)
+
+    def test_a_measured_point_wins_over_the_number_the_entry_happens_to_carry(self):
+        """The point's own words name one place in that function, and the entry carries another that is not even
+        the wrong kind of instruction: the measurement is the answer, and the entry is restated to it."""
+        path = self.table(self, '{ fn = "f_1000", offset = 0x10 }')
+        p = self.port(path, self.BODY, {"fn": "f_1000", "offset": 0x10})
+        self.assertTrue(p.at_fits(p.rows[0], p.new_image, 0x1000 + 0x10)[0], "only the measurement can catch this one")
+        self.assertEqual(p.repair(), 1)
+        entry = self.entry(path)
+        self.assertEqual(entry["offset"], 0xC, "back to where its words name the point, not where the entry had it")
+        self.assertIn("name it once", p.wrote[("site", "save.list")][0])
+
+    def test_a_point_on_a_call_is_moved_to_where_the_rows_signature_puts_it(self):
+        """The code at the point itself changed, so its words measure nothing. The signature is the check the core
+        reads there, and the old build says how far the point sat past it: that distance is where the point went."""
+        new = list(self.BODY)
+        new[3] = 0xB9402101      # the point's own instruction rewritten: its words name nothing now
+        entry = {"fn": "f_1000", "offset": 0x14, "signature": "d100c3ff a9017bfd b9402101", "signature_offset": 0x4}
+        text = '{ fn = "f_1000", offset = 0x14, signature = "d100c3ff a9017bfd b9402101", signature_offset = 0x4 }'
+        p = self.port(path := self.table(self, text), new, entry)
+        self.assertEqual(p.repair(), 1)
+        self.assertEqual(self.entry(path)["offset"], 0xC)
+        note = p.wrote[("site", "save.list")][0]
+        self.assertIn("bl", note, "the fault that had to be fixed is named in the report")
+        self.assertIn("signature matches once", note)
+        self.assertEqual(p.point_faults, [])
+
+    def test_a_point_that_cannot_be_moved_is_named_rather_than_left_quiet(self):
+        """Nothing measures the place and the row carries no signature: the entry stays as it is, because taking it
+        back would blame the row for a question only a person can answer, and the report says plainly what is wrong."""
+        new = list(self.BODY)
+        new[3] = 0xB9402101
+        p = self.port(path := self.table(self, '{ fn = "f_1000", offset = 0x14 }', signature=False),
+                      new, {"fn": "f_1000", "offset": 0x14}, signature=False)
+        self.assertEqual(p.repair(), 0)
+        self.assertEqual(self.entry(path)["offset"], 0x14)
+        self.assertEqual(len(p.point_faults), 1)
+        self.assertEqual(p.point_faults[0][:2], ("site", "save.list"))
+        self.assertIn("bl", p.point_faults[0][2])
 
 
 if __name__ == "__main__":

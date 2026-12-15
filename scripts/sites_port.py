@@ -39,6 +39,44 @@ from collections import Counter, defaultdict
 
 WORD = 4
 
+# What kind of instruction a site's point has to sit on, by the row's `at`: the same table the builder reads when it
+# places a hook (builder/crates/sites/src/place.rs, `needs`). A point of another kind resolves nowhere in the lift and
+# stops the build, so a route that moves a point has to keep this true, not just its words.
+FORM_KINDS = {
+    "after": ({"op"}, "a plain instruction"),
+    "replace": ({"op", "bl", "blr"}, "a plain instruction or a call"),
+    "branch": ({"b.cond", "cbz", "tbz"}, "a conditional branch"),
+    "allow": ({"b.cond", "cbz", "tbz"}, "a conditional branch"),
+}
+
+
+def insn_kind(w):
+    """What a word is as the lift calls it: a plain instruction, a call, a branch, a return. Only the kinds a site's
+    form picks between are told apart; anything else is a plain instruction, as it is to the placement check. A word
+    that decodes to nothing (a64 reads it as a trap) is not told apart here: the gate in the builder is the authority
+    for that, and it fails loudly rather than quietly."""
+    if w is None:
+        return None
+    if w & 0xFC000000 == 0x94000000:
+        return "bl"
+    if w & 0xFC000000 == 0x14000000:
+        return "b"
+    if w & 0xFF000010 == 0x54000000:
+        return "b.cond"
+    if w & 0x7E000000 == 0x34000000:
+        return "cbz"
+    if w & 0x7E000000 == 0x36000000:
+        return "tbz"
+    if w & 0xFFFFFC1F == 0xD63F0000:
+        return "blr"
+    if w & 0xFFFFFC1F == 0xD61F0000:
+        return "br"
+    if w & 0xFFFFFC1F == 0xD65F0000:
+        return "ret"
+    if w & 0xFFE0001F == 0xD4000001 or w & 0xFFE00010 == 0xD4200000:
+        return "trap"      # SVC, BRK: the lift reads both as a trap, and a hook does not go after one
+    return "op"
+
 
 # --------------------------------------------------------------------------------
 # an image: the flat memory image a lift wrote, plus what its main module is
@@ -330,6 +368,10 @@ def read_tables(game_dir):
                         "signature": r.get("signature"),
                         "signature_offset": r.get("signature_offset"),
                         "guards": r.get("guards"),
+                        # how the row tells its function from the look-alikes beside it: without this key every
+                        # fingerprint the tables carry is invisible to everything below
+                        "fingerprint": r.get("fingerprint"),
+                        "within": r.get("within"),
                     }
                 )
     return rows
@@ -466,6 +508,8 @@ class Port:
         self.near_miss = {}  # old address -> the best the tool could do, for a person to read
         self.reasons = {}  # old address -> what each try found, so an unplaced row says why
         self.wrote = {}  # (kind, name) -> what its new entry had to restate for that build
+        self.checks_dropped = []  # (kind, name) -> a guard that build's code does not leave
+        self.point_faults = []  # (kind, name, why) -> an entry whose point is not the kind its form hooks
         self.taken_back = []  # (kind, name) -> an entry removed because its checks could not be restated there
         self.fn_set = set(self.new.functions())
         self._sorted = None
@@ -571,10 +615,6 @@ class Port:
         else:
             stages += [(False, True), (True, False)]
         for replay, anchor in stages:
-            # What a stage could not settle is only worth reporting from the last stage: an earlier one knows less,
-            # and its reason would hide what the later routes had to say.
-            self.near_miss.clear()
-            self.reasons.clear()
             for _ in range(24):
                 new = self._once(replay, anchor)
                 grown += new
@@ -602,7 +642,7 @@ class Port:
                         break
                     self.near_miss[old_addr] = f"{why}, but its content does not read the same"
                 if old_addr not in self.data_map:
-                    self.near_miss.setdefault(old_addr, "; ".join(self.reasons.get(old_addr, [])) or "nothing reached it")
+                    self._unplaced(old_addr)
             else:
                 if old_addr in self.fn_map:
                     continue
@@ -611,14 +651,14 @@ class Port:
                     ok, detail = self.shape_of(old_addr, cand)
                     how = why
                     if not ok and not verified:
-                        ok2, detail2 = self.point_shape(old_addr, off or 0, cand, allow_move=bool(off))
+                        ok2, detail2 = self.point_shape(old_addr, off or 0, cand, allow_move=bool(off), row=r)
                         if ok2:
                             ok, detail = True, detail2
                             moved = "its point is at +" in detail2
                             how = why + (" (its point was found by its own words, the body differs: for a person)"
                                          if moved else " (the code at its point matches, the body differs: for a person)")
                             if moved:
-                                shift, _ = self.point_move(old_addr, off, cand, off)
+                                shift, _ = self.point_move(old_addr, off, cand, off, row=r)
                                 self.off_shift[old_addr] = shift
                         else:
                             detail = detail + "; " + detail2
@@ -631,8 +671,16 @@ class Port:
                         break
                     self.near_miss[old_addr] = f"{why}, but its shape does not hold ({detail})"
                 if old_addr not in self.fn_map:
-                    self.near_miss.setdefault(old_addr, "; ".join(self.reasons.get(old_addr, [])) or "nothing reached it")
+                    self._unplaced(old_addr)
         return new
+
+    def _unplaced(self, target):
+        """What to say about a row nothing placed: the first real reason wins, since a later stage that consulted
+        fewer routes would otherwise overwrite it with 'nothing reached it'."""
+        was = self.near_miss.get(target, "")
+        if was and was != "nothing reached it":
+            return
+        self.near_miss[target] = "; ".join(self.reasons.get(target, [])) or "nothing reached it"
 
     def note(self, target, why):
         self.reasons.setdefault(target, []).append(why)
@@ -1229,27 +1277,29 @@ class Port:
             return False, f"{a} against {b} instructions, only {same:.2f} of its words alike"
         return True, f"{a} against {b} instructions, {same:.2f} of its words alike"
 
-    def point_shape(self, old_fn, off, new_fn, allow_move=False):
+    def point_shape(self, old_fn, off, new_fn, allow_move=False, row=None):
         """The code where the hook goes, not the whole body: a hook only ever cares about the words around its
         point, and a patch that added a branch somewhere else leaves those alone."""
         n = 12
         a, b = old_fn + off, new_fn + off
-        ea = self.old.functions().get(old_fn, 0)
-        eb = self.new.functions().get(new_fn, 0)
+        ea = self.old.functions().get(old_fn, 0) * WORD     # the lift counts instructions; an offset is in bytes
+        eb = self.new.functions().get(new_fn, 0) * WORD
         if not ea or not eb or off >= min(ea, eb):
             return False, "its point is outside one of the two"
-        room = min(ea - off, eb - off, n)
+        room = min((ea - off) // WORD, (eb - off) // WORD, n)
         if room < 4:
             return False, f"only {room} words of it sit inside the function in both builds"
         same = self.same_words(a, b, room)
-        if same >= 0.6:
+        if same >= 0.6 and (row is None or self.at_fits(row, self.new_image, b)[0]):
             return True, f"at +{off:#x}, {same:.2f} of {room} words alike"
+        if same >= 0.6:
+            return False, f"at +{off:#x}, {self.at_fits(row, self.new_image, b)[1]}"
         if not allow_move:
             return False, f"at +{off:#x}, only {same:.2f} of {room} words alike"
         # A long function that gained instructions earlier has the same code at another offset, and the row's old
         # offset would then hook a different instruction. `point_move` accepts only a window that is unique, or an
         # aligned window with no rival close behind it.
-        shift, why = self.point_move(old_fn, off, new_fn, off)
+        shift, why = self.point_move(old_fn, off, new_fn, off, row=row)
         if shift:
             return True, f"its point is at +{off + shift:#x} there, not +{off:#x} ({why})"
         return False, f"at +{off:#x}, only {same:.2f} of {room} words alike" + (f"; {why}" if why else "")
@@ -1316,8 +1366,6 @@ class Port:
             return None
         if len(there) == 1:
             return there[0], f"the text it holds, read once in that build's {section}"
-        shifts = sorted(n - o for o, n in list(self.fn_map.items()) + list(self.data_map.items())
-                        if self.old_image.section_at(o) == section)
         if len(here) != len(there) or target not in here:
             self.note(target, f"its text reads {len(there)} times there against {len(here)} here")
             return None
@@ -1334,8 +1382,10 @@ class Port:
                               f" {spread:#x} between them: which one the row is, a person should say")
             return None
         best = there[rank]
-        if shifts and abs((best - target) - sorted(shifts)[len(shifts) // 2]) > 0x4000:
-            self.note(target, "the datums placed in that section put it elsewhere than its text's order does")
+        guess = self.shift_guess(target)
+        if guess is not None and abs((best - target) - (guess - target)) > 0x4000:
+            self.note(target, f"the datums near it moved it elsewhere than its text's order does: they put it at"
+                              f" {guess:#x}, its order puts it at {best:#x}")
             return None
         return best, (f"the text it holds, {rank + 1} of {len(here)} in that build's {section} in the same order as"
                       f" here, all of them moving by {mid:+#x} (within {spread:#x})")
@@ -1527,6 +1577,15 @@ class Port:
                     self.note(old_addr, f"the shift it measured there ({d:+#x}) would put its point outside that function")
                     d = 0
                 keys.append(f"offset = {int(v, 0) + d:#x}" if d else f"offset = {v}")
+            elif k == "point":
+                fixed = self.point_restated(v, new, old_addr)
+                if fixed is None:
+                    notes.append("its point is the call to a function that build does not have: the row waits for a"
+                                 " person")
+                    return None, notes
+                keys.append(f"point = {fixed}")
+                if fixed != v:
+                    notes.append("its point names that build's name of the callee the hook sits after")
             elif k in ("signature", "signature_offset", "guards"):
                 pass  # (rewritten below, from what that build's code actually reads)
             elif k == "fingerprint":
@@ -1543,41 +1602,188 @@ class Port:
                     return None, notes
             else:
                 keys.append(f"{k} = {v}")
+        if not self.is_data(r) and r.get("fingerprint") and not any(k == "fingerprint" for k, _ in entry_items(inner)):
+            carried, why = self.fingerprint_carried(r, new, old_addr)
+            if carried:
+                keys.append(f"fingerprint = {carried}")
+                if why:
+                    notes.append(why)
+            elif why:
+                notes.append(why + ": the row waits for a person")
+                return None, notes
         if not self.is_data(r):
             d = self.off_shift.get(old_addr, 0)
             sig_off = eold.get("signature_offset", r.get("signature_offset") or 0
                                ) + (d if "masked" in self.why_addr.get(old_addr, "") else 0)
             words = parse_signature(eold.get("signature") or r.get("signature") or "")
-            if words and not self.holds_at(new, sig_off, words):
+            pinned = bool(words) and self.holds_at(new, sig_off, words)
+            if words and not pinned:
                 sig = self.entry_signature(new, sig_off, words)
                 if sig:
                     keys.append(f'signature = "{sig}"')
                     if sig_off:
                         keys.append(f"signature_offset = {sig_off:#x}")
+                    pinned = True
                     notes.append(f"its signature there: {sig.split()[0]}.. at +{sig_off:#x}")
                 else:
                     notes.append("its signature does not hold there and no short run of words there names it once")
             guards = eold.get("guards") or r.get("guards") or []
-            changed = []
+            kept, lost, restated = [], [], False
             for g in guards:
                 gw = parse_signature(g.get("signature", ""))
                 at = new + g.get("offset", 0)
-                if not self.holds_at(new, g.get("offset", 0), gw):
-                    moved = self.mask_words(self.new_image.words_at(at, len(gw)), gw)
-                    if moved and all("/" in w for w in moved.split()):
-                        # A guard of one word, whose immediate names a place that moved, states nothing the reader
-                        # can start a search from (signature.rs: one whole word is what the search starts from).
-                        # What sits there changed shape, so a person has to choose the guard point again.
-                        notes.append(f"its guard at +{g.get('offset', 0):#x} reads as a different kind of"
-                                     " instruction there, and no whole word is left to check: the row waits for"
-                                     " a person")
-                        return None, notes
-                    if moved:
-                        changed.append('{ offset = %s, signature = "%s" }' % (f"{g.get('offset', 0):#x}", moved))
-                        notes.append(f"guard at +{g.get('offset', 0):#x} reads differently there")
-            if changed:
-                keys.append("guards = [" + ", ".join(changed) + "]")
+                if self.holds_at(new, g.get("offset", 0), gw):
+                    kept.append('{ offset = %s, signature = "%s" }' % (f"{g.get('offset', 0):#x}", sig_text(gw)))
+                    continue
+                moved = self.mask_words(self.new_image.words_at(at, len(gw)), gw)
+                if moved and all("/" in w for w in moved.split()):
+                    # Every word of the restated guard has an immediate that names a place, so nothing is left that
+                    # the reader could start a search from (signature.rs: one whole word is what the search starts
+                    # from). What sat there changed kind. A place the words still pin keeps its other guards and
+                    # says which one went; a place nothing pins waits for a person.
+                    lost.append(f"+{g.get('offset', 0):#x}")
+                    continue
+                if moved:
+                    kept.append('{ offset = %s, signature = "%s" }' % (f"{g.get('offset', 0):#x}", moved))
+                    restated = True
+                    notes.append(f"guard at +{g.get('offset', 0):#x} reads differently there")
+            if lost:
+                if not pinned or not kept:
+                    notes.append(f"its guard{'s' if len(lost) > 1 else ''} at {', '.join(lost)} read as other kinds of"
+                                 " instruction there and cannot be restated: the row waits for a person")
+                    return None, notes
+                self.checks_dropped.append((r["kind"], r["name"], f"guard at {', '.join(lost)}"))
+                notes.append(f"the entry carries {len(kept)} of the row's {len(guards)} guards: the one at"
+                             f" {', '.join(lost)} checks nothing there, and a person should choose that point again")
+            if kept and (lost or restated):
+                keys.append("guards = [" + ", ".join(kept) + "]")
         return keys, notes
+
+    FN_NAME = re.compile(r"f_([0-9a-f]{6,})")
+
+    def call_replay(self, old_fn, old_target):
+        """What a call reaches in the other build: the call at the same instruction of the function that call's
+        owner was placed at. A table can name a function that has no row of its own - a fingerprint asks who calls
+        one (`f_80addea0`), a point sits after a call to another (`f_80733620`) - and such a name only means
+        anything in the build that wrote it. The function doing the calling has a row and is placed, so its call
+        sites say which function the callee became: the same instruction index, a function that build lifts, of a
+        like size, and the same answer from every site that reached it."""
+        moved = self.fn_map.get(old_fn)
+        if moved is None:
+            return None
+        sites = [pc for t, pc in self.old.calls_out(old_fn) if t == old_target]
+        if not sites:
+            return None
+        hits = {self.new.at("calls", moved, moved + (pc - old_fn)) for pc in sites}
+        hits.discard(None)
+        if len(hits) != 1:
+            return None
+        there = hits.pop()
+        insns_old = self.old.functions().get(old_target) or 0
+        insns_new = self.new.functions().get(there) or 0
+        if not insns_new or not insns_old or not 0.6 * insns_old <= insns_new <= 1.6 * insns_old:
+            return None
+        return there
+
+    def unrowed_name(self, name):
+        """A name of the lift's own (`f_80addea0`) that this build does not have: the table carried it for a
+        function with no row of its own, so nothing places it and its name means nothing in another build."""
+        if not isinstance(name, str):
+            return None
+        m = self.FN_NAME.fullmatch(name)
+        if not m or self.new.functions().get(int(m.group(1), 16)):
+            return None
+        return name
+
+    def point_restated(self, inner, new_fn, old_fn):
+        """A point named by the call the hook sits after. The callee's name belongs to the build the row was written
+        against, so the entry has to name this build's function: the reader looks for that call inside the function
+        the entry names (table.rs: a point may be the call to a function, with a shift from it)."""
+        m = self.FN_NAME.search(inner)
+        if not m:
+            return inner
+        addr = int(m.group(1), 16)
+        if self.new.functions().get(addr):
+            return inner  # already a name this build lifts
+        moved = self.point_callee(addr, new_fn, old_fn)
+        if moved is None:
+            return None
+        return inner[:m.start(1)] + f"{moved:x}" + inner[m.end(1):]
+
+    def callee_counterpart(self, old_callee, new_caller):
+        """What an unnamed callee became in the other build. The table can lean on a function that has no row of
+        its own, and nothing places such a function directly. Three things have to agree: its own opening words,
+        read as instructions rather than as places, are that build's code at exactly one function of a like size;
+        no other function there comes close to matching them; and the caller that does have a row, and is placed,
+        calls the answer."""
+        insns = self.old.functions().get(old_callee)
+        if not insns:
+            return None
+        scored = sorted(((self.same_words(old_callee, entry, 12), entry)
+                         for entry, there in self.new.functions().items()
+                         if 0.75 * insns <= there <= 1.35 * insns), reverse=True)
+        if not scored:
+            return None
+        best, where = scored[0]
+        if best < 0.95 or (len(scored) > 1 and best - scored[1][0] < 0.10):
+            return None
+        if not any(t == where for t, _ in self.new.calls_out(new_caller)):
+            return None
+        return where
+
+    def point_callee(self, addr, new_fn, old_fn):
+        """The new build's function a point's call went to: placed as a row if it has one, and otherwise reached
+        from the function the point sits in, which is placed."""
+        moved = self.fn_map.get(addr)
+        if moved is not None and any(t == moved for t, _ in self.new.calls_out(new_fn)):
+            return moved
+        return self.call_replay(old_fn, addr) or self.callee_counterpart(addr, new_fn)
+
+    def fingerprint_carried(self, r, new_fn, old_addr):
+        """A row's fingerprint as this build has to state it. Its `calls` may name functions by the per-build names
+        the lift gives them (`f_80addea0`), which do not exist in another build: the fingerprint then finds nothing
+        in the module and the site does not resolve, entry or no entry. Every such name is carried across through the
+        same placing the row itself rests on, and only if that build's function really calls the same callee."""
+        fp = r.get("fingerprint")
+        if not isinstance(fp, dict):
+            return None, None
+        parts, notes = [], []
+        calls = []
+        for name in fp.get("calls", []):
+            m = self.FN_NAME.fullmatch(name)
+            if not m or self.new.functions().get(int(m.group(1), 16)):
+                calls.append(f'"{name}"')
+                continue
+            moved = self.fn_map.get(int(m.group(1), 16))
+            if moved is None:
+                moved = self.call_replay(old_addr, int(m.group(1), 16)) or self.callee_counterpart(
+                    int(m.group(1), 16), new_fn)
+            if moved is None:
+                return None, f"its fingerprint asks who calls {name}, and nothing placed that function there"
+            if not any(t == moved for t, _ in self.new.calls_out(new_fn)):
+                return None, (f"its fingerprint asks who calls {name}, which is f_{moved:x} there, but the function"
+                              f" the entry names does not call it")
+            calls.append(f'"f_{moved:x}"')
+            notes.append(f"its fingerprint's callee, named as that build's f_{moved:x}")
+        if calls:
+            parts.append("calls = [" + ", ".join(calls) + "]")
+        if "strings" in fp:
+            parts.append("strings = [" + ", ".join(f'"{x}"' for x in fp["strings"]) + "]")
+        if "words" in fp and not self.fingerprint_at(new_fn, f'words = "{fp["words"]}"'):
+            return None, "its fingerprint's words no longer read in the function the entry names"
+        for other in ("words", "blocks"):
+            if other in fp:
+                parts.append(f"{other} = {as_toml(fp[other])}")
+        if "size" in fp:
+            lo, hi = fp["size"]
+            insns = self.new.functions().get(new_fn, 0)
+            if lo <= insns <= hi:
+                parts.append(f"size = [{lo}, {hi}]")
+            else:
+                pad = max(hi - lo, 8) // 2
+                parts.append(f"size = [{max(1, insns - pad)}, {insns + pad}]")
+                notes.append(f"its size band from that build's function of {insns} instructions")
+        return "{ " + ", ".join(parts) + " }", ("; ".join(notes) or None)
 
     def fingerprint_restated(self, old_addr, new_fn, inner):
         """A fingerprint's words as that build has them. A fingerprint is the row's way of telling this function from
@@ -1647,20 +1853,61 @@ class Port:
         hits = self.new_image.find_sequence(words, limit=2, lo=new_lo, hi=new_hi)
         return hits[0] if len(hits) == 1 else None
 
-    def point_move(self, old_fn, old_off, new_fn, off_there):
+    def at_fits(self, row, img, pc):
+        """Whether the instruction at `pc` is the kind the row's form hooks: the same check the builder makes when it
+        places a hook (place.rs `needs`). A point of another kind resolves nowhere in the lift and stops the build, so
+        no route here may write one, and an entry already holding one needs its point moved."""
+        want = FORM_KINDS.get(row.get("at") or "")
+        if not want:
+            return True, ""
+        got = insn_kind(img.word(pc))
+        if got in want[0]:
+            return True, ""
+        return False, (f'what sits where its entry puts the point is a {got}, and at = "{row["at"]}" goes at '
+                       f"{want[1]}")
+
+    def point_from_signature(self, row, new_fn):
+        """Where an entry's point has to sit, measured from the row's own signature. The signature is the check the
+        core reads there, and the old build says how far the point sat from where that signature matches; when the
+        signature matches once inside the function this build names, the same distance says where the point went. This
+        is what settles a point that sits on the wrong kind of instruction, where the entry as it stands resolves
+        nowhere in the lift."""
+        e_old = row["builds"].get(self.old_build, {})
+        e_new = row["builds"].get(self.new_build, {})
+        old_off = e_old.get("offset", 0)
+        if not old_off:
+            return None, "its point is that function's first instruction"
+        sig = parse_signature(e_new.get("signature") or e_old.get("signature") or row.get("signature") or "")
+        if not sig:
+            return None, "the row carries no signature to measure from"
+        sig_off = e_new.get("signature_offset", e_old.get("signature_offset", row.get("signature_offset", 0)))
+        room = self.new.functions().get(new_fn, 0)
+        if not room:
+            return None, "that build does not lift a function there"
+        hits = self.new_image.find_sequence(sig, limit=2, lo=new_fn, hi=new_fn + room * WORD)
+        if len(hits) != 1:
+            return None, "its signature matches twice or more in that function, so it says nothing about a point"
+        want = hits[0] + (old_off - sig_off) - new_fn
+        if not 0 <= want < room * WORD:
+            return None, "the point that distance past its signature falls outside that function"
+        return want, (f"its signature matches once at +{hits[0] - new_fn:#x} there, and its point sat "
+                      f"{old_off - sig_off:+#x} past it")
+
+    def point_move(self, old_fn, old_off, new_fn, off_there, row=None):
         """Where a point's own code sits in the function the entry names there. First the strong test (a window of
         masked words that occurs once in the whole module); where no masked sequence can match, because the update
         also changed offsets inside instructions, the aligned test. A point that neither settles keeps the entry it
         has and waits for a person."""
         shift, words = self.point_shift(old_fn, old_off, new_fn)
-        if shift:
+        if shift and (row is None or self.at_fits(row, self.new_image, new_fn + old_off + shift)[0]):
             return shift, f"{words} of its words name it once"
         if not old_off:
             return 0, ""       # (the point is the function's first instruction: there is no offset to move)
         here = self.same_words(old_fn + old_off, new_fn + off_there, 20)
-        if here >= 0.6:
-            return 0, ""       # (the point already reads the same there: nothing moved)
-        pc, why = self.point_align(old_fn, old_off, new_fn, new_fn + off_there, here)
+        fits = row is None or self.at_fits(row, self.new_image, new_fn + off_there)[0]
+        if here >= 0.6 and fits:
+            return 0, ""       # (the point already reads the same there, and is the kind the form hooks)
+        pc, why = self.point_align(old_fn, old_off, new_fn, new_fn + off_there, here, row=row)
         if pc is None:
             return 0, why
         return pc - (new_fn + off_there), why
@@ -1692,7 +1939,7 @@ class Port:
                     return d, n
         return 0, 0
 
-    def point_align(self, old_fn, old_off, new_fn, current, here):
+    def point_align(self, old_fn, old_off, new_fn, current, here, row=None):
         """Whether to move an entry's point along inside the other build's function, and to where.
 
         A patch that inserted instructions in the middle of a long function moved the point's code along inside it,
@@ -1704,7 +1951,8 @@ class Port:
         span = 10
         n = 2 * span + 1
         want = self.old_image.words_at(old_fn + old_off - span * WORD, n)
-        if len(want) < n:
+        if len(want) < n or old_off < span * WORD:
+            # a window that would start before the function's first instruction reads another function's code
             return None, "too near the start of its function to take a window of its point"
         if here >= 0.6:
             return None, f"its point reads {here:.2f} alike where the entry puts it: the code there changed, it did not move"
@@ -1716,6 +1964,15 @@ class Port:
         got_sh = [self.shape(w) for w in got]
         scores = [sum(1 for k in range(n) if want[k] == got[i + k] or want_sh[k] == got_sh[i + k]) / n
                   for i in range(insns - n + 1)]
+        if row is not None:
+            # a place that reads alike is still not an answer if the instruction there is not the kind the row's form
+            # hooks: the builder would refuse it, and the build would stop
+            fitting = {i for i in range(len(scores))
+                       if self.at_fits(row, self.new_image, new_fn + (i + span) * WORD)[0]}
+            if not fitting:
+                return None, ("no place in that function that reads like its point sits on the kind of instruction "
+                              f'its form hooks (at = "{row["at"]}")')
+            scores = [s if i in fitting else 0.0 for i, s in enumerate(scores)]
         best = max(range(len(scores)), key=lambda i: scores[i])
         top = scores[best]
         runner_up = max([s for i, s in enumerate(scores) if abs(i - best) > span] or [0.0])
@@ -1740,6 +1997,7 @@ class Port:
                 continue
             old_addr, old_off, _ = point_of(r, self.old_build)
             new_fn, new_off, _ = point_of(r, self.new_build)
+            old_off, new_off = old_off or 0, new_off or 0
             if not old_addr or not new_fn:
                 continue
             if old_off == 0 or r.get("at") == "entry" or "point" in r["builds"].get(self.old_build, {}):
@@ -1747,16 +2005,28 @@ class Port:
                 # offset to move, and a row whose entry reads differently is a question about the function, not its offset
                 continue
             window = 20
-            here = max(
-                self.same_words(old_addr + old_off, new_fn + new_off, window),
-                self.same_words(max(old_addr, old_addr + old_off - window * WORD),
-                                max(new_fn, new_fn + new_off - window * WORD), window),
-            )
-            if here >= 0.9:
+            here = self.same_words(old_addr + old_off, new_fn + new_off, window)
+            # and the same window taken a few words before each point, so that both sides are measured over the same
+            # distance from their point: clamping each side on its own compares two places that are not the same
+            # distance apart, which reads high and hides a point that sits where it should not
+            back = min(window, old_off // WORD, new_off // WORD)
+            if back:
+                here = max(here, self.same_words(old_addr + old_off - back * WORD,
+                                                 new_fn + new_off - back * WORD, back + window))
+            fits, kind_why = self.at_fits(r, self.new_image, new_fn + new_off)
+            if here >= 0.9 and fits:
                 continue
-            pc, why = self.point_align(old_addr, old_off, new_fn, new_fn + new_off, here)
+            if not fits:
+                # the point sits on an instruction this form cannot hook, so the build stops on the entry as it
+                # stands: the row's own signature says where that code is now, and a person can check the distance
+                want, why2 = self.point_from_signature(r, new_fn)
+                if want is not None and self.at_fits(r, self.new_image, new_fn + want)[0]:
+                    need[(r["kind"], r["name"])] = (r, want, here, kind_why + "; " + why2)
+                    continue
+            pc, why = self.point_align(old_addr, old_off, new_fn, new_fn + new_off, here, row=r)
             if pc is None:
-                self.near_miss[old_addr] = f"where the entry puts its point, {here:.2f} of its words read alike; {why}"
+                self.near_miss[old_addr] = (f"where the entry puts its point, {here:.2f} of its words read alike"
+                                            + ("" if fits else f"; {kind_why}") + f"; {why}")
                 continue
             if abs(pc - (new_fn + new_off)) < WORD:
                 continue
@@ -1841,8 +2111,34 @@ class Port:
             bad_guards = [g for g in guards if not self.holds_at(fn, g.get("offset", 0), parse_signature(g.get("signature", "")))]
             old_fn, old_off, _ = point_of(r, self.old_build)
             shift, words = self.point_shift(old_fn, old_off, fn)
-            if bad_sig or bad_guards or shift:
-                need[(r["kind"], r["name"])] = (r, fn, off, bad_sig, bad_guards, need_words, shift, words, old_off)
+            # The measured place is what the point's own words say, so it wins over whatever number the entry happens
+            # to carry: a measurement that says "the old offset, here" is an answer, not a reason to leave the line
+            # alone, and an entry whose offset was set by another route can sit on the wrong instruction entirely.
+            off_there = e.get("offset", 0)
+            room = self.new.functions().get(fn, 0) * WORD
+            want_off, measured, off_note = (old_off or 0) + shift, bool(words) and bool(old_off), ""
+            if "point" in e:
+                measured = False      # (the point names a call to sit after; there is no offset to measure)
+            if not (0 <= want_off < room):
+                measured = False
+            fits, kind_why = self.at_fits(r, self.new_image, fn + off_there)
+            if not fits:
+                # the entry puts its point on an instruction this form cannot hook: the build would stop on it. The
+                # row's own signature, matched once in that function, says where the code around the point went.
+                sig_off, sig_why = self.point_from_signature(r, fn)
+                if sig_off is not None and self.at_fits(r, self.new_image, fn + sig_off)[0]:
+                    want_off, measured, off_note = sig_off, True, f"{kind_why}; {sig_why}"
+            bad_off = measured and want_off != off_there
+            if not fits and not bad_off and "point" not in e:
+                self.point_faults.append((r["kind"], r["name"], kind_why))
+            # A point can be named by the call it sits after, and a fingerprint by who calls a function. Both name
+            # that function by the lift's per-build name, which another build does not have: the row then resolves
+            # nowhere, entry or no entry, until the entry carries this build's name for the same function.
+            bad_point = self.unrowed_name((e.get("point") or {}).get("call") if isinstance(e.get("point"), dict) else None)
+            bad_fp = [n for n in (r.get("fingerprint") or {}).get("calls", []) if self.unrowed_name(n)]
+            if bad_sig or bad_guards or shift or bad_off or bad_point or bad_fp:
+                need[(r["kind"], r["name"])] = (r, fn, off, bad_sig, bad_guards, need_words, shift, words, old_off,
+                                                bad_point, bad_fp, old_fn, bad_off, want_off, off_there, off_note)
         done = 0
         for path in sorted({n[0]["file"] for n in need.values()}):
             with open(path) as handle:
@@ -1854,22 +2150,35 @@ class Port:
                     current = (m.group(1), self._name_after(lines, i))
                 b = BUILD_LINE.match(line.rstrip("\n"))
                 if b and b.group(1) == self.new_build and current in need:
-                    r, fn, off, bad_sig, bad_guards, need_words, shift, words, old_off = need.pop(current)
+                    (r, fn, off, bad_sig, bad_guards, need_words, shift, words, old_off, bad_point, bad_fp,
+                     old_fn, bad_off, want_off, off_there, off_note) = need.pop(current)
                     keys, notes = [], []
                     for k, v in entry_items(b.group(2)):
-                        if k == "offset" and shift:
+                        if k == "offset" and (shift or bad_off):
                             # the shift was measured from what the old build's row says, so it belongs on that
                             # number, not on an offset another route may already have moved
-                            want = old_off + shift
+                            want = want_off
                             if not 0 <= want < self.new.functions().get(fn, 0) * WORD:
                                 notes.append(f"the point it measured ({shift:+#x}) would sit outside that function: left as it was")
                             else:
                                 keys.append(f"offset = {want:#x}")
-                                notes.append(f"its point {shift:+#x} further into that function there ({words} of its words name it once)")
+                                notes.append(off_note or (f"its point sits at +{want:#x} there, where {words} of its"
+                                                          " words name it once"
+                                                          + (f", not +{off_there:#x} where the entry put it"
+                                                             if off_there != want else "")))
                         elif bad_sig and k in ("signature", "signature_offset"):
                             continue   # (restated below, from what that build reads there)
                         elif bad_guards and k == "guards":
                             continue
+                        elif k == "point" and bad_point:
+                            fixed = self.point_restated(v, fn, old_fn)
+                            if fixed is None:
+                                keys.append(f"{k} = {v}")
+                                notes.append(f"its point is the call to {bad_point}, which that build does not have"
+                                             " under any name this tool can reach: the row waits for a person")
+                            else:
+                                keys.append(f"point = {fixed}")
+                                notes.append("its point names that build's name of the callee the hook sits after")
                         else:
                             keys.append(f"{k} = {v}")
                     if bad_sig:
@@ -1891,15 +2200,52 @@ class Port:
                             self.taken_back.append((r["kind"], r["name"]))
                             i += 1
                             continue
-                    moved = []
+                    moved, lost = [], []
                     for g in bad_guards:
                         gw = parse_signature(g.get("signature", ""))
                         text = self.mask_words(self.new_image.words_at(fn + g.get("offset", 0), len(gw)), gw)
+                        if text and all("/" in w for w in text.split()):
+                            # Nothing whole is left in the restated check, and the reader searches from a whole word
+                            # (signature.rs), so that guard says nothing here: it comes out and a person re-picks it.
+                            lost.append(f"+{g.get('offset', 0):#x}")
+                            continue
                         if text:
                             moved.append('{ offset = %s, signature = "%s" }' % (f"{g.get('offset', 0):#x}", text))
                             notes.append(f"guard at +{g.get('offset', 0):#x} restated from that build")
-                    if moved:
-                        keys.append("guards = [" + ", ".join(moved) + "]")
+                    if lost:
+                        pinned = any(k == "signature" for k in keys) or not bad_sig
+                        if not pinned or not moved:
+                            old_fn, _, _ = point_of(r, self.old_build)
+                            self.near_miss.setdefault(
+                                old_fn, f"its guard at {', '.join(lost)} reads as another kind of instruction there and"
+                                        " cannot be restated with a whole word in it: the row is left as it is")
+                            out.append(line)
+                            i += 1
+                            continue
+                        self.checks_dropped.append((r["kind"], r["name"], f"guard at {', '.join(lost)}"))
+                        notes.append(f"the entry carries {len(moved)} of its guards; the one at {', '.join(lost)}"
+                                     " checks nothing there")
+                    if moved or lost:
+                        # The entry's guard list replaces the row's, so it has to carry all of them: the ones that
+                        # still read as written, the ones restated, and none of the ones this build's code emptied.
+                        by_off = {}
+                        for g in (r["builds"][self.new_build].get("guards") or r.get("guards") or []):
+                            by_off[g.get("offset", 0)] = '{ offset = %s, signature = "%s" }' % (
+                                f"{g.get('offset', 0):#x}", sig_text(parse_signature(g.get("signature", ""))))
+                        for off_g in (int(t.split("offset = ")[1].split(",")[0], 0) for t in moved):
+                            by_off[off_g] = next(t for t in moved if f"offset = {off_g:#x}" in t)
+                        for g in bad_guards:
+                            if f"+{g.get('offset', 0):#x}" in lost:
+                                by_off.pop(g.get("offset", 0), None)
+                        keys.append("guards = [" + ", ".join(by_off[o] for o in sorted(by_off)) + "]")
+                    if bad_fp and not any(k == "fingerprint" for k, _ in entry_items(b.group(2))):
+                        carried, why = self.fingerprint_carried(r, fn, old_fn)
+                        if carried:
+                            keys.append(f"fingerprint = {carried}")
+                            notes.append(why or "its fingerprint, with that build's names for the functions it names")
+                        else:
+                            notes.append((why or "its fingerprint cannot be carried")
+                                         + ": the entry is left as it is, and the row waits for a person")
                     if keys and not self.keys_sane(fn, keys):
                         old_fn, _, _ = point_of(r, self.old_build)
                         self.near_miss.setdefault(old_fn, "what this tool would write puts one of its offsets outside the"
@@ -1990,8 +2336,9 @@ class Port:
                 lines.append(f"  {kind:8s} {name}")
         stale = []
         for r in self.rows:
-            gone = [n for n in re.findall(r'"(f_[0-9a-f]{6,})"', r.get("fingerprint") or "")
-                    if int(n[2:], 16) not in self.new.functions()]
+            fp = r.get("fingerprint")
+            named = fp.get("calls", []) if isinstance(fp, dict) else re.findall(r'"(f_[0-9a-f]{6,})"', fp or "")
+            gone = [n for n in named if n.startswith("f_") and int(n[2:], 16) not in self.new.functions()]
             if gone:
                 stale.append((r["kind"], r["name"], gone))
         if stale:
@@ -1999,6 +2346,11 @@ class Port:
                           " with no entry would have these rewritten by hand"]
             for kind, name, gone in sorted(stale):
                 lines.append(f"  {kind:8s} {name:42s} {', '.join(gone)}")
+        if self.point_faults:
+            lines += ["", "an entry whose point sits on an instruction its form cannot hook: the build stops there,"
+                          " and nothing measured says where the point went"]
+            for kind, name, why in sorted(self.point_faults):
+                lines.append(f"  {kind:8s} {name:42s} {why}")
         if self.wrote:
             lines += ["", "what a written entry had to restate for that build"]
             for (kind, name), notes in sorted(self.wrote.items()):

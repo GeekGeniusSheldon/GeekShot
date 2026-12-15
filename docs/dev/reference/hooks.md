@@ -788,8 +788,11 @@ new build's code does not read the same way.
    replayed at the same instruction of a caller already placed; its [fingerprint](#fingerprints); the table that names
    its address, aligned by the slots whose functions are already placed, or by matching those slots' functions to the new
    build one for one; a run of look-alike functions, aligned member by member; its opening words; the strings it reads.
-   `scripts/sites_port.py` does that pass over the two images and their code indexes, writes each row's entry, and says
-   what every entry rests on and what it could not settle.
+   A [named location](#named-locations) that holds data is placed by what it holds: text found in the same part of the
+   new image, and where a section repeats the same text, the rank it has among those repeats if the two builds repeat it
+   the same number of times in the same order; a run of pointers by the distances between the places it points at, since
+   each of those moved on its own. `scripts/sites_port.py` does that pass over the two images and their code indexes,
+   writes each row's entry, and says what every entry rests on and what it could not settle.
 4. An entry does not switch a row's checks off. The row's `signature` is still read at the place the entry names, at the
    row's `signature_offset` unless the entry gives its own, and its `guards` at theirs. Where the new build reads other
    words there, the entry states that build's own, masked as the row masks them and no longer than finds the place once
@@ -801,7 +804,17 @@ new build's code does not read the same way.
    the core reads the row's keys and the entry's as one, and asks that one of `signature`, `within` or `fingerprint`
    be there. Its `calls` name sites, which every build resolves for itself, so they carry; its `words` are restated
    from that build at the same part of the function. A fingerprint that names functions by their per-build names
-   (`f_80addb90`) is only good while an entry names the place; for a build with no entry, a person rewrites it.
+   (`f_80addb90`) is only good while an entry names the place; for a build with no entry, a person rewrites it. When
+   the fingerprint, or a `point`, names a function that has no row of its own, nothing places that function, so the
+   entry carries that build's name for it only where three things agree: the function's own opening words, read as
+   instructions, are that build's at exactly one function of a like size; nothing else there comes close; and the
+   caller that does have a row calls the answer. Otherwise the row waits, because a wrong callee hooks a different
+   function quietly.
+   A guard whose point changed kind can restate itself as nothing but masked immediates, and a fully masked signature
+   is not something the reader can search from (`game/crates/site-table/src/signature.rs`: one whole word
+   is what the search starts from). Where the place is still pinned by words, the entry keeps the guards that do read and
+   leaves that one out, and the tool names it: a person chooses the point again when the row is next read. Where nothing
+   pins the place, the row gets no entry.
 5. A point can sit further into a long function in the new build than in the old one, because the update inserted
    instructions earlier in that function. The entry's `offset` carries the difference; where the row's own signature does
    not say how far, the point's own words do (the same window, masked, found once in each build, or once in each of the
