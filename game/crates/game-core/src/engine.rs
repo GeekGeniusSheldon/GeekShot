@@ -693,6 +693,10 @@ mod coverage {
 
     #[test]
     fn every_outcome_site_has_its_engine_callback() {
+        // (on a build the layouts were read for: a module whose build nobody read installs no callback at all — the
+        //  cloth kernels, game/crates/cloth/src/layout.rs — and their absence there is the gate working, not a site
+        //  left without an owner, which is what this test is for)
+        host_sys::fake::set_build("test", crate::layout::BUILDS[0]);
         let installed: Vec<&str> = callbacks().iter().map(|c| c.site).collect();
         for site in SiteId::all().filter(|s| s.is_outcome()) {
             if MOD_OUTCOME_SITES.contains(&site.name()) {
