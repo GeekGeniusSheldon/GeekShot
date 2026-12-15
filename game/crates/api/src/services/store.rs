@@ -270,17 +270,11 @@ impl SettingsApi for Services {
             J::Null => None,
             J::Array(a) => Some(
                 a.iter()
-                    .map(|h| match h.as_str() {
-                        Some(t)
-                            if t.len() <= crate::manifest::setting::HELP_MAX
-                                && !t.bytes().any(|c| c < 0x20 || c == 0x7f) =>
-                        {
-                            Ok(t.to_owned())
-                        }
-                        _ => Err(ApiError::argument(format!(
-                            "setHints(\"{id}\"): a hint is text of at most {} bytes, with no control character",
-                            crate::manifest::setting::HELP_MAX
-                        ))),
+                    // (each checked as mod.toml's hints are, by the settings: Settings::script_set_hints)
+                    .map(|h| {
+                        h.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| ApiError::argument(format!("setHints(\"{id}\"): a list of texts, or null")))
                     })
                     .collect::<ApiResult<Vec<String>>>()?,
             ),
@@ -391,6 +385,19 @@ mod tests {
         let mut host = Host(HeapCounter::new(1 << 20));
         let mut cx = CallCx::on_main(&main, &me, &mut host);
         f(s, &mut cx)
+    }
+
+    /// `setHints` takes the hints `mod.toml` takes: a line break kept (the help box shows it), any other control
+    /// character refused.
+    #[test]
+    fn set_hints_takes_line_breaks_and_no_other_control_character() {
+        let s = services(&Arc::new(MemDisk::new()), &[("a/hints", "shared", "")]);
+        let hints = |t: &str| Json::parse(&serde_json::to_string(&[t]).unwrap()).unwrap();
+        let e = call(&s, "a/hints", |s, cx| SettingsApi::set_hints(s, cx, "speed", &hints("a\u{7}b"))).unwrap_err();
+        assert_eq!(e.class, ErrorClass::Argument, "{e:?}");
+        // (a line break passes the text's check: what refuses it here is the setting, which this mod does not declare)
+        let e = call(&s, "a/hints", |s, cx| SettingsApi::set_hints(s, cx, "speed", &hints("a\nb"))).unwrap_err();
+        assert_eq!(e.class, ErrorClass::UnknownName, "{e:?}");
     }
 
     #[test]

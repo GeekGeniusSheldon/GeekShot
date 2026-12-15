@@ -120,12 +120,12 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 |---|---|---|---|---|
 | `$schema` | string | no | none | The manifest's JSON Schema, for your editor (above). Longshot ignores it |
 | `id` | string | yes | | The mod's id, `owner/name` ([Ids](#ids)) |
-| `name` | string | yes | | The name players see: 1 to 128 bytes, no control characters. The Mods tab, its restart question, the permission prompt, your windows' title bars and the mod inspector show it; the id only where two mods have the same name, and beside the name on your mod's page |
-| `author` | string | no | none | Who made it, as the Mods tab shows it: 1 to 128 bytes, no control characters |
+| `name` | string | yes | | The name players see: one line of 1 to 128 bytes, no line break or other control character. The Mods tab, its restart question, the permission prompt, your windows' title bars and the mod inspector show it; the id only where two mods have the same name, and beside the name on your mod's page |
+| `author` | string | no | none | Who made it, as the Mods tab shows it: one line of 1 to 128 bytes, no line break or other control character |
 | `version` | string | yes | | This release's version, `major.minor.patch` ([Versions](#versions)) |
-| `license` | string | no | none | The licence, ideally an SPDX id (`MIT`, `GPL-3.0-or-later`). 1 to 128 bytes. The portal requires it |
+| `license` | string | no | none | The licence, ideally an SPDX id (`MIT`, `GPL-3.0-or-later`): one line of 1 to 128 bytes, no line break or other control character. The portal requires it |
 | `api` | string | with `runtime` or `sites` | none | The Modding API version the mod was written for, `major.minor` (`"0.3"`) |
-| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes, no control characters): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
+| `description` | string | no | none | What the mod does, a sentence or two (1 to 1024 bytes; [line breaks](#line-breaks) start a new line, no other control character): the launcher shows it when the mod is selected, and a mods index copies it into its entry. Longshot's built-in mods each have one |
 | `sourceCode` | string | no | none | Where the mod's source can be read: an `https://` web address (its folder in a repository, or its own repository), at most 1024 bytes, no spaces. The launcher links to it beside the licence, and a mods index copies it into its entry |
 | `icon` | string | no | none | The mod's icon, a PNG or JPEG inside the mod (`"media/icon.png"`) ([the mod's listing](#the-mods-listing)) |
 | `images` | array of strings | no | `[]` | Pictures of the mod, at most 8, each a PNG or JPEG inside the mod; the first one is its cover ([the mod's listing](#the-mods-listing)) |
@@ -190,6 +190,47 @@ starting with `.`, not a test), each picture a PNG or JPEG by its first bytes wi
 Markdown UTF-8. These files ship with the mod like any other, so they count in its content hash. Put them where you like;
 a `media/` folder keeps them together. The builder gives them to the launcher as files on the PC
 ([mod tools](tools.md#the-results-a-launcher-reads)), so the launcher shows them offline.
+
+## Line breaks
+
+Text that is shown as paragraphs may have line breaks: the `description`, and a setting's `help`, `hints` (an option
+table's `hint` too) and `lockedBy`'s `why` ([settings](settings.md)). Write one as `\n` in a `"..."` string, or break
+the line inside a `"""` (or `'''`) string; a blank line starts a new paragraph. A `\r\n` counts as one line break. In
+a `'...'` or `'''...'''` string a `\n` is not a line break: TOML keeps the backslash and the `n`, and the menu shows
+them.
+
+```toml
+description = """
+Draws Link's hearts in a corner of the screen.
+
+Hearts lost since the game started are shown in grey."""
+```
+
+Everything else is **one line**: the `name`, `author` and `license`, and a setting's `label`, its options and its
+headings. A line break in one of them refuses the manifest, saying which field is one line: the menu shows these on a
+single line and would cut the text after its first line. To keep any long text tidy in your file without a line
+break, end each line with a backslash inside a `"""` string (not a `'''` one): TOML joins the lines, so they become
+one.
+
+```toml
+help = """
+Changes how fast Link swims. \
+Higher is faster."""   # "Changes how fast Link swims. Higher is faster."
+```
+
+No text may have another ASCII control character: none of U+0000 to U+001F but the line break (a tab, an escape), nor
+U+007F. A mods index is stricter about a `description`: it refuses every Unicode control character, U+0080 to U+009F
+too.
+
+Longshot before this rule refuses any line break, so a mod that uses them does not load on an older build. Give it a
+[`longshot >=`](#dependencies) dependency on the first release that has the rule: where a mods index lists an older
+release of the mod too, an older Longshot installs that one instead (a nightly or a build of a checkout from before the
+rule counts as newer than every release, and still refuses it). A mod shared straight from its git repository has no
+such way back: an older builder reads the `mod.toml` of the default branch before its tags, and refuses the whole
+source. Keep line breaks off that branch until the players you share it with have a Longshot with the rule.
+
+For now the Longshot mods index leaves out a release whose `description` has a line break: keep that one on one line in
+a mod you submit there, and put paragraphs in its [`longDescription`](#the-mods-listing).
 
 ## Ids
 

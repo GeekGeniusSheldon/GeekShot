@@ -305,6 +305,15 @@ pub(crate) fn text_ok(s: &str, max: usize) -> bool {
     !s.is_empty() && setting_text_ok(s, max)
 }
 
+/// Text shown as paragraphs (a help, a hint, a lock's reason, a mod's description) as it is kept: each `\r\n` one line
+/// break (`\n`), at most `max` bytes, and no control character but the line break (the empty text too); `None` when
+/// not. One line of text (a name, a label, an option) is [`text_ok`]'s: the menu shows it on one line, cut after its
+/// first.
+pub(crate) fn para_text(s: &str, max: usize) -> Option<String> {
+    let s = s.replace("\r\n", "\n");
+    (s.len() <= max && !s.bytes().any(|c| (c < 0x20 && c != b'\n') || c == 0x7f)).then_some(s)
+}
+
 /// Whether `v` is one of `s`'s values; why not when it is not.
 pub fn value_ok(s: &SettingSpec, v: &J) -> Result<(), String> {
     let g = |x: f64| json::printf_g(x, 6);
@@ -570,6 +579,23 @@ impl Fields<'_> {
         self.text(field, |s| text_ok(s, max), || format!("\"{field}\" is text of 1 to {max} bytes"))
     }
 
+    /// Text shown as paragraphs, of 1 to `max` bytes as [`para_text`] keeps it; `why` otherwise.
+    fn para(&self, field: &str, max: usize, why: impl Fn() -> String) -> Result<Option<String>, String> {
+        match self.get(field) {
+            None => Ok(None),
+            Some(J::String(s)) => para_text(s, max).filter(|t| !t.is_empty()).map(Some).ok_or_else(why),
+            Some(_) => Err(why()),
+        }
+    }
+
+    /// A list of texts shown as paragraphs, each of at most `max` bytes as [`para_text`] keeps it; `why` otherwise.
+    fn paras(&self, field: &str, max: usize, why: impl Fn() -> String) -> Result<Vec<String>, String> {
+        let Some(list) = self.get(field).map(|v| v.as_array().ok_or_else(&why)).transpose()? else {
+            return Ok(Vec::new());
+        };
+        list.iter().map(|v| v.as_str().and_then(|s| para_text(s, max)).ok_or_else(&why)).collect()
+    }
+
     /// A list of strings, each one `ok` takes; `why` otherwise.
     fn texts(&self, field: &str, ok: impl Fn(&str) -> bool, why: impl Fn() -> String) -> Result<Vec<String>, String> {
         let Some(list) = self.get(field).map(|v| v.as_array().ok_or_else(&why)).transpose()? else {
@@ -645,13 +671,16 @@ fn read_fields(f: &Fields, system: bool, store: Option<Store>, id: String) -> Re
         Some(t) => t,
         None => return Err("\"type\" is one of toggle, choice, slider, number, text, keybind, color".into()),
     };
-    let label = (f.get("label").and_then(J::as_str).filter(|l| text_ok(l, LABEL_MAX)).map(str::to_owned))
-        .ok_or_else(|| format!("\"label\" is text of 1 to {LABEL_MAX} bytes, with no control character"))?;
-    let help = f.text(
-        "help",
-        |h| text_ok(h, HELP_MAX),
-        || format!("\"help\" is text of 1 to {HELP_MAX} bytes, with no control character"),
-    )?;
+    let label =
+        (f.get("label").and_then(J::as_str).filter(|l| text_ok(l, LABEL_MAX)).map(str::to_owned)).ok_or_else(|| {
+            format!(
+                "\"label\" is one line of 1 to {LABEL_MAX} bytes, with no line break or other control character \
+                 (more goes in \"help\")"
+            )
+        })?;
+    let help = f.para("help", HELP_MAX, || {
+        format!("\"help\" is text of 1 to {HELP_MAX} bytes, with no control character but line breaks")
+    })?;
     let scope = match f.get("scope") {
         None => SettingScope::Profile,
         Some(_) if store.is_some() => return Err("\"store\" or \"scope\": one, not both".into()),
@@ -677,11 +706,9 @@ fn read_fields(f: &Fields, system: bool, store: Option<Store>, id: String) -> Re
     if f.get("hints").is_some_and(|h| !h.is_array()) {
         return Err("\"hints\" is a list of texts, one an option".into());
     }
-    let hints = f.texts(
-        "hints",
-        |h| setting_text_ok(h, HELP_MAX),
-        || format!("a hint is text of at most {HELP_MAX} bytes, with no control character"),
-    )?;
+    let hints = f.paras("hints", HELP_MAX, || {
+        format!("a hint is text of at most {HELP_MAX} bytes, with no control character but line breaks")
+    })?;
     // (a field of another type's is refused, so a mistyped setting is found here and not by a player)
     for field in ["defaultText", "displayScale"] {
         if f.has(field) && !ty.ranged() {
@@ -799,12 +826,14 @@ fn locked_by_of(f: &Fields, spec: &SettingSpec) -> Result<Option<LockedBy>, Stri
     if setting == spec.id {
         return Err("\"lockedBy\" names another setting, not this one".into());
     }
-    let why = o
-        .get("why")
-        .and_then(J::as_str)
-        .filter(|w| !w.is_empty() && setting_text_ok(w, HELP_MAX))
-        .ok_or_else(|| format!("\"lockedBy\"'s \"why\" is text of 1 to {HELP_MAX} bytes, with no control character"))?
-        .to_owned();
+    let why =
+        o.get("why").and_then(J::as_str).and_then(|w| para_text(w, HELP_MAX)).filter(|w| !w.is_empty()).ok_or_else(
+            || {
+                format!(
+                    "\"lockedBy\"'s \"why\" is text of 1 to {HELP_MAX} bytes, with no control character but line breaks"
+                )
+            },
+        )?;
     let value = match o.get("value") {
         None => None,
         Some(v) => {
@@ -838,7 +867,11 @@ fn kind_of(
             let options = f.texts(
                 "options",
                 |o| text_ok(o, LABEL_MAX),
-                || format!("an option is text of 1 to {LABEL_MAX} bytes, with no control character"),
+                || {
+                    format!(
+                        "an option is one line of 1 to {LABEL_MAX} bytes, with no line break or other control character"
+                    )
+                },
             )?;
             if let Some(twice) = super::twice(options.iter().map(String::as_str)) {
                 let twice: String = twice.chars().take(80).collect();
@@ -972,8 +1005,11 @@ fn kind_of(
 
 /// A choice's `"headings"`: `{ label, first }` each, `first` an option's index, each past the one before.
 fn headings_of(v: &J, options: usize) -> Result<Vec<(String, i64)>, String> {
-    let why =
-        || "\"headings\" is a list of { label, first }, each first an option's index past the one before".to_owned();
+    let why = || {
+        "\"headings\" is a list of { label, first }, each label one line, each first an option's index past the one \
+         before"
+            .to_owned()
+    };
     let mut out: Vec<(String, i64)> = Vec::new();
     for h in v.as_array().filter(|l| !l.is_empty() && l.len() <= options).ok_or_else(why)? {
         let label = h.get("label").and_then(J::as_str).filter(|t| text_ok(t, LABEL_MAX)).ok_or_else(why)?;

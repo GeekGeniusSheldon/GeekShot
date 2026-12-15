@@ -234,6 +234,10 @@ Releases of two sources are never mixed: an installed mod remembers its source, 
 - A mod's `id` is its manifest's; `name`, `summary`, `description`, `source_code`, `tags`, `icon`, `screenshots` and
   `updated` are optional: what a list shows before the mod is installed (the builder downloads the pictures, capped in
   size, and the game never fetches anything itself). The signed index describes the newest live version.
+  A `description` may hold the manifest's [line breaks](manifest.md#line-breaks), but builders before that rule refuse
+  the whole index for one: until every builder players still use reads them, an index carries it on one line (each
+  line break a space). LongshotMods' tools don't fold them yet: for now they leave out a release whose description
+  has a line break.
   The site uses `listing.json` alongside it to show each version's description, Markdown and gallery. The
   name and icon are shared. For the fields read from a release and how to override them, see
   [submitting a mod](submitting.md#3-submit-it). The installed files still come from the pinned release.

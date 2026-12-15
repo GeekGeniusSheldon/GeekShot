@@ -60,7 +60,8 @@ contexts = ["mod"]
 doc = """A choice's hints, the line of help under its row in the Insert menu for each option (its `hints` in mod.toml), \
 set in place of its declaration's until set again; null puts the declaration's back (and a stop of the mod does). \
 For a row whose meaning changes with what the game does: a filter the renderer bypasses now. Not kept: the next \
-start shows the declaration's. A setting that is not a choice, or a list that is not a text an option, is \
+start shows the declaration's. A hint's line breaks (`\\n`) are kept, as mod.toml's are. A setting that is not a \
+choice, or a list that is not a text an option (each at most 1024 bytes, no other control character), is \
 ArgumentError."""
 ts = "setHints<K extends SettingId>(id: K, hints: readonly string[] | null): void"
 params = [
@@ -77,8 +78,8 @@ permission = "none"
 contexts = ["mod"]
 doc = """A setting's row in the Insert menu locked: shown, but the player cannot change it, and `why` is shown under \
 its help so they know what unlocks it ("Visit an area to tune its simulated turf."); null unlocks it (and a stop of \
-the mod does). The mod itself can still set it. Not kept: the next start shows it unlocked. A reason that is empty, \
-longer than a help or holds a control character is ArgumentError."""
+the mod does). The mod itself can still set it. Not kept: the next start shows it unlocked. Its line breaks (`\\n`) are \
+kept, as a help's. A reason that is empty, longer than a help or holds another control character is ArgumentError."""
 ts = "setLocked<K extends SettingId>(id: K, why: string | null): void"
 params = [
   { name = "id", type = "string", doc = "The setting's id, as mod.toml declares it." },

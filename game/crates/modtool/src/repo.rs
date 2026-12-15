@@ -243,7 +243,11 @@ pub fn parse(bytes: &[u8]) -> Result<RepoFile, RepoError> {
     if bytes.len() as u64 > INDEX_MAX {
         return Err(RepoError::Bad(format!("larger than {INDEX_MAX} bytes")));
     }
-    let file: RepoFile = serde_json::from_slice(bytes).map_err(|e| RepoError::Bad(e.to_string()))?;
+    let mut file: RepoFile = serde_json::from_slice(bytes).map_err(|e| RepoError::Bad(e.to_string()))?;
+    // (a description's \r\n is one line break, as the manifest's: its 1024 bytes are counted once it is)
+    for d in file.mods.iter_mut().filter_map(|m| m.description.as_mut()).filter(|d| d.contains("\r\n")) {
+        *d = d.replace("\r\n", "\n");
+    }
     if file.v != 1 {
         return Err(RepoError::Bad(format!("format {} (this builder reads 1: update it)", file.v)));
     }
@@ -273,8 +277,14 @@ fn check_mod(m: &RepoMod) -> Result<(), String> {
     if let Some(u) = m.source_code.as_deref().filter(|u| !api::manifest::source_url_ok(u)) {
         return Err(format!("source_code {u}: not an https:// URL"));
     }
-    if m.description.as_deref().is_some_and(|d| d.is_empty() || d.len() > 1024 || d.chars().any(char::is_control)) {
-        return Err("description: empty, longer than 1024 bytes, or with a control character".into());
+    // (its line breaks are the manifest's: builders before them refuse the whole index for one, publishing.md)
+    if m.description
+        .as_deref()
+        .is_some_and(|d| d.is_empty() || d.len() > 1024 || d.chars().any(|c| c.is_control() && c != '\n'))
+    {
+        return Err(
+            "description: empty, longer than 1024 bytes, or with a control character other than a line break".into()
+        );
     }
     if m.releases.len() > RELEASES_MAX {
         return Err(format!("more than {RELEASES_MAX} releases"));
@@ -501,6 +511,16 @@ pub(crate) mod tests {
         assert!(parse(with(r#""source_code": "http://git.example/a/hud""#).as_bytes()).is_err());
         assert!(parse(with(r#""source_code": "https://git.example/a b""#).as_bytes()).is_err());
         assert!(parse(with(r#""description": """#).as_bytes()).is_err());
+        // (a description's line breaks are the manifest's: any other control character is refused)
+        let lines = parse(with(r#""description": "One.\nTwo.""#).as_bytes()).unwrap();
+        assert_eq!(lines.mods[0].description.as_deref(), Some("One.\nTwo."));
+        assert!(parse(with(r#""description": "One.\u0007Two.""#).as_bytes()).is_err());
+        // (a \r\n is one line break, as the manifest's, and the 1024 bytes are counted once it is; a lone \r is not one)
+        let crlf = parse(with(r#""description": "One.\r\nTwo.""#).as_bytes()).unwrap();
+        assert_eq!(crlf.mods[0].description.as_deref(), Some("One.\nTwo."));
+        let full = format!(r#""description": "{}\r\n""#, "a".repeat(1023));
+        assert!(parse(with(&full).as_bytes()).is_ok(), "1024 bytes once its \\r\\n is one");
+        assert!(parse(with(r#""description": "One.\rTwo.""#).as_bytes()).is_err());
     }
 
     #[test]

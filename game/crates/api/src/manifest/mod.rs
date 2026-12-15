@@ -464,9 +464,11 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     if id.starts_with("system/") && !system {
         return bad("id", "system/ is Longshot's own built-in mods");
     }
+    // (one line, as the menu shows it: a line break said so, a text shown as paragraphs takes them)
+    const ONE_LINE: &str = "empty, longer than 128 bytes, or with a control character (it is one line: no line break)";
     let name = req_str(root, "name")?;
     if !setting::text_ok(name, 128) {
-        return bad("name", "empty, longer than 128 bytes, or with a control character");
+        return bad("name", ONE_LINE);
     }
     let ver = req_str(root, "version")?;
     let Some(version) = Version::parse(ver, false) else {
@@ -476,15 +478,22 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         match opt_str(root, field)? {
             None => Ok(None),
             Some(s) if setting::text_ok(s, 128) => Ok(Some(s.to_owned())),
-            Some(_) => bad(field, "empty, longer than 128 bytes, or with a control character"),
+            Some(_) => bad(field, ONE_LINE),
         }
     };
     let license = text128("license")?;
     let author = text128("author")?;
     let description = match opt_str(root, "description")? {
         None => None,
-        Some(s) if setting::text_ok(s, 1024) => Some(s.to_owned()),
-        Some(_) => return bad("description", "empty, longer than 1024 bytes, or with a control character"),
+        Some(s) => match setting::para_text(s, 1024).filter(|d| !d.is_empty()) {
+            Some(d) => Some(d),
+            None => {
+                return bad(
+                    "description",
+                    "empty, longer than 1024 bytes, or with a control character other than a line break",
+                );
+            }
+        },
     };
     // (where the mod's source can be read: a web page the launcher opens in a browser, so https alone)
     let source_code = match opt_str(root, "sourceCode")? {
@@ -1070,6 +1079,74 @@ fn read_save_flags(v: &J, storage: bool) -> Result<Vec<SaveFlag>, ManifestError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `mod.toml` of the mod `a/b` with `top` among its top-level keys (its name `B` unless `top` names it) and
+    /// `settings` after them.
+    fn toml(top: &str, settings: &str) -> Result<ModManifest, ManifestError> {
+        let name = if top.starts_with("name ") { "" } else { "name = \"B\"\n" };
+        let t = format!("id = \"a/b\"\n{name}version = \"1.0.0\"\n{top}\n{settings}");
+        parse_toml(t.as_bytes(), Reader::Player)
+    }
+
+    /// A choice `speed` locked by the toggle `other`, `fields` its own beside them.
+    fn speed(fields: &str) -> String {
+        format!(
+            "[[settings]]\nid = \"other\"\ntype = \"toggle\"\nlabel = \"Other\"\n\n\
+             [[settings]]\nid = \"speed\"\ntype = \"choice\"\n{fields}"
+        )
+    }
+
+    /// Text shown as paragraphs (a description, a help, a choice's hints, a lock's reason) keeps the line breaks
+    /// `mod.toml` writes (`\n`, a `"""` or a `'''` string), a `\r\n` read as one; one line of text (a name, a label,
+    /// an option) is refused one, saying so; any other control character stays refused everywhere.
+    #[test]
+    fn line_breaks_in_paragraphs_and_not_in_one_line_text() {
+        let man = toml(
+            "description = \"\"\"\nOne.\nTwo.\"\"\"",
+            &speed(
+                "label = \"Speed\"\nhelp = \"Faster.\\n\\nOr slower.\"\noptions = [\"Slow\", \"Fast\"]\n\
+                 hints = ['''\nSlow.\nCalm.''', \"\"]\nlockedBy = { setting = \"other\", why = \"Turn off\\nOther.\" }",
+            ),
+        )
+        .unwrap();
+        assert_eq!(man.description.as_deref(), Some("One.\nTwo."));
+        let s = &man.settings[1];
+        assert_eq!(s.help.as_deref(), Some("Faster.\n\nOr slower."));
+        assert_eq!(s.hints, ["Slow.\nCalm.", ""]);
+        assert_eq!(s.locked_by.as_ref().map(|l| l.why.as_str()), Some("Turn off\nOther."));
+        let crlf = toml("description = \"One.\\r\\nTwo.\"", "").unwrap();
+        assert_eq!(crlf.description.as_deref(), Some("One.\nTwo."), "a \\r\\n is one line break");
+        let tables = toml(
+            "",
+            &speed("label = \"Speed\"\noptions = [{ label = \"Slow\", hint = \"One.\\nTwo.\" }, { label = \"Fast\" }]"),
+        )
+        .unwrap();
+        assert_eq!(tables.settings[1].hints, ["One.\nTwo.", ""], "an option table's hint");
+
+        let refused = |top: &str, fields: &str, field: &str| {
+            let e = toml(top, &speed(fields)).unwrap_err();
+            assert_eq!(e.field, field, "{top} {fields}: {e}");
+            e.message
+        };
+        let ok = "label = \"Speed\"\noptions = [\"Slow\", \"Fast\"]";
+        for (top, fields, field) in [
+            ("name = \"B\\nC\"", ok, "name"),
+            ("author = \"\"\"\nA\nB\"\"\"", ok, "author"),
+            ("", "label = \"Spe\\ned\"\noptions = [\"Slow\", \"Fast\"]", "settings"),
+            ("", "label = \"Speed\"\noptions = [\"Slow\", \"Fa\\nst\"]", "settings"),
+        ] {
+            let m = refused(top, fields, field);
+            assert!(m.contains("one line"), "{top} {fields}: {m}");
+        }
+        for (top, fields, field) in [
+            ("description = \"One.\\tTwo.\"", ok, "description"),
+            ("description = \"One.\\rTwo.\"", ok, "description"),
+            ("", "label = \"Speed\"\nhelp = \"Fast\\u001b[2Jer\"\noptions = [\"Slow\", \"Fast\"]", "settings"),
+        ] {
+            let m = refused(top, fields, field);
+            assert!(m.contains("control character"), "{top} {fields}: {m}");
+        }
+    }
 
     /// The listing's keys: paths inside the mod, at most `IMAGES_MAX` pictures; their files are `mod check`'s.
     #[test]

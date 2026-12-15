@@ -1456,7 +1456,8 @@ impl Settings {
     }
 
     /// `settings.setHints`: a choice's hints (a line an option, shown under its row in the menu) in place of its
-    /// declaration's until set again; `None` puts the declaration's back. As [`Self::native_set_hints`].
+    /// declaration's until set again; `None` puts the declaration's back. As [`Self::native_set_hints`]; each hint is
+    /// checked as mod.toml's (its line breaks kept, a `\r\n` one), and one that is not is an ArgumentError.
     pub fn script_set_hints(
         &mut self,
         id: &str,
@@ -1464,9 +1465,26 @@ impl Settings {
         key: &str,
         hints: Option<&[String]>,
     ) -> ApiResult<()> {
+        // (as mod.toml's hints: its line breaks kept, a \r\n one; another control character refused)
+        let hints = hints
+            .map(|h| {
+                h.iter()
+                    .map(|t| {
+                        setting::para_text(t, setting::HELP_MAX).ok_or_else(|| {
+                            ApiError::argument(format!(
+                                "setHints(\"{key}\"): a hint is text of at most {} bytes, with no control \
+                                 character but line breaks",
+                                setting::HELP_MAX
+                            ))
+                        })
+                    })
+                    .collect::<ApiResult<Vec<_>>>()
+            })
+            .transpose()?;
         if m.setting(key).is_none() {
             return Err(unknown(key));
         }
+        // (interned only once the setting is the mod's: they last as long as the game)
         self.set_hints(id, key, hints.map(|h| Cow::Owned(h.iter().map(|t| decl::interned(t)).collect())))
     }
 
@@ -1497,8 +1515,8 @@ impl Settings {
 
     /// A native mod's row locked: shown, but the player cannot change it, `why` saying so under its help (`"Visit an
     /// area to tune its simulated turf."`); `None` unlocks it. The mod itself still sets it. Not kept: a start shows
-    /// it unlocked. An unknown key, or a reason that is empty, too long or holds a control character, is an
-    /// ArgumentError.
+    /// it unlocked. Its line breaks are kept (a `\r\n` one). An unknown key, or a reason that is empty, too long or holds
+    /// another control character, is an ArgumentError.
     pub fn native_set_locked(&mut self, id: &str, key: &str, why: Option<&str>) -> ApiResult<()> {
         self.set_locked(id, key, why)
     }
@@ -1514,19 +1532,19 @@ impl Settings {
     fn set_locked(&mut self, id: &str, key: &str, why: Option<&str>) -> ApiResult<()> {
         self.native_spec(id, key).ok_or_else(|| unknown(key))?;
         let k = (id.to_owned(), key.to_owned());
+        // (shown under the row's help, as a lockedBy's why: its line breaks kept)
+        let why = why.map(|w| crate::manifest::setting::para_text(w, crate::manifest::setting::HELP_MAX));
         match why {
-            Some(w)
-                if !crate::manifest::setting::setting_text_ok(w, crate::manifest::setting::HELP_MAX)
-                    || w.is_empty() =>
-            {
+            Some(w) if w.as_deref().is_none_or(str::is_empty) => {
                 return Err(ApiError::argument(format!(
-                    "{key}: a lock's reason is text of 1 to {} bytes, with no control character",
+                    "{key}: a lock's reason is text of 1 to {} bytes, with no control character but line breaks",
                     crate::manifest::setting::HELP_MAX
                 )));
             }
             Some(w) => {
-                if self.locked_now.get(&k).map(String::as_str) != Some(w) {
-                    self.locked_now.insert(k, w.to_owned());
+                let w = w.unwrap_or_default();
+                if self.locked_now.get(&k) != Some(&w) {
+                    self.locked_now.insert(k, w);
                     self.menu_dirty = true;
                 }
             }
@@ -2290,6 +2308,15 @@ mod tests {
         let keys: Vec<&str> = rows.iter().map(|r| r.key.as_str()).collect();
         assert_eq!(keys, ["hearts_on", "hearts-style"], "the rows with a place alone");
         assert!(rows[0].preset_exempt && rows[1].shown);
+        // (a hint's line breaks kept as mod.toml's, a \r\n one; any other control character refused)
+        s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x\r\nz".to_owned(), "y".to_owned()])).unwrap();
+        s.fire(&main, &mut st, &running);
+        assert!(
+            matches!(&s.menu().rows()[1].kind, SettingKind::Choice { hints, .. } if hints.as_ref() == ["x\nz", "y"])
+        );
+        assert!(
+            s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x\ty".to_owned(), "y".to_owned()])).is_err()
+        );
         s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x".to_owned(), "y".to_owned()])).unwrap();
         assert!(s.script_set_hints("mooki/hearts", &m, "hearts-style", Some(&["x".to_owned()])).is_err());
         assert!(s.script_set_hints("mooki/hearts", &m, "hearts_on", None).is_err(), "not a choice");
@@ -2464,6 +2491,9 @@ mod tests {
         s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit an area.")).unwrap();
         assert!(s.script_set_locked("mooki/turf", &m, "turf_mult", Some("")).is_err(), "a reason says why");
         assert!(s.script_set_locked("mooki/turf", &m, "turf_mult", Some("a\u{7}b")).is_err());
+        s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit\r\nan area.")).unwrap();
+        assert_eq!(s.locked("mooki/turf", "turf_mult"), Some("Visit\nan area."), "its line breaks kept, a \\r\\n one");
+        s.script_set_locked("mooki/turf", &m, "turf_mult", Some("Visit an area.")).unwrap();
         assert_eq!(s.script_set_locked("mooki/turf", &m, "nope", None).unwrap_err().class, ErrorClass::UnknownName);
         s.fire(&main, &mut st, &running);
         assert_eq!(s.menu().rows()[0].locked, "Visit an area.");

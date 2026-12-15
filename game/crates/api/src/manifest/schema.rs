@@ -36,6 +36,11 @@ const ID_HALF: &str = "[a-z0-9]+(?:[._-][a-z0-9]+)*";
 const HOST: &str = "[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?";
 /// Text with no control character.
 const NO_CONTROL: &str = "^[^\\x00-\\x1f\\x7f]*$";
+/// Text shown as paragraphs, of `min` to `max` characters: no control character but its line breaks, a `\r\n` one
+/// (the pattern counts it once, as the game does; `maxLength` would count it twice).
+fn paras_pattern(min: usize, max: usize) -> String {
+    format!("^(?:[^\\x00-\\x1f\\x7f]|\\r?\\n){{{min},{max}}}$")
+}
 /// The permissions a mod that is `"local"` may not ask for: what it does is in everyone's world.
 const SHARED: [&str; 5] = ["state.write", "items.grant", "content.add", "actors.spawn", "actors.remove"];
 
@@ -58,6 +63,11 @@ fn path_pattern() -> String {
 /// Text of 1 to `max` bytes with no control character.
 fn bounded(max: usize, description: &str) -> J {
     json!({"type": "string", "minLength": 1, "maxLength": max, "pattern": NO_CONTROL, "description": description})
+}
+
+/// Text shown as paragraphs, of 1 to `max` bytes: its line breaks kept, no other control character.
+fn paras(max: usize, description: &str) -> J {
+    json!({"type": "string", "pattern": paras_pattern(1, max), "description": description})
 }
 
 /// Distinct strings, each `item`.
@@ -194,8 +204,14 @@ fn setting() -> J {
                 "toggle, choice, slider, number, text, keybind or color (button and binding: Longshot's own built-in \
                  mods only)"}),
         ),
-        ("label", bounded(LABEL_MAX, "Its row's name, 1 to 128 bytes, no control character")),
-        ("help", bounded(HELP_MAX, "What the help box says when its row is selected, up to 1024 bytes")),
+        (
+            "label",
+            bounded(LABEL_MAX, "Its row's name, one line of 1 to 128 bytes, no line break or other control character"),
+        ),
+        (
+            "help",
+            paras(HELP_MAX, "What the help box says when its row is selected, up to 1024 bytes; line breaks kept"),
+        ),
         (
             "scope",
             json!({"enum": ["global", "profile", "save"], "description":
@@ -213,7 +229,7 @@ fn setting() -> J {
             json!({"type": "array", "minItems": 1, "maxItems": OPTIONS_MAX, "uniqueItems": true,
                    "items": {"oneOf": [bounded(LABEL_MAX, "An option's label"), {"type": "object", "required": ["label"],
                        "properties": {"label": bounded(LABEL_MAX, "An option's label"),
-                           "hint": bounded(HELP_MAX, "(Its line of help)"), "value": {"type": "integer"},
+                           "hint": paras(HELP_MAX, "(Its line of help; line breaks kept)"), "value": {"type": "integer"},
                            "needs": {"type": "string"}, "hidden": {"type": "boolean"}},
                        "additionalProperties": false, "description":
                        "(Longshot's own area mods only: value, needs, hidden) An option as a table: its label, hint, \
@@ -269,7 +285,7 @@ fn setting() -> J {
                "properties": {
                    "setting": {"type": "string", "minLength": 1, "maxLength": 160, "description":
                        "One of the mod's own by its id, or another mod's as <mod id>:<setting id>"},
-                   "why": {"type": "string", "minLength": 1, "maxLength": HELP_MAX, "pattern": NO_CONTROL,
+                   "why": {"type": "string", "pattern": paras_pattern(1, HELP_MAX),
                            "description": "Why it is locked, shown under its help"},
                    "value": {"description": "The value its row shows while locked: one the setting takes"}
                }}),
@@ -277,7 +293,7 @@ fn setting() -> J {
         (
             "hints",
             json!({"type": "array", "maxItems": OPTIONS_MAX,
-                   "items": {"type": "string", "maxLength": HELP_MAX, "pattern": NO_CONTROL},
+                   "items": {"type": "string", "pattern": paras_pattern(0, HELP_MAX)},
                    "description": "(choice) a line of help an option, shown under its row; settings.setHints changes \
                                    them"}),
         ),
@@ -610,8 +626,14 @@ fn properties() -> J {
                 "The mod's id, owner/name: each half 1 to 64 of a-z, 0-9, ., _ and -, starting and ending with a \
                  letter or a digit, no two of . _ - together. longshot/ and system/ are Longshot's own"}),
         ),
-        ("name", bounded(128, "The name players see: 1 to 128 bytes, no control characters")),
-        ("author", bounded(128, "Who made it, as the Mods tab shows it: 1 to 128 bytes, no control characters")),
+        (
+            "name",
+            bounded(128, "The name players see: one line of 1 to 128 bytes, no line break or other control character"),
+        ),
+        (
+            "author",
+            bounded(128, "Who made it, as the Mods tab shows it: one line of 1 to 128 bytes, no control character"),
+        ),
         (
             "version",
             json!({"type": "string", "pattern": version, "description":
@@ -633,9 +655,9 @@ fn properties() -> J {
         ),
         (
             "description",
-            bounded(
+            paras(
                 1024,
-                "What the mod does, a sentence or two (1 to 1024 bytes): the launcher shows it when the mod is \
+                "What the mod does, a sentence or two (1 to 1024 bytes, line breaks kept): the launcher shows it when the mod is \
                  selected, and a repo's index carries it. Longshot's built-in mods each have one",
             ),
         ),
