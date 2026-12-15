@@ -26,6 +26,7 @@ args = ["x0:ptr:request"]
 signature_offset = 0x1c
 signature = "910043fd b9596028"
 builds.e0f3ccfa = { fn = "f_80d9a820" }
+builds.b2881798 = { fn = "f_80d78730" }
 
 [[site]]
 name = "opening.timeline"
@@ -38,6 +39,7 @@ args = ["x0:ptr:player"]
 signature_offset = 0x28
 signature = "f9400028 d100a3a1"
 builds.e0f3ccfa = { fn = "f_83b5bfb0" }
+builds.b2881798 = { fn = "f_83b3d670" }
 
 [[site]]
 name = "opening.skipQuery"
@@ -50,6 +52,7 @@ args = ["x0:ptr:query"]
 signature_offset = 0x14
 signature = "9108d908 910023e1"
 builds.e0f3ccfa = { fn = "f_80de6cb0" }
+builds.b2881798 = { fn = "f_82ef0660", signature = "f9400022 90006d68", signature_offset = 0x14 }
 
 # Debug > Skip cinematics (game_core::session).
 [[site]]
@@ -62,6 +65,7 @@ args = ["x23:ptr:player"]
 signature_offset = 0x6f0
 signature = "37100108 b940ba68 36180168"
 builds.e0f3ccfa = { fn = "f_83b6b870" }
+builds.b2881798 = { fn = "f_83b4d060" }
 
 # The save requests' trace and the Insert menu's Transition autosave (game_core::session).
 [[site]]
@@ -77,6 +81,7 @@ args = ["w1:u32:reason", "w2:u32:mode"]
 signature_offset = 0x4
 signature = "37100008/fff8001f b9415808"
 builds.e0f3ccfa = { fn = "f_80bc72d0" }
+builds.b2881798 = { fn = "f_80aabd00" }
 
 # Camera speed (the Insert menu's Camera speed, game_core::video over host/nn_vi.c hos_camera_scale).
 [[site]]
@@ -92,6 +97,7 @@ args = ["s0:f32:speed"]
 signature_offset = 0x30
 signature = "f9400108 39495115"
 builds.e0f3ccfa = { fn = "f_80643f10" }
+builds.b2881798 = { fn = "f_806015e0" }
 
 [[site]]
 name = "camera.pitchSpeed"
@@ -104,6 +110,7 @@ args = ["s0:f32:speed"]
 signature_offset = 0x1c
 signature = "aa0003f4 f9440d08"
 builds.e0f3ccfa = { fn = "f_80643b60" }
+builds.b2881798 = { fn = "f_80601230", signature = "aa0003f4 f944d508 f9400108", signature_offset = 0x1c }
 
 [[site]]
 name = "camera.yawSpeedLevel2"
@@ -116,6 +123,7 @@ args = ["s0:f32:speed"]
 signature_offset = 0x8
 signature = "910003fd 94000000/fc000000 94000000/fc000000 52800041"
 builds.e0f3ccfa = { fn = "f_82ea21f0" }
+builds.b2881798 = { fn = "f_82e766c0" }
 
 [[site]]
 name = "camera.pitchSpeedLevel2"
@@ -128,6 +136,7 @@ args = ["s0:f32:speed"]
 signature_offset = 0x20
 signature = "52800041 94000000/fc000000 bd400008"
 builds.e0f3ccfa = { fn = "f_82ea2220" }
+builds.b2881798 = { fn = "f_82e766f0" }
 
 # Native mouse look (game_core::camera::mouse).
 [[site]]
@@ -143,6 +152,7 @@ args = ["x0:ptr:camera"]
 signature_offset = 0x30
 signature = "9102c3fd f9400408 aa0103f4 aa0003f3 f9400508"   # (add x29, sp, #0xb0; ldr x8, [x0, #8]; mov x20, x1; mov x19, x0; ...)
 builds.e0f3ccfa = { fn = "f_80644c80" }
+builds.b2881798 = { fn = "f_80602350" }
 
 # Native mouse look in the player camera's other nodes (game_core::camera::mouse's nodes): the aim, the turn functions
 # the stick-turned cameras add from, the aim while locked on, and Z-targeting's update and its two joins.
@@ -158,6 +168,7 @@ args = ["x0:ptr:node"]
 signature_offset = 0x28
 signature = "910303fd aa0103f5 aa0003f3 94000000/fc000000 f9401276 aa1303e0 94000000/fc000000 911492c8"   # (add x29, sp, #0xc0; mov x21, x1; mov x19, x0; bl *; ldr x22, [x19, #0x20]; mov x0, x19; bl *; add x8, x22, #0x524)
 builds.e0f3ccfa = { fn = "f_827c0470" }
+builds.b2881798 = { fn = "f_827965c0" }
 
 [[site]]
 name = "camera.turnYaw"
@@ -173,6 +184,7 @@ args = ["s0:f32:turn"]
 # the function's return. Each has a copy beside the aiming node's code (f_827c2d50, f_827c2df0) with the same words but
 # another speed function called: the fingerprint is the one that calls camera.yawSpeed's (camera.pitchSpeed's) function.
 builds.e0f3ccfa = { fn = "f_80643e70", fingerprint = { calls = ["camera.yawSpeed"], words = "9114e108 bd40010a 94000000/fc000000 1e280922" } }   # (add x8, x8, #0x538; ldr s10, [x8]; bl *; fmul s2, s9, s8)
+builds.b2881798 = { fn = "f_80601540", fingerprint = { calls = ["camera.yawSpeed"], words = "9114e108 bd40010a 94000000/fc000000 1e280922" } }
 
 [[site]]
 name = "camera.turnPitch"
@@ -183,6 +195,7 @@ shape = "data"
 thread = "worker"
 args = ["s0:f32:turn"]
 builds.e0f3ccfa = { fn = "f_80643ac0", fingerprint = { calls = ["camera.pitchSpeed"], words = "9114e108 bd40050a 94000000/fc000000 1e280922" } }   # (add x8, x8, #0x538; ldr s10, [x8, #4]; bl *; fmul s2, s9, s8)
+builds.b2881798 = { fn = "f_80601190", fingerprint = { calls = ["camera.pitchSpeed"], words = "9114e108 bd40050a 94000000/fc000000 1e280922" } }
 
 [[site]]
 name = "camera.lockOnAim"
@@ -196,6 +209,7 @@ args = ["x0:ptr:node"]
 signature_offset = 0x1c
 signature = "910103fd f9401015 aa0003f3 94000000/fc000000 52800081 aa1503e0 94000000/fc000000 37000000/fff8001f"   # (add x29, sp, #0x40; ldr x21, [x0, #0x20]; mov x19, x0; bl *; mov w1, #4; mov x0, x21; bl *; tbnz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_827de2a0" }
+builds.b2881798 = { fn = "f_827b4470" }
 
 [[site]]
 name = "camera.lockOn"
@@ -211,6 +225,7 @@ args = ["x0:ptr:node"]
 signature_offset = 0x30
 signature = "910503fd 90000008/9f00001f aa0003f3 a9420016 aa0103f4 f9400d08 38bfc108"   # (add x29, sp, #0x140; adrp x8, *; mov x19, x0; ldp x22, x0, [x0, #0x20]; mov x20, x1; ldr x8, [x8, #0x18]; ldaprb w8, [x8])
 builds.e0f3ccfa = { fn = "f_8072da10" }
+builds.b2881798 = { fn = "f_809cf160", signature = "910503fd d0021588", signature_offset = 0x30 }
 
 [[site]]
 name = "camera.lockOnYaw"
@@ -223,6 +238,7 @@ args = ["x19:ptr:node", "w28:u32:mode", "s0:f32:offset", "s9:f32:turn"]
 signature_offset = 0x13f4
 signature = "bd40ee60 2f00e409 bd40ea61 1e202820 94000000/fc000000 bd40ea61 bd00de60"   # (ldr s0, [x19, #0xec]; movi d9, #0; ldr s1, [x19, #0xe8]; fadd s0, s1, s0; bl *; ldr s1, [x19, #0xe8]; str s0, [x19, #0xdc])
 builds.e0f3ccfa = { fn = "f_8072da10", offset = 0x13fc }   # (ldr s1, [x19, #0xe8]: the two paths' join)
+builds.b2881798 = { fn = "f_809cf160", offset = 0x13fc }
 
 [[site]]
 name = "camera.lockOnPitch"
@@ -235,6 +251,7 @@ args = ["x19:ptr:node", "w28:u32:mode", "s11:f32:turn"]
 signature_offset = 0x188c
 signature = "94000000/fc000000 bd00da60 b9416668 35000008/ff00001f bd40da60 1e282800"   # (bl *; str s0, [x19, #0xd8]; ldr w8, [x19, #0x164]; cbnz w8, *; ldr s0, [x19, #0xd8]; fadd s0, s0, s8)
 builds.e0f3ccfa = { fn = "f_8072da10", offset = 0x1894 }   # (ldr w8, [x19, #0x164]: the two paths' join)
+builds.b2881798 = { fn = "f_809cf160", offset = 0x1894 }
 
 # The game's menus' mouse (game_core::menus).
 [[site]]
@@ -250,6 +267,7 @@ args = ["x0:ptr:screen", "x1:ptr:pane", "x30:u64:lr"]
 signature_offset = 0xb8
 signature = "39012fff aa1503ea"   # (strb wzr, [sp, #0x4b]; mov x10, x21)
 builds.e0f3ccfa = { fn = "f_802ed660" }
+builds.b2881798 = { fn = "f_80369970" }
 
 [[site]]
 name = "menu.update"
@@ -261,6 +279,7 @@ args = ["x0:ptr:screen"]
 signature_offset = 0x24
 signature = "a9074ff4 d121c3ff"   # (stp x20, x19, [sp, #0x70]; sub sp, sp, #0x870)
 builds.e0f3ccfa = { fn = "f_802f1380" }
+builds.b2881798 = { fn = "f_80364680" }
 
 # The pause body's pages (game_core::menus::pause_pages::carousel).
 [[site]]
@@ -274,6 +293,7 @@ args = ["x0:ptr:screen", "w1:u32:from", "w2:u32:target"]
 signature_offset = 0x148
 signature = "f9400108 ???????? ???????? b8296902"
 builds.e0f3ccfa = { fn = "f_832e5400", offset = 0x154 }
+builds.b2881798 = { fn = "f_832b55e0", offset = 0x154 }
 
 # Mods' buttons on the pause menu's System page (game_core::pause_buttons).
 [[site]]
@@ -288,6 +308,7 @@ args = ["x0:ptr:data", "x25:ptr:name"]
 signature_offset = 0x190
 signature = "f9000be8 f94017e8 f9401908 d63f0100 aa1f03fc"   # (str x8, [sp, #0x10]; ldr x8, [sp, #0x28]; ldr x8, [x8, #0x30]; blr x8; mov x28, xzr)
 builds.e0f3ccfa = { fn = "f_8045a0e0", offset = 0x1a0 }
+builds.b2881798 = { fn = "f_80466f40", offset = 0x1a0 }
 
 [[site]]
 name = "pauseButtons.screen"
@@ -300,6 +321,7 @@ args = ["x0:ptr:screen"]
 signature_offset = 0x20
 signature = "912e02b5 aa0103f3"   # (add x21, x21, #0xb80; mov x19, x1)
 builds.e0f3ccfa = { fn = "f_80f99400" }
+builds.b2881798 = { fn = "f_80f78c80", signature = "910542b5 aa0103f3", signature_offset = 0x20 }
 
 [[site]]
 name = "pauseButtons.page"
@@ -313,6 +335,7 @@ args = ["x20:ptr:page", "x19:ptr:heap"]
 signature_offset = 0x14
 signature = "a9084ff4 910143fd aa0003f4 52802300"   # (stp x20, x19, [sp, #0x80]; add x29, sp, #0x50; mov x20, x0; mov w0, #0x118)
 builds.e0f3ccfa = { fn = "f_80f990e0", offset = 0x290 }
+builds.b2881798 = { fn = "f_80f78960", offset = 0x290 }
 
 [[site]]
 name = "pauseButtons.state"
@@ -324,6 +347,7 @@ args = ["x0:ptr:control", "w1:u32:state"]
 # e0f3ccfa: f_80ad5310, a button control's state setter (+0x38; 1 and 3: the cursor is on it).
 signature = "3940e002 6b02003f"   # (ldrb w2, [x0, #0x38]; cmp w1, w2)
 builds.e0f3ccfa = { fn = "f_80ad5310" }
+builds.b2881798 = { fn = "f_80a96e60" }
 
 [[site]]
 name = "pauseButtons.gone"
@@ -336,6 +360,7 @@ args = ["x0:ptr:screen"]
 signature_offset = 0x1c
 signature = "91266108 f9000008 39469808"   # (add x8, x8, #0x998; str x8, [x0]; ldrb w8, [x0, #0x1a6])
 builds.e0f3ccfa = { fn = "f_80aa2ad0" }
+builds.b2881798 = { fn = "f_80ccad20", signature = "912c8108 f9000008 39469808", signature_offset = 0x1c }
 
 # The game's map screens (game_core::map): the pause map and the minimap, their pages, the mods' markers on them, the
 # game's own icons' overrides and Navi's voice lines. UIMapMenuScreen (vtable minimap.class) runs both maps; its icons
@@ -351,6 +376,7 @@ args = ["x0:ptr:screen"]
 signature_offset = 0x40
 signature = "f94a1008 390002df/ffc003ff"   # (ldr x8, [x0, #0x1420]; strb wzr, [x22, *])
 builds.e0f3ccfa = { fn = "f_834012c0" }
+builds.b2881798 = { fn = "f_833d8b00" }
 
 [[site]]
 name = "map.pageLoaded"
@@ -365,6 +391,7 @@ args = ["x19:ptr:screen"]
 signature_offset = 0x128
 signature = "f941ca60 aa1403e1 94000000/fc000000 aa1303e0"   # (ldr x0, [x19, #0x390]; mov x1, x20; bl *; mov x0, x19)
 builds.e0f3ccfa = { fn = "f_8113b7a0", offset = 0x134 }
+builds.b2881798 = { fn = "f_81121370", offset = 0x134 }
 
 [[site]]
 name = "map.iconUpdate"
@@ -377,6 +404,7 @@ args = ["x0:ptr:icons"]
 # e0f3ccfa: f_80222cf0, the place icons' update (it returns at once with no places).
 signature = "b9437008 7100011f/ffc003ff 5400000b/ff00001f"   # (ldr w8, [x0, #0x370]; cmp w8, *; b.lt *)
 builds.e0f3ccfa = { fn = "f_80222cf0" }
+builds.b2881798 = { fn = "f_80245520" }
 
 [[site]]
 name = "map.placeListSize"
@@ -390,6 +418,7 @@ args = ["w1:u32:size"]
 signature_offset = 0x18
 signature = "5280f001 52800102 2a1f03e3"   # (mov w1, #0x780; mov w2, #8; mov w3, wzr)
 builds.e0f3ccfa = { fn = "f_8113efe0", offset = 0x18 }
+builds.b2881798 = { fn = "f_81122db0", offset = 0x18 }
 
 [[site]]
 name = "map.placeListCount"
@@ -400,6 +429,7 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:array", "w8:u32:count"]
 builds.e0f3ccfa = { fn = "f_8113efe0", within = "map.placeListSize", offset = 0x120 }   # (mov w8, #0xa; str x0, [x19, #8]; str w8, [x19])
+builds.b2881798 = { fn = "f_81122db0", within = "map.placeListSize", offset = 0x120 }
 
 [[site]]
 name = "map.placeSlotsSize"
@@ -414,6 +444,7 @@ args = ["w1:u32:size"]
 signature_offset = 0x1ebc
 signature = "52800a01 52800102 f9401908 d63f0100 b4000000/ff00001f 52800148"   # (mov w1, #0x50; mov w2, #8; ldr x8, [x8, #0x30]; blr x8; cbz x0, *; mov w8, #0xa)
 builds.e0f3ccfa = { fn = "f_80f9b1d0", offset = 0x1ebc }
+builds.b2881798 = { fn = "f_80f7aa50", offset = 0x1ebc }
 
 [[site]]
 name = "map.placeSlotsSizeOther"
@@ -424,6 +455,7 @@ shape = "data"
 thread = "worker"
 args = ["w1:u32:size"]
 builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.placeSlotsSize", offset = 0x1f10 }   # (mov w1, #0x50; bl *)
+builds.b2881798 = { fn = "f_80f7aa50", within = "map.placeSlotsSize", offset = 0x1f10 }
 
 [[site]]
 name = "map.placeSlotsCount"
@@ -434,6 +466,7 @@ shape = "data"
 thread = "worker"
 args = ["w8:u32:count"]
 builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.placeSlotsSize", offset = 0x1ed0 }   # (mov w8, #0xa; str x0, [x20, #0xe8])
+builds.b2881798 = { fn = "f_80f7aa50", within = "map.placeSlotsSize", offset = 0x1ed0 }
 
 [[site]]
 name = "map.slotNamesSize"
@@ -446,6 +479,7 @@ args = ["w1:u32:size"]
 signature_offset = 0x1f60
 signature = "52805a01 52800102 f9401908 d63f0100 b4000000/ff00001f aa0003e8"   # (mov w1, #0x2d0; mov w2, #8; ldr x8, [x8, #0x30]; blr x8; cbz x0, *; mov x8, x0)
 builds.e0f3ccfa = { fn = "f_80f9b1d0", offset = 0x1f60 }
+builds.b2881798 = { fn = "f_80f7aa50", offset = 0x1f60 }
 
 [[site]]
 name = "map.slotNamesSizeOther"
@@ -456,6 +490,7 @@ shape = "data"
 thread = "worker"
 args = ["w1:u32:size"]
 builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.slotNamesSize", offset = 0x2420 }   # (mov w1, #0x2d0; bl *)
+builds.b2881798 = { fn = "f_80f7aa50", within = "map.slotNamesSize", offset = 0x2420 }
 
 [[site]]
 name = "map.slotNamesCount"
@@ -466,6 +501,7 @@ shape = "data"
 thread = "worker"
 args = ["x0:ptr:array", "w8:u32:count"]
 builds.e0f3ccfa = { fn = "f_80f9b1d0", within = "map.slotNamesSize", offset = 0x201c }   # (mov w8, #9; strb wzr, [x0, #0x2cb])
+builds.b2881798 = { fn = "f_80f7aa50", within = "map.slotNamesSize", offset = 0x201c }
 
 [[site]]
 name = "map.chestShown"
@@ -479,6 +515,7 @@ args = ["x19:ptr:icons", "x23:u64:index", "w8:u32:map", "w9:u32:compass"]
 signature_offset = 0x5c
 signature = "f940c35a 91003114 52800039 72b9c19b 39517668 39516e69"   # (ldr x26, [x26, #0x180]; add x20, x8, #0xc; mov w25, #1; movk w27, *; ldrb w8, [x19, #0x45d]; ldrb w9, [x19, #0x45b])
 builds.e0f3ccfa = { fn = "f_802276f0", offset = 0x70 }
+builds.b2881798 = { fn = "f_80248f30", offset = 0x70, signature = "f9418b5a 91003114", signature_offset = 0x5c }
 
 [[site]]
 name = "map.chestDone"
@@ -493,6 +530,7 @@ args = ["x19:ptr:icons", "x23:u64:index", "x9:ptr:chest"]
 signature_offset = 0x288
 signature = "12000108 2f00e400 eb0902ff 9a9f32e9 8b091549 39006128"   # (and w8, w8, #1; movi d0, #0; cmp x23, x9; csel x9, x23, xzr, lo; add x9, x10, x9, lsl #5; strb w8, [x9, #0x18])
 builds.e0f3ccfa = { fn = "f_802276f0", offset = 0x29c }
+builds.b2881798 = { fn = "f_80248f30", offset = 0x29c }
 
 [[site]]
 name = "map.bossShown"
@@ -506,6 +544,7 @@ args = ["x0:ptr:icons", "w9:u32:compass"]
 signature_offset = 0x84
 signature = "39516008 39516c09 7100011f 7a401924"   # (ldrb w8, [x0, #0x458]; ldrb w9, [x0, #0x45b]; cmp w8, #0; ccmp w9, #0, #4, ne)
 builds.e0f3ccfa = { fn = "f_80228c00", offset = 0x88 }
+builds.b2881798 = { fn = "f_8024a440", offset = 0x88 }
 
 [[site]]
 name = "map.tabletsShown"
@@ -519,6 +558,7 @@ args = ["x22:ptr:icons", "w8:u32:compass"]
 signature_offset = 0x40
 signature = "395162c8 7100051f 54000001/ff00001f 39516ec8"   # (ldrb w8, [x22, #0x458]; cmp w8, #1; b.ne *; ldrb w8, [x22, #0x45b])
 builds.e0f3ccfa = { fn = "f_80228970", offset = 0x4c }
+builds.b2881798 = { fn = "f_8024a1b0", offset = 0x4c }
 
 [[site]]
 name = "map.minimapTicks"
@@ -532,6 +572,7 @@ args = ["x19:ptr:icons", "w8:u32:pause"]
 signature_offset = 0x68
 signature = "39517268 34000008/ff00001f b941c268 f940e669"   # (ldrb w8, [x19, #0x45c]; cbz w8, *; ldr w8, [x19, #0x1c0]; ldr x9, [x19, #0x1c8])
 builds.e0f3ccfa = { fn = "f_80229040", offset = 0x68 }
+builds.b2881798 = { fn = "f_8024a880", offset = 0x68 }
 
 [[site]]
 name = "map.placeBadges"
@@ -546,6 +587,7 @@ args = ["x0:ptr:animation", "x19:ptr:icons", "x24:u64:index"]
 signature_offset = 0xd08
 signature = "eb08031f 9a9f3308 f8687928 f9402d00 94000000/fc000000"   # (cmp x24, x8; csel x8, x24, xzr, lo; ldr x8, [x9, x8, lsl #3]; ldr x0, [x8, #0x58]; bl *)
 builds.e0f3ccfa = { fn = "f_80222cf0", offset = 0xd18 }
+builds.b2881798 = { fn = "f_80245520", offset = 0xd18 }
 
 [[site]]
 name = "map.totals"
@@ -560,6 +602,7 @@ args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
 signature_offset = 0x40
 signature = "72b692c2 f9400108 aa0803e0 94000000/fc000000"   # (movk w2, #0xb496, lsl #16; ldr x8, [x8]; mov x0, x8; bl *)
 builds.e0f3ccfa = { fn = "f_80b487a0", offset = 0x4c }
+builds.b2881798 = { fn = "f_80b73b10", offset = 0x4c }
 
 [[site]]
 name = "map.totalsOther"
@@ -572,6 +615,7 @@ args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
 signature_offset = 0xe0
 signature = "72b692c2 f9400100 94000000/fc000000 f94022a0"   # (movk w2, #0xb496, lsl #16; ldr x0, [x8]; bl *; ldr x0, [x21, #0x40])
 builds.e0f3ccfa = { fn = "f_833de7c0", offset = 0xe8 }
+builds.b2881798 = { fn = "f_833b5fe0", offset = 0xe8 }
 
 [[site]]
 name = "map.totalsThird"
@@ -584,6 +628,7 @@ args = ["x0:ptr:manager", "x1:ptr:answer", "w2:u32:hash"]
 signature_offset = 0x40
 signature = "72b692c2 f9400100 94000000/fc000000 710002ff"   # (movk w2, #0xb496, lsl #16; ldr x0, [x8]; bl *; cmp w23, #0)
 builds.e0f3ccfa = { fn = "f_833dfd80", offset = 0x48 }
+builds.b2881798 = { fn = "f_833b75a0", offset = 0x48 }
 
 [[site]]
 name = "navi.voiceTick"
@@ -595,6 +640,7 @@ args = ["x0:ptr:owner"]
 # e0f3ccfa: f_8060e670 (a map-notes mod's Navi voice cave: its x0 leads to the voice object, game_core::layout::map's
 # NAVI_PATH). Its first words are an inlined read many functions share: found by those words and its size.
 builds.e0f3ccfa = { fn = "f_8060e670", fingerprint = { words = "39524268 372802e8 f940fa68 b40002a8 b9405109 71008d3f", size = [56, 68] } }   # (ldrb w8, [x19, #0x490]; tbnz w8, #5, *; ldr x8, [x19, #0x1f0]; cbz x8, *; ldr w9, [x8, #0x50]; cmp w9, #0x23)
+builds.b2881798 = { fn = "f_805d4850", fingerprint = { words = "39524268 372802e8 f940fa68 b40002a8 b9405109 71008d3f", size = [56, 68] } }
 
 # The overlays' prompts made clickable (game_core::menus, #2642): each guide's key noted as the game (or a mod) fills it.
 [[site]]
@@ -608,6 +654,7 @@ args = ["x0:ptr:overlay", "w1:u32:guide", "w2:u32:key"]
 signature_offset = 0x18
 signature = "aa0003f3 d10063a0 aa0303f5 aa0203f6 2a0103f4"   # (mov x19, x0; sub x0, x29, #0x18; mov x21, x3; mov x22, x2; mov w20, w1)
 builds.e0f3ccfa = { fn = "f_83424b40" }
+builds.b2881798 = { fn = "f_833fc390" }
 
 [[site]]
 name = "menu.pauseGuideSet"
@@ -619,6 +666,7 @@ args = ["x0:ptr:overlay", "w1:u32:guide", "w2:u32:key"]
 # e0f3ccfa: f_80a8acb0, MenuOverlay_00's guide fill (f_80a897b0 calls it for each of the overlay's states).
 signature = "d503237f d102c3ff a9087bfd f9004bf5 a90a4ff4 910203fd 92800008"   # (pacibsp; sub sp, sp, #0xb0; stp x29, x30, [sp, #0x80]; str x21, [sp, #0x90]; stp x20, x19, [sp, #0xa0]; add x29, sp, #0x80; mov x8, #-1)
 builds.e0f3ccfa = { fn = "f_80a8acb0" }
+builds.b2881798 = { fn = "f_8036be30" }
 
 # The button prompts changed while the game runs (the core's callbacks: game/crates/game-core/src/prompts.rs).
 [[site]]
@@ -635,6 +683,7 @@ args = ["x0:ptr:box"]
 signature_offset = 0x18
 signature = "aa0103f5 f9400841"   # (mov x21, x1; ldr x1, [x2, #0x10])
 builds.e0f3ccfa = { fn = "f_8152b670" }
+builds.b2881798 = { fn = "f_814ff110" }
 
 [[site]]
 name = "text.boxLayout"
@@ -646,6 +695,7 @@ args = ["x0:ptr:box"]
 signature_offset = 0x4
 signature = "d10543ff 6d0f33ed"   # (sub sp, sp, #0x150; stp d13, d12, [sp, #0xf0])
 builds.e0f3ccfa = { fn = "f_8152aec0" }
+builds.b2881798 = { fn = "f_814fe960" }
 
 [[site]]
 name = "font.glyphRender"
@@ -657,6 +707,7 @@ args = ["x1:ptr:slot"]
 signature_offset = 0x34
 signature = "aa0103f4 b9001fbf"   # (mov x20, x1; str wzr, [x29, #0x1c])
 builds.e0f3ccfa = { fn = "f_81680c60" }
+builds.b2881798 = { fn = "f_816546e0" }
 
 # The game's zstd decodes on the host's libzstd (host/hos_zstd.c, HOS_NATIVE_ZSTD and HOS_NATIVE_ZSTD_FRAMES).
 [[site]]
@@ -675,6 +726,7 @@ args = ["x0:ptr:stream", "x1:ptr:src", "w2:i32:size", "x3:ptr:ddict"]
 signature_offset = 0x24
 signature = "39400008 2a0203f7"   # (ldrb w8, [x0]; mov w23, w2)
 builds.e0f3ccfa = { fn = "f_80115c80" }
+builds.b2881798 = { fn = "f_8013d4a0" }
 
 [[site]]
 name = "zstd.frames"
@@ -687,6 +739,7 @@ args = ["x0:ptr:dctx", "x1:ptr:dst", "x2:u64:room", "x3:ptr:src", "x4:u64:size",
 signature_offset = 0x20
 signature = "d11a43ff f9005be2"   # (sub sp, sp, #0x690; str x2, [sp, #0xb0])
 builds.e0f3ccfa = { fn = "f_8010b380" }
+builds.b2881798 = { fn = "f_801414a0", signature = "d11a03ff f90057e2", signature_offset = 0x20 }
 
 # Above 60 fps with HOS_FPS_CLOTH_60=1, Havok cloth solved at most 60 times a second (game_core::fixes::high_fps).
 [[site]]
@@ -702,6 +755,7 @@ thread = "worker"
 signature_offset = 0x28
 signature = "d107c3ff aa0103fb"   # (sub sp, sp, #0x1f0; mov x27, x1)
 builds.e0f3ccfa = { fn = "f_81b47080" }
+builds.b2881798 = { fn = "f_81b1c180" }
 
 # Havok cloth on host kernels with HOS_NATIVE_CLOTH (game/crates/cloth: its kernels/*.cpp, and the hooks in src/): a kernel does a
 # pass or a loop of the cloth's step with the game's exact results, or declines and the lifted code runs it. Three whole
@@ -719,6 +773,7 @@ args = ["w0:u32:count", "x1:ptr:slots", "x3:ptr:records"]
 # e0f3ccfa: the bending pass, f_81c7f880 (one caller).
 signature = "7100041f 5400000b/ff00001f 90000008/9f00001f fd400080"   # (cmp w0, #1; b.lt *; adrp x8, *; ldr d0, [x4])
 builds.e0f3ccfa = { fn = "f_81c7f880" }
+builds.b2881798 = { fn = "f_81c54980" }
 
 [[site]]
 name = "cloth.anchor"
@@ -734,6 +789,7 @@ args = ["x0:ptr:constraint", "x1:ptr:slots", "x3:ptr:skin"]
 signature_offset = 0x3e8
 signature = "2f00e407 14000000/fc000000 d65f03c0 00000000 00000000 00000000 bd406c00"   # (movi d7, #0; b *; ret; padding; f_81c7c100's ldr s0, [x0, #0x6c])
 builds.e0f3ccfa = { fn = "f_81c7bd00" }
+builds.b2881798 = { fn = "f_81c50e00" }
 
 [[site]]
 name = "cloth.matrices"
@@ -748,6 +804,7 @@ args = ["x0:ptr:matrix", "w4:u32:count", "x5:ptr:out"]
 signature_offset = 0x1adc
 signature = "6cc53bef d65f03c0 d503237f"   # (ldp d15, d14, [sp], #0x50; ret; f_81ce1a24's pacibsp)
 builds.e0f3ccfa = { fn = "f_81cdff40" }
+builds.b2881798 = { fn = "f_81cb5040" }
 
 [[site]]
 name = "cloth.links"
@@ -762,6 +819,7 @@ args = ["x20:ptr:set", "w9:u32:count"]
 signature_offset = 0x17c
 signature = "b9403289 7100053f 5400000b/ff00001f f940168a 12bff00b 9100114a"   # (ldr w9, [x20, #0x30]; cmp w9, #1; b.lt *; ldr x10, [x20, #0x28]; mov w11, #0x7fffff; add x10, x10, #4)
 builds.e0f3ccfa = { fn = "f_81c86720", offset = 0x19c, to = 0x258 }   # (the set-up's last nop) # (the loop's way out: ldrb w9, [x25])
+builds.b2881798 = { fn = "f_81c5b820", offset = 0x19c, to = 0x258 }
 
 [[site]]
 name = "cloth.linksEnd"
@@ -771,6 +829,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81c86720", within = "cloth.links", offset = 0x258 }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81c5b820", within = "cloth.links", offset = 0x258 }
 
 [[site]]
 name = "cloth.bendLinks"
@@ -784,6 +843,7 @@ args = ["x20:ptr:set", "w9:u32:count"]
 signature_offset = 0x17c
 signature = "b9403289 7100053f 5400000b/ff00001f 9000000b/9f00001f"   # (ldr w9, [x20, #0x30]; cmp w9, #1; b.lt *; adrp x11, *)
 builds.e0f3ccfa = { fn = "f_81c7d2e0", offset = 0x19c, to = 0x27c }   # (the set-up's nop, before the first record) # (the loop's way out: ldrb w9, [x25])
+builds.b2881798 = { fn = "f_81c523e0", offset = 0x19c, to = 0x27c }
 
 [[site]]
 name = "cloth.bendLinksEnd"
@@ -793,6 +853,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81c7d2e0", within = "cloth.bendLinks", offset = 0x27c }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81c523e0", within = "cloth.bendLinks", offset = 0x27c }
 
 [[site]]
 name = "cloth.tethers"
@@ -806,6 +867,7 @@ args = ["x20:ptr:set", "w9:u32:count"]
 signature_offset = 0x174
 signature = "b9403289 7100053f 5400000b/ff00001f f940168a 2f00e407"   # (ldr w9, [x20, #0x30]; cmp w9, #1; b.lt *; ldr x10, [x20, #0x28]; movi d7, #0)
 builds.e0f3ccfa = { fn = "f_81c88940", offset = 0x19c, to = 0x228 }   # (the set-up's last nop) # (the loop's way out: ldrb w9, [x24])
+builds.b2881798 = { fn = "f_81c5da40", offset = 0x19c, to = 0x228 }
 
 [[site]]
 name = "cloth.tethersEnd"
@@ -815,6 +877,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81c88940", within = "cloth.tethers", offset = 0x228 }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81c5da40", within = "cloth.tethers", offset = 0x228 }
 
 [[site]]
 name = "cloth.boxes"
@@ -829,6 +892,7 @@ args = ["x20:ptr:instance"]
 signature_offset = 0x13c
 signature = "90000009/9f00001f f9434129 b9402a8a"   # (adrp x9, *; ldr x9, [x9, #0x680]; ldr w10, [x20, #0x28])
 builds.e0f3ccfa = { fn = "f_81b38800", offset = 0x13c, to = 0x214 }   # (the set-up's adrp) # (the loop's way out: ldr x10, [x20, #0x2d8])
+builds.b2881798 = { fn = "f_81b0d900", offset = 0x13c, to = 0x214, signature = "90018bc9 f943ed29 b9402a8a", signature_offset = 0x13c }
 
 [[site]]
 name = "cloth.boxesEnd"
@@ -838,6 +902,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81b38800", within = "cloth.boxes", offset = 0x214 }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81b0d900", within = "cloth.boxes", offset = 0x214 }
 
 [[site]]
 name = "cloth.cull"
@@ -851,6 +916,7 @@ args = ["x19:ptr:instance", "x20:ptr:particles", "w22:u32:count"]
 signature_offset = 0x278
 signature = "710006df 36000018/fff8001f 5400000b/ff00001f f940228a"   # (cmp w22, #1; tbz w24, #0, *; b.lt *; ldr x10, [x20, #0x40])
 builds.e0f3ccfa = { fn = "f_81b5a3c0", offset = 0x278, to = 0x39c }   # (cmp w22, #1) # (the loop's way out: str w28, [sp, #0x70])
+builds.b2881798 = { fn = "f_81b2f4c0", offset = 0x278, to = 0x39c }
 
 [[site]]
 name = "cloth.cullEnd"
@@ -860,6 +926,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81b5a3c0", within = "cloth.cull", offset = 0x39c }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81b2f4c0", within = "cloth.cull", offset = 0x39c }
 
 [[site]]
 name = "cloth.verlet"
@@ -874,6 +941,7 @@ args = ["x22:ptr:instance", "w25:u32:count"]
 signature_offset = 0x468
 signature = "f94007e8 11000f29"   # (ldr x8, [sp, #8]; add w9, w25, #3)
 builds.e0f3ccfa = { fn = "f_81c66a60", offset = 0x468, to = 0x650 }   # (ldr x8, [sp, #8]) # (the loop's way out)
+builds.b2881798 = { fn = "f_81c3bb60", offset = 0x468, to = 0x650 }
 
 [[site]]
 name = "cloth.verletEnd"
@@ -883,6 +951,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81c66a60", within = "cloth.verlet", offset = 0x650 }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81c3bb60", within = "cloth.verlet", offset = 0x650 }
 
 [[site]]
 name = "cloth.capsule"
@@ -897,6 +966,7 @@ args = ["x20:ptr:collidable", "x12:u64:end"]
 signature_offset = 0x114
 signature = "ad0387e0 14000000/fc000000"   # (stp q0, q1, [sp, #0x70]; b *)
 builds.e0f3ccfa = { fn = "f_81b8c000", offset = 0x118, to = 0x58b4 }   # (b to the record loop) # (the record loop's way out)
+builds.b2881798 = { fn = "f_81b61100", offset = 0x118, to = 0x58b4 }
 
 [[site]]
 name = "cloth.capsuleRecordsEnd"
@@ -906,6 +976,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81b8c000", within = "cloth.capsule", offset = 0x58b4 }   # (the record loop's way out)
+builds.b2881798 = { fn = "f_81b61100", within = "cloth.capsule", offset = 0x58b4 }
 
 [[site]]
 name = "cloth.capsuleTail"
@@ -920,6 +991,7 @@ guards = [
     { offset = 0x58bc, signature = "72000d29 54000000/ff00001f 1e2e1000 2f00e401 12bff00a" },   # (ands w9, w9, #0xf; b.eq *; fmov s0, #1.0; movi d1, #0; mov w10, #0x7fffff)
 ]
 builds.e0f3ccfa = { fn = "f_81b8c000", within = "cloth.capsule", offset = 0x58d0, to = 0x11068 }   # (b to the loop of the particles left over) # (the routine's way out)
+builds.b2881798 = { fn = "f_81b61100", within = "cloth.capsule", offset = 0x58d0, to = 0x11068 }
 
 [[site]]
 name = "cloth.capsuleEnd"
@@ -929,6 +1001,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81b8c000", within = "cloth.capsule", offset = 0x11068 }   # (the routine's way out: add sp, sp, #0x4e0)
+builds.b2881798 = { fn = "f_81b61100", within = "cloth.capsule", offset = 0x11068 }
 
 [[site]]
 name = "cloth.sphere"
@@ -942,6 +1015,7 @@ args = ["x20:ptr:collidable", "x12:u64:end"]
 signature_offset = 0xe0
 signature = "3dc09da0 3d8027e0 14000000/fc000000"   # (ldr q0, [x13, #0x270]; str q0, [sp, #0x90]; b *)
 builds.e0f3ccfa = { fn = "f_81c1a240", offset = 0xe8, to = 0x560c }   # (b to the record loop) # (the record loop's way out)
+builds.b2881798 = { fn = "f_81bef340", offset = 0xe8, to = 0x560c }
 
 [[site]]
 name = "cloth.sphereRecordsEnd"
@@ -951,6 +1025,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81c1a240", within = "cloth.sphere", offset = 0x560c }   # (the record loop's way out)
+builds.b2881798 = { fn = "f_81bef340", within = "cloth.sphere", offset = 0x560c }
 
 [[site]]
 name = "cloth.skin"
@@ -969,6 +1044,7 @@ guards = [
     { offset = 0x6bec, signature = "1100054a 6b09015f 54000000/ff00001f" },   # (add w10, w10, #1; cmp w10, w9; b.eq *)
 ]
 builds.e0f3ccfa = { fn = "f_81db9a40", offset = 0x6bf8, to = 0x7830 }   # (the loop's head: prfm pldl1keep, [x27, #0x80]) # (the loop's way out)
+builds.b2881798 = { fn = "f_81d8eb40", offset = 0x6bf8, to = 0x7830 }
 
 [[site]]
 name = "cloth.skinEnd"
@@ -978,6 +1054,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81db9a40", within = "cloth.skin", offset = 0x7830 }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81d8eb40", within = "cloth.skin", offset = 0x7830 }
 
 [[site]]
 name = "cloth.bones"
@@ -995,6 +1072,7 @@ guards = [
     { offset = 0x124, signature = "b9403a68 34000008/ff00001f b9405aa8 7100051f 5400000b/ff00001f" },   # (ldr w8, [x19, #0x38]; cbz w8, *; ldr w8, [x21, #0x58]; cmp w8, #1; b.lt *)
 ]
 builds.e0f3ccfa = { fn = "f_81ce6500", offset = 0x124, to = 0x35c }   # (ldr w8, [x19, #0x38]) # (the loop's way out)
+builds.b2881798 = { fn = "f_81cbb600", offset = 0x124, to = 0x35c, signature = "f942a908 b9400108", signature_offset = 0xdc }
 
 [[site]]
 name = "cloth.bonesEnd"
@@ -1004,6 +1082,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_81ce6500", within = "cloth.bones", offset = 0x35c }   # (the loop's way out)
+builds.b2881798 = { fn = "f_81cbb600", within = "cloth.bones", offset = 0x35c }
 
 # The software occlusion rasterizer and Hi-Z pyramid on host code (HOS_NATIVE_OCC_RASTER; game/crates/occ-raster).
 [[site]]
@@ -1022,6 +1101,7 @@ guards = [
     { offset = 0x117c, signature = "39400669 37000009/fff8001f 6d5323e9 6d522beb" },
 ]
 builds.e0f3ccfa = { fn = "f_808226e0", offset = 0x48c, to = 0x117c }   # (the cell loop's set-up) # (the way on after the Hi-Z pyramid)
+builds.b2881798 = { fn = "f_807ee060", offset = 0x48c, to = 0x117c }
 
 [[site]]
 name = "occ.rasterEnd"
@@ -1031,6 +1111,7 @@ at = "before"
 shape = "event"
 thread = "worker"
 builds.e0f3ccfa = { fn = "f_808226e0", within = "occ.raster", offset = 0x117c }   # (the way on)
+builds.b2881798 = { fn = "f_807ee060", within = "occ.raster", offset = 0x117c }
 
 # A movie's frame count above a 60 cap (issue 1742; game_core::video).
 [[site]]
@@ -1049,6 +1130,7 @@ args = ["x20:ptr:player", "w8:u32:count"]
 signature_offset = 0xb4
 signature = "b942fa88 11000508 b902fa88 14000000/fc000000"   # (ldr w8, [x20, #0x2f8]; add w8, w8, #1; str w8, [x20, #0x2f8]; b *)
 builds.e0f3ccfa = { fn = "f_83b7c710", offset = 0xb8 }
+builds.b2881798 = { fn = "f_83b5e050", offset = 0xb8 }
 
 # Scene format (host/nn_vi.c hos_scene_rgba16f: a mod asks for it, the hdr system mod with Native HDR and PsychoV35).
 [[site]]
@@ -1067,6 +1149,7 @@ args = ["w9:u32:format"]
 signature_offset = 0xe0
 signature = "5280058a 2a490ee9 7100013f 52800349 1a891149"   # (mov w10, #0x2c; orr w9, w23, w9, lsr #3; cmp w9, #0; mov w9, #0x1a; csel w9, w10, w9, ne)
 builds.e0f3ccfa = { fn = "f_80672260", offset = 0xec }
+builds.b2881798 = { fn = "f_80633870", offset = 0xec }
 
 # The mods' damage rules (game/crates/game-core's rules; docs/dev/reference/actors.md). Before player.lifeHit at the same
 # instruction, so it runs first: the Debug tab's scale is applied to the ruled hit.
@@ -1082,6 +1165,7 @@ args = ["x19:ptr:target", "x13:ptr:life", "w11:u32:old", "w12:u32:next", "w9:u32
 signature_offset = 0x42c
 signature = "7201019f 1a8b13ec 2a0a03eb 88ab7dac 6b0a017f"   # (tst w12, #0x80000000; csel w12, wzr, w11, ne; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
 builds.e0f3ccfa = { fn = "f_804bd8c0", offset = 0x438 }
+builds.b2881798 = { fn = "f_80539a60", offset = 0x438 }
 
 # Heart protection and Link's last damage rules (game_core::engine, game_core::rules::life_last). The core's: its engine callbacks
 # here are heart protection (game_core::debug::hearts_protected: the Cheats mod's row, an input movie's, the test runs'
@@ -1102,6 +1186,7 @@ args = ["x19:ptr:actor", "x13:ptr:life", "w11:u32:old", "w12:u32:next", "w9:u32:
 signature_offset = 0x42c
 signature = "7201019f 1a8b13ec 2a0a03eb 88ab7dac 6b0a017f"   # (tst w12, #0x80000000; csel w12, wzr, w11, ne; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
 builds.e0f3ccfa = { fn = "f_804bd8c0", offset = 0x438 }
+builds.b2881798 = { fn = "f_80539a60", offset = 0x438 }
 
 # A blocked hit (game_core::guard; docs/dev/reference/actors.md, "A blocked hit"): actors.guarded's notes. The core's: its
 # callback only reads, and is set only while a mod watches (off, the site is dormant); no mod has a handler here.
@@ -1119,6 +1204,7 @@ args = ["x0:ptr:record", "x1:ptr:hit"]
 # instructions (193).
 fingerprint = { calls = ["f_80addea0", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], size = [180, 210] }
 builds.e0f3ccfa = { fn = "f_80addb90", offset = 0x1c }
+builds.b2881798 = { fn = "f_80ae79b0", offset = 0x1c, fingerprint = { calls = ["f_80ae7cb0", "_ZN2nn2os9LockMutexEPNS0_9MutexTypeE"], size = [180, 210] } }
 
 [[site]]
 name = "player.lifeWrite"
@@ -1131,6 +1217,7 @@ args = ["x19:ptr:actor", "x13:ptr:life", "w11:u32:old", "w12:u32:next"]
 signature_offset = 0x608
 signature = "0b0a016c 2a0a03eb 88ab7dac 6b0a017f"   # (add w12, w11, w10; mov w11, w10; cas w11, w12, [x13]; cmp w11, w10)
 builds.e0f3ccfa = { fn = "f_804bd8c0", offset = 0x610 }
+builds.b2881798 = { fn = "f_80539a60", offset = 0x610 }
 
 # Link's update and the Debug tab's flight (game_core::debug).
 [[site]]
@@ -1149,6 +1236,7 @@ args = ["x19:ptr:actor"]
 signature_offset = 0x13c
 signature = "395a9668 910ca277 5280189c f9000bea 37080008/fff8001f"   # (ldrb w8, [x19, #0x6a5]; add x23, x19, #0x328; mov w28, #0xc4; str x10, [sp, #0x10]; tbnz w8, #1, *)
 builds.e0f3ccfa = { fn = "f_82c415e0", offset = 0x14c }
+builds.b2881798 = { fn = "f_82c154c0", offset = 0x150, signature = "97850fe5", signature_offset = 0x13c }
 
 [[site]]
 name = "player.pose"
@@ -1161,6 +1249,7 @@ args = ["x19:ptr:actor", "x25:ptr:matrix"]
 signature_offset = 0x194
 signature = "3d800b22 f9413a68 0a1c02d8"   # (str q2, [x25, #0x20]; ldr x8, [x19, #0x270]; and w24, w22, w28)
 builds.e0f3ccfa = { fn = "f_82c415e0", offset = 0x198 }
+builds.b2881798 = { fn = "f_82c154c0", offset = 0x19c, signature = "ad000720 3d800b22 f9413a68", signature_offset = 0x194 }
 
 [[site]]
 name = "player.flightRotation"
@@ -1173,6 +1262,7 @@ args = ["x0:ptr:controller", "x1:ptr:matrix"]
 signature_offset = 0x88
 signature = "f9412908 bd002fe1 bd003fe0 d63f0100"   # (ldr x8, [x8, #0x250]; str s1, [sp, #0x2c]; str s0, [sp, #0x3c]; blr x8)
 builds.e0f3ccfa = { fn = "f_806d2530", offset = 0x94 }
+builds.b2881798 = { fn = "f_806bb1b0", offset = 0x94 }
 
 # The Debug tab's free camera (game_core::debug).
 [[site]]
@@ -1188,6 +1278,7 @@ args = ["x20:ptr:view"]
 signature_offset = 0x7a4
 signature = "2d060283 f9401268 b4000008/ff00001f"   # (stp s3, s0, [x20, #0x30]; ldr x8, [x19, #0x20]; cbz x8, *)
 builds.e0f3ccfa = { fn = "f_804e48c0", offset = 0x7a8 }
+builds.b2881798 = { fn = "f_8028a2c0", offset = 0x76c, signature = "910592c8 52800029 b8290108 f940aad5 b94166c8 71000509 54003080 910592ca", signature_offset = 0x7a4 }
 
 # The Debug tab's Movement speed (game_core::debug).
 [[site]]
@@ -1207,6 +1298,7 @@ args = ["x0:ptr:controller", "s0:f32:speed"]
 signature_offset = 0x134
 signature = "f9400500 52a84e09 1e270121 90000009/9f00001f"   # (ldr x0, [x8, #8]; mov w9, #0x42700000; fmov s1, w9; adrp x9, *)
 builds.e0f3ccfa = { fn = "f_809552f0", offset = 0x134 }
+builds.b2881798 = { fn = "f_809205e0", offset = 0x134 }
 
 [[site]]
 name = "player.speedMoveOther"
@@ -1219,6 +1311,7 @@ args = ["x0:ptr:controller", "s0:f32:speed"]
 signature_offset = 0x1ec
 signature = "f9400500 52a84e09 1e270121 f9400008"   # (ldr x0, [x8, #8]; mov w9, #0x42700000; fmov s1, w9; ldr x8, [x0])
 builds.e0f3ccfa = { fn = "f_809552f0", offset = 0x1ec }
+builds.b2881798 = { fn = "f_809205e0", offset = 0x1ec }
 
 [[site]]
 name = "player.speedSet"
@@ -1230,6 +1323,7 @@ args = ["x0:ptr:controller", "s0:f32:speed"]
 signature_offset = 0x18
 signature = "b9402109 321f0129 b9002109 bd01d900 d65f03c0 00000000"   # (ldr w9, [x8, #0x20]; orr w9, w9, #2; str w9, [x8, #0x20]; str s0, [x8, #0x1d8]; ret; the padding)
 builds.e0f3ccfa = { fn = "f_80559df0" }
+builds.b2881798 = { fn = "f_805a04f0" }
 
 [[site]]
 name = "player.speedSetComponent"
@@ -1241,6 +1335,7 @@ thread = "worker"
 args = ["x0:ptr:controller", "s0:f32:speed"]
 signature = "f9400400 f9400008 f9403901 90000008/9f00001f"   # (ldr x0, [x0, #8]; ldr x8, [x0]; ldr x1, [x8, #0x70]; adrp x8, *)
 builds.e0f3ccfa = { fn = "f_80964bf0", offset = 0x0 }
+builds.b2881798 = { fn = "f_8096f910", offset = 0x0 }
 
 # A horse's jump blend above 60 fps (game_core::fixes::high_fps).
 [[site]]
@@ -1259,6 +1354,7 @@ args = ["s10:f32:step"]
 signature_offset = 0xf64
 signature = "f85d83a8 1e2e1009 1e292140 54000005/ff00001f"   # (ldur x8, [x29, #-0x28]; fmov s9, #1.0; fcmp s10, s9; b.pl *)
 builds.e0f3ccfa = { fn = "f_82c59eb0", offset = 0xf70 }
+builds.b2881798 = { fn = "f_82c2dd90", offset = 0xf70 }
 
 # A box light taken again from its pool starts neutral (game_core::fixes::box_light).
 [[site]]
@@ -1275,6 +1371,7 @@ signature_offset = 0x7c
 signature = "d63f0100 9100c280 9429de57 91002260 9429de55"
 guards = [{ offset = 0x5c, signature = "9100c280 9429de5c" }]
 builds.e0f3ccfa = { fn = "f_831eaa90", offset = 0x80 }
+builds.b2881798 = { fn = "f_831bebe0", offset = 0x80, guards = [{ offset = 0x5c, signature = "9100c280 94000000/fc000000" }], signature = "d63f0100 9100c280 942a133f 91002260 942a133d", signature_offset = 0x7c }
 
 # A held owned horse whose copy was torn down is released before the scene load waits on it
 # (game_core::fixes::owned_horse).
@@ -1290,6 +1387,7 @@ args = ["x0:ptr:manager"]
 signature_offset = 0x18
 signature = "aa0003f5 f84d0ea8 b4001388 b9400109 72003d3f"
 builds.e0f3ccfa = { fn = "f_8102dd80" }
+builds.b2881798 = { fn = "f_81017e80" }
 
 # The texture data heap's compaction asked for once in a while (game_core::fixes::tex_compact, HOS_TEX_COMPACT_MS).
 [[site]]
@@ -1307,6 +1405,7 @@ args = ["w8:u32:flags"]
 signature_offset = 0x34
 signature = "394f0268 36080008/fff8001f 910c2268"   # (ldrb w8, [x19, #0x3c0]; tbz w8, #1, *; add x8, x19, #0x308)
 builds.e0f3ccfa = { fn = "f_80797240", offset = 0x38 }
+builds.b2881798 = { fn = "f_807918e0", offset = 0x38 }
 
 # The physics solver's step count above 60 fps (issue 1798; game_core::fixes::high_fps).
 [[site]]
@@ -1324,6 +1423,7 @@ args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
 signature_offset = 0x60
 signature = "bd403b20 bd440d02 f9400008 5e21d821 1f010800 1e380001 b902c801"   # (ldr s0, [x25, #0x38]; ...; fmadd s0, s0, s1, s2; fcvtzs w1, s0; str w1, [x0, #0x2c8])
 builds.e0f3ccfa = { fn = "f_838ceb80", offset = 0x74 }
+builds.b2881798 = { fn = "f_838acdd0", offset = 0x74, signature = "bd403b20 bd45e102", signature_offset = 0x60 }
 
 [[site]]
 name = "physics.solverStepsOther"
@@ -1336,6 +1436,7 @@ args = ["w1:u32:steps", "s0:f32:scaled", "s1:f32:perFrame"]
 signature_offset = 0xfc
 signature = "bd403a60 bd440d02 f9400008 5e21d821 1f010800 1e380001 b902c801"   # (ldr s0, [x19, #0x38]; ...; fcvtzs w1, s0; str w1, [x0, #0x2c8])
 builds.e0f3ccfa = { fn = "f_838cfc10", offset = 0x110 }
+builds.b2881798 = { fn = "f_838ade60", offset = 0x110, signature = "bd403a60 bd45e102", signature_offset = 0xfc }
 
 # Above a Frame rate cap of 60, the sound job at 60 Hz and the music manager's time and flags (game_core::fixes::high_fps; at
 # a cap of 60 the host hands back what the game computed).
@@ -1360,6 +1461,7 @@ args = ["w2:u32:phase"]
 signature_offset = 0x20
 signature = "35000002/ff00001f 90000008/9f00001f aa0003f3 f9444908 f9400108 bd401100"   # (cbnz w2, *; adrp x8, *; mov x19, x0; ldr x8, [x8, #0x890]; ldr x8, [x8]; ldr s0, [x8, #0x10])
 builds.e0f3ccfa = { fn = "f_80435300" }
+builds.b2881798 = { fn = "f_80412e20", signature = "35000d22", signature_offset = 0x20 }
 
 [[site]]
 name = "sound.jobStep"
@@ -1372,6 +1474,7 @@ args = ["s0:f32:step"]
 signature_offset = 0x20
 signature = "35000002/ff00001f 90000008/9f00001f aa0003f3 f9444908 f9400108 bd401100"
 builds.e0f3ccfa = { fn = "f_80435300", offset = 0x34 }
+builds.b2881798 = { fn = "f_80412e20", offset = 0x34, signature = "35000d22", signature_offset = 0x20 }
 
 [[site]]
 name = "sound.moduleUpdate"
@@ -1386,6 +1489,7 @@ args = ["x0:ptr:module"]
 signature_offset = 0x30
 signature = "f84086a0 f9400009 b9401808 f9401529 12000101 d63f0120 f10022d6"   # (ldr x0, [x21], #8; ldr x9, [x0]; ldr w8, [x0, #0x18]; ldr x9, [x9, #0x28]; and w1, w8, #1; blr x9; subs x22, x22, #8)
 builds.e0f3ccfa = { fn = "f_80435860", offset = 0x44, to = 0x48 }   # (blr x9: the module's vt+40) # (subs x22, x22, #8: the next module)
+builds.b2881798 = { fn = "f_80413370", offset = 0x44, to = 0x48 }
 
 [[site]]
 name = "sound.moduleUpdateLate"
@@ -1398,6 +1502,7 @@ args = ["x0:ptr:module"]
 signature_offset = 0x60
 signature = "f94002a0 39406008 37000008/fff8001f f9400008 f9401908 d63f0100 910022b5"   # (ldr x0, [x21]; ldrb w8, [x0, #0x18]; tbnz w8, #0, *; ldr x8, [x0]; ldr x8, [x8, #0x30]; blr x8; add x21, x21, #8)
 builds.e0f3ccfa = { fn = "f_80435860", offset = 0x74, to = 0x78 }   # (blr x8: the module's vt+48) # (add x21, x21, #8: the next module)
+builds.b2881798 = { fn = "f_80413370", offset = 0x74, to = 0x78 }
 
 [[site]]
 name = "sound.systemUpdate"
@@ -1412,6 +1517,7 @@ thread = "worker"
 signature_offset = 0xb0
 signature = "b9000fea f9400160 f9000be8 b8417288 b80173e8 97f3e827 90000008/9f00001f"   # (str w10, [sp, #12]; ldr x0, [x11]; str x8, [sp, #16]; ldur w8, [x20, #23]; stur w8, [sp, #23]; bl f_8012f9c0; adrp x8, *)
 builds.e0f3ccfa = { fn = "f_80435860", offset = 0xc8, to = 0x14c }   # (adrp x8, the engine's slot: after bl f_8012f9c0) # (ldp x20, x19, [sp, #64]: the function's end)
+builds.b2881798 = { fn = "f_80413370", offset = 0xc8, to = 0x14c, signature = "b9000fea f9400160", signature_offset = 0xb0 }
 
 [[site]]
 name = "sound.systemHeld"
@@ -1436,6 +1542,7 @@ guards = [
     { offset = 0x2a4, signature = "b9099a68" },   # (str w8, [x19, #0x998])
 ]
 builds.e0f3ccfa = { fn = "f_8012f9c0", offset = 0x204, to = 0x290 }   # (ldr x8, [x19, #0x88]: the queue's end again) # (ldp x22, x21, [sp, #96])
+builds.b2881798 = { fn = "f_801390c0", offset = 0x204, to = 0x290 }
 
 [[site]]
 name = "music.update"
@@ -1446,6 +1553,7 @@ thread = "worker"
 signature_offset = 0x3c
 signature = "f9444908 f9400108 bd401108 bd401909 f9435ef7"   # (ldr x8, [x8, #0x890]; ldr x8, [x8]; ldr s8, [x8, #0x10]; ldr s9, [x8, #0x18]; ldr x23, [x23, #0x6b8])
 builds.e0f3ccfa = { fn = "f_83373400" }
+builds.b2881798 = { fn = "f_83343f50", signature = "f9451108 f9400108 bd401108 bd401909 f94426f7 f94002f4", signature_offset = 0x3c }
 
 [[site]]
 name = "music.time"
@@ -1458,6 +1566,7 @@ args = ["x8:ptr:time", "s8:f32:step", "s9:f32:seconds"]
 signature_offset = 0x3c
 signature = "f9444908 f9400108 bd401108 bd401909 f9435ef7"
 builds.e0f3ccfa = { fn = "f_83373400", offset = 0x48 }
+builds.b2881798 = { fn = "f_83343f50", offset = 0x48, signature = "f9451108 f9400108 bd401108 bd401909 f94426f7 f94002f4", signature_offset = 0x3c }
 
 [[site]]
 name = "music.changeFlags"
@@ -1470,6 +1579,7 @@ args = ["x26:ptr:battle", "w8:u8:flags"]
 signature_offset = 0x280
 signature = "39626348 36280008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #5, *)
 builds.e0f3ccfa = { fn = "f_83373400", offset = 0x280 }
+builds.b2881798 = { fn = "f_83343f50", offset = 0x280 }
 
 [[site]]
 name = "music.changeFlags1"
@@ -1482,6 +1592,7 @@ args = ["x26:ptr:battle", "w8:u8:flags"]
 signature_offset = 0x3c0
 signature = "39626348 36080008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #1, *)
 builds.e0f3ccfa = { fn = "f_83373400", offset = 0x3c0 }
+builds.b2881798 = { fn = "f_83343f50", offset = 0x3c0 }
 
 [[site]]
 name = "music.changeFlags2"
@@ -1494,6 +1605,7 @@ args = ["x26:ptr:battle", "w8:u8:flags"]
 signature_offset = 0x550
 signature = "39626348 36100008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #2, *)
 builds.e0f3ccfa = { fn = "f_83373400", offset = 0x550 }
+builds.b2881798 = { fn = "f_83343f50", offset = 0x550 }
 
 [[site]]
 name = "music.changeFlags6"
@@ -1506,6 +1618,7 @@ args = ["x26:ptr:battle", "w8:u8:flags"]
 signature_offset = 0x64c
 signature = "39626348 36300008/fff8001f"   # (ldrb w8, [x26, #0x898]; tbz w8, #6, *)
 builds.e0f3ccfa = { fn = "f_83373400", offset = 0x64c }
+builds.b2881798 = { fn = "f_83343f50", offset = 0x64c }
 
 # Link's driven body's target above 60 fps (issue 1494; game_core::fixes::high_fps).
 [[site]]
@@ -1525,6 +1638,7 @@ args = ["x20:ptr:controller", "x23:ptr:body"]
 signature_offset = 0x1b4
 signature = "f9407a97 2d478682 bd404680"   # (ldr x23, [x20, #0xf0]; ldp s2, s1, [x20, #0x3c]; ldr s0, [x20, #0x44])
 builds.e0f3ccfa = { fn = "f_804f5030", offset = 0x1b4 }
+builds.b2881798 = { fn = "f_80200fe0", offset = 0x1b4 }
 
 [[site]]
 name = "physics.driveTargetOther"
@@ -1537,6 +1651,7 @@ args = ["x20:ptr:controller", "x24:ptr:body"]
 signature_offset = 0xe6c
 signature = "f9407a98 2d478682 bd404680"   # (ldr x24, [x20, #0xf0]; ldp s2, s1, [x20, #0x3c]; ldr s0, [x20, #0x44])
 builds.e0f3ccfa = { fn = "f_804f5030", offset = 0xe6c }
+builds.b2881798 = { fn = "f_80200fe0", offset = 0xdec, signature = "9100e300 94e906c0", signature_offset = 0xe6c }
 
 # Below 60 fps, Havok cloth (Link's cap, romfs Phive/Cloth; game_core::fixes::high_fps).
 [[site]]
@@ -1554,6 +1669,7 @@ args = ["x22:ptr:context", "s0:f32:seconds"]
 signature_offset = 0x220
 signature = "fd4006c0 bd417ea1 1e211800"   # (ldr d0, [x22, #8]; ldr s1, [x21, #0x17c]; fdiv s0, s0, s1)
 builds.e0f3ccfa = { fn = "f_81b3aa48", offset = 0x220 }
+builds.b2881798 = { fn = "f_81b0fb48", offset = 0x220 }
 
 # Counters that add the frame step, or the step times a whole number, cut to whole frames (game/crates/game-core/src/video.rs
 # frame_whole, frame_whole_times; registered in game/crates/game-core/src/engine.rs).
@@ -1584,6 +1700,7 @@ args = ["x19:ptr:indicator", "s0:f32:amount"]
 signature_offset = 0x4a8
 signature = "1e230181 1e210800 1e38000c 6b09011f"   # (ucvtf s1, w12; fmul s0, s0, s1; fcvtzs w12, s0; cmp w8, w9)
 builds.e0f3ccfa = { fn = "f_80a87e50", offset = 0x4b0 }
+builds.b2881798 = { fn = "f_8035dac0", offset = 0x850, signature = "37000088 b94037e8", signature_offset = 0x4a8 }
 
 [[site]]
 name = "frame.wholeWater"
@@ -1596,6 +1713,7 @@ args = ["x21:ptr:water", "w8:u32:substeps", "s0:f32:amount"]
 signature_offset = 0x314
 signature = "b9404e68 1e380009 9000001b/9f00001f"   # (ldr w8, [x19, #0x4c]; fcvtzs w9, s0; adrp x27, *)
 builds.e0f3ccfa = { fn = "f_800672e0", offset = 0x318 }
+builds.b2881798 = { fn = "f_80070cc0", offset = 0x318, signature = "b9404e68 1e380009", signature_offset = 0x314 }
 
 [[site]]
 name = "frame.wholeTimeOfDay"
@@ -1608,6 +1726,7 @@ args = ["x19:ptr:clock", "s0:f32:amount"]
 signature_offset = 0x4c
 signature = "1e202800 1e380008 b9003e68"   # (fadd s0, s0, s0; fcvtzs w8, s0; str w8, [x19, #0x3c])
 builds.e0f3ccfa = { fn = "f_803edf70", offset = 0x50 }
+builds.b2881798 = { fn = "f_803ed710", offset = 0x54, signature = "aa1603e0 1e202800 1e380008", signature_offset = 0x4c }
 
 [[site]]
 name = "frame.wholeScarecrowPlay"
@@ -1620,6 +1739,7 @@ args = ["x19:ptr:song", "s0:f32:amount"]
 signature_offset = 0x15c
 signature = "bd401100 1e390008 0b080128 b8346a68"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w9, w8; str w8, [x19, x20])
 builds.e0f3ccfa = { fn = "f_832b32b0", offset = 0x160 }
+builds.b2881798 = { fn = "f_832834e0", offset = 0x160 }
 
 [[site]]
 name = "frame.wholeScarecrowRecord"
@@ -1632,6 +1752,7 @@ args = ["x9:ptr:counter", "s0:f32:amount"]
 signature_offset = 0x2c4
 signature = "bd401100 1e390008 0b080148 14000000/fc000000"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w10, w8; b *)
 builds.e0f3ccfa = { fn = "f_832b6840", offset = 0x2c8 }
+builds.b2881798 = { fn = "f_83286a70", offset = 0x2c8 }
 
 [[site]]
 name = "frame.wholeScarecrowLast"
@@ -1644,6 +1765,7 @@ args = ["x19:ptr:song", "s0:f32:amount"]
 signature_offset = 0x34
 signature = "bd401100 1e390008 0b080128 b905fe88"   # (ldr s0, [x8, #0x10]; fcvtzu w8, s0; add w8, w9, w8; str w8, [x20, #0x5fc])
 builds.e0f3ccfa = { fn = "f_832b2690", offset = 0x38 }
+builds.b2881798 = { fn = "f_832828c0", offset = 0x38 }
 
 [[site]]
 name = "frame.wholeFloorWeb"
@@ -1656,6 +1778,7 @@ args = ["x19:ptr:web", "s0:f32:amount"]
 signature_offset = 0x4c
 signature = "1e201900 1e380016 bd4b8a60"   # (fdiv s0, s8, s0; fcvtzs w22, s0; ldr s0, [x19, #0xb88])
 builds.e0f3ccfa = { fn = "f_80652cb0", offset = 0x50 }
+builds.b2881798 = { fn = "f_8063d0e0", offset = 0x50 }
 
 # A moving floor's carry above 60 fps (issue 439; game_core::fixes::high_fps).
 [[site]]
@@ -1675,6 +1798,7 @@ args = ["s0:f32:invDt"]
 signature_offset = 0x298
 signature = "f9400328 f9406108 bd402900 52a85908 1e270101 1e212000 5400000c/ff00001f"   # (ldr x8, [x25]; ldr x8, [x8, #0xc0]; ldr s0, [x8, #0x28]; mov w8, #0x42c80000; fmov s1, w8; fcmp s0, s1; b.gt *)
 builds.e0f3ccfa = { fn = "f_80159dc0", offset = 0x2b0 }
+builds.b2881798 = { fn = "f_8021dd40", offset = 0x1aac, signature = "3902727f b5002208", signature_offset = 0x298 }
 
 [[site]]
 name = "physics.floorCarryOther"
@@ -1687,6 +1811,7 @@ args = ["s0:f32:invDt"]
 signature_offset = 0x270
 signature = "bd402900 52a85908 1e270101 1e212000 5400000c/ff00001f 39424b28 37080008/fff8001f f94006a0"   # (ldr s0, [x8, #0x28]; ...; b.gt *; ldrb w8, [x25, #0x92]; tbnz w8, #1, *; ldr x0, [x21, #8])
 builds.e0f3ccfa = { fn = "f_8015d490", offset = 0x280 }
+builds.b2881798 = { fn = "f_8021d360", offset = 0x280 }
 
 [[site]]
 name = "physics.floorCarryThird"
@@ -1699,6 +1824,7 @@ args = ["s0:f32:invDt"]
 signature_offset = 0x1dc
 signature = "bd402900 52a85908 1e270101 1e212000 5400000c/ff00001f 39424b28 37080008/fff8001f f9400680"   # (ldr s0, [x8, #0x28]; ...; b.gt *; ldrb w8, [x25, #0x92]; tbnz w8, #1, *; ldr x0, [x20, #8])
 builds.e0f3ccfa = { fn = "f_838baa40", offset = 0x1ec }
+builds.b2881798 = { fn = "f_83898c50", offset = 0x228, signature = "940eaac9", signature_offset = 0x1dc }
 
 # The OptimizeChangeBank thread's allocations tried again when their heap is full (issue 1697; game_core::fixes::heap_retry;
 # from TomShafford/Hookshot 55d68e8cd6 and 65c1998222).
@@ -1721,6 +1847,7 @@ args = ["x1:ptr:request", "x2:u64:size"]
 signature_offset = 0x82c
 signature = "91000108/ffc003ff f90033e8 a9044ff7 94000000/fc000000"   # (add x8, x8, *; str x8, [sp, #0x60]; stp x23, x19, [sp, #0x40]; bl *)
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x838 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x868, signature = "f94017e8 91038360", signature_offset = 0x82c }
 
 [[site]]
 name = "heap.gpuAllocOther"
@@ -1734,6 +1861,7 @@ args = ["x1:ptr:request", "x2:u64:size"]
 signature_offset = 0x9a8
 signature = "91000108/ffc003ff f90033e8 a9044fe9 94000000/fc000000"   # (add x8, x8, *; str x8, [sp, #0x60]; stp x9, x19, [sp, #0x40]; bl *)
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x9b4 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x9e4, signature = "b40007e9 f9401fe8", signature_offset = 0x9a8 }
 
 [[site]]
 name = "heap.cpuAlloc"
@@ -1747,6 +1875,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
 signature_offset = 0x220
 signature = "52800102 aa1503e1 f9401908 d63f0100 a90d577f f9006760"   # (mov w2, #8; mov x1, x21; ldr x8, [x8, #0x30]; blr x8; stp xzr, x21, [x27, #0xd0]; str x0, [x27, #0xc8])
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x22c }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x258, signature = "93407ee9 721c015f", signature_offset = 0x220 }
 
 [[site]]
 name = "heap.cpuAllocOther"
@@ -1760,6 +1889,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
 signature_offset = 0x6b4
 signature = "52800114 aa1603e1 f9401908 d63f0100"   # (mov w20, #8; mov x1, x22; ldr x8, [x8, #0x30]; blr x8)
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x6c0 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x6f8, signature = "f94002a8 3942c101", signature_offset = 0x6b4 }
 
 # What the material block's build takes further down from the same heap (issue 2437 and the v3.0.0 crash reports): a
 # null one is tried in the heap's parents too, and the parent that had room is written to the heaps' holder, so the rest of
@@ -1781,6 +1911,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align", "x21:ptr:holder"]
 signature_offset = 0x240
 signature = "52804701 52800102 f9401908 d63f0100 aa0003f7 91004000"   # (mov w1, #0x238; mov w2, #8; ldr x8, [x8, #0x30]; blr x8; mov x23, x0; add x0, x0, #0x10)
 builds.e0f3ccfa = { fn = "f_8044f420", offset = 0x24c }
+builds.b2881798 = { fn = "f_803be1a0", offset = 0x24c }
 
 [[site]]
 name = "heap.objectBuffer"
@@ -1794,6 +1925,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align", "x22:ptr:holder"]
 signature_offset = 0x24c
 signature = "f94006c0 b4000000/ff00001f f9400008 52800102 aa1803e1 f9401908 d63f0100"   # (ldr x0, [x22, #8]; cbz x0, *; ldr x8, [x0]; mov w2, #8; mov x1, x24; ldr x8, [x8, #0x30]; blr x8)
 builds.e0f3ccfa = { fn = "f_8044ed60", offset = 0x264 }
+builds.b2881798 = { fn = "f_803bdae0", offset = 0x264 }
 
 [[site]]
 name = "heap.objectBufferOther"
@@ -1807,6 +1939,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align", "x22:ptr:holder"]
 signature_offset = 0x2f8
 signature = "f94006c0 b4000000/ff00001f f9400008 52800102 aa1703e1 f9401908 d63f0100"   # (ldr x0, [x22, #8]; cbz x0, *; ldr x8, [x0]; mov w2, #8; mov x1, x23; ldr x8, [x8, #0x30]; blr x8)
 builds.e0f3ccfa = { fn = "f_8044ed60", offset = 0x310 }
+builds.b2881798 = { fn = "f_803bdae0", offset = 0x314, signature = "f94006c0 f9400bf6", signature_offset = 0x2f8 }
 
 [[site]]
 name = "heap.blockBuffer"
@@ -1820,6 +1953,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
 signature_offset = 0x1e0
 signature = "f94003e8 f9400500 b4000000/ff00001f f9400008 52800102 aa1603e1 f9401908 d63f0100"   # (ldr x8, [sp]; ldr x0, [x8, #8]; cbz x0, *; ldr x8, [x0]; mov w2, #8; mov x1, x22; ldr x8, [x8, #0x30]; blr x8)
 builds.e0f3ccfa = { fn = "f_80443000", offset = 0x1fc }
+builds.b2881798 = { fn = "f_803b7ce0", offset = 0x1fc }
 
 [[site]]
 name = "heap.blockObject"
@@ -1833,6 +1967,7 @@ args = ["x0:ptr:heap", "x1:u64:size", "x2:u64:align"]
 signature_offset = 0xe10
 signature = "f94003e8 f9400500 b4000000/ff00001f f9400008 52806201 52800102 f9401908 d63f0100"   # (ldr x8, [sp]; ldr x0, [x8, #8]; cbz x0, *; ldr x8, [x0]; mov w1, #0x310; mov w2, #8; ldr x8, [x8, #0x30]; blr x8)
 builds.e0f3ccfa = { fn = "f_80443000", offset = 0xe2c }
+builds.b2881798 = { fn = "f_803b7ce0", offset = 0xe30, signature = "b4002d53", signature_offset = 0xe10 }
 
 # f_804566e0's two reads of its heap's free size (the memory the build took): a build handed to a parent reads its own heap
 # both times, and the second puts it back in the holder.
@@ -1851,6 +1986,7 @@ args = ["x0:ptr:heap", "x8:ptr:method"]
 signature_offset = 0x238
 signature = "f9401fe8 f9400500 f9400008 f9404108 d63f0100 f9400b68"   # (ldr x8, [sp, #0x38]; ldr x0, [x8, #8]; ldr x8, [x0]; ldr x8, [x8, #0x80]; blr x8; ldr x8, [x27, #0x10])
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0x248 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0x274, signature = "54000160 f9401fe8 f9400500", signature_offset = 0x238 }
 
 [[site]]
 name = "heap.restEnd"
@@ -1864,6 +2000,7 @@ args = ["x0:ptr:heap", "x8:ptr:method"]
 signature_offset = 0xa98
 signature = "f9401fe8 f9400500 f9400008 f9404108 d63f0100 f9400fe8"   # (ldr x8, [sp, #0x38]; ldr x0, [x8, #8]; ldr x8, [x0]; ldr x8, [x8, #0x80]; blr x8; ldr x8, [sp, #0x18])
 builds.e0f3ccfa = { fn = "f_804566e0", offset = 0xaa8 }
+builds.b2881798 = { fn = "f_803c5300", offset = 0xac4, signature = "91000718 eb08031f 54fffba1", signature_offset = 0xa98 }
 
 # A song's playback after the ocarina above 60 fps (game_core::fixes::high_fps).
 [[site]]
@@ -1883,6 +2020,7 @@ args = ["x0:u64:flag"]
 signature_offset = 0x188
 signature = "91008100 aa0803f6 94000000/fc000000 b94286c3 36000000/fff8001f"   # (add x0, x8, #0x20; mov x22, x8; bl *; ldr w3, [x22, #0x284]; tbz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_832b2af0", offset = 0x194 }
+builds.b2881798 = { fn = "f_83282d20", offset = 0x194 }
 
 [[site]]
 name = "song.noteCueOther"
@@ -1895,6 +2033,7 @@ args = ["x0:u64:flag"]
 signature_offset = 0x10c
 signature = "91008100 94000000/fc000000 36000000/fff8001f b94286d4"   # (add x0, x8, #0x20; bl *; tbz w0, #0, *; ldr w20, [x22, #0x284])
 builds.e0f3ccfa = { fn = "f_832b2dc0", offset = 0x114 }
+builds.b2881798 = { fn = "f_83282ff0", offset = 0x114 }
 
 # The ocarina's note controls (host/nn_hid.c: the five notes swapped for the host's own controls while the game waits
 # for notes).
@@ -1916,6 +2055,7 @@ args = ["w1:u32:kind"]
 signature_offset = 0x48
 signature = "b9402261 aa0003f4 94000000/fc000000 f9401a68"   # (ldr w1, [x19, #0x20]; mov x20, x0; bl *; ldr x8, [x19, #0x30])
 builds.e0f3ccfa = { fn = "f_828a9190", offset = 0x48 }
+builds.b2881798 = { fn = "f_8287ab00", offset = 0x48 }
 
 [[site]]
 name = "ocarina.waitTick"
@@ -1928,6 +2068,7 @@ args = ["w8:u8:flags"]
 signature_offset = 0x18
 signature = "39406008 36080008/fff8001f f9400008 aa0103f5"   # (ldrb w8, [x0, #0x18]; tbz w8, #1, *; ldr x8, [x0]; mov x21, x1)
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x1c }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x1c }
 
 [[site]]
 name = "ocarina.waitMode"
@@ -1939,6 +2080,7 @@ thread = "worker"
 signature_offset = 0x48
 signature = "721e051f 54000001/ff00001f 90000008/9f00001f 91192108"   # (tst w8, #0xc; b.ne *; adrp x8, *; add x8, x8, #0x648)
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x4c }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x4c, signature = "721e051f 540000c1 b00130e8", signature_offset = 0x48 }
 
 [[site]]
 name = "ocarina.waitContext"
@@ -1951,6 +2093,7 @@ args = ["x0:ptr:context"]
 signature_offset = 0x58
 signature = "f9400100 94000000/fc000000 b5000000/ff00001f a9434ff4"   # (ldr x0, [x8]; bl *; cbnz x0, *; ldp x20, x19, [sp, #0x30])
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x60 }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x60 }
 
 [[site]]
 name = "ocarina.waitOwner"
@@ -1963,6 +2106,7 @@ args = ["x0:ptr:owner"]
 signature_offset = 0x90
 signature = "aa0803e0 94000000/fc000000 b4000000/ff00001f b9402269"   # (mov x0, x8; bl *; cbz x0, *; ldr w9, [x19, #0x20])
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x98 }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x98 }
 
 [[site]]
 name = "ocarina.waitDone"
@@ -1974,6 +2118,7 @@ thread = "worker"
 signature_offset = 0x100
 signature = "52b00009 33007509 b9001a69 14000000/fc000000 721f093f"   # (mov w9, #-0x80000000; bfxil w9, w8, #0, #0x1e; str w9, [x19, #0x18]; b *; tst w9, #0xe)
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x108 }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x108 }
 
 [[site]]
 name = "ocarina.waitReset"
@@ -1985,6 +2130,7 @@ thread = "worker"
 signature_offset = 0x15c
 signature = "52800061 94000000/fc000000 90000008/9f00001f 91208908"   # (mov w1, #3; bl *; adrp x8, *; add x8, x8, #0x822)
 builds.e0f3ccfa = { fn = "f_828a9280", offset = 0x164 }
+builds.b2881798 = { fn = "f_8287abf0", offset = 0x164, signature = "52800061 942822ac", signature_offset = 0x15c }
 
 # The songs the ocarina recognises: longshot/game's songPlayed and the content flags mods bind to "ocarina.sung"
 # (game/crates/game-core/src/ocarina.rs on_ocarina_melody, registered in game/crates/game-core/src/engine.rs).
@@ -2004,6 +2150,7 @@ args = ["w1:u32:melody"]
 signature_offset = 0x28
 signature = "b9422008 91008260 f9400bf3 7100351f 5a9f1101 a8c27bfd"   # (ldr w8, [x0, #0x220]; add x0, x19, #0x20; ldr x19, [sp, #0x10]; cmp w8, #0xd; csinv w1, w8, wzr, ne; ldp x29, x30, [sp], #0x20)
 builds.e0f3ccfa = { fn = "f_82a7c980", offset = 0x3c }
+builds.b2881798 = { fn = "f_82a4ef90", offset = 0x3c }
 
 # A looping animation one frame long (the frozen Zoras under the ice in adult Zora's Domain: start 0, end 1) is one pose
 # (issue 988; game/crates/game-core/src/video.rs on_anim_loop_step, registered in game/crates/game-core/src/engine.rs).
@@ -2029,6 +2176,7 @@ args = ["x20:ptr:entry", "s8:f32:step"]
 signature_offset = 0x15c
 signature = "b9000288 37180009/fff8001f 1e210902 bd400e81"   # (str w8, [x20]; tbnz w9, #3, *; fmul s2, s8, s1; ldr s1, [x20, #0xc])
 builds.e0f3ccfa = { fn = "f_802cfca0", offset = 0x164 }
+builds.b2881798 = { fn = "f_802a1b60", offset = 0x168, signature = "0a0e0128", signature_offset = 0x15c }
 
 [[site]]
 name = "anim.loopStepOther"
@@ -2042,6 +2190,7 @@ args = ["x20:ptr:entry", "s8:f32:step"]
 signature_offset = 0x528
 signature = "b9000288 37180009/fff8001f 1e200901 bd400e80"   # (str w8, [x20]; tbnz w9, #3, *; fmul s1, s8, s0; ldr s0, [x20, #0xc])
 builds.e0f3ccfa = { fn = "f_802cfca0", offset = 0x530 }
+builds.b2881798 = { fn = "f_802a1b60", offset = 0x520, signature = "bd403a83 7211013f bd400682", signature_offset = 0x528 }
 
 [[site]]
 name = "anim.loopPose"
@@ -2054,6 +2203,7 @@ args = ["x22:ptr:at", "s0:f32:time"]
 signature_offset = 0x3a4
 signature = "2d408ac1 a94102c8 d63f0100 bd0002c0"   # (ldp s1, s2, [x22, #4]; ldp x8, x0, [x22, #0x10]; blr x8; str s0, [x22])
 builds.e0f3ccfa = { fn = "f_80944aa0", offset = 0x3b0 }
+builds.b2881798 = { fn = "f_80887c20", offset = 0x3a8, signature = "d63f0100 bd0002c0 f9401ff1", signature_offset = 0x3a4 }
 
 # The saved steering rate above 60 fps (issue 312; game_core::fixes::high_fps).
 [[site]]
@@ -2074,6 +2224,7 @@ args = ["s0:f32:turn", "s1:f32:bound", "s8:f32:step"]
 signature_offset = 0x230
 signature = "1e2abc00 6d432beb 1e210801 1e280800 6d4423e9"   # (fcsel s0, s0, s10, lt; ldp d11, d10, [sp, #0x30]; fmul s1, s0, s1; fmul s0, s0, s8; ldp d9, d8, [sp, #0x40])
 builds.e0f3ccfa = { fn = "f_8263e8e0", offset = 0x238 }
+builds.b2881798 = { fn = "f_82613aa0", offset = 0x238 }
 
 [[site]]
 name = "steer.rateUpper"
@@ -2086,6 +2237,7 @@ args = ["s0:f32:turn", "s8:f32:step"]
 signature_offset = 0x230
 signature = "1e2abc00 6d432beb 1e210801 1e280800 6d4423e9"
 builds.e0f3ccfa = { fn = "f_8263e8e0", offset = 0x23c }
+builds.b2881798 = { fn = "f_82613aa0", offset = 0x23c }
 
 # Navi's turn above 60 fps (game_core::fixes::high_fps).
 [[site]]
@@ -2105,6 +2257,7 @@ args = ["s0:f32:headingX", "s1:f32:headingY", "s2:f32:headingZ", "s8:f32:upX", "
 signature_offset = 0x9f8
 signature = "385943a8 0a140114 1e2a0823"   # (ldurb w8, [x29, #-0x6c]; and w20, w8, w20; fmul s3, s1, s10)
 builds.e0f3ccfa = { fn = "f_808b5ff0", offset = 0x9f8 }
+builds.b2881798 = { fn = "f_808795e0", offset = 0x9cc, signature = "1e21c000 1e2c2000 54003669", signature_offset = 0x9f8 }
 
 # The follow camera's centering above 60 fps (issue 3618; game_core::fixes::high_fps).
 [[site]]
@@ -2125,6 +2278,7 @@ args = ["s0:f32:distance", "s4:f32:param", "s10:f32:step"]
 # root the site follows, and the divide and the clamp that take s0 after it.
 guards = [{ offset = 0x2788, signature = "bd41c264 1e21c000 1e241800 1e282000 1e20cd0b" }]   # (ldr s4, [x19, #0x1c0]; fsqrt s0, s0; fdiv s0, s0, s4; fcmp s0, s8; fcsel s11, s8, s0, gt)
 builds.e0f3ccfa = { fn = "f_80644c80", within = "camera.update", offset = 0x278c }
+builds.b2881798 = { fn = "f_80602350", within = "camera.update", offset = 0x278c }
 
 # The game's job barriers waiting for their work (game_core::fixes::barrier has the protocol and why; HOS_GAME_BARRIER_WAIT, on
 # by default).
@@ -2162,6 +2316,7 @@ guards = [
     { offset = 0xe50, signature = "b941ff08" },   # (ldr w8, [x24, #0x1fc])
 ]
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0xbd4 }
+builds.b2881798 = { fn = "f_80082440", offset = 0xbd4, signature = "94ef04af", signature_offset = 0xbd4, guards = [{ offset = 0xe50, signature = "6b16011f" }] }
 
 [[site]]
 name = "barrier.sleepGather"
@@ -2181,6 +2336,7 @@ guards = [
     { offset = 0x1118, signature = "b859c3b6 b9406bf9" },   # (ldur w22, [x29, #-0x64]; ldr w25, [sp, #0x68])
 ]
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0x1990 }
+builds.b2881798 = { fn = "f_80082440", offset = 0x1984, signature = "17fffd4d 52801728", signature_offset = 0x198c, guards = [{ offset = 0xec8, signature = "b9803308" }, { offset = 0xf4c, signature = "2a1f03ee" }] }
 
 [[site]]
 name = "barrier.sleepDone"
@@ -2200,6 +2356,7 @@ guards = [
     { offset = 0x16d4, signature = "b9404bf3" },   # (ldr w19, [sp, #0x48])
 ]
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0x174c }
+builds.b2881798 = { fn = "f_80082440", offset = 0x1730, signature = "a9515ff8 a95067fa a94f6ffc a94e7bfd 910503ff d65f0fff 91074308 52800049", signature_offset = 0x174c, guards = [{ offset = 0x1194, signature = "b9005bf3" }, { offset = 0x16d4, signature = "b859c3b6" }] }
 
 [[site]]
 name = "barrier.sleepOther"
@@ -2218,6 +2375,7 @@ guards = [
     { offset = 0xe74, signature = "b94013e9" },   # (ldr w9, [sp, #0x10])
 ]
 builds.e0f3ccfa = { fn = "f_800738e0", offset = 0xec8 }
+builds.b2881798 = { fn = "f_800930a0", offset = 0x72c, signature = "35fff148 17ffff99", signature_offset = 0xec4, guards = [{ offset = 0x544, signature = "54ffeccb" }, { offset = 0x558, signature = "6b0101bf 00000000/00000000 2a0903eb" }, { offset = 0xe74, signature = "54fffde1" }] }
 
 [[site]]
 name = "barrier.sleepThird"
@@ -2237,6 +2395,7 @@ guards = [
     { offset = 0x6c0, signature = "4a1c02a8" },   # (eor w8, w21, w28)
 ]
 builds.e0f3ccfa = { fn = "f_8007e200", offset = 0x708 }
+builds.b2881798 = { fn = "f_80093ae0", offset = 0x6ec, signature = "a94457f6 a9435ff8 a94267fa a9416ffc a8c67bfd d65f0fff f0025f60 f9474800", signature_offset = 0x708, guards = [{ offset = 0x3c, signature = "b90037e9" }, { offset = 0x4c0, signature = "f9401f58" }, { offset = 0x4cc, signature = "1ad626a8" }, { offset = 0x6c0, signature = "f9474673" }] }
 
 [[site]]
 name = "barrier.orClaim"
@@ -2250,6 +2409,7 @@ args = ["x24:ptr:block"]
 signature_offset = 0xe0c
 signature = "9107d308 b8373108"   # (add x8, x24, #0x1f4; ldset w23, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0xe10 }
+builds.b2881798 = { fn = "f_80082440", offset = 0xe08, signature = "d5033bbf 6a17011f 54000240", signature_offset = 0xe0c }
 
 [[site]]
 name = "barrier.orClaimOther"
@@ -2263,6 +2423,7 @@ args = ["x24:ptr:block"]
 signature_offset = 0xe20
 signature = "9107f308 b8373108"   # (add x8, x24, #0x1fc; ldset w23, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0xe24 }
+builds.b2881798 = { fn = "f_80082440", offset = 0xe1c, signature = "d5033bbf 6a17011f 54ffea61", signature_offset = 0xe20 }
 
 [[site]]
 name = "barrier.orGather"
@@ -2276,6 +2437,7 @@ args = ["x24:ptr:block"]
 signature_offset = 0xe44
 signature = "91080308 b8373108"   # (add x8, x24, #0x200; ldset w23, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0xe48 }
+builds.b2881798 = { fn = "f_80082440", offset = 0xe40, signature = "17ffff4c b941ff08", signature_offset = 0xe44 }
 
 [[site]]
 name = "barrier.orDone"
@@ -2289,6 +2451,7 @@ args = ["x24:ptr:block"]
 signature_offset = 0x1140
 signature = "91082308 5280002b b94073e9 b8293108"   # (add x8, x24, #0x208; mov w11, #1; ldr w9, [sp, #0x70]; ldset w9, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800998a0", offset = 0x114c }
+builds.b2881798 = { fn = "f_80082440", offset = 0x114c }
 
 [[site]]
 name = "barrier.orOther"
@@ -2302,6 +2465,7 @@ args = ["x19:ptr:block"]
 signature_offset = 0x70
 signature = "9108427b 94000000/fc000000 d5033bbf b83a3368"   # (add x27, x19, #0x210; bl *; dmb ish; ldset w26, w8, [x27])
 builds.e0f3ccfa = { fn = "f_800738e0", offset = 0x7c }
+builds.b2881798 = { fn = "f_800930a0", offset = 0x7c }
 
 [[site]]
 name = "barrier.orOtherSecond"
@@ -2315,6 +2479,7 @@ args = ["x19:ptr:block"]
 signature_offset = 0x520
 signature = "91086268 1ad52069 d5033bbf b8293108"   # (add x8, x19, #0x218; lsl w9, w3, w21; dmb ish; ldset w9, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800738e0", offset = 0x52c }
+builds.b2881798 = { fn = "f_800930a0", offset = 0x52c, signature = "14000053 2a0b03ec", signature_offset = 0x520 }
 
 [[site]]
 name = "barrier.orThird"
@@ -2328,6 +2493,7 @@ args = ["x26:ptr:block"]
 signature_offset = 0x300
 signature = "91088348 1ad522e9 d5033bbf b8293108"   # (add x8, x26, #0x220; lsl w9, w23, w21; dmb ish; ldset w9, w8, [x8])
 builds.e0f3ccfa = { fn = "f_8007e200", offset = 0x30c }
+builds.b2881798 = { fn = "f_80093ae0", offset = 0x2fc, signature = "17ffffeb aa1f03f5 17ffffb9", signature_offset = 0x300 }
 
 # Dynamic resolution (Lichii's "Max Resolution" patch; host/nn_vi.c hos_fixed_resolution, hos_dynres_runs and
 # hos_fixed_scale_bits).
@@ -2345,6 +2511,7 @@ args = ["w8:u32:flags"]
 signature_offset = 0x12c
 signature = "b9409508 36000008/fff8001f"   # (ldr w8, [x8, #0x94]; tbz w8, #0, *)
 builds.e0f3ccfa = { fn = "f_80825aa0", offset = 0x130 }
+builds.b2881798 = { fn = "f_80801c80", offset = 0x130 }
 
 [[site]]
 name = "dynres.dynamicFrame"
@@ -2356,6 +2523,7 @@ thread = "worker"
 signature_offset = 0x12c
 signature = "b9409508 36000008/fff8001f"
 builds.e0f3ccfa = { fn = "f_80825aa0", offset = 0x134 }
+builds.b2881798 = { fn = "f_80801c80", offset = 0x134 }
 
 [[site]]
 name = "dynres.fixedScale"
@@ -2368,6 +2536,7 @@ args = ["w9:u32:scaleBits"]
 signature_offset = 0x978
 signature = "d2c00028 9a888128 52a7f009"   # (mov x8, #0x100000000; csel x8, x9, x8, hi; mov w9, #0x3f800000)
 builds.e0f3ccfa = { fn = "f_80825aa0", offset = 0x980 }
+builds.b2881798 = { fn = "f_80801c80", offset = 0x984, signature = "31000d1f d2c00028", signature_offset = 0x978 }
 
 # The fixed path's scale (hos_fixed_scale_bits: the Insert menu's Resolution) reaching the 3D (game_core::render's callbacks,
 # installed by game_core::engine).
@@ -2389,6 +2558,7 @@ args = ["x20:ptr:object", "w8:u32:recompute"]
 signature_offset = 0xcf8
 signature = "52800108 b94e2e89 2a080128 b90e2e88 f9471288 f27d051f"   # (mov w8, #8; ldr w9, [x20, #0xe2c]; orr w8, w9, w8; str w8, [x20, #0xe2c]; ldr x8, [x20, #0xe20]; tst x8, #0x18)
 builds.e0f3ccfa = { fn = "f_831f3200", offset = 0xcfc }
+builds.b2881798 = { fn = "f_831c72a0", offset = 0xcf4, signature = "2a080128 b90e2e88", signature_offset = 0xcf8 }
 
 [[site]]
 name = "render.fixedScaleFlags"
@@ -2401,6 +2571,7 @@ args = ["x20:ptr:object", "x8:u64:flags"]
 signature_offset = 0xcf8
 signature = "52800108 b94e2e89 2a080128 b90e2e88 f9471288 f27d051f"
 builds.e0f3ccfa = { fn = "f_831f3200", offset = 0xd08 }
+builds.b2881798 = { fn = "f_831c72a0", offset = 0xd00, signature = "2a080128 b90e2e88", signature_offset = 0xcf8 }
 
 # The present and the output preview's window swap (host/nvn_native.c holds their state; host/hos_thread.c the present
 # poll's sleeps). Their C handlers were HLE code that matched the guest's return address (x30) in nvnEventGetValue,
@@ -2418,6 +2589,7 @@ args = ["x0:ptr:event", "x8:ptr:getValue"]
 signature_offset = 0x1c8
 signature = "b94166c8 910382d7 f9400318/ffc003ff 8b081ae0 f9400308 d63f0100 7100041f"   # (ldr w8, [x22, #0x164]; add x23, x22, #0xe0; ldr x24, [x24, *]; add x0, x23, x8, lsl #6; ldr x8, [x24]; blr x8; cmp w0, #1)
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x1dc }
+builds.b2881798 = { fn = "f_8052d6b0", offset = 0x1dc }
 
 [[site]]
 name = "present.eventPollLoop"
@@ -2430,6 +2602,7 @@ args = ["x0:ptr:event", "x8:ptr:getValue"]
 signature_offset = 0x260
 signature = "b94166c8 8b081ae0 f9400308 d63f0100 7100041f"   # (ldr w8, [x22, #0x164]; add x0, x23, x8, lsl #6; ldr x8, [x24]; blr x8; cmp w0, #1)
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x26c }
+builds.b2881798 = { fn = "f_8052d6b0", offset = 0x26c }
 
 # e0f3ccfa: f_8049dd00 sizes each shadow-casting character's shadow map every frame: the side is a float product (a factor of
 # the camera's distance, clamped to 0.01-5.0, times the object's base side at +0x6b0) made an integer, at least 1 (fcvtzs; cmp;
@@ -2447,6 +2620,7 @@ args = ["w8:u32:side", "x27:ptr:shadow"]
 signature_offset = 0x14d4
 signature = "bd46b361 1e200980 5e21d821 1e210800 1e380008 7100051f 1a9fc508 b905eb68"   # (ldr s1, [x27, #0x6b0]; fmul s0, s12, s0; scvtf s1, s1; fmul s0, s0, s1; fcvtzs w8, s0; cmp w8, #1; csinc w8, w8, wzr, gt; str w8, [x27, #0x5e8])
 builds.e0f3ccfa = { fn = "f_8049dd00", offset = 0x14f0 }
+builds.b2881798 = { fn = "f_80470680", offset = 0x14f0 }
 
 [[site]]
 name = "frame.limiterWait"
@@ -2459,6 +2633,7 @@ args = ["x0:ptr:sync", "x1:u64:timeout", "x8:ptr:syncWait"]
 signature_offset = 0xa0
 signature = "8b090d0a 7100093f 9a883148 f9400100 90000008/9f00001f 9103c108 f9400108 d63f0100"   # (add x10, x8, x9, lsl #3; cmp w9, #2; csel x8, x10, x8, lo; ldr x0, [x8]; adrp x8, *; add x8, x8, #0xf0; ldr x8, [x8]; blr x8)
 builds.e0f3ccfa = { fn = "f_8042cd20", offset = 0xbc }
+builds.b2881798 = { fn = "f_803d9890", offset = 0xbc }
 
 [[site]]
 name = "present.pollSleep"
@@ -2471,6 +2646,7 @@ args = ["x0:i64:span", "x22:ptr:present", "x23:ptr:events", "x24:ptr:getValueSlo
 signature_offset = 0x24c
 signature = "9b5a7d08 9347fd09 8b48fd20 94000000/fc000000 94000000/fc000000 b94166c8"   # (smulh x8, x8, x26; asr x9, x8, #7; add x0, x9, x8, lsr #63; bl *; bl *; ldr w8, [x22, #0x164])
 builds.e0f3ccfa = { fn = "f_805902c0", offset = 0x25c }
+builds.b2881798 = { fn = "f_8052d6b0", offset = 0x25c }
 
 # e0f3ccfa: f_834a3060 receives from a light message queue (bl ReceiveLightMessageQueue when w1 is 0); the presentation
 # thread's idle wait for its next present is one of its calls (the thread's name tells it: host/nvn_native.c).
@@ -2485,6 +2661,7 @@ args = ["x0:ptr:out", "x1:ptr:queue"]
 signature_offset = 0x4
 signature = "d10083ff a9017bfd 910043fd aa0003e8 910023e0 35000001/ff00001f aa0803e1 94000000/fc000000"   # (sub sp, sp, #0x20; stp x29, x30, [sp, #0x10]; add x29, sp, #0x10; mov x8, x0; add x0, sp, #8; cbnz w1, *; mov x1, x8; bl *)
 builds.e0f3ccfa = { fn = "f_834a3060", offset = 0x20 }
+builds.b2881798 = { fn = "f_8347bfc0", offset = 0x20 }
 
 # e0f3ccfa: f_81207a50 waits on its receiver's event (+0x1f8, bl WaitEvent) before the window's next acquisition.
 [[site]]
@@ -2498,6 +2675,7 @@ args = ["x19:ptr:receiver"]
 signature_offset = 0x4
 signature = "a9be7bfd f9000bf3 910003fd aa0003f3 9107e000 94000000/fc000000 39493e68 52800069"   # (stp x29, x30, [sp, #-0x20]!; str x19, [sp, #0x10]; mov x29, sp; mov x19, x0; add x0, x0, #0x1f8; bl *; ldrb w8, [x19, #0x24f]; mov w9, #3)
 builds.e0f3ccfa = { fn = "f_81207a50", offset = 0x1c }
+builds.b2881798 = { fn = "f_811e5b80", offset = 0x1c }
 
 # e0f3ccfa: f_8114e4f0 makes the game's window: nvnWindowInitialize (blr x8) of its owner's window (x0 = [x19, #0x70]).
 [[site]]
@@ -2511,6 +2689,7 @@ args = ["x0:ptr:window", "x8:ptr:initialize", "x19:ptr:owner"]
 signature_offset = 0x470
 signature = "f9403a60 910063e1 f9400108/ffc003ff f9400108 d63f0100 90000008/9f00001f a9470660"   # (ldr x0, [x19, #0x70]; add x1, sp, #0x18; ldr x8, [x8, *]; ldr x8, [x8]; blr x8; adrp x8, *; ldp x0, x1, [x19, #0x70])
 builds.e0f3ccfa = { fn = "f_8114e4f0", offset = 0x480 }
+builds.b2881798 = { fn = "f_8112f200", offset = 0x480 }
 
 # The frame's real time in place of the nominal rate, for a Frame rate cap above 60 (host/nn_vi.c realtime_step writes
 # hos_frame_seconds_bits, 0 at a cap of 60).
@@ -2530,6 +2709,7 @@ args = ["s8:f32:out", "s1:f32:in"]
 signature_offset = 0xe0
 signature = "1e220c21 1e201828"   # (fcsel s1, s1, s2, eq; fdiv s8, s1, s0)
 builds.e0f3ccfa = { fn = "f_80706be0", offset = 0xe4 }
+builds.b2881798 = { fn = "f_806c3f30", offset = 0x108, signature = "5e21d800 7200011f", signature_offset = 0xe0 }
 
 [[site]]
 name = "frame.stepProbe"
@@ -2543,6 +2723,7 @@ args = ["x19:ptr:what"]
 signature_offset = 0xe0
 signature = "1e220c21 1e201828"
 builds.e0f3ccfa = { fn = "f_80706be0", offset = 0xe4 }
+builds.b2881798 = { fn = "f_806c3f30", offset = 0x108, signature = "5e21d800 7200011f", signature_offset = 0xe0 }
 
 [[site]]
 name = "frame.globalStepDivide"
@@ -2556,6 +2737,7 @@ args = ["s0:f32:out", "s1:f32:in"]
 signature_offset = 0x64
 signature = "5e21d800 1e201820 bd000100"   # (scvtf s0, s0; fdiv s0, s1, s0; str s0, [x8])
 builds.e0f3ccfa = { fn = "f_83b6ea90", offset = 0x68 }
+builds.b2881798 = { fn = "f_83b50360", offset = 0x68 }
 
 # The neighbouring map the OptimizeChangeBank thread preloads, kept while the game's choice only flickers
 # (game_core::fixes::ocb_hold has why, the rule and the hold).
@@ -2575,6 +2757,7 @@ args = ["x19:ptr:manager", "w21:u32:unit"]
 signature_offset = 0x548
 signature = "37f80015/fff8001f 52802508 710042bf aa1303e0"   # (tbnz w21, #31, *; mov w8, #0x128; cmp w21, #0x10; mov x0, x19)
 builds.e0f3ccfa = { fn = "f_832b9880", offset = 0x548 }
+builds.b2881798 = { fn = "f_83289ab0", offset = 0x548 }
 
 # A jump's takeoff above 60 fps (game_core::fixes::high_fps).
 [[site]]
@@ -2595,6 +2778,7 @@ args = ["x19:ptr:velocity"]
 signature_offset = 0x8c
 signature = "fd4013e8 2d000660 bd000a62"   # (ldr d8, [sp, #0x20]; stp s0, s1, [x19]; str s2, [x19, #8])
 builds.e0f3ccfa = { fn = "f_80b97d10", offset = 0x94 }
+builds.b2881798 = { fn = "f_80b6d260", offset = 0x94 }
 
 [[site]]
 name = "jump.takeoffVelocity"
@@ -2604,6 +2788,7 @@ at = "before"
 shape = "data"
 thread = "worker"
 args = ["x19:ptr:object", "x2:ptr:velocity"]
+builds.b2881798 = { fn = "f_80200fe0", within = "physics.driveTargetOther", point = { from = "physics.driveTargetOther", vcall = 400, ordinal = 1, of = 2 } }
 [site.builds.e0f3ccfa]
 fn = "f_804f5030"
 within = "physics.driveTargetOther"   # (its function, f_804f5030)
@@ -2628,6 +2813,7 @@ args = ["x19:ptr:camera", "s0:f32:angle"]
 signature_offset = 0xa38
 signature = "bd413e60 1e210808 bd00a280"   # (ldr s0, [x19, #0x13c]; fmul s8, s0, s1; str s0, [x20, #0xa0])
 builds.e0f3ccfa = { fn = "f_804e48c0", offset = 0xa38 }
+builds.b2881798 = { fn = "f_8028a2c0", offset = 0x9ec, signature = "39002295 f80b4288", signature_offset = 0xa38 }
 
 # The temporal upscalers' camera jitter (host/rx_backend.c hos_dlss_jitter_clip; DLSS, FSR 4 and FSR 3.1).
 [[site]]
@@ -2646,6 +2832,7 @@ args = ["x28:ptr:view"]
 signature_offset = 0x1e8
 signature = "ad415915 1e214044"   # (ldp q21, q22, [x8, #0x20]; fneg s4, s2)
 builds.e0f3ccfa = { fn = "f_806dc520", offset = 0x1e8 }
+builds.b2881798 = { fn = "f_806f6280", offset = 0x1e8 }
 
 [[site]]
 name = "jitter.viewRowX"
@@ -2658,6 +2845,7 @@ args = ["x28:ptr:view"]
 signature_offset = 0xa6c
 signature = "3dc0013a 9106e389"   # (ldr q26, [x9]; add x9, x28, #0x1b8)
 builds.e0f3ccfa = { fn = "f_806dc520", offset = 0xa6c }
+builds.b2881798 = { fn = "f_806f6280", offset = 0xa6c }
 
 [[site]]
 name = "jitter.viewRowY"
@@ -2670,6 +2858,7 @@ args = ["x28:ptr:view"]
 signature_offset = 0xa7c
 signature = "3dc00126 91072389"   # (ldr q6, [x9]; add x9, x28, #0x1c8)
 builds.e0f3ccfa = { fn = "f_806dc520", offset = 0xa7c }
+builds.b2881798 = { fn = "f_806f6280", offset = 0xa7c }
 
 # Foliage impostors on the performance path (#2736; game/crates/game-core/src/engine.rs on_foliage_impostor_flags).
 [[site]]
@@ -2686,6 +2875,7 @@ args = ["w8:u32:sceneFlags", "w9:u32:performanceFlags"]
 signature_offset = 0x388
 signature = "12137909 721d055f 32100129 1a890108"
 builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x390 }
+builds.b2881798 = { fn = "f_804b4020", offset = 0x390, signature = "3944e72b", signature_offset = 0x388 }
 
 # NVN2 pool flags for two unmapped, GPU-only pools (#2902; game/crates/game-core/src/engine.rs on_pool_*_flags): the
 # game makes them CPU-cached; on PC they are CPU_NO_ACCESS. HOS_POOL_FLAGS_SITES=0: the game's flags.
@@ -2700,6 +2890,7 @@ args = ["w1:u32:flags"]
 signature_offset = 0x128
 signature = "f0021a28 910003e0 52800441 f947f908 f9400108 d63f0100"
 builds.e0f3ccfa = { fn = "f_80966440", offset = 0x130 }
+builds.b2881798 = { fn = "f_80c6e770", offset = 0x130, signature = "b0020108 910003e0 52800441", signature_offset = 0x128 }
 
 [[site]]
 name = "pool.eventFlags"
@@ -2712,6 +2903,7 @@ args = ["w1:u32:flags"]
 signature_offset = 0x244
 signature = "9001ea28 910163e0 52800241 f947f908 f9400108 d63f0100 52820000 52820002"
 builds.e0f3ccfa = { fn = "f_80f69040", offset = 0x24c }
+builds.b2881798 = { fn = "f_80f5dff0", offset = 0x24c, signature = "b001e988 910163e0 52800241 f940a108 f9400108 d63f0100 52820000 52820002", signature_offset = 0x244 }
 
 # ---- The output size (the Insert menu's Output resolution, host/nn_applet.c hos_output_size; 2560 x 1440 as the game
 # ships) and what grows with it: the window's and the frame's sizes, the 3D's largest size, the render targets' GPU pool
@@ -2731,6 +2923,7 @@ args = ["x0:ptr:owner"]
 # of a live Output resolution change is published (#1859), and keeps the state itself (host/nvn_native.c).
 signature = "39432008 7100051f 54000000/ff00001f d65f03c0"   # (ldrb w8, [x0, #0xc8]; cmp w8, #1; b.eq *; ret)
 builds.e0f3ccfa = { fn = "f_80547fc0" }
+builds.b2881798 = { fn = "f_804a9f60" }
 
 [[site]]
 name = "output.windowSize"
@@ -2745,6 +2938,7 @@ args = ["x8:u64:size"]
 signature_offset = 0x204
 signature = "f2c0b408 f80142a8"   # (movk x8, #0x5a0, lsl #32; stur x8, [x21, #0x14])
 builds.e0f3ccfa = { fn = "f_81222ce0", offset = 0x204 }
+builds.b2881798 = { fn = "f_811fa720", offset = 0x204 }
 
 [[site]]
 name = "output.displayList"
@@ -2758,6 +2952,7 @@ args = ["x20:ptr:config"]
 signature_offset = 0x18
 signature = "910b5015 aa0103f4"   # (add x21, x0, #0x2d4; mov x20, x1)
 builds.e0f3ccfa = { fn = "f_810a7b70", offset = 0x1c }
+builds.b2881798 = { fn = "f_81089330", offset = 0x1c }
 
 [[site]]
 name = "output.sceneSize"
@@ -2772,6 +2967,7 @@ args = ["w24:u32:width", "w25:u32:height"]
 signature_offset = 0xc8
 signature = "94000000/fc000000 29406418"   # (bl *; ldp w24, w25, [x0])
 builds.e0f3ccfa = { fn = "f_80ea2f30", offset = 0xcc }
+builds.b2881798 = { fn = "f_80e5ca20", offset = 0xcc }
 
 [[site]]
 name = "output.sceneWidth"
@@ -2785,6 +2981,7 @@ args = ["w8:u32:width"]
 signature_offset = 0x10c
 signature = "52a89e08 b90e5668 52a890e8"   # (mov w8, #0x44f00000; str w8, [x19, #0xe54]; mov w8, #0x44870000)
 builds.e0f3ccfa = { fn = "f_80ea2f30", offset = 0x10c }
+builds.b2881798 = { fn = "f_80e5ca20", offset = 0x10c }
 
 [[site]]
 name = "output.sceneHeight"
@@ -2797,6 +2994,7 @@ args = ["w8:u32:height"]
 signature_offset = 0x10c
 signature = "52a89e08 b90e5668 52a890e8"   # (mov w8, #0x44f00000; str w8, [x19, #0xe54]; mov w8, #0x44870000)
 builds.e0f3ccfa = { fn = "f_80ea2f30", offset = 0x114 }
+builds.b2881798 = { fn = "f_80e5ca20", offset = 0x114 }
 
 [[site]]
 name = "output.rtPool"
@@ -2811,6 +3009,7 @@ args = ["x19:ptr:config"]
 signature_offset = 0x80
 signature = "38366abf 39587668"   # (strb wzr, [x21, x22]; ldrb w8, [x19, #0x61d])
 builds.e0f3ccfa = { fn = "f_836ce9d0", offset = 0x84 }
+builds.b2881798 = { fn = "f_836a80f0", offset = 0x84 }
 
 [[site]]
 name = "output.graphicsHeap"
@@ -2825,6 +3024,7 @@ args = ["x0:u64:size"]
 signature_offset = 0xf4
 signature = "52800025 aa1703e2 94000000/fc000000 f9000260"   # (mov w5, #1; mov x2, x23; bl *; str x0, [x19])
 builds.e0f3ccfa = { fn = "f_83b7b340", offset = 0xfc }
+builds.b2881798 = { fn = "f_83b5cc80", offset = 0xfc }
 
 [[site]]
 name = "output.graphicsHeapUse"
@@ -2838,6 +3038,7 @@ args = ["x0:u64:used", "x21:ptr:budgets", "x22:u64:index"]
 signature_offset = 0x198
 signature = "f9403d08 d63f0100 f8767aa8"   # (ldr x8, [x8, #0x78]; blr x8; ldr x8, [x21, x22, lsl #3])
 builds.e0f3ccfa = { fn = "f_83b7b340", offset = 0x1a0 }
+builds.b2881798 = { fn = "f_83b5cc80", offset = 0x1a0 }
 
 [[site]]
 name = "output.afterGraphicsHeap"
@@ -2851,6 +3052,7 @@ args = ["x0:u64:size"]
 signature_offset = 0x60
 signature = "f9000fe8 52800024 94000000/fc000000"   # (str x8, [sp, #0x18]; mov w4, #1; bl *)
 builds.e0f3ccfa = { fn = "f_80b72340", offset = 0x68 }
+builds.b2881798 = { fn = "f_80b5a7c0", offset = 0x68 }
 
 # The gameplay HUD's placement (#1855, the widescreen mod): a menu screen's update runs inside hos_gameplay_hud_screen
 # (game/crates/longshot-game's sysmods.rs), which calls the update itself, between code before and after it that keeps
@@ -2866,6 +3068,7 @@ thread = "worker"
 args = ["x0:ptr:screen"]
 within = "menu.update"
 builds.e0f3ccfa = { fn = "f_802f1380" }
+builds.b2881798 = { fn = "f_80364680" }
 
 # The sound stop queue's adder under the queue's own lock (game_core::fixes::sound_queue; #2442, #3455). A module of the
 # sound manager queues sounds to stop (count +0x128, room +0x12c, nodes +0x130, free list +0x138) under its nn::os mutex
@@ -2884,6 +3087,7 @@ args = ["x0:ptr:module"]
 signature_offset = 0x14
 signature = "b4000001/ff00001f b9400008/ffc0001f 6b02011f 54000001/ff00001f f9400008 b4000008/ff00001f"   # (cbz x1, *; ldr w8, [*]; cmp w8, w2; b.ne *; ldr x8, [x0]; cbz x8, *)
 builds.e0f3ccfa = { fn = "f_833316a0" }
+builds.b2881798 = { fn = "f_83302260" }
 
 # ---- the mod API's sites that hand registers to the game side (game/crates/game-core: texts, rays, items, actors), placed
 # again from the C era's table
@@ -2898,6 +3102,7 @@ args = ["w0:u32:result", "x19:ptr:screen", "x20:ptr:file", "x21:ptr:label"]
 signature_offset = 0x3c
 signature = "910c6261 aa0203f5 aa1403e2 aa1503e3 94000000/fc000000 35000000/ff00001f"   # (add x1, x19, #0x318; mov x21, x2; mov x2, x20; mov x3, x21; bl *; cbnz w0, *)
 builds.e0f3ccfa = { fn = "f_80a8c460", offset = 0x50 }
+builds.b2881798 = { fn = "f_8069d340", offset = 0x50 }
 
 [[site]]
 name = "text.set"
@@ -2909,6 +3114,7 @@ args = ["x0:ptr:control", "x1:ptr:text", "w2:u32:length", "x19:ptr:screen"]
 signature_offset = 0x4b4
 signature = "aa1f03e4 f9401408 f9000909 f9400008 f9418e61 b9432262 f9401d08 d63f0100"   # (mov x4, xzr; ...; ldr x1, [x19, #0x318]; ldr w2, [x19, #0x320]; ldr x8, [x8, #0x38]; blr x8)
 builds.e0f3ccfa = { fn = "f_80795090", offset = 0x4d0 }
+builds.b2881798 = { fn = "f_808627a0", offset = 0x4d0 }
 
 [[site]]
 name = "physics.stepped"
@@ -2924,6 +3130,7 @@ args = ["x0:ptr:lock"]
 signature_offset = 0x124
 signature = "91032268 8b140d09 9a883128 f9400108 b4000008/ff00001f 91022100 94000000/fc000000"   # (add x8, x19, #0xc8; add x9, x8, x20, lsl #3; csel x8, x9, x8, lo; ldr x8, [x8]; cbz x8, *; add x0, x8, #0x88; bl *)
 builds.e0f3ccfa = { fn = "f_838cf8e0", offset = 0x138 }
+builds.b2881798 = { fn = "f_838adb30", offset = 0x138 }
 
 [[site]]
 name = "physics.steppedOther"
@@ -2935,6 +3142,7 @@ args = ["x0:ptr:lock"]
 signature_offset = 0x94
 signature = "aa1303e0 aa1503e1 aa1603e2 94000000/fc000000 91022280 94000000/fc000000"   # (mov x0, x19; mov x1, x21; mov x2, x22; bl *; add x0, x20, #0x88; bl *)
 builds.e0f3ccfa = { fn = "f_838d0080", offset = 0xa4 }
+builds.b2881798 = { fn = "f_838ae2d0", offset = 0xa4 }
 
 [[site]]
 name = "nav.updated"
@@ -2952,6 +3160,7 @@ args = []
 signature_offset = 0x104
 signature = "bd400280 f9400260 94000000/fc000000 f9400a60"
 builds.e0f3ccfa = { fn = "f_80781b00" }
+builds.b2881798 = { fn = "f_80746540" }
 
 [[site]]
 name = "items.pouchAdd"
@@ -2962,6 +3171,7 @@ args = ["x1:ptr:name", "w3:i32:count", "w4:u32:reason"]
 signature_offset = 0x20
 signature = "d11083ff b90073e7 2a0503f7 aa0403f8"   # (sub sp, sp, #0x420; str w7, [sp, #0x70]; mov w23, w5; mov x24, x4)
 builds.e0f3ccfa = { fn = "f_8112d570" }
+builds.b2881798 = { fn = "f_8110de90" }
 
 [[site]]
 name = "items.pouchAdded"
@@ -2973,6 +3183,7 @@ args = ["w0:u32:added"]
 signature_offset = 0x20
 signature = "d11083ff b90073e7 2a0503f7 aa0403f8"
 builds.e0f3ccfa = { fn = "f_8112d570" }
+builds.b2881798 = { fn = "f_8110de90" }
 
 [[site]]
 name = "save.load"
@@ -2984,6 +3195,7 @@ args = ["x0:ptr:sequence"]
 signature_offset = 0x3c
 signature = "d13203ff 5284c308"   # (sub sp, sp, #0xc80; mov w8, #0x2618)
 builds.e0f3ccfa = { fn = "f_832518e0", offset = 0x10 }     # (pacibsp, past ldr w8, [x0, #0x388]; tst w8, #0xff; b.ne; ret)
+builds.b2881798 = { fn = "f_8321ce70", offset = 0x10 }
 
 [[site]]
 name = "actors.update"
@@ -2995,6 +3207,7 @@ args = ["x0:ptr:actor"]
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (sub sp, sp, #0x3e0; mov x20, x1; mov x19, x0; bl *; ldr w8, [x19, #0x6a4])
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 
 # ---- the mod API's rule sites (game/crates/game-core: rules, rewards, actors' writes, attach, queries, lights), placed again
 # from the C era's table: each an inline rule over a table of this file's [[table]]s (at the end), read by the lifter's
@@ -3013,6 +3226,7 @@ args = ["x0:ptr:actor"]
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 
 # The mods' attachments (docs/dev/reference/actors.md#attaching).
 [[site]]
@@ -3026,6 +3240,7 @@ args = ["x0:ptr:actor"]
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 
 # The mods' hidden materials (docs/dev/reference/actors.md#hiding-a-part-of-a-model): held at the actor's own update, as
 # the game's own setter shows and hides them.
@@ -3040,6 +3255,7 @@ args = ["x0:ptr:actor"]
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 
 # The game's own changes to a material a mod holds hidden (docs/dev/reference/actors.md#hiding-a-part-of-a-model): seen at
 # the unit's own setter (the location actors.materialSetVisible), and kept from showing it while it is held.
@@ -3053,6 +3269,7 @@ value = "actors.materials"
 args = ["x0:ptr:unit", "w1:u32:index", "w2:u32:shown"]
 signature = "f9407409 13057c2a 52800028 1200004d"   # (ldr x9, [x0, #0xe8]; asr w10, w1, #5; mov w8, #1; and w13, w2, #1)
 builds.e0f3ccfa = { fn = "f_835b61f0" }
+builds.b2881798 = { fn = "f_8358f750" }
 
 # The mods' animation plays and variables (docs/dev/reference/actors.md#animations): made at the actor's own update, as
 # its behaviour's own animation nodes ask.
@@ -3067,6 +3284,7 @@ args = ["x0:ptr:actor"]
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668"   # (as actors.update's)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 
 # The game's central animation play (docs/dev/reference/actors.md#animations): every state an animation controller is
 # asked to play goes through it; the mods' rules may change or cancel the play, and the plays are told.
@@ -3082,6 +3300,7 @@ args = ["x0:ptr:controller", "x1:ptr:name", "w2:i32:slot", "s1:f32:blend", "w4:b
 signature_offset = 8
 signature = "6d0523e9 a9067bfd a90767fa a9085ff8 a90957f6 a90a4ff4 910183fd 2a1f03f8"   # (the play's prologue)
 builds.e0f3ccfa = { fn = "f_802228f0" }
+builds.b2881798 = { fn = "f_80244fd0" }
 
 # Where the game's controller advances its animations (docs/dev/reference/actors.md#animations): the slots' speeds are
 # final for the frame (the player's reset is before it), the time steps by them next.
@@ -3096,6 +3315,7 @@ value = "actors.animRates"
 args = ["x0:ptr:controller"]
 signature = "d503237f d10103ff fd000be8 a901fbfd f90017f5 a9034ff4 910063fd b9412c08"   # (the advance's entry)
 builds.e0f3ccfa = { fn = "f_802bd4a0" }
+builds.b2881798 = { fn = "f_802b4260" }
 
 # Holding an actor still (docs/dev/reference/actors.md#holding-an-actor-still): after the frame's flags are rebuilt,
 # before the update tests their skip bit.
@@ -3113,6 +3333,7 @@ offset = 0x34
 signature_offset = 0x24
 signature = "d10f83ff aa0103f4 aa0003f3 94000000/fc000000 b946a668 37300008/fff8001f"   # (as actors.update's; then tbnz w8, #6, *)
 builds.e0f3ccfa = { fn = "f_82c3d740", offset = 0x34 }
+builds.b2881798 = { fn = "f_82c11750", offset = 0x34 }
 
 # Posing an actor's bones (docs/dev/reference/actors.md#posing): a skeleton's local transforms are final, its world
 # matrices are made next.
@@ -3128,6 +3349,7 @@ args = ["x0:ptr:skeleton"]
 signature_offset = 0x18
 signature = "79409408 a941cc14"   # (ldrh w8, [x0, #0x4a]; ldp x20, x19, [x0, #0x18])
 builds.e0f3ccfa = { fn = "f_81500ff0" }
+builds.b2881798 = { fn = "f_814d4a90" }
 
 # The step's sibling methods, the same skeleton (x0; its local transforms at +0x18, world matrices at +0x20), each for
 # another kind of skeleton: the same rule on each (most of a scene's skeletons go through the first two).
@@ -3143,6 +3365,7 @@ args = ["x0:ptr:skeleton"]
 signature_offset = 0
 signature = "a941a009 52a1800b b940012a 6a2a017f 540002c1 f9401c2a f940142b f900150b"   # (ldp x9, x8, [x0, #0x18]; mov w11, #0x0c000000; ldr w10, [x9]; bics; b.ne; ...)
 builds.e0f3ccfa = { fn = "f_81500720" }
+builds.b2881798 = { fn = "f_814d41c0" }
 
 [[site]]
 name = "actors.poseLoop"
@@ -3156,6 +3379,7 @@ args = ["x0:ptr:skeleton"]
 signature_offset = 0
 signature = "a941a009 79409403 52a1800b"   # (ldp x9, x8, [x0, #0x18]; ldrh w3, [x0, #0x4a]; mov w11, #0x0c000000)
 builds.e0f3ccfa = { fn = "f_81500960" }
+builds.b2881798 = { fn = "f_814d4400" }
 
 [[site]]
 name = "actors.poseCall"
@@ -3169,6 +3393,7 @@ args = ["x0:ptr:skeleton"]
 signature_offset = 0x18
 signature = "910103fd 79409408 910063a9 b9001bbf 52a1800c"   # (add x29, sp, #0x40; ldrh w8, [x0, #0x4a]; add x9, x29, #0x18; str wzr, [x29, #0x18]; mov w12, #0x0c000000)
 builds.e0f3ccfa = { fn = "f_81500a80" }
+builds.b2881798 = { fn = "f_814d4520" }
 
 [[site]]
 name = "actors.poseCallOther"
@@ -3182,6 +3407,7 @@ args = ["x0:ptr:skeleton"]
 signature_offset = 0x20
 signature = "79409408 a941d015 910073e9 52a1800a"   # (ldrh w8, [x0, #0x4a]; ldp x21, x20, [x0, #0x18]; add x9, sp, #0x1c; mov w10, #0x0c000000)
 builds.e0f3ccfa = { fn = "f_81500d00" }
+builds.b2881798 = { fn = "f_814d47a0" }
 
 # The mods' actor-life rules (docs/dev/reference/actors.md#an-actors-life-at-spawn).
 [[site]]
@@ -3196,6 +3422,7 @@ args = ["x19:ptr:target", "x9:ptr:cell", "w8:u32:value"]
 signature_offset = 0x198
 signature = "f94e0e69 b9000928 f94e0a60 b4000000/ff00001f"   # (ldr x9, [x19, #0x1c18]; str w8, [x9, #8]; ldr x0, [x19, #0x1c10]; cbz x0, *)
 builds.e0f3ccfa = { fn = "f_808f8c50", offset = 0x19c }
+builds.b2881798 = { fn = "f_8053d780", offset = 0x19c }
 
 [[site]]
 name = "rules.lifeInit"
@@ -3209,6 +3436,7 @@ args = ["x19:ptr:target", "x9:ptr:cell", "w8:u32:value"]
 signature_offset = 0x358
 signature = "f94e0a69 b9000928 5283a308"   # (ldr x9, [x19, #0x1c10]; str w8, [x9, #8]; mov w8, #0x1d18)
 builds.e0f3ccfa = { fn = "f_808f8c50", offset = 0x35c }
+builds.b2881798 = { fn = "f_8053d780", offset = 0x35c }
 
 # The mods' answers to behaviour-tree queries (docs/dev/reference/actors.md#answers).
 [[site]]
@@ -3228,6 +3456,7 @@ guards = [
     { offset = 0x13c, signature = "aa1603e0" },   # (mov x0, x22)
 ]
 builds.e0f3ccfa = { fn = "f_808541b0", offset = 0x74 }
+builds.b2881798 = { fn = "f_809c3be0", offset = 0x74, signature = "6b15011f 54000001/7f00001f f9400268 927ef508 39000115", signature_offset = 0x64, guards = [{ offset = 0x18, signature = "f9400408 f9400508 f940f908" }, { offset = 0x13c, signature = "aa0803e0" }] }
 
 [[site]]
 name = "actors.answers.isThrown"
@@ -3246,6 +3475,7 @@ guards = [
     { offset = 0x118, signature = "aa1403e0" },   # (mov x0, x20)
 ]
 builds.e0f3ccfa = { fn = "f_82a6b220", offset = 0x8c }
+builds.b2881798 = { fn = "f_82a3d480", offset = 0x8c }
 
 [[site]]
 name = "actors.answers.isPutAway"
@@ -3263,6 +3493,7 @@ guards = [
     { offset = 0x5c, signature = "0a090101 17fffff8" },   # (and w1, w8, w9; b +0x40)
 ]
 builds.e0f3ccfa = { fn = "f_82a6aeb0", offset = 0x40 }
+builds.b2881798 = { fn = "f_82a3d110", offset = 0x40 }
 
 # The mods' lit bombs (docs/dev/reference/actors.md#bombs).
 [[site]]
@@ -3282,6 +3513,7 @@ guards = [
     { offset = 0x8c, signature = "f8420c08" },   # (ldr x8, [x0, #0x20]!)
 ]
 builds.e0f3ccfa = { fn = "f_82b03400", offset = 0xa4 }
+builds.b2881798 = { fn = "f_82ad6250", offset = 0xa4 }
 
 # The mods' rewards (docs/dev/reference/items.md, "What a placement gives").
 [[site]]
@@ -3296,6 +3528,7 @@ args = ["x24:ptr:drop", "x22:ptr:info"]
 signature_offset = 0x298
 signature = "39413028 910a8274 aa1803e0 390ac268 94000000/fc000000 f9400308"   # (ldrb w8, [x1, #0x4c]; add x20, x19, #0x2a0; mov x0, x24; strb w8, [x19, #0x2b0]; bl *; ldr x8, [x24])
 builds.e0f3ccfa = { fn = "f_82f145e0", offset = 0x2ac }
+builds.b2881798 = { fn = "f_82ee8fe0", offset = 0x2ac, signature = "aa1603e1 340007e8", signature_offset = 0x298 }
 
 [[site]]
 name = "rewards.dropOther"
@@ -3309,6 +3542,7 @@ args = ["x22:ptr:drop", "x23:ptr:info"]
 signature_offset = 0x260
 signature = "39413048 aa1603e0 aa0203e1 390ac268 94000000/fc000000 f94026c8"   # (ldrb w8, [x2, #0x4c]; mov x0, x22; mov x1, x2; strb w8, [x19, #0x2b0]; bl *; ldr x8, [x22, #0x48])
 builds.e0f3ccfa = { fn = "f_82f162f0", offset = 0x274 }
+builds.b2881798 = { fn = "f_82eeafd0", offset = 0x274 }
 
 # A game chest makes the item it holds from its own AI once its map is loaded (OneShotActorHolderTryRequestCreateActor
 # WithActorFileName's execute), not from its drop: a reward by the chest's place is the item it makes.
@@ -3327,6 +3561,7 @@ guards = [
     { offset = 0x14, signature = "f9400408 aa0003f3 f9400508 f940f908" },   # (ldr x8, [x0, #8]; mov x19, x0; ldr x8, [x8, #8]; ldr x8, [x8, #0x1f0])
 ]
 builds.e0f3ccfa = { fn = "f_80d472f0", offset = 0xc8 }   # (ldr x8, [x0]: the name's pointer just stored, before the holder's virtual call)
+builds.b2881798 = { fn = "f_80d0cff0", offset = 0xc8 }
 
 # The mods' gifts (docs/dev/reference/items.md, "What an event gives").
 [[site]]
@@ -3341,6 +3576,7 @@ args = ["x29:ptr:frame", "x19:ptr:node"]
 signature_offset = 0x254
 signature = "f9400be8 b9801be9 8b090108 381ff11f f9400be8 39400108 34000008/ff00001f f85683a8 b89703a9"
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x254 }
+builds.b2881798 = { fn = "f_828a62e0", offset = 0x254 }
 
 [[site]]
 name = "rewards.giftCount"
@@ -3354,6 +3590,7 @@ args = ["x29:ptr:frame", "w3:u32:count"]
 signature_offset = 0x5f0
 signature = "f9401a69 927ef529 b9400123 7100047f 5400000b/ff00001f f85683a8"   # (ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]; cmp w3, #1; b.lt *; ldur x8, [x29, #-0x98])
 builds.e0f3ccfa = { fn = "f_828d4a70", offset = 0x5fc }
+builds.b2881798 = { fn = "f_828a62e0", offset = 0x5fc }
 
 # The game's dungeon adds, which a dungeon's item by Longshot's name holds (docs/dev/reference/items.md, "A dungeon's
 # item by Longshot's name"). Each is the function every way of getting a dungeon item ends in (the event actions
@@ -3372,6 +3609,7 @@ args = ["x0:ptr:dungeon", "w1:i32:count"]
 signature_offset = 0
 signature = "f9413408 b4000008/ff00001f d503237f a9bd7bfd f9000bf5 a9024ff4 910003fd 90000015/9f00001f"   # (ldr x8, [x0, #0x268]; cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x30]!; str x21, [sp, #0x10]; stp x20, x19, [sp, #0x20]; mov x29, sp; adrp x21, *)
 builds.e0f3ccfa = { fn = "f_832a3160" }
+builds.b2881798 = { fn = "f_832722a0" }
 
 [[site]]
 name = "rewards.dungeonMap"
@@ -3384,6 +3622,7 @@ args = ["x0:ptr:dungeon", "w1:u32:value"]
 signature_offset = 4
 signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 52971f63 2a0103f3"   # (cbz x8, *; pacibsp; stp x29, x30, [sp, #-0x20]!; str x19, [sp, #0x10]; mov x29, sp; adrp x8, *; mov w3, <IsGetMap's hash, low half>; mov w19, w1), after ldr x8, [x0, #0x268]
 builds.e0f3ccfa = { fn = "f_832a2fe0" }
+builds.b2881798 = { fn = "f_83272120" }
 
 [[site]]
 name = "rewards.dungeonCompass"
@@ -3396,6 +3635,7 @@ args = ["x0:ptr:dungeon", "w1:u32:value"]
 signature_offset = 4
 signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5285c7e3 2a0103f3"   # (as the map's, with IsGetCompass's hash)
 builds.e0f3ccfa = { fn = "f_832a3060" }
+builds.b2881798 = { fn = "f_832721a0" }
 
 [[site]]
 name = "rewards.dungeonBossKey"
@@ -3408,6 +3648,7 @@ args = ["x0:ptr:dungeon", "w1:u32:value"]
 signature_offset = 4
 signature = "b4000008/ff00001f d503237f a9be7bfd f9000bf3 910003fd 90000008/9f00001f 5286c2e3 2a0103f3"   # (as the map's, with IsGetBossKey's hash)
 builds.e0f3ccfa = { fn = "f_832a30e0" }
+builds.b2881798 = { fn = "f_83272220" }
 
 # The mods' scale rules (docs/dev/reference/actors.md, "Heals and falls"; docs/dev/reference/items.md, "Rupee gains").
 [[site]]
@@ -3422,6 +3663,7 @@ args = ["w8:u32:value"]
 signature_offset = 0x58
 signature = "1b147ec8 f901967f f9418e60"   # (mul w8, w22, w20; str xzr, [x19, #0x328]; ldr x0, [x19, #0x318])
 builds.e0f3ccfa = { fn = "f_833c84f0", offset = 0x5c }
+builds.b2881798 = { fn = "f_8339ff30", offset = 0x5c }
 
 [[site]]
 name = "rules.fall"
@@ -3435,6 +3677,7 @@ args = ["w8:u32:value"]
 signature_offset = 0x1ec
 signature = "b9400e68 52808009 b9000be8 b9002be9"   # (ldr w8, [x19, #0xc]; mov w9, #0x400; str w8, [sp, #8]; str w9, [sp, #0x28])
 builds.e0f3ccfa = { fn = "f_804a2740", offset = 0x1f4 }
+builds.b2881798 = { fn = "f_8052f6b0", offset = 0x1f4 }
 
 [[site]]
 name = "rules.rupees"
@@ -3448,6 +3691,7 @@ args = ["w28:u32:value", "w24:u32:key"]
 signature_offset = 0x8b0
 signature = "52877a88 8b0802c8 b83c0108 b93bdad8"   # (mov w8, #0x3bd4; add x8, x22, x8; ldadd w28, w8, [x8]; str w24, [x22, #0x3bd8])
 builds.e0f3ccfa = { fn = "f_8112d570", offset = 0x8b0 }
+builds.b2881798 = { fn = "f_8110de90", offset = 0x8b0 }
 
 # The mods' bottles (docs/dev/reference/items.md, "What a bottle is filled with").
 [[site]]
@@ -3462,6 +3706,7 @@ args = ["w2:u32:content"]
 signature_offset = 0x14c
 signature = "927ef508 b9400102 f9401a68 927ef508 b9400105 94000000/fc000000"   # (and x8, x8, #~3; ldr w2, [x8]; ldr x8, [x19, #0x30]; and x8, x8, #~3; ldr w5, [x8]; bl *)
 builds.e0f3ccfa = { fn = "f_829364c0", offset = 0x160 }
+builds.b2881798 = { fn = "f_82907d70", offset = 0x160 }
 
 # The mods' prices (docs/dev/reference/items.md, "What a shop asks").
 [[site]]
@@ -3476,6 +3721,7 @@ args = ["x21:ptr:node", "x22:ptr:shop", "x25:u64:at", "w0:u32:price"]
 signature_offset = 0x110
 signature = "aa1703fc 8b190100 2a1f03e1 94000000/fc000000 f100235f 91028339"   # (mov x28, x23; add x0, x8, x25; mov w1, wzr; bl *; cmp x26, #8; add x25, x25, #0xa0)
 builds.e0f3ccfa = { fn = "f_828a9d40", offset = 0x120 }
+builds.b2881798 = { fn = "f_8287b6b0", offset = 0x120 }
 
 [[site]]
 name = "rules.priceOther"
@@ -3488,6 +3734,7 @@ value = "rules.prices"
 args = ["x21:ptr:node", "x22:ptr:shop", "x25:u64:at", "w0:u32:price"]
 signature_offset = 0x1f0
 signature = "f94016c8 2a1f03e1 8b170100 94000000/fc000000 f100231f 910282f7"   # (ldr x8, [x22, #0x28]; mov w1, wzr; add x0, x8, x23; bl *; cmp x24, #8; add x23, x23, #0xa0)
+builds.b2881798 = { fn = "f_8287b6b0", offset = 512, args = ["x21:ptr:node", "x22:ptr:shop", "x23:u64:at", "w0:u32:price"] }
 [site.builds.e0f3ccfa]
 fn = "f_828a9d40"
 offset = 0x200
@@ -3505,6 +3752,7 @@ signature_offset = 0x1b4
 signature = "52800023 52800024 2a1903e2 aa1503e1 94000000/fc000000 f9403668"
 guards = [{ offset = 0x24, signature = "aa0003f3" }]
 builds.e0f3ccfa = { fn = "f_833e98f0", offset = 0x1c4, to = 0x1c8 }
+builds.b2881798 = { fn = "f_833c1120", offset = 0x1c4, to = 0x1c8 }
 
 [[site]]
 name = "items.nativeSelected"
@@ -3515,6 +3763,7 @@ args = ["x0:ptr:pouch", "w1:u32:age", "w2:i32:item", "w3:u32:reason", "w4:u32:fl
 signature_offset = 0x20
 signature = "d14007ff d12c43ff b001d376 2a0403f7"
 builds.e0f3ccfa = { fn = "f_81231c00" }
+builds.b2881798 = { fn = "f_80ac3c40", signature = "d14007ff d12c43ff 90020df6", signature_offset = 0x20 }
 
 [[site]]
 name = "items.quickSelectFilter"
@@ -3527,6 +3776,7 @@ args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
 signature_offset = 0x100
 signature = "b940fbe2 12000284 aa0003e1 aa1303e0 aa1703e3 94000000/fc000000 360002a0"
 builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0x114, to = 0x118 }
+builds.b2881798 = { fn = "f_80ace990", offset = 0x114, to = 0x118 }
 
 [[site]]
 name = "items.quickSelectGroupedFilter"
@@ -3539,6 +3789,7 @@ args = ["x1:ptr:actorName", "x29:ptr:frame", "w0:u32:result"]
 signature_offset = 0xbd4
 signature = "b940e7e2 910223e1 12000284 aa1303e0 aa1803e3 94000000/fc000000 36000780"
 builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0xbe8, to = 0xbec }
+builds.b2881798 = { fn = "f_80ace990", offset = 0xbe8, to = 0xbec }
 
 [[site]]
 name = "items.quickSelectKeepHiddenAssignment"
@@ -3552,6 +3803,7 @@ signature_offset = 0x284
 signature = "12800002 52800023 52800024 39570101 94000000/fc000000 aa1303e0 2a1f03e1"
 guards = [{ offset = 0x20, signature = "d108c3ff" }, { offset = 0x120, signature = "f90007e8" }]
 builds.e0f3ccfa = { fn = "f_833e8c40", offset = 0x294, to = 0x298 }
+builds.b2881798 = { fn = "f_833c0470", offset = 0x294, to = 0x298 }
 
 [[site]]
 name = "magic.fullHighlight"
@@ -3563,6 +3815,7 @@ args = ["x19:ptr:widget", "x23:u64:ordinary"]
 signature_offset = 0xb4
 signature = "f9403668 f9401100 94000000/fc000000 37000077 710006bf 54002d6a"
 builds.e0f3ccfa = { fn = "f_802efdc0", offset = 0xc0 }
+builds.b2881798 = { fn = "f_80366cd0", offset = 0xc0 }
 
 [[site]]
 name = "items.usableVisual"
@@ -3573,6 +3826,7 @@ args = ["x0:ptr:widget", "x1:ptr:name", "w2:i32:kind"]
 signature_offset = 0x10
 signature = "a9035ff8 a90457f6 a9054ff4 910003fd f9404408 b9809009 aa0103f7 2a0603f5"
 builds.e0f3ccfa = { fn = "f_80a95ef0" }
+builds.b2881798 = { fn = "f_80ac8000" }
 
 [[site]]
 name = "items.usableCount"
@@ -3583,6 +3837,7 @@ args = ["x0:ptr:widget", "w1:i32:count", "w2:i32:maximum", "w3:u32:atMaximum"]
 signature_offset = 0x20
 signature = "2a0103f4 aa0003f3 9103c000 2a0303f5 1a81c102 d00198e1 9128b421 97de13c9"
 builds.e0f3ccfa = { fn = "f_80a95df0" }
+builds.b2881798 = { fn = "f_80ac7be0", signature = "2a0103f4 aa0003f3 9103c000 2a0303f5 1a81c102 b0019661", signature_offset = 0x20 }
 
 [[site]]
 name = "items.usableStock"
@@ -3592,6 +3847,7 @@ thread = "worker"
 args = ["x0:ptr:widget", "w1:u32:visible"]
 signature = "f9401800 36000041 173c504a 173c5081"
 builds.e0f3ccfa = { fn = "f_833dcdd0" }
+builds.b2881798 = { fn = "f_833b4610", signature = "f9401800 36000041 173ec736" }
 
 [[site]]
 name = "items.usableSelected"
@@ -3602,6 +3858,7 @@ args = ["x0:ptr:widget", "w1:u32:state"]
 signature_offset = 0x10
 signature = "f9401c08 aa0003f3 aa0103f4 f9401100 973c573c 1e204001 1e220280 1e202020"
 builds.e0f3ccfa = { fn = "f_833dce60" }
+builds.b2881798 = { fn = "f_833b46a0", signature = "f9401c08 aa0003f3 aa0103f4 f9401100", signature_offset = 0x10 }
 
 [[site]]
 name = "items.inventoryCurrent"
@@ -3613,6 +3870,7 @@ args = ["w0:i32:nativeItem"]
 signature_offset = 0x5c
 signature = "f9400380 f90013e1 94000000/fc000000 f9400388 b90033e0"
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x68 }
+builds.b2881798 = { fn = "f_80aca5e0", offset = 0x68 }
 
 [[site]]
 name = "items.inventorySelected"
@@ -3624,6 +3882,7 @@ args = ["x25:ptr:actorName", "w26:u32:selected"]
 signature_offset = 0x2f8
 signature = "3100053f 7a4912a0 f9404369 f947d210 1a9f17fa 7100591f"
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x30c }
+builds.b2881798 = { fn = "f_80aca5e0", offset = 0x30c, signature = "3100053f 7a4912a0", signature_offset = 0x2f8 }
 
 [[site]]
 name = "items.inventorySelectedFrame"
@@ -3636,6 +3895,7 @@ args = ["x25:ptr:actorName", "s10:f32:normal", "s11:f32:equipped", "s0:f32:frame
 signature_offset = 0x45c
 signature = "6b0902bf 3a410924 f9403e69 1e2b0d40 8b080d28 f9400108 f9402500"
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x468, to = 0x46c }
+builds.b2881798 = { fn = "f_80aca5e0", offset = 0x468, to = 0x46c }
 
 [[site]]
 name = "items.customFocusCurrent"
@@ -3647,6 +3907,7 @@ args = ["w0:i32:nativeItem"]
 signature_offset = 0xb0
 signature = "f9400348 39570101 94000000/fc000000 3100041f 54000001/ff00001f"
 builds.e0f3ccfa = { fn = "f_833e8c40", offset = 0xbc }
+builds.b2881798 = { fn = "f_833c0470", offset = 0xbc }
 
 [[site]]
 name = "items.customFocusMatch"
@@ -3660,6 +3921,7 @@ signature_offset = 0x1f4
 signature = "aa1803e0 94000000/fc000000 f9400008 f94007e9 eb09011f 54000000/ff00001f"
 guards = [{ offset = 0x2b4, signature = "f9403660 52800024 2a1603e1 2a1f03e2" }]
 builds.e0f3ccfa = { fn = "f_833e8c40", offset = 0x204, to = 0x2b4 }
+builds.b2881798 = { fn = "f_833c0470", offset = 0x204, to = 0x2b4 }
 
 [[site]]
 name = "items.customHudTick"
@@ -3671,6 +3933,7 @@ signature_offset = 0x24
 signature = "f0024d78 aa0003f3 f9406b18 b9437a61 f9400300 94000000/fc000000"
 guards = [{ offset = 0x198, signature = "394e2268 7100051f 54000000/ff00001f" }]
 builds.e0f3ccfa = { fn = "f_802ef010" }
+builds.b2881798 = { fn = "f_80367700", signature = "900248d8 aa0003f3", signature_offset = 0x24 }
 
 [[site]]
 name = "items.customHudCurrent"
@@ -3682,6 +3945,7 @@ args = ["x19:ptr:hud", "w0:i32:nativeItem"]
 signature_offset = 0xc0
 signature = "b9435661 94000000/fc000000 f0024d75 f940c2b5 3100041f 54000000/ff00001f"
 builds.e0f3ccfa = { fn = "f_802ef010", offset = 0xd0 }
+builds.b2881798 = { fn = "f_80367700", offset = 0xd0, signature = "b9435661 94000293", signature_offset = 0xc0 }
 
 [[site]]
 name = "items.customHudName"
@@ -3694,6 +3958,7 @@ signature_offset = 0xd4
 signature = "d10183a0 910183e1 94000000/fc000000 2a1f03f5 f85a03a8"
 guards = [{ offset = 0x98, signature = "f90033f8 f81a03a8 52800808 b81a83a8" }]
 builds.e0f3ccfa = { fn = "f_80a95770", offset = 0xe4 }
+builds.b2881798 = { fn = "f_80ac7560", offset = 0xe4 }
 
 [[site]]
 name = "items.inventoryBind"
@@ -3707,6 +3972,7 @@ signature_offset = 0x29c
 signature = "f8767918 90000008/9f00001f f947f908"
 guards = [{ offset = 0x5c8, signature = "f9400be8 910006d6" }]
 builds.e0f3ccfa = { fn = "f_80f985b0", offset = 0x2a0, to = 0x5c8 }
+builds.b2881798 = { fn = "f_80f77e30", offset = 0x2a0, to = 0x5c8, signature = "f8767918 f001e828", signature_offset = 0x29c }
 
 [[site]]
 name = "items.inventoryRefreshRow"
@@ -3720,6 +3986,7 @@ signature_offset = 0xc8
 signature = "b90013e8 f9400380 12800008"
 guards = [{ offset = 0x5dc, signature = "910006f7 aa1903e0" }]
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0xcc, to = 0x5dc }
+builds.b2881798 = { fn = "f_80aca5e0", offset = 0xcc, to = 0x5dc }
 
 [[site]]
 name = "items.inventoryUpdateWidget"
@@ -3733,6 +4000,7 @@ signature_offset = 0x20
 signature = "f9406af7 f94002e8 f9400508 f940a900 94000000/fc000000 aa0003f4 94000000/fc000000 7100041f"
 guards = [{ offset = 0x58, signature = "f8687935 f94012b6 3940eac8" }, { offset = 0xa4, signature = "91000718 aa1403e0" }]
 builds.e0f3ccfa = { fn = "f_80a8c630", offset = 0x5c, to = 0xa4 }
+builds.b2881798 = { fn = "f_80ad1ad0", offset = 0x5c, to = 0xa4, signature = "f94132f7 f94002e8", signature_offset = 0x20 }
 
 [[site]]
 name = "items.inventoryFocusWidget"
@@ -3746,6 +4014,7 @@ signature_offset = 0x1138
 signature = "f868796c b940e18d b94033ee"
 guards = [{ offset = 0x114c, signature = "91000508 eb08013f" }]
 builds.e0f3ccfa = { fn = "f_80a913b0", offset = 0x113c, to = 0x114c }
+builds.b2881798 = { fn = "f_80aca5e0", offset = 0x1130, to = 0x114c, signature = "6b0e01bf 54000240 91000508", signature_offset = 0x1138, guards = [{ offset = 0x114c, signature = "1400000b f9400e68" }] }
 
 [[site]]
 name = "items.inventoryButtonWidget"
@@ -3759,6 +4028,7 @@ signature_offset = 0x70
 signature = "f9400348 f9407509 eb13013f"
 guards = [{ offset = 0x80, signature = "9100235a eb16035f" }]
 builds.e0f3ccfa = { fn = "f_833dd5a0", offset = 0x74, to = 0x80 }
+builds.b2881798 = { fn = "f_833b4de0", offset = 0x74, to = 0x80 }
 
 [[site]]
 name = "items.inventoryIconWidget"
@@ -3772,6 +4042,7 @@ signature_offset = 0x20
 signature = "f9403c13 d37df114 52800035 f9400268 f9404516 f9401ad7 f94012e0"
 guards = [{ offset = 0x84, signature = "91002273 f1002294 54000001/ff00001f" }]
 builds.e0f3ccfa = { fn = "f_80792f80", offset = 0x30, to = 0x84 }
+builds.b2881798 = { fn = "f_80860690", offset = 0x30, to = 0x84 }
 
 [[site]]
 name = "items.inventoryEquipWidget"
@@ -3785,6 +4056,7 @@ signature_offset = 0xe4
 signature = "f8686ab8 f940770a eb13015f"
 guards = [{ offset = 0xf4, signature = "91002108 eb08013f" }]
 builds.e0f3ccfa = { fn = "f_833dd5a0", offset = 0xe8, to = 0xf4 }
+builds.b2881798 = { fn = "f_833b4de0", offset = 0xe8, to = 0xf4 }
 
 [[site]]
 name = "items.inventoryEquipRefresh"
@@ -3798,6 +4070,7 @@ signature_offset = 0x110
 signature = "f94002b8 f9407708 eb13011f"
 guards = [{ offset = 0x154, signature = "910022b5 eb1b02bf" }]
 builds.e0f3ccfa = { fn = "f_833dd5a0", offset = 0x114, to = 0x154 }
+builds.b2881798 = { fn = "f_833b4de0", offset = 0x114, to = 0x154 }
 
 [[site]]
 name = "items.shortcutOrder"
@@ -3810,6 +4083,7 @@ signature_offset = 0x16c
 signature = "910006d6 aa1503e0 94000000/fc000000 eb20c2df 5400000b/ff00001f 8b180260 94000000/fc000000"
 guards = [{ offset = 0xcf0, signature = "52877218 14000000/fc000000" }]
 builds.e0f3ccfa = { fn = "f_80a8e0d0", offset = 0x180 }
+builds.b2881798 = { fn = "f_80ace990", offset = 0x180 }
 
 [[site]]
 name = "items.inventoryOpenWidget"
@@ -3823,6 +4097,7 @@ signature_offset = 0x78
 signature = "f9418409 b9807128 34000008/ff00001f f9403d34 d37df115 f8408688 f9403d13 f9401260"
 guards = [{ offset = 0xac, signature = "f10022b5 54000001/ff00001f" }]
 builds.e0f3ccfa = { fn = "f_802edc90", offset = 0x90, to = 0xac }
+builds.b2881798 = { fn = "f_80369500", offset = 0x90, to = 0xac }
 
 [[site]]
 name = "items.inventoryCloseWidget"
@@ -3836,6 +4111,7 @@ signature_offset = 0x818
 signature = "f9418689 b9807128 34000008/ff00001f f9403d36 d37df117 f84086c8 f9404115 f94012a0"
 guards = [{ offset = 0x84c, signature = "f10022f7 54000001/ff00001f" }]
 builds.e0f3ccfa = { fn = "f_83417190", offset = 0x830, to = 0x84c }
+builds.b2881798 = { fn = "f_833ee9e0", offset = 0x830, to = 0x84c }
 
 [[site]]
 name = "items.inventoryFrameWidget"
@@ -3849,6 +4125,7 @@ signature_offset = 0x18
 signature = "f9403c13 d37df114 f9400268 f9403108 f9401100"
 guards = [{ offset = 0x90, signature = "91002273 f1002294" }]
 builds.e0f3ccfa = { fn = "f_802f3350", offset = 0x24, to = 0x90 }
+builds.b2881798 = { fn = "f_80363e80", offset = 0x24, to = 0x90 }
 
 [[site]]
 name = "items.inventoryCursorWidget"
@@ -3862,6 +4139,7 @@ signature_offset = 0x1e4
 signature = "f9403e97 d37df138 2a1f03f3 f94002f6 f94076c8 eb15011f"
 guards = [{ offset = 0x208, signature = "910022f7 f1002318" }]
 builds.e0f3ccfa = { fn = "f_802ebd20", offset = 0x1f4, to = 0x208 }
+builds.b2881798 = { fn = "f_8036a9f0", offset = 0x1f4, to = 0x208 }
 
 # A layout about to be built from its resource (game_core::layouts, #2642): a part pane a mod asked for copied into it.
 [[site]]
@@ -3875,6 +4153,7 @@ args = ["x0:ptr:layout", "x1:ptr:info"]
 signature_offset = 0x24
 signature = "f9400028 aa0003f3 aa0103f4 f9400108 f9007c08"   # (ldr x8, [x1]; mov x19, x0; mov x20, x1; ldr x8, [x8]; str x8, [x0, #0xf8])
 builds.e0f3ccfa = { fn = "f_81545b60" }
+builds.b2881798 = { fn = "f_81519600" }
 
 # The action ring's update (UIDoCommandScreen, f_80a8bb30) has read its button and its command from the game data's
 # struct (game_core::action_prompt): a command a mod holds (longshot/ui's showActionPrompt) is read in their place.
@@ -3889,6 +4168,7 @@ args = ["x19:ptr:screen", "w0:u32:found"]
 signature_offset = 0xc4
 signature = "5291ccc3 910b4274 910063e2 72a7ff83 aa1403e1 94000000/fc000000 36000000/fff8001f"   # (mov w3, #0x8e66; add x20, x19, #0x2d0; add x2, sp, #24; movk w3, #0x3ffc, lsl #16; mov x1, x20; bl *; tbz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_80a8bb30", offset = 0xdc }   # (the tbz after the read)
+builds.b2881798 = { fn = "f_8036ccc0", offset = 0xdc }
 
 [[site]]
 name = "ring.close"
@@ -3901,6 +4181,7 @@ args = ["x0:ptr:screen", "w19:u32:mode"]
 signature_offset = 0x6c
 signature = "f9400908 f9467421 d63f0100 b4000000/ff00001f b942e008 aa0003f4 6b13011f 54000001/ff00001f"   # (ldr x8, [x8, #16]; ldr x1, [x1, #0xce8]; blr x8; cbz x0, *; ldr w8, [x0, #0x2e0]; mov x20, x0; cmp w8, w19; b.ne *)
 builds.e0f3ccfa = { fn = "f_80464a90", offset = 0x7c, to = 0x164 }   # (the mode's test; to: the node's return)
+builds.b2881798 = { fn = "f_8044cf10", offset = 0x7c, to = 0x164, signature = "f9400908 f9471c21 d63f0100 b4000760", signature_offset = 0x6c }
 
 [[site]]
 name = "ring.update"
@@ -3912,6 +4193,7 @@ args = ["x0:ptr:screen"]
 signature_offset = 0x4
 signature = "d101c3ff fd0023e8 a9057bfd a9064ff4 910143fd 394b7408 aa0003f3 7100051f"   # (sub sp, sp, #0x70; str d8, [sp, #64]; stp x29, x30, [sp, #80]; stp x20, x19, [sp, #96]; add x29, sp, #80; ldrb w8, [x0, #0x2dd]; mov x19, x0; cmp w8, #1)
 builds.e0f3ccfa = { fn = "f_80a8b620" }
+builds.b2881798 = { fn = "f_8036c7b0" }
 
 [[site]]
 name = "ring.command"
@@ -3924,6 +4206,7 @@ args = ["x29:ptr:frame", "w0:u32:found"]
 signature_offset = 0x344
 signature = "52958743 910063a1 910063e2 f9456908 72bafd23 f9000fa8 94000000/fc000000 36000000/fff8001f"   # (mov w3, #0xac3a; add x1, x29, #24; add x2, sp, #24; ldr x8, [x8, #0xad0]; movk w3, #0xd7e9, lsl #16; str x8, [x29, #24]; bl *; tbz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_80a8bb30", offset = 0x360 }   # (the tbz after the read)
+builds.b2881798 = { fn = "f_8036ccc0", offset = 0x360, signature = "52958743 910063a1", signature_offset = 0x344 }
 
 # A pane's transform about to be remade (f_8154caa0): the core's, as two mods use it: the Widescreen mod forces every
 # pane's transform while the picture's shape changes; the save slots mod keeps the save list's background in place.
@@ -3939,6 +4222,7 @@ args = ["x0:ptr:pane", "w8:u32:dirty"]
 signature_offset = 0x0
 signature = "b9400008 12197909"   # (ldr w8, [x0]; and w9, w8, #0xffffffbf)
 builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x0 }
+builds.b2881798 = { fn = "f_81520540", offset = 0x0 }
 
 # The D-pad shortcut pictures (game_core::hud::dpad): the draw iterator's next visible subtree.
 [[site]]
@@ -3953,6 +4237,7 @@ args = ["x0:ptr:pane", "w8:u32:flags"]
 signature_offset = 0x90
 signature = "f9400260 b9400e61 94000000/fc000000 b940a808 36000008/fff8001f 36080008/fff8001f"
 builds.e0f3ccfa = { fn = "f_81559dc0", offset = 0x9c }
+builds.b2881798 = { fn = "f_8152d860", offset = 0x9c }
 
 # ---- The named locations: a function or a datum of the game's that the game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
@@ -3961,166 +4246,219 @@ builds.e0f3ccfa = { fn = "f_81559dc0", offset = 0x9c }
 [[location]]
 name = "items.pouchAdd"           # (the pouch's add: the site items.pouchAdd's function)
 builds.e0f3ccfa = { fn = "f_8112d570" }
+builds.b2881798 = { fn = "f_8110de90" }
 [[location]]
 name = "items.addOrRemove"        # (the event action that adds to or removes from the pouch, called to give)
 builds.e0f3ccfa = { fn = "f_828d4a70" }
+builds.b2881798 = { fn = "f_828a62e0" }
 [[location]]
 name = "items.pouchCount"         # (the pouch manager's count of one content)
 builds.e0f3ccfa = { fn = "f_805b63e0" }
+builds.b2881798 = { fn = "f_8059e920" }
 [[location]]
 name = "items.pouch"              # (the pouch's slot: the add's x0)
 builds.e0f3ccfa = { data = 0x84c9e0d0 }
+builds.b2881798 = { data = 0x84c7f260 }
 [[location]]
 name = "items.pouchState"         # (the state the action looks at)
 builds.e0f3ccfa = { data = 0x84c9e2a8 }
+builds.b2881798 = { data = 0x84c7f438 }
 [[location]]
 name = "items.actorDb"            # (the actor database the action looks the name up in)
 builds.e0f3ccfa = { data = 0x84eb6888 }
+builds.b2881798 = { data = 0x84e968c8 }
 [[location]]
 name = "items.actorInfo"          # (the pouch actor info table)
 builds.e0f3ccfa = { data = 0x84e8c060 }
+builds.b2881798 = { data = 0x84e6c060 }
 [[location]]
 name = "items.pouchManager"       # (the pouch manager the count asks)
 builds.e0f3ccfa = { data = 0x84e98e28 }
+builds.b2881798 = { data = 0x84e78e58 }
 [[location]]
 name = "items.reasonScript"       # (the reason's text the action is given: the script's)
 builds.e0f3ccfa = { data = 0x83f0a6d8 }
+builds.b2881798 = { data = 0x83eeb908 }
 [[location]]
 name = "items.pickUpWindow"       # (the event action that asks the pickup window to show an item, as a chest's event does)
 builds.e0f3ccfa = { fn = "f_810355d0" }
+builds.b2881798 = { fn = "f_809d2610" }
 [[location]]
 name = "items.uiScreen"           # (a screen of the UI's, by its key: the action's own look-up)
 builds.e0f3ccfa = { fn = "f_81035510" }
+builds.b2881798 = { fn = "f_809d2880" }
 [[location]]
 name = "items.shortcutGroups"
 builds.e0f3ccfa = { fn = "f_80a8f690" }
+builds.b2881798 = { fn = "f_80acff50" }
 [[location]]
 name = "items.shortcutEntry"
 builds.e0f3ccfa = { fn = "f_80a8ef20" }
+builds.b2881798 = { fn = "f_80acf7e0" }
 [[location]]
 name = "items.shortcutName"
 builds.e0f3ccfa = { fn = "f_8002a4c0" }
+builds.b2881798 = { fn = "f_800239e0" }
 [[location]]
 name = "items.shortcutAllowed"
 builds.e0f3ccfa = { fn = "f_805b6af0" }
+builds.b2881798 = { fn = "f_8059f030" }
 [[location]]
 name = "items.shortcutId"
 builds.e0f3ccfa = { fn = "f_833c6860" }
+builds.b2881798 = { fn = "f_8339e2a0" }
 [[location]]
 name = "items.shortcutCurrent"
 builds.e0f3ccfa = { fn = "f_8019b6e0" }
+builds.b2881798 = { fn = "f_8014f1c0" }
 [[location]]
 name = "items.shortcutSelect"
 builds.e0f3ccfa = { fn = "f_81231c00" }
+builds.b2881798 = { fn = "f_80ac3c40" }
 [[location]]
 name = "items.shortcutWheelQuery"
 builds.e0f3ccfa = { fn = "f_8331efa0" }
+builds.b2881798 = { fn = "f_832efc00" }
 [[location]]
 name = "items.shortcutWheelOpen"
 builds.e0f3ccfa = { fn = "f_806a3e20" }
+builds.b2881798 = { fn = "f_80ad5830" }
 [[location]]
 name = "items.shortcutWheelRefresh"
 builds.e0f3ccfa = { fn = "f_80a95770" }
+builds.b2881798 = { fn = "f_80ac7560" }
 [[location]]
 name = "items.shortcutWheelSort"
 builds.e0f3ccfa = { fn = "f_8330a730" }
 [[location]]
 name = "items.readEquipment"
 builds.e0f3ccfa = { fn = "f_80a9a860" }
+builds.b2881798 = { fn = "f_80ad43d0" }
 [[location]]
 name = "items.accessoryWorn"
 builds.e0f3ccfa = { fn = "f_802f04a0" }
+builds.b2881798 = { fn = "f_803673b0" }
 [[location]]
 name = "items.equipByName"
 builds.e0f3ccfa = { fn = "f_80a9acd0" }
+builds.b2881798 = { fn = "f_80ad4d60" }
 [[location]]
 name = "items.clearEquipment"
 builds.e0f3ccfa = { fn = "f_833c6a40" }
+builds.b2881798 = { fn = "f_8339e480" }
 [[location]]
 name = "items.clearLiveEquipment"
 builds.e0f3ccfa = { fn = "f_810cceb0" }
+builds.b2881798 = { fn = "f_810ae720" }
 [[location]]
 name = "items.equipmentChanged"
 builds.e0f3ccfa = { fn = "f_833cc230" }
+builds.b2881798 = { fn = "f_833a3c70" }
 [[location]]
 name = "items.setAccessoryWorn"
 builds.e0f3ccfa = { fn = "f_833c7760" }
+builds.b2881798 = { fn = "f_8339f1a0" }
 [[location]]
 name = "magic.readValue"
 builds.e0f3ccfa = { fn = "f_8019b3b0" }
+builds.b2881798 = { fn = "f_8014ee90" }
 [[location]]
 name = "magic.writeValue"
 builds.e0f3ccfa = { fn = "f_809d39e0" }
+builds.b2881798 = { fn = "f_8094cb00" }
 [[location]]
 name = "magic.component"
 builds.e0f3ccfa = { fn = "f_80964e50" }
+builds.b2881798 = { fn = "f_8096b5d0" }
 [[location]]
 name = "magic.componentVtable"
 builds.e0f3ccfa = { data = 0x84b6dfc0 }
+builds.b2881798 = { data = 0x84b4efc8 }
 [[location]]
 name = "magic.refill"
 builds.e0f3ccfa = { fn = "f_82ea0f80" }
+builds.b2881798 = { fn = "f_82e75400" }
 # the actors (game_core::actors) and Link (game_core::player)
 [[location]]
 name = "actors.update"            # (GameActor's per-frame method: the site actors.update's function)
 builds.e0f3ccfa = { fn = "f_82c3d740" }
+builds.b2881798 = { fn = "f_82c11750" }
 [[location]]
 name = "anim.request"             # (an animation play asked for by a request record: game_core::anim)
 builds.e0f3ccfa = { fn = "f_80aee1b0" }
+builds.b2881798 = { fn = "f_80b94320" }
 [[location]]
 name = "anim.remove"              # (a slot's animation removed with a cross-fade)
 builds.e0f3ccfa = { fn = "f_80759630" }
+builds.b2881798 = { fn = "f_8075a790" }
 [[location]]
 name = "anim.setInt"              # (an animation variable set by name: whole number)
 builds.e0f3ccfa = { fn = "f_837d97d0" }
+builds.b2881798 = { fn = "f_837b36f0" }
 [[location]]
 name = "anim.setFloat"            # (the same, a float)
 builds.e0f3ccfa = { fn = "f_837d9d00" }
+builds.b2881798 = { fn = "f_837b3c20" }
 [[location]]
 name = "anim.setBool"             # (the same, a boolean)
 builds.e0f3ccfa = { fn = "f_80463ba0" }
+builds.b2881798 = { fn = "f_8044c020" }
 [[location]]
 name = "anim.graph"               # (the state graph's class: a simple one's vtable)
 builds.e0f3ccfa = { data = 0x84c49bf0 }
+builds.b2881798 = { data = 0x84c2ad78 }
 [[location]]
 name = "anim.graphParts"          # (a composite state graph's class)
 builds.e0f3ccfa = { data = 0x84c49ed8 }
+builds.b2881798 = { data = 0x84c2b060 }
 [[location]]
 name = "actors.vtable"            # (GameActor's class: Link's actor's too)
 builds.e0f3ccfa = { data = 0x84b45e18 }
+builds.b2881798 = { data = 0x84b26e20 }
 [[location]]
 name = "actors.materialSetVisible" # (a model unit's material visibility setter, its virtual +0x1c8: unit, index, shown)
 builds.e0f3ccfa = { fn = "f_835b61f0" }
+builds.b2881798 = { fn = "f_8358f750" }
 [[location]]
 name = "actors.cctChangePosition" # (the character controller's position method)
 builds.e0f3ccfa = { fn = "f_806d2530" }
+builds.b2881798 = { fn = "f_806bb1b0" }
 [[location]]
 name = "actors.setPositionDirect" # (the actor's own position set: SeqOneShotSetPlayerPos's, flag 0 directly)
 builds.e0f3ccfa = { fn = "f_80964e70" }
+builds.b2881798 = { fn = "f_8096b5f0" }
 [[location]]
 name = "actors.handleRelease"     # (an actor handle's slot released: (slot, 1); OwnedHorseMgr's reset's)
 builds.e0f3ccfa = { fn = "f_80b4fa30" }
+builds.b2881798 = { fn = "f_80b7c530" }
 [[location]]
 name = "actors.ownedHorseVtable"  # (OwnedHorseMgr's class: owned.horseWait acts on this manager only)
 builds.e0f3ccfa = { data = 0x84bc1b28 }
+builds.b2881798 = { data = 0x84ba2b30 }
 [[location]]
 name = "actors.cctChangeRotation"
 builds.e0f3ccfa = { fn = "f_806d8910" }
+builds.b2881798 = { fn = "f_80c1c4b0" }
 [[location]]
 name = "actors.cctSetVelocity"
 builds.e0f3ccfa = { fn = "f_80559cd0" }
+builds.b2881798 = { fn = "f_805a03d0" }
 [[location]]
 name = "actors.bodySetVelocity"   # (a rigid body's linear velocity)
 builds.e0f3ccfa = { fn = "f_8014dbe0" }
+builds.b2881798 = { fn = "f_80214c80" }
 [[location]]
 name = "actors.bodySetTransform"  # (a rigid body's transform)
 builds.e0f3ccfa = { fn = "f_806d21c0" }
+builds.b2881798 = { fn = "f_806ba380" }
 [[location]]
 name = "actors.registerDamage"    # (registers an internal hit)
 builds.e0f3ccfa = { fn = "f_804a58d0" }
+builds.b2881798 = { fn = "f_80532890" }
 [[location]]
 name = "actors.shootableState"    # (the Shootable query's execute: the site actors.lights's function)
 builds.e0f3ccfa = { fn = "f_82b03400" }
+builds.b2881798 = { fn = "f_82ad6250" }
 [[location]]
 name = "actors.bsaVerbName"       # (the query that names a BSA action's verb: ActorInfo.behaviour's names)
 builds.e0f3ccfa = { fn = "f_829d9470" }
@@ -4128,286 +4466,372 @@ builds.e0f3ccfa = { fn = "f_829d9470" }
 [[location]]
 name = "attach.modelBindVtable"   # (the ModelBind component's class)
 builds.e0f3ccfa = { data = 0x84c81350 }
+builds.b2881798 = { data = 0x84c624d8 }
 [[location]]
 name = "attach.modelBindSet"
 builds.e0f3ccfa = { fn = "f_808b01e0" }
+builds.b2881798 = { fn = "f_808824d0" }
 [[location]]
 name = "attach.modelBindClear"
 builds.e0f3ccfa = { fn = "f_80980340" }
+builds.b2881798 = { fn = "f_8097fd50" }
 [[location]]
 name = "attach.linkSet"           # (points an empty actor link at an actor)
 builds.e0f3ccfa = { fn = "f_802dc440" }
+builds.b2881798 = { fn = "f_8027b580" }
 [[location]]
 name = "attach.linkClass"         # (an actor link's class's slot)
 builds.e0f3ccfa = { data = 0x84c9e270 }
+builds.b2881798 = { data = 0x84c7f400 }
 # the mods' rays (game_core::rays): the game's synchronous ray query, as its ground check f_80e865e0 builds one on its stack:
 # the executor, the query's vtable, the slot holding its collision filter's vtable, and the filter's set-up from a
 # preset of the game's collision table
 [[location]]
 name = "rays.execute"             # (the query's executor: takes the world's lock shared, casts, answers in the query)
 builds.e0f3ccfa = { fn = "f_80e86730" }
+builds.b2881798 = { fn = "f_80b2fc60" }
 [[location]]
 name = "rays.filterInit"          # (a collision filter set from one of the game's presets: x0 the filter, w1 the preset)
 builds.e0f3ccfa = { fn = "f_803f3bf0" }
+builds.b2881798 = { fn = "f_80b2fc30" }
 [[location]]
 name = "rays.queryVtable"         # (the ray query's vtable; the object holds it + 0x10)
 builds.e0f3ccfa = { data = 0x8499fb90 }
+builds.b2881798 = { data = 0x84980b98 }
 [[location]]
 name = "rays.filterVtableSlot"    # (the slot holding the filter's vtable; the filter holds it + 0x10)
 builds.e0f3ccfa = { data = 0x84cd7580 }
+builds.b2881798 = { data = 0x84cb86c0 }
 # every hit along a ray: the game's own every-hit ray query, as f_83010540 builds it on its stack (made, cast by
 # rays.execute, its hits read, its hit list cleared)
 [[location]]
 name = "rays.allInit"             # (x0 the query, w1 its own layer, w2 its sub-layer, w3 0: its hit list made, every hit)
 builds.e0f3ccfa = { fn = "f_83010ac0" }
+builds.b2881798 = { fn = "f_82fe64e0" }
 [[location]]
 name = "rays.hitsVtable"          # (a hit list's vtable, as the list holds it: checked before its clear is called)
 builds.e0f3ccfa = { data = 0x84c51540 }
+builds.b2881798 = { data = 0x84c326c8 }
 [[location]]
 name = "rays.hitsClear"           # (x0 the hit list: its records let go; the list's vtable +0x10)
 builds.e0f3ccfa = { fn = "f_8387e420" }
+builds.b2881798 = { fn = "f_8385ba20" }
 # the mods' shape casts and overlaps (game_core::rays, as the game's AI builds its sphere query, f_82ac68d0)
 [[location]]
 name = "shapes.queryInit"         # (the query: x0 it, then 0, the mode, its own layer, its sub-layer, 1, 0)
 builds.e0f3ccfa = { fn = "f_80a65640" }
+builds.b2881798 = { fn = "f_80b32fb0" }
 [[location]]
 name = "shapes.execute"           # (x0 the query: runs it under the world's lock, the hits in its collector)
 builds.e0f3ccfa = { fn = "f_805efbc0" }
+builds.b2881798 = { fn = "f_80673090" }
 [[location]]
 name = "shapes.sphereBuild"       # (x0 the holder; s0 the radius)
 builds.e0f3ccfa = { fn = "f_803bd550" }
+builds.b2881798 = { fn = "f_803ce770" }
 [[location]]
 name = "shapes.capsuleBuild"      # (x0 the holder, x1 and x2 its caps' centres; s0 the radius)
 builds.e0f3ccfa = { fn = "f_80d1eba0" }
+builds.b2881798 = { fn = "f_80b3f0b0" }
 [[location]]
 name = "shapes.boxBuild"          # (x0 the holder, x1 its half extents, x2 its centre)
 builds.e0f3ccfa = { fn = "f_8047e6f0" }
+builds.b2881798 = { fn = "f_8090ec30" }
 [[location]]
 name = "shapes.sphereClassSlot"   # (the slot holding the sphere query's class; the object holds it + 0x10)
 builds.e0f3ccfa = { data = 0x84c9f290 }
+builds.b2881798 = { data = 0x84c80420 }
 [[location]]
 name = "shapes.capsuleClassSlot"
 builds.e0f3ccfa = { data = 0x84c9eac0 }
+builds.b2881798 = { data = 0x84c7fc50 }
 [[location]]
 name = "shapes.boxClassSlot"
 builds.e0f3ccfa = { data = 0x84c9f4e8 }
+builds.b2881798 = { data = 0x84c80678 }
 [[location]]
 name = "shapes.sphereFree"        # (each class's destructor, its vtable's + 0x58: checked before a query is made)
 builds.e0f3ccfa = { fn = "f_80a65ad0" }
+builds.b2881798 = { fn = "f_80b33200" }
 [[location]]
 name = "shapes.capsuleFree"
 builds.e0f3ccfa = { fn = "f_811269f0" }
+builds.b2881798 = { fn = "f_80b3e7e0" }
 [[location]]
 name = "shapes.boxFree"
 builds.e0f3ccfa = { fn = "f_8271b1c0" }
+builds.b2881798 = { fn = "f_826f09f0" }
 # the mods' navmesh queries (game_core::nav)
 [[location]]
 name = "nav.closest"             # (x0 the navmesh manager, x1 the request, x2 the point out (float[3]), x3 0: w0 found; takes the manager's lock shared)
 builds.e0f3ccfa = { fn = "f_80542dc0" }
+builds.b2881798 = { fn = "f_8070ea80" }
 [[location]]
 name = "nav.manager"             # (the variable holding the navmesh manager; 0 while it has none)
 builds.e0f3ccfa = { data = 0x84eaedb0 }
+builds.b2881798 = { data = 0x84e8edf0 }
 # the answered queries (game_core::queries)
 [[location]]
 name = "queries.dead"
 builds.e0f3ccfa = { fn = "f_808541b0" }
+builds.b2881798 = { fn = "f_809c3be0" }
 [[location]]
 name = "queries.thrown"
 builds.e0f3ccfa = { fn = "f_82a6b220" }
+builds.b2881798 = { fn = "f_82a3d480" }
 [[location]]
 name = "queries.put"
 builds.e0f3ccfa = { fn = "f_82a6aeb0" }
+builds.b2881798 = { fn = "f_82a3d110" }
 # pausing and the layers (game_core::pause)
 [[location]]
 name = "pause.request"
 builds.e0f3ccfa = { fn = "f_80b1b980" }
+builds.b2881798 = { fn = "f_80af1d80" }
 [[location]]
 name = "pause.release"
 builds.e0f3ccfa = { fn = "f_80b1ba70" }
+builds.b2881798 = { fn = "f_80af1e70" }
 [[location]]
 name = "pause.manager"            # (the pause manager's slot)
 builds.e0f3ccfa = { data = 0x84eb7e38 }
+builds.b2881798 = { data = 0x84e97e78 }
 [[location]]
 name = "pause.layerSetVisible"    # (the event action that shows or hides a layer)
 builds.e0f3ccfa = { fn = "f_82959180" }
 [[location]]
 name = "pause.layerNames"         # (the layers' names' slot)
 builds.e0f3ccfa = { data = 0x84eb50a8 }
+builds.b2881798 = { data = 0x84e950e8 }
 [[location]]
 name = "pause.layerList"          # (the render layers' slot)
 builds.e0f3ccfa = { data = 0x84ea1cf0 }
+builds.b2881798 = { data = 0x84e81d20 }
 # the player camera's mouse look (game_core::camera::mouse)
 [[location]]
 name = "camera.viewInputs"        # (the slot of the object the player camera's inputs are in: an input recording's)
 builds.e0f3ccfa = { data = 0x84c9ede0 }
+builds.b2881798 = { data = 0x84c7ff70 }
 # the game's thread wrapper and its core cache (host/hos_thread.c reads them, by their names: the CPU pinning)
 [[location]]
 name = "thread.wrapperEntry"      # (the entry of the game's thread wrapper, whose argument's +0xb0 is the mask and +0xb8 the thread)
 builds.e0f3ccfa = { fn = "f_834a2e50" }
+builds.b2881798 = { fn = "f_8347bdb0" }
 [[location]]
 name = "thread.coreTlsKey"        # (the TLS slot of the core cache, which f_834aa7e0 allocates)
 builds.e0f3ccfa = { data = 0x84e9f7ac }
+builds.b2881798 = { data = 0x84e7f7dc }
 [[location]]
 name = "thread.coreTlsOwner"      # (the slot of the object whose +0x48 is the core cache's TLS slot)
 builds.e0f3ccfa = { data = 0x84e9f668 }
+builds.b2881798 = { data = 0x84e7f698 }
 # the simulated turf (the grass system mod reads them, by their names: game/mods/grass src/turf.rs)
 [[location]]
 name = "turf.sceneManager"        # (the slot of the scene manager: its +0xf0 native scene, +0x2a90 the turf holder, +0x150 the resource)
 builds.e0f3ccfa = { data = 0x84e42540 }
+builds.b2881798 = { data = 0x84e22540 }
 [[location]]
 name = "turf.resourceVtable"      # (the turf resource's class: the first word of the area's turf resource)
 builds.e0f3ccfa = { data = 0x84b43228 }
+builds.b2881798 = { data = 0x84b24230 }
 # The fluid effects system mod's game data.
 [[location]]
 name = "fluidEffects.root"
 builds.e0f3ccfa = { data = 0x84e5e258 }
+builds.b2881798 = { data = 0x84e3e258 }
 [[location]]
 name = "fluidEffects.managerVtable"
 builds.e0f3ccfa = { data = 0x84baa238 }
+builds.b2881798 = { data = 0x84b8b240 }
 # the game's state and flags (game_core::state, game_core::flags)
 [[location]]
 name = "state.eventMgr"           # (the event manager's holder)
 builds.e0f3ccfa = { data = 0x84c9e090 }
+builds.b2881798 = { data = 0x84c7f220 }
 [[location]]
 name = "state.world"              # (the world's slot)
 builds.e0f3ccfa = { data = 0x84c9e898 }
+builds.b2881798 = { data = 0x84c7fa28 }
 [[location]]
 name = "state.worldClockTime"     # (the clock's time method, the default one)
 builds.e0f3ccfa = { fn = "f_802c8de0" }
+builds.b2881798 = { fn = "f_802a9d90" }
 [[location]]
 name = "flags.manager"            # (the game data manager's holder)
 builds.e0f3ccfa = { data = 0x84c9e180 }
+builds.b2881798 = { data = 0x84c7f310 }
 [[location]]
 name = "flags.setBool"            # (a Bool flag's setter)
 builds.e0f3ccfa = { fn = "f_806a2b20" }
+builds.b2881798 = { fn = "f_80651a90" }
 [[location]]
 name = "flags.setEnum"            # (an Enum flag's setter: the Bool one's queue in the Enum container)
 builds.e0f3ccfa = { fn = "f_80400980" }
+builds.b2881798 = { fn = "f_8041d5a0" }
 [[location]]
 name = "flags.addInt"             # (an Int flag's adder, its queue's entries marked 1)
 builds.e0f3ccfa = { fn = "f_80fe42d0" }
+builds.b2881798 = { fn = "f_80fcaa70" }
 # the HUD's heart gauge (game_core::heart_gauge)
 [[location]]
 name = "hud.find"                 # (the directory's lookup: the directory, a key; the part)
 builds.e0f3ccfa = { fn = "f_80857240" }
+builds.b2881798 = { fn = "f_809c2020" }
 [[location]]
 name = "hud.heartGaugeSync"       # (the heart gauge takes Link's life and heart containers from the flags: ExecuteStartRecoverOrAddHeartGauge's enter)
 builds.e0f3ccfa = { fn = "f_833dc100" }
+builds.b2881798 = { fn = "f_833b3940" }
 [[location]]
 name = "hud.heartGaugeShow"       # (the same enter's second call, on the parts' holder's other member)
 builds.e0f3ccfa = { fn = "f_833de680" }
+builds.b2881798 = { fn = "f_833b5ea0" }
 # the rewards and the rules (game_core::rewards, game_core::rules)
 [[location]]
 name = "rewards.dropRead"
 builds.e0f3ccfa = { fn = "f_80bf1c00" }
+builds.b2881798 = { fn = "f_80be8f20" }
 [[location]]
 name = "rules.lifeApply"          # (the life component's apply of the frame's hits: the site rules.lifeHit's function)
 builds.e0f3ccfa = { fn = "f_804bd8c0" }
+builds.b2881798 = { fn = "f_80539a60" }
 [[location]]
 name = "rules.lifeVtable"         # (the life component's class)
 builds.e0f3ccfa = { data = 0x84b6c460 }
+builds.b2881798 = { data = 0x84b4d468 }
 [[location]]
 name = "rules.lifeInit"           # (sets a life component's maximum and life: the sites rules.lifeInit*'s function)
 builds.e0f3ccfa = { fn = "f_808f8c50" }
+builds.b2881798 = { fn = "f_8053d780" }
 # Invincible (game_core::invincible)
 [[location]]
 name = "player.lifeInvincible"    # (adds or takes off a name in a life component's no-reaction invincibility list)
 builds.e0f3ccfa = { fn = "f_808f75e0" }
+builds.b2881798 = { fn = "f_808a0bd0" }
 # Link's Z-target (game_core::player::target)
 [[location]]
 name = "player.attention"         # (the variable holding the attention system: its +0xb68 the actor link of what Link is locked on to; QueryAttentionSenderGetCheckIsLockedOn's f_80b52560 and QueryAttentionSystemLockOnCursorInfo's f_829d85d0 read it)
 builds.e0f3ccfa = { data = 0x84e44b28 }
+builds.b2881798 = { data = 0x84e24b28 }
 # What Navi attends to (game_core::player::attention)
 [[location]]
 name = "player.naviOwner"         # (the variable whose object's +0x1f0 parts table holds Navi's part at 34: QueryNaviGetAttentionActorLink's f_82a8c810 passes it to f_80ccf800)
 builds.e0f3ccfa = { data = 0x84eb7648 }
+builds.b2881798 = { data = 0x84e97688 }
 [[location]]
 name = "player.naviClass"         # (slot 0 of Navi's part's vtable, which f_80ccf800 compares before it answers the part)
 builds.e0f3ccfa = { fn = "f_832b0430" }
+builds.b2881798 = { fn = "f_83292c10" }
 [[location]]
 name = "rules.priceRead"          # (a shop entry's price: the function the sites rules.price* follow the calls of)
 builds.e0f3ccfa = { fn = "f_82ed6f90" }
+builds.b2881798 = { fn = "f_82eab160" }
 [[location]]
 name = "rules.healPickup"         # (a pickup's heal: the site rules.heal's function)
 builds.e0f3ccfa = { fn = "f_833c84f0" }
+builds.b2881798 = { fn = "f_8339ff30" }
 [[location]]
 name = "rules.fallDamage"         # (a fall's damage: the site rules.fall's function)
 builds.e0f3ccfa = { fn = "f_804a2740" }
+builds.b2881798 = { fn = "f_8052f6b0" }
 [[location]]
 name = "rules.bottlePush"         # (OneShotPushToEmptyBottle's execute: the site rules.bottle's function)
 builds.e0f3ccfa = { fn = "f_829364c0" }
+builds.b2881798 = { fn = "f_82907d70" }
 [[location]]
 name = "rules.bottleContent"      # (the pouch's lookup of a content's number by its name)
 builds.e0f3ccfa = { fn = "f_80a90030" }
+builds.b2881798 = { fn = "f_80ad0df0" }
 # spawning (game_core::spawn)
 [[location]]
 name = "spawn.actorMgr"           # (the actor manager's slot)
 builds.e0f3ccfa = { data = 0x84eb1888 }
+builds.b2881798 = { data = 0x84e918c8 }
 [[location]]
 name = "spawn.actorSys"           # (the queue of pending creates' holder)
 builds.e0f3ccfa = { data = 0x84eb0d90 }
+builds.b2881798 = { data = 0x84e90dd0 }
 [[location]]
 name = "spawn.matchVtable"        # (the matcher that finds a pending create)
 builds.e0f3ccfa = { data = 0x84c795e0 }
+builds.b2881798 = { data = 0x84c7edd0 }
 [[location]]
 name = "spawn.emptyText"          # (an empty text in read-only data)
 builds.e0f3ccfa = { data = 0x83f04f8c }
+builds.b2881798 = { data = 0x84cdb7dc }
 [[location]]
 name = "spawn.create"
 builds.e0f3ccfa = { fn = "f_80392a70" }
+builds.b2881798 = { fn = "f_8093dec0" }
 [[location]]
 name = "spawn.take"
 builds.e0f3ccfa = { fn = "f_8038fbd0" }
+builds.b2881798 = { fn = "f_8093afa0" }
 [[location]]
 name = "spawn.drop"
 builds.e0f3ccfa = { fn = "f_8038fde0" }
+builds.b2881798 = { fn = "f_8093b1b0" }
 [[location]]
 name = "spawn.queueFind"
 builds.e0f3ccfa = { fn = "f_80b4e020" }
+builds.b2881798 = { fn = "f_80b7ab40" }
 [[location]]
 name = "spawn.requestFree"
 builds.e0f3ccfa = { fn = "f_80b4e6e0" }
+builds.b2881798 = { fn = "f_80b7b1f0" }
 [[location]]
 name = "spawn.requestDelete"
 builds.e0f3ccfa = { fn = "f_80b4e2e0" }
+builds.b2881798 = { fn = "f_80b7adf0" }
 [[location]]
 name = "spawn.actorDelete"
 builds.e0f3ccfa = { fn = "f_800c6490" }
+builds.b2881798 = { fn = "f_800ef960" }
 [[location]]
 name = "spawn.setMatrix"
 builds.e0f3ccfa = { fn = "f_80c8fd60" }
+builds.b2881798 = { fn = "f_80df1110" }
 [[location]]
 name = "spawn.fadeDelete"         # (the delete with a fade: OneShotGenericDeleteThisActor's other)
 builds.e0f3ccfa = { fn = "f_80d0feb0" }
+builds.b2881798 = { fn = "f_80cc89e0" }
 [[location]]
 name = "spawn.respawnSet"         # (whether a placed actor comes back: OneShotActorChangeIsRespawn's call)
 builds.e0f3ccfa = { fn = "f_80f27130" }
+builds.b2881798 = { fn = "f_810a8290" }
 # the engine's sites' callbacks (game_core::engine, and the widescreen mod's access)
 [[location]]
 name = "time.slot"                # (the time object's pointer)
 builds.e0f3ccfa = { data = 0x84c9e890 }
+builds.b2881798 = { data = 0x84c7fa20 }
 [[location]]
 name = "cloth.clock"              # (the cloth's clock word)
 builds.e0f3ccfa = { data = 0x84d61fc8 }
+builds.b2881798 = { data = 0x84d41fc8 }
 [[location]]
 name = "wide.keepShortcutBg"      # (the screens whose wide layout is kept: their classes)
 builds.e0f3ccfa = { data = 0x84c0d098 }
+builds.b2881798 = { data = 0x84bee220 }
 [[location]]
 name = "wide.keepCommon"
 builds.e0f3ccfa = { data = 0x84c04fb0 }
+builds.b2881798 = { data = 0x84be5808 }
 [[location]]
 name = "wide.keepEventFade"
 builds.e0f3ccfa = { data = 0x84c061c8 }
+builds.b2881798 = { data = 0x84be7350 }
 [[location]]
 name = "wide.keepLoadingFade"
 builds.e0f3ccfa = { data = 0x84c07b30 }
+builds.b2881798 = { data = 0x84be8cb8 }
 [[location]]
 name = "wide.keepSystemOverlay"
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
+builds.b2881798 = { data = 0x84bf0628 }
 # the present and the output preview (host/nvn_native.c, through hos_locations_resolved)
 [[location]]
 name = "present.framework"        # (the slot of the game's framework, whose +0xd8 is its graphics: the preview's swap)
 builds.e0f3ccfa = { data = 0x84ea2de0 }
+builds.b2881798 = { data = 0x84c83b28 }
 
 # The values the data rules read (a rule site's `value`): each a C variable of the host's, volatile, defined by the
 # host's feature that owns it (`symbol`, of the C type `type`). game-sites' build.rs declares each; the lift's rule code
@@ -4497,148 +4921,197 @@ symbol = "hos_rules_bottles_table"
 [[location]]
 name = "saves.manager"            # (the save manager's slot, as Save_ChooseSlot f_830506a0 reads it)
 builds.e0f3ccfa = { data = 0x84e98e38 }
+builds.b2881798 = { data = 0x84e78e68 }
 [[location]]
 name = "saves.captionRef"         # (the slot holding the caption manager's holder, as f_80bce300 and the list read it)
 builds.e0f3ccfa = { data = 0x84ca1660 }
+builds.b2881798 = { data = 0x84c827f0 }
 [[location]]
 name = "saves.noticeOwner"        # (the owner of the TLS slot f_83310630 notes a changed output in: its slot at +84)
 builds.e0f3ccfa = { data = 0x84ea52a8 }
+builds.b2881798 = { data = 0x84e852e8 }
 [[location]]
 name = "saves.listScreenVtable"   # (UISystemLoadListScreen's vtable: the save and load list, made by f_83420f00)
 builds.e0f3ccfa = { data = 0x84c0eba0 }
+builds.b2881798 = { data = 0x84befd28 }
 [[location]]
 name = "saves.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInputIgnoreDecideAnim's vtable: its request's owner)
 builds.e0f3ccfa = { data = 0x84bcad08 }
+builds.b2881798 = { data = 0x84babd10 }
 [[location]]
 name = "title.waitNodeVtable"     # (SeqExecuteWaitScreenButtonInput's vtable: the title's button wait)
 builds.e0f3ccfa = { data = 0x84bcabc0 }
+builds.b2881798 = { data = 0x84babbc8 }
 [[location]]
 name = "saves.overlayVtable"      # (UISystemOverlayScreen's vtable: the app menu overlay, its button guides)
 builds.e0f3ccfa = { data = 0x84c0f4a0 }
+builds.b2881798 = { data = 0x84bf0628 }
 [[location]]
 name = "saves.placeNow"           # (the current place's string into {ptr, cap})
 builds.e0f3ccfa = { fn = "f_805aaac0" }
+builds.b2881798 = { fn = "f_80592d60" }
 [[location]]
 name = "saves.clockNow"           # (the clock: seconds into *x0)
 builds.e0f3ccfa = { fn = "f_809d2840" }
+builds.b2881798 = { fn = "f_8094b960" }
 [[location]]
 name = "saves.calendar"           # (seconds (*x0) into calendar fields (x1))
 builds.e0f3ccfa = { fn = "f_809d4ac0" }
+builds.b2881798 = { fn = "f_8094db70" }
 [[location]]
 name = "saves.dateLater"          # (a caption record's date later than the clock's: x0 bit 0)
 builds.e0f3ccfa = { fn = "f_809d25e0" }
+builds.b2881798 = { fn = "f_8094b700" }
 [[location]]
 name = "saves.recordRefresh"      # (a caption record read again from its slot's caption: (record, slot))
 builds.e0f3ccfa = { fn = "f_80bce810" }
+builds.b2881798 = { fn = "f_80ab3d50" }
 [[location]]
 name = "saves.setLatest"          # (the caption manager's latest slot: (manager, slot))
 builds.e0f3ccfa = { fn = "f_80bce4c0" }
+builds.b2881798 = { fn = "f_80ab3a00" }
 [[location]]
 name = "saves.sortCaptions"       # (the caption manager's arrays sorted, newest first)
 builds.e0f3ccfa = { fn = "f_80bce4d0" }
+builds.b2881798 = { fn = "f_80ab3a10" }
 [[location]]
 name = "saves.rearmCaptures"      # (every capture of a layout and its sub-layouts taken again at its next draw)
 builds.e0f3ccfa = { fn = "f_8045b200" }
+builds.b2881798 = { fn = "f_80468060" }
 [[location]]
 name = "saves.overlayGuides"      # (the overlay's guides for its kind: (screen))
 builds.e0f3ccfa = { fn = "f_834248e0" }
+builds.b2881798 = { fn = "f_833fc130" }
 [[location]]
 name = "saves.overlayShow"        # (the overlay's first n guides shown, the others hidden: (screen, n))
 builds.e0f3ccfa = { fn = "f_83424a20" }
+builds.b2881798 = { fn = "f_833fc270" }
 [[location]]
 name = "saves.overlayGuide"       # (one guide's key icon and label: (screen, guide, key, label))
 builds.e0f3ccfa = { fn = "f_83424b40" }
+builds.b2881798 = { fn = "f_833fc390" }
 [[location]]
 name = "saves.layoutSetText"      # (a text pane's string: (layout, pane path, &text, 1, 0))
 builds.e0f3ccfa = { fn = "f_80a87d30" }
+builds.b2881798 = { fn = "f_80b71b40" }
 [[location]]
 name = "saves.layoutMessage"      # (a layout message's text: (&text, &file, &key, 1), 1 found; the overlays' guide fills' own)
 builds.e0f3ccfa = { fn = "f_80a8afe0" }
+builds.b2881798 = { fn = "f_8036c170" }
 [[location]]
 name = "saves.pauseMessages"      # (the pause overlay's message file, {"LayoutMsg/MenuOverlay_00"}: its guides' Guide_Select ...)
 builds.e0f3ccfa = { data = 0x84c08df8 }
+builds.b2881798 = { data = 0x84be9f80 }
 [[location]]
 name = "saves.screenMgrRef"       # (the slot holding the UI's screen manager: [[this]] the manager, its index at +0x48; the save slots' and the pickup window's look-up)
 builds.e0f3ccfa = { data = 0x84c9e098 }
+builds.b2881798 = { data = 0x84c7f228 }
 [[location]]
 name = "saves.uiModuleRef"        # (the slot holding the UI module: [[this]] the module, its screen loader at +0xf0)
 builds.e0f3ccfa = { data = 0x84ca0968 }
+builds.b2881798 = { data = 0x84c81af8 }
 [[location]]
 name = "saves.screenLoad"         # (a screen loaded by its name's hash: (loader, hash, 0); SeqOneShotLoadScreen's)
 builds.e0f3ccfa = { fn = "f_809e1670" }
+builds.b2881798 = { fn = "f_809edcd0" }
 [[location]]
 name = "saves.screenUnloader"     # (the slot holding what unloads screens: [this] the first argument of saves.screenUnload)
 builds.e0f3ccfa = { data = 0x84eb82e0 }
+builds.b2881798 = { data = 0x84e98320 }
 [[location]]
 name = "saves.screenUnload"       # (a screen unloaded by its name's hash: (unloader, hash); SeqExecuteCloseAndUnloadScreen's)
 builds.e0f3ccfa = { fn = "f_83be7240" }
+builds.b2881798 = { fn = "f_83bc8b00" }
 [[location]]
 name = "saves.screenClosed"       # (whether a screen is closed: (screen), bit 0)
 builds.e0f3ccfa = { fn = "f_80bcd3c0" }
+builds.b2881798 = { fn = "f_80ab3190" }
 [[location]]
 name = "saves.screenOpened"       # (whether a screen is open: (screen), bit 0; SeqExecuteOpenScreen's update waits on it)
 builds.e0f3ccfa = { fn = "f_80a887f0" }
+builds.b2881798 = { fn = "f_80eb3b10" }
 [[location]]
 name = "saves.confirmSetup"       # (the save confirm set up: (screen, &mode, is title); SeqOneShotSetSaveLoadScreen's)
 builds.e0f3ccfa = { fn = "f_83425410" }
+builds.b2881798 = { fn = "f_833fcc60" }
 [[location]]
 name = "saves.waitEnter"          # (a screen button wait entered: (node), its request given to its screen; slot 29)
 builds.e0f3ccfa = { fn = "f_832e8d70" }
+builds.b2881798 = { fn = "f_832b8f50" }
 [[location]]
 name = "saves.overlayTitle"       # (the app menu overlay's title set from its kind: (screen))
 builds.e0f3ccfa = { fn = "f_83424980" }
+builds.b2881798 = { fn = "f_833fc1d0" }
 [[location]]
 name = "saves.pauseOverlayVtable" # (the pause menu's overlay, MenuOverlay_00: its prompts)
 builds.e0f3ccfa = { data = 0x84c08aa0 }
+builds.b2881798 = { data = 0x84be9c28 }
 [[location]]
 name = "saves.pauseMenuVtable"    # (the pause menu, PlusMenu_00: its pages and buttons)
 builds.e0f3ccfa = { data = 0x84c0baa8 }
+builds.b2881798 = { data = 0x84becc30 }
 [[location]]
 name = "saves.pauseGuides"        # (the pause overlay's first n guides shown, the others hidden: (screen, n))
 builds.e0f3ccfa = { fn = "f_80a88f60" }
+builds.b2881798 = { fn = "f_8093a1f0" }
 [[location]]
 name = "saves.pauseGuide"         # (one pause overlay guide's key icon and label: (screen, guide, key, label))
 builds.e0f3ccfa = { fn = "f_80a8acb0" }
+builds.b2881798 = { fn = "f_8036be30" }
 [[location]]
 name = "saves.managerHolder"      # (the pointer to what holds the save manager, by saves.managerOf)
 builds.e0f3ccfa = { data = 0x84c9e178 }
+builds.b2881798 = { data = 0x84c7f308 }
 [[location]]
 name = "saves.managerOf"          # (the save manager: (holder, 12))
 builds.e0f3ccfa = { fn = "f_80bc7880" }
+builds.b2881798 = { fn = "f_80aac2b0" }
 [[location]]
 name = "saves.request"            # (an autosave asked of the save manager: (manager, reason, 0))
 builds.e0f3ccfa = { fn = "f_80bc7730" }
+builds.b2881798 = { fn = "f_80aac160" }
 
 [[location]]
 name = "minimap.find"  # Screen manager lookup by name hash
 builds.e0f3ccfa = { fn = "f_80b45cd0" }
+builds.b2881798 = { fn = "f_80b77360" }
 [[location]]
 name = "minimap.class" # UIMapMenuScreen vtable
 builds.e0f3ccfa = { data = 0x84c08300 }
+builds.b2881798 = { data = 0x84be9488 }
 [[location]]
 name = "navi.voicePlay" # Plays one of Navi's voice lines (game_core::map)
 builds.e0f3ccfa = { fn = "f_8045fbd0" }
+builds.b2881798 = { fn = "f_8046c480" }
 [[location]]
 name = "map.paneRoot" # A layout part's root pane (the part's layout, +0x40) (game_core::map's pictures)
 builds.e0f3ccfa = { fn = "f_8045c040" }
+builds.b2881798 = { fn = "f_80468ea0" }
 [[location]]
 name = "map.paneFind" # A pane under a pane by name (pane, name, recursive)
 builds.e0f3ccfa = { fn = "f_8045e300" }
+builds.b2881798 = { fn = "f_8046b160" }
 [[location]]
 name = "map.paneTextures" # A picture pane's textures holder (its +0x20: the textures)
 builds.e0f3ccfa = { fn = "f_8045b700" }
+builds.b2881798 = { fn = "f_80468560" }
 [[location]]
 name = "map.paneBind" # Binds a texture handle to a picture pane's textures (textures, &handle, texmap, width, height)
 builds.e0f3ccfa = { fn = "f_8150a300" }
+builds.b2881798 = { fn = "f_814ddda0" }
 [[location]]
 name = "map.paneScale" # Sets a pane's scale (pane, s0 x, s1 y, s2 z)
 builds.e0f3ccfa = { fn = "f_80b49b20" }
+builds.b2881798 = { fn = "f_80b74e90" }
 [[location]]
 name = "map.paneVisible" # Shows or hides a pane (pane, shown)
 builds.e0f3ccfa = { fn = "f_8022aea0" }
+builds.b2881798 = { fn = "f_8024c6e0" }
 [[location]]
 name = "map.floorRequest" # The pause map asked for its floor shown's picture (screen, 1): the screen's update applies it when loaded
 builds.e0f3ccfa = { fn = "f_80b4a5f0" }
+builds.b2881798 = { fn = "f_80b75960" }
 [[location]]
 name = "map.floorTab" # A floor tab of the pause map chosen or not (tab, chosen, animated)
 builds.e0f3ccfa = { fn = "f_80b49190" }
+builds.b2881798 = { fn = "f_80b74500" }

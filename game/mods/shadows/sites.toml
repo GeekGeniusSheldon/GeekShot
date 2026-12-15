@@ -49,7 +49,7 @@ at = "after"
 shape = "data"
 thread = "worker"
 args = ["x19:ptr:cascade"]
-builds.b2881798 = { fn = "f_80700040", point = { call = "f_80733620", shift = 1 }, signature_offset = 0x68, signature = "94000000/fc000000 1e204120 1e204101 91020260 bd01326a" }
+builds.b2881798 = { fn = "f_80700040", point = { call = "f_80700540", shift = 1 }, signature_offset = 0x68, signature = "94000000/fc000000 1e204120 1e204101 91020260 bd01326a" }
 # e0f3ccfa: Steady sun shadows near Link (mods/shadows): the game refits its sun cascades each frame (f_80733120, once per
 # cascade): it builds a light basis that follows the camera (the call at +0x68), then the tightest box around the
 # cascade's slice in it (f_80733be0). After the basis is built (x19 the cascade) the host gives cascade 0 a world-fixed
@@ -78,3 +78,4 @@ guards = [
     { offset = 0x121c, signature = "39585289 17fffc3f" },  # (ldrb w9, [x20, #0x614]; b +0x31c: back to the ldp)
 ]
 builds.e0f3ccfa = { fn = "f_80733be0", offset = 0x31c }
+builds.b2881798 = { fn = "f_80700b00", offset = 0x31c, guards = [{ offset = 0x314, signature = "54007860" }, { offset = 0x121c, signature = "17fffe40 39585289" }] }

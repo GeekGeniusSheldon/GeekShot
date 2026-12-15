@@ -60,7 +60,7 @@ args = ["s0:f32:ratio"]
 signature_offset = 0xa74
 signature = "bd414260 39002295"   # (ldr s0, [x19, #0x140]; strb w21, [x20, #8])
 builds.e0f3ccfa = { fn = "f_804e48c0", offset = 0xa74 }
-builds.b2881798 = { fn = "f_8028a2c0", offset = 0xa28 }
+builds.b2881798 = { fn = "f_8028a2c0", offset = 0xa28, signature = "b0024fa8 f9440908", signature_offset = 0xa74 }
 
 [[site]]
 name = "wide.projectionRatio"
@@ -138,7 +138,7 @@ args = ["s14:f32:ratio"]
 signature_offset = 0x1184
 signature = "bd451e6e f90073ff"   # (ldr s14, [x19, #0x51c]; str xzr, [sp, #0xe0])
 builds.e0f3ccfa = { fn = "f_8073a4a0", offset = 0x1184 }
-builds.b2881798 = { fn = "f_8070a8d0", offset = 0x1188 }
+builds.b2881798 = { fn = "f_8070a8d0", offset = 0x1188, signature = "1e200980 bd451e6e", signature_offset = 0x1184 }
 
 [[site]]
 name = "wide.hud"
@@ -164,7 +164,7 @@ args = ["s0:f32:x", "s1:f32:y"]
 signature_offset = 0x9c8
 signature = "1e210841 2d040500"   # (fmul s1, s2, s1; stp s0, s1, [x8, #0x20])
 builds.e0f3ccfa = { fn = "f_8022b900", offset = 0x9c8 }
-builds.b2881798 = { fn = "f_8024d140", offset = 0xac8 }
+builds.b2881798 = { fn = "f_8024d140", offset = 0xac8, signature = "370000c0 910c72c8 b94326c9 f9400108 b9005be9 f9002be8", signature_offset = 0x9c8 }
 
 [[site]]
 name = "wide.movie"

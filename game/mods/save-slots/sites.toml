@@ -27,6 +27,7 @@ thread = "worker"
 signature_offset = 0x18
 signature = "aa0003f3 f9471ec0 b5000000/ff00001f 52801700 52800102 aa1303e1"   # (mov x19, x0; ldr x0, [x22, #0xe38]; cbnz x0, *; mov w0, #0xb8; mov w2, #8; mov x1, x19)
 builds.e0f3ccfa = { fn = "f_80ee9370", offset = 0x24 }
+builds.b2881798 = { fn = "f_80ce09c0", offset = 0x24, signature = "aa0003f3 f94736c0", signature_offset = 0x18 }
 
 [[site]]
 name = "save.captionMgrMade"
@@ -44,6 +45,7 @@ guards = [
     { offset = 0x60, signature = "f9071915 94000000/fc000000 aa1403e0 f9071ed4" },   # (str x21, [x8, #0xe30]; bl *; mov x0, x20; str x20, [x22, #0xe38])
 ]
 builds.e0f3ccfa = { fn = "f_80ee9370", within = "save.captionMgrSize", offset = 0x68 }
+builds.b2881798 = { fn = "f_80ce09c0", within = "save.captionMgrSize", offset = 0x68, guards = [{ offset = 0x60, signature = "f9073115 94000000/fc000000 aa1403e0 f90736d4" }] }
 
 [[site]]
 name = "save.captionHeap"
@@ -95,6 +97,7 @@ args = ["x0:ptr:request"]
 signature_offset = 0x24
 signature = "90000008/9f00001f 9138e108 f9400114 b4000014/ff00001f 39423288 7100111f 54000000/ff00001f"   # (adrp x8; add x8, x8, #0xe38; ldr x20, [x8]; cbz x20, *; ldrb w8, [x20, #140]; cmp w8, #4; b.eq *)
 builds.e0f3ccfa = { fn = "f_830506a0" }
+builds.b2881798 = { fn = "f_83026260", signature = "d000f288 9139a108 f9400114", signature_offset = 0x24 }
 
 [[site]]
 name = "save.chooseManual"
@@ -109,6 +112,7 @@ args = ["x0:ptr:node"]
 signature_offset = 0x30
 signature = "9100410b d2c000c8 a93bafa8 f943314a f9400149 39423128 7100111f 54000001/ff00001f"   # (add x11, x8, #16; mov x8, #0x600000000; stp x8, x11, [x29, #-72]; ldr x10, [x10, #0x660]; ldr x9, [x10]; ldrb w8, [x9, #140]; cmp w8, #4; b.ne *)
 builds.e0f3ccfa = { fn = "f_83310630" }
+builds.b2881798 = { fn = "f_832e1290", signature = "9100410b d2c000c8", signature_offset = 0x30 }
 
 [[site]]
 name = "save.captionRefresh"
@@ -123,6 +127,7 @@ args = ["x0:ptr:slot"]
 signature_offset = 0x14
 signature = "52800909 f9433108 b9400001 f9400113 39424668 7100011f 52800108 9a881128"   # (mov w9, #0x48; ldr x8, [x8, #0x660]; ldr w1, [x0]; ldr x19, [x8]; ldrb w8, [x19, #145]; cmp w8, #0; mov w8, #8; csel x8, x9, x8, ne)
 builds.e0f3ccfa = { fn = "f_80bce300" }
+builds.b2881798 = { fn = "f_80ab3840", signature = "52800909 f943f908", signature_offset = 0x14 }
 
 [[site]]
 name = "save.cardFill"
@@ -181,6 +186,7 @@ guards = [
     { offset = 0x14, signature = "f9401008 aa0003f3 2a1f03e1 927ef508 f9400100 94000000/fc000000 90000008/9f00001f 2a0003f4" },   # (ldr x8, [x0, #0x20]; mov x19, x0; mov w1, wzr; and x8, x8, #~3; ldr x0, [x8]; bl *; adrp x8; mov w20, w0)
 ]
 builds.e0f3ccfa = { fn = "f_809e15c0", offset = 0x2c }   # (adrp x8, before mov w20, w0)
+builds.b2881798 = { fn = "f_809edc20", offset = 0x2c, signature = "6b08001f 1a9f3008 f868d928 b5000108", signature_offset = 0x58 }
 
 [[site]]
 name = "save.listOpen"
@@ -194,6 +200,7 @@ args = ["x19:ptr:node", "w0:u32:hash"]
 signature_offset = 0x10
 signature = "f9401408 aa0003f3 2a1f03e1 927ef508 f9400100 973ac46b b9002260 90000008/9f00001f"   # (ldr x8, [x0, #0x28]; mov x19, x0; mov w1, wzr; and x8, x8, #~3; ldr x0, [x8]; bl f_801939e0; str w0, [x19, #0x20]; adrp x8)
 builds.e0f3ccfa = { fn = "f_832e2810", offset = 0x28 }
+builds.b2881798 = { fn = "f_832b29f0", offset = 0x28, signature = "f9401408 aa0003f3 2a1f03e1 927ef508 f9400100 973ac243", signature_offset = 0x10 }
 
 [[site]]
 name = "save.listCount"
@@ -207,6 +214,7 @@ args = ["x19:ptr:screen", "w1:u32:count"]
 signature_offset = 0x70
 signature = "f9433108 f9400108 39424509 7100013f 52800109 9a891149 8b090108 b9400501"   # (ldr x8, [x8, #0x660]; ldr x8, [x8]; ldrb w9, [x8, #145]; cmp w9, #0; mov w9, #8; csel x9, x10, x9, ne; add x8, x8, x9; ldr w1, [x8, #4])
 builds.e0f3ccfa = { fn = "f_83420810", offset = 0x8c }
+builds.b2881798 = { fn = "f_833f8060", offset = 0x8c, signature = "f943f908 f9400108 39424509 7100013f 52800109 9a891149 8b090108 b9400501", signature_offset = 0x70 }
 
 [[site]]
 name = "save.listRecord"
@@ -272,6 +280,7 @@ guards = [
     { offset = 0x90, signature = "9100a280 94000000/fc000000 f9405e80 94000000/fc000000" },   # (add x0, x20, #0x28; bl *; ldr x0, [x20, #0xb8]; bl *)
 ]
 builds.e0f3ccfa = { fn = "f_83399160", within = "save.listBack", offset = 0x98 }   # (ldr x0, [x20, #0xb8], after the name's write)
+builds.b2881798 = { fn = "f_83370910", within = "save.listBack", offset = 0x98 }
 
 [[site]]
 name = "save.listDecideAnim"
@@ -316,6 +325,7 @@ args = ["x0:ptr:node"]
 signature_offset = 0x1c
 signature = "f9402401 aa0003f3 9103e000 97679e62 f9406e60"   # (ldr x1, [x0, #0x48]; mov x19, x0; add x0, x0, #0xf8; bl f_80cd07c0; ldr x0, [x19, #0xd8])
 builds.e0f3ccfa = { fn = "f_832e8e10" }
+builds.b2881798 = { fn = "f_832b8ff0", signature = "f9402401 aa0003f3 9103e000 975acf72", signature_offset = 0x1c }
 
 [[site]]
 name = "save.listClose"
@@ -329,6 +339,7 @@ args = ["x0:ptr:node", "w1:u32:hash"]
 signature_offset = 0x4
 signature = "d100c3ff a9017bfd a9024ff4 910043fd 90000008/9f00001f aa0003f3 f9404d08 b9402001"   # (sub sp, sp, #0x30; stp; stp; add x29, sp, #0x10; adrp x8; mov x19, x0; ldr x8, [x8, #0x98]; ldr w1, [x0, #0x20])
 builds.e0f3ccfa = { fn = "f_832dc130", offset = 0x20 }
+builds.b2881798 = { fn = "f_832ac310", offset = 0x20, signature = "d100c3ff a9017bfd a9024ff4 910043fd 90000008/9f00001f aa0003f3 f9411508 b9402001", signature_offset = 0x4 }
 
 # ---- Which folder a slot is (src/files.rs): past the game's 6, normal slot_12, 14, ... and Master Quest slot_13, 15,
 # ... (the game adds 6 for Master Quest in three functions as they store a request's file slot). Each site replaces the

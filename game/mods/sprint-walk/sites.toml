@@ -34,4 +34,4 @@ args = ["x19:ptr:link", "w8:u8:flags"]
 signature_offset = 0x5968
 signature = "f9402a68 39400108 37200008/fff8001f"   # (ldr x8, [x19, #0x50]; ldrb w8, [x8]; tbnz w8, #4, *)
 builds.e0f3ccfa = { fn = "f_80c225d0", offset = 0x596c }
-builds.b2881798 = { fn = "f_80c03c00", offset = 0x597c }
+builds.b2881798 = { fn = "f_80c03c00", offset = 0x597c, signature = "b952ce61", signature_offset = 0x5968 }

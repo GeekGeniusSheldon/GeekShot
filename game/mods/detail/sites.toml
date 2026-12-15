@@ -20,6 +20,7 @@ guards = [
     { offset = 0x34b8, signature = "37000008/fff8001f aa1b03f8" },   # (tbnz w8, #0, *; mov x24, x27)
 ]
 builds.e0f3ccfa = { fn = "f_8009bb80", within = "lod.modelCoefRead2", offset = 0x34a0 }
+builds.b2881798 = { fn = "f_80084840", within = "lod.modelCoefRead2", offset = 0x34a0, guards = [{ offset = 0x34a0, signature = "1f0420a4 1f042463 1f010861 1e202020" }, { offset = 0x34b8, signature = "b940000a/fff8001f 528000a9" }] }
 
 [[site]]
 name = "lod.modelCoefRead2"
@@ -51,6 +52,7 @@ guards = [
     { offset = 0xb9dc, signature = "37000008/fff8001f aa1b03f8" },   # (tbnz w8, #0, *; mov x24, x27)
 ]
 builds.e0f3ccfa = { fn = "f_8009bb80", within = "lod.modelCoefRead2", offset = 0xb9c4 }
+builds.b2881798 = { fn = "f_80084840", within = "lod.modelCoefRead2", offset = 0xb9c4 }
 
 [[site]]
 name = "lod.modelCoefRead4"
@@ -84,7 +86,7 @@ guards = [
     { offset = 0x228, signature = "37000009/fff8001f 1e212000" },   # (tbnz w9, #0, *; fcmp s0, s1)
 ]
 builds.e0f3ccfa = { fn = "f_831f48b0", offset = 0x1e4 }
-builds.b2881798 = { fn = "f_831c8950", offset = 0x1e4, signature = "bd4d92a5 bd404106" }
+builds.b2881798 = { fn = "f_831c8950", offset = 0x1e4, guards = [{ offset = 0x1e8, signature = "bd404106 bd400120 90000009/9f00001f bd42b521 39422d09" }] }
 
 [[site]]
 name = "lod.modelCoefRead6"
@@ -101,7 +103,7 @@ guards = [
     { offset = 0x2e8, signature = "37000008/fff8001f 1e212000" },   # (tbnz w8, #0, *; fcmp s0, s1)
 ]
 builds.e0f3ccfa = { fn = "f_831f4d80", offset = 0x2a4 }
-builds.b2881798 = { fn = "f_831c8e20", offset = 0x2a4, signature = "bd4d9265 bd404286" }
+builds.b2881798 = { fn = "f_831c8e20", offset = 0x2a4, guards = [{ offset = 0x2a8, signature = "bd404286 bd400100 90000008/9f00001f bd42b501 39422e88" }] }
 
 [[site]]
 name = "lod.modelCoefRead7"
@@ -118,7 +120,7 @@ guards = [
     { offset = 0xff0, signature = "37000008/fff8001f 1f0420a4" },   # (tbnz w8, #0, *; fmadd s4, s5, s4, s8)
 ]
 builds.e0f3ccfa = { fn = "f_83647b20", offset = 0xfd8 }
-builds.b2881798 = { fn = "f_83621200", offset = 0xfb8 }
+builds.b2881798 = { fn = "f_83621200", offset = 0xfb8, signature = "1f042463 1f010861 1e202020 540017ac", signature_offset = 0xfd8, guards = [{ offset = 0xfdc, signature = "1f010861 1e202020 540017ac" }, { offset = 0xff0, signature = "52800009/fff8001f 7100151f" }] }
 
 [[site]]
 name = "lod.modelCoefRead8"
@@ -164,6 +166,7 @@ guards = [
     { offset = 0x16a0, signature = "bd02dbe8" },   # (str s8, [sp, #0x2d8]: ornament stored)
 ]
 builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x167c }
+builds.b2881798 = { fn = "f_804b4020", offset = 0x167c, guards = [{ offset = 0x3924, signature = "52816418" }, { offset = 0x3954, signature = "d63f0100" }] }
 
 [[site]]
 name = "foliage.undergrowthDistances"
@@ -193,6 +196,7 @@ signature_offset = 0x14f4
 signature = "90023ec0 9107a000"
 guards = [{offset = 0x106c, signature = "b0023ec8 bd41ed04"}, {offset = 0x10ac, signature = "bd016fe4"}, {offset = 0x1508, signature = "bd02b3e0"}]
 builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x1508 }
+builds.b2881798 = { fn = "f_804b4020", offset = 0x1508, signature = "90024460 9107a000", signature_offset = 0x14f4, guards = [{ offset = 0x106c, signature = "90024468 bd41ed04" }] }
 
 [[site]]
 name = "bloom.resolutionScale"
@@ -206,6 +210,7 @@ args = ["s10:f32:scale"]
 signature_offset = 0x128
 signature = "52800034 910603f5 91010261 52800502 1e21080a 52800517"   # (mov w20, #1; add x21, sp, #0x180; add x1, x19, #0x40; mov w2, #0x28; fmul s10, s0, s1; mov w23, #0x28)
 builds.e0f3ccfa = { fn = "f_8026a9e0", offset = 0x138 }
+builds.b2881798 = { fn = "f_802ce020", offset = 0x138, signature = "52800034 910643f5", signature_offset = 0x128 }
 
 # Volumetric fog (mods/detail): this frame's resolution scale, after the renderer stored it.
 [[site]]
