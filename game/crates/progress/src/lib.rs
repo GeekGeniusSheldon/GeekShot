@@ -247,7 +247,7 @@ pub const REWARDS: &[(&str, &str)] = &[
 pub const NEEDS_WORDS: &[&str] = &["adult_only", "child_only", "adult_has", "adult", "child", "or"];
 
 /// The game's areas in the order the story reaches them (the game's own area keys; names: the strings `place.<key>`;
-/// an area not listed comes after them).
+/// an area not listed comes after them), then the Boss Rush, which replays the bosses and is left for last.
 pub const AREA_ORDER: &[&str] = &[
     "KokiriForest",
     "InsideTheDekuTree",
@@ -270,7 +270,6 @@ pub const AREA_ORDER: &[&str] = &[
     "LakeHylia",
     "TimeTemple",
     "ForestTemple",
-    "BossRush",
     "FireTemple",
     "IceCavern",
     "WaterTemple",
@@ -284,6 +283,7 @@ pub const AREA_ORDER: &[&str] = &[
     "SpiritTemple",
     "GanonCastle",
     "InsideGanonCastle",
+    "BossRush",
 ];
 
 impl Catalogue {
@@ -432,7 +432,7 @@ fn reads(t: &Test, hashes: &mut HashSet<u32>, keys: &mut HashSet<u64>) {
     }
 }
 
-/// The placement ids a line's test (its text) reads, where a map has them: `key K`, `gs K` (K and K + 2), a chest's
+/// The placement ids a line's test (its text) reads, where a map has them: `key K`, `at K`, `gs K` (K and K + 2), a chest's
 /// `IsTreasureBoxOpen.<id>`, a bean soil's `IsPlantedMagicBean_SmallFarm.<id>`, and those of the tests a `count` counts;
 /// a test under `not` is no place of the line's.
 fn placements_of(test: &str) -> Vec<u64> {
@@ -446,7 +446,7 @@ fn placements_of(test: &str) -> Vec<u64> {
         // (0: a reference the player's game did not have, [`resolve`])
         let id = |s: Option<&&str>| s.and_then(|s| s.parse::<u64>().ok()).filter(|&k| k != 0);
         match w[0] {
-            "key" => out.extend(id(w.get(1))),
+            "key" | "at" => out.extend(id(w.get(1))),
             "gs" => out.extend(id(w.get(1)).into_iter().flat_map(|k| [k, k + 2])),
             "bool" => out.extend(id(w
                 .get(1)
@@ -536,7 +536,8 @@ pub struct Resolved {
 
 /// `text` with each placement reference (README) written as its id, from `placements` (the player's own game's, read
 /// at run time: the catalogue holds no id). A line with a reference not found is unresolved whole: its test `never`
-/// (never done, whatever else it names) and no effects (not markable); the reference is written as 0.
+/// (never done, whatever else it names) and no effects (not markable); the reference is written as 0. The exception is
+/// an `at` reference in the test: a map point alone, it is written as 0 (no point) and the line is left as it is.
 pub fn resolve(text: &str, placements: &Placements) -> Resolved {
     let mut sorted: HashMap<(&str, &str), Vec<u64>> = HashMap::new();
     for ((m, a), ids) in placements {
@@ -554,7 +555,7 @@ pub fn resolve(text: &str, placements: &Placements) -> Resolved {
         }
         let mut missing = false;
         let mut col: Vec<String> = line.split('\t').map(str::to_owned).collect();
-        for c in col.iter_mut().skip(6) {
+        for (ci, c) in col.iter_mut().enumerate().skip(6) {
             let mut out = String::with_capacity(c.len());
             let mut rest = c.as_str();
             while let Some(at) = rest.find('@') {
@@ -573,7 +574,9 @@ pub fn resolve(text: &str, placements: &Placements) -> Resolved {
                 match id.and_then(|id| id.checked_add_signed(r.offset)) {
                     Some(id) => out.push_str(&id.to_string()),
                     None => {
-                        missing = true;
+                        // (an `at` reference is a map point alone: left out, the line keeps its tests and effects)
+                        let map_only = ci == 6 && out.rsplit('/').next().is_some_and(|alt| alt.starts_with("at "));
+                        missing |= !map_only;
                         unresolved.push(format!("@{}", &after[..len]));
                         out.push('0');
                     }
@@ -643,7 +646,8 @@ fn number<T: std::str::FromStr>(t: Option<&&str>) -> Result<T> {
 
 /// "bool F D", "enum F D END", "min F D N", "oneof F D V…", "gs ID", "key ID", "not TEST", "TEST/TEST" (either),
 /// "count N TEST,TEST…" (at least N of them, N from 1 to their number; its tests of the kinds above, without `/` and
-/// no `count`, else refused); anything else is never done. F, D, END and V are names or numbers.
+/// no `count`, else refused); anything else is never done ("at ID": a place on the map alone, for a thing the save
+/// does not tell apart). F, D, END and V are names or numbers.
 fn read_test(text: &str) -> Result<Test> {
     if let Some(rest) = text.strip_prefix("not ") {
         return Ok(Test::Not(Box::new(read_test(rest)?)));

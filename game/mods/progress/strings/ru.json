@@ -36,5 +36,9 @@
  "Close": "Закрыть",
  "{n} feasible": "доступно: {n}",
  "{n} done": "сделано: {n}",
- "{n} total": "всего: {n}"
+ "{n} total": "всего: {n}",
+ "Skull Kid": "Скалл Кид",
+ "Skull Kids": "Скалл Киды",
+ "Bridge": "Мост",
+ "An exit that leads back to {place}": "Выход обратно в: {place}"
 }

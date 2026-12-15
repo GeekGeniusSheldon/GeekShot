@@ -138,9 +138,9 @@ fn the_kinds_rewards_and_areas_keep_their_order_and_names() {
         AREA_ORDER.join(" "),
         "KokiriForest InsideTheDekuTree LostWood SacredForestMeadow HyruleField LonLonRanch Market HyruleCastle \
          KakarikoVillage Graveyard DeathMountainTrail GoronCity DodongoCavern DeathMountainCrater ZoraRiver ZoraDomain \
-         ZoraFountain InsideJabuJabuBelly LakeHylia TimeTemple ForestTemple BossRush FireTemple IceCavern WaterTemple \
+         ZoraFountain InsideJabuJabuBelly LakeHylia TimeTemple ForestTemple FireTemple IceCavern WaterTemple \
          BottomOfTheWell ShadowTemple GerudoValley GerudoFortress GerudoTrainingGround HountedWasteland DesertColossus \
-         SpiritTemple GanonCastle InsideGanonCastle"
+         SpiritTemple GanonCastle InsideGanonCastle BossRush"
     );
     let names = |prefix: &str, keys: &[&str], language: &str| -> Vec<&'static str> {
         keys.iter().map(|k| text(language, &format!("{prefix}.{k}")).unwrap_or("")).collect()
@@ -320,6 +320,21 @@ fn a_reference_resolves_from_the_players_placements() {
     assert_eq!((c.items[0].placements.as_slice(), c.items[3].placements.as_slice()), (&[20u64][..], &[][..]));
     assert!(!c.items[3].can_mark() && c.items[1].can_mark());
     assert!(Catalogue::read(text).is_err(), "a text not resolved is refused, not read with its references hashed");
+}
+
+/// An `at` reference is a map point alone: when the game lacks it, the line keeps its test and effects, only without
+/// a point.
+#[test]
+fn a_missing_at_anchor_leaves_the_line_done_and_markable() {
+    let text = "#chapter\t0\n\
+                heart.field.a\t0\tField\tField\theart\theart\tbool Flag_A 0/at @Cave:Anchor:2\t\tset Flag_A 1";
+    let r = resolve(text, &HashMap::new());
+    assert_eq!(r.unresolved, ["@Cave:Anchor:2"]);
+    let c = Catalogue::read(&r.text).unwrap();
+    let i = &c.items[0];
+    assert!(i.placements.is_empty() && i.can_mark());
+    let got = Save::read(&save(&[(hash(b"Flag_A"), 1)], &[], &[])).unwrap();
+    assert!(i.done(&got), "a save that has the flag still counts");
 }
 
 /// A line one of whose references is missing is unresolved whole, as the Lost Woods bridge chest's two maps when the
@@ -597,6 +612,53 @@ fn placed(map_actor: &str, rank: u64) -> u64 {
     (u64::from(hash(map_actor.as_bytes())) << 16) + rank * 4
 }
 
+/// The save does not tell the ten Big Poes apart, so each line sits on a Big Poe of its own on the map (`at`), which
+/// marks nothing done. The Giant's Knife is no part of the total.
+#[test]
+fn each_big_poe_has_its_own_place_on_the_map() {
+    let c = shipped();
+    assert!(c.line("quest.goron_city.giants_knife_medigoron").is_none(), "the Giant's Knife is not counted");
+    let mut places = HashSet::new();
+    for n in 1..=10u64 {
+        let id = format!("poe.hyrule_field.big_poe_{n}");
+        let (_, l) = c.line(&id).unwrap();
+        assert_eq!(l.placements, [placed("HyruleField_Adult:Enemy_Poe_Big", n)], "{id}: its Big Poe");
+        places.insert(l.placements[0]);
+    }
+    assert_eq!(places.len(), 10, "ten Big Poes, one each");
+}
+
+/// A Piece of Heart the save tells by a flag alone (a man, a Business Scrub, a minigame) has its place on the map: the
+/// game's own `HeartPieceAnchor` of that flag (its `HeartPieceAnchor_GameDataPath`), and is done by the flag still.
+#[test]
+fn a_piece_of_heart_told_by_a_flag_alone_sits_on_the_games_anchor_of_it() {
+    let c = shipped();
+    for (id, flag, map, rank) in [
+        (
+            "heart.hyrule_field.field_business_scrub",
+            "HyruleField_Enemy_Scrub_Business_HeartPiece_01",
+            "HyruleField_Child",
+            5,
+        ),
+        ("heart.market.richard_the_lost_dog", "SubEvent_FindRichard_GetHeartPiece", "Market_Child", 2),
+        ("heart.kakariko_village.man_on_the_roof", "Npc_Hylia_001_IsGetHeartPiece", "KakarikoVillage_Adult", 2),
+        (
+            "heart.death_mountain_crater.crater_business_scrub",
+            "DeathMountain_Enemy_Scrub_Business_HeartPiece_01",
+            "DeathMountainCrater_Child",
+            1,
+        ),
+        ("heart.goron_city.spinning_pot", "GoronLargePot_IsGetHeartPiece", "GoronCity_Child", 1),
+        ("heart.lost_wood.skull_kids_ocarina_game", "Minigame_SkullKidSession_IsGetHeartPiece", "LostWood_Child", 2),
+        ("heart.lake_hylia.lab_diving_test", "Npc_Hylia_045_HasDived", "HyruleField_Adult", 1),
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        assert_eq!(l.placements, [placed(&format!("{map}:HeartPieceAnchor"), rank)], "{id}: its place");
+        assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done");
+        assert!(l.done(&Save::read(&save(&[(hash(flag.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: done by its flag");
+    }
+}
+
 /// Goron City's grotto brings out one chest of two, by the order its signs are cut (the event flow): one line, done
 /// whichever chest is open, and it takes the Hookshot or the Longshot.
 #[test]
@@ -643,7 +705,8 @@ fn the_hammer_only_rocks_need_the_hammer() {
     assert_eq!(state(&[(master, 1), (hammer, 1)]), State::Available, "the hammer");
 }
 
-/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony finds: without the Stone it stays locked.
+/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony (the game's Echo Gem) finds: without the
+/// Stone it stays locked.
 #[test]
 fn the_marsh_grottos_skulltula_needs_the_stone_of_agony() {
     let c = shipped();
@@ -689,6 +752,241 @@ fn the_lab_roofs_scarecrow_way_takes_the_longshot() {
     assert_eq!(state(&[(master, 1), (song, 1), (long, 1)]), State::Available, "the song and the Longshot");
     assert_eq!(state(&[(master, 1), (long, 1)]), State::Locked, "the Longshot without the song");
     assert_eq!(state(&[(master, 1), (planted, 1)]), State::Available, "the bean planted");
+}
+
+/// The Fire Temple's three-chest ledge and the climb before it are reached only from the scarecrow above the boulder
+/// maze (the platform up to them has a wall that stops the hook from below): the Hookshot alone does not get there.
+#[test]
+fn the_fire_temples_three_chest_ledge_takes_the_scarecrow_song() {
+    let c = shipped();
+    let (master, song, hook, tunic) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Item_Melody_ScarecrowSong"),
+        hash(b"IsGet.Item_Hookshot"),
+        hash(b"IsGet.Armor_Adult_Goron"),
+    );
+    for id in [
+        "skulltula.fire_temple.scarecrow_climb",
+        "chest.fire_temple.purple_rupee_chest_on_the_three_chest_ledge",
+        "chest.fire_temple.red_rupee_chest_on_the_three_chest_ledge_by_the_pillar",
+        "chest.fire_temple.red_rupee_chest_on_the_three_chest_ledge_away_from_the_pillar",
+    ] {
+        let (_, line) = c.line(id).unwrap();
+        let state = |flags: &[(u32, u32)]| line.state(&Save::read(&save(flags, &[], &[])).unwrap());
+        assert_eq!(state(&[(master, 1), (hook, 1), (tunic, 1)]), State::Locked, "{id}: the Hookshot alone");
+        assert_eq!(state(&[(master, 1), (hook, 1), (tunic, 1), (song, 1)]), State::Available, "{id}: with the song");
+    }
+}
+
+#[test]
+fn the_lens_of_truth_quest_is_done_once_the_lens_is_got() {
+    // (the game sets the quest's Complete step from a trigger nothing drives: a player with the lens stays at Step07)
+    let c = shipped();
+    let (_, quest) = c.line("quest.bottom_of_the_well.getting_the_lenses_of_truth").unwrap();
+    let (step, lens) = (hash(b"Step_SubEvent_GetGlassTruth"), hash(b"IsGet.Armor_GlassTruth"));
+    let done =
+        |flags: &[(u32, u32)], at: &[u8]| quest.done(&Save::read(&save(flags, &[(step, hash(at))], &[])).unwrap());
+    assert!(done(&[(lens, 1)], b"Step07"), "the lens got, the quest left at its last step");
+    assert!(!done(&[], b"Step07"), "the last step without the lens");
+    assert!(done(&[], b"Complete"));
+}
+
+#[test]
+fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
+    // (each step takes the item the step before gave: its needs said only "as an adult", so a player could not tell
+    // what each one waited for)
+    let c = shipped();
+    let steps = [
+        ("kakariko_village.trade_1_of_12_pocket_egg", "Item_PocketEgg"),
+        ("kakariko_village.trade_2_of_12_pocket_cucco", "Item_PocketCucco"),
+        ("kakariko_village.trade_3_of_12_cojiro", "Item_CojiroCucco"),
+        ("lost_wood.trade_4_of_12_odd_mushroom", "Item_OddMushroom"),
+        ("kakariko_village.trade_5_of_12_odd_poultice", "Item_OddPowder"),
+        ("lost_wood.trade_6_of_12_poachers_saw", "Item_PoacherSaw"),
+        ("gerudo_valley.trade_7_of_12_broken_goron_sword", "Item_BrokenSword"),
+        ("death_mountain_trail.trade_8_of_12_prescription", "Item_Prescription"),
+        ("zora_domain.trade_9_of_12_eyeball_frog", "Item_EyeballFrog"),
+        ("lake_hylia.trade_10_of_12_specialty_eye_drops", "Item_EyeDrop"),
+        ("death_mountain_trail.trade_11_of_12_biggoron_receipt", "Item_ClaimCheck"),
+        ("death_mountain_trail.trade_12_of_12_biggoron_sword", "Weapon_Sword_Biggoron"),
+    ];
+    let got = |item: &str| hash(format!("IsGet.{item}").as_bytes());
+    // (all else a step takes: the Master Sword, the Longshot for the broken bridge, Blue Fire)
+    let rest = [got("Weapon_Sword_Master"), got("Item_Longshot"), got("Item_Bottle_BlueFire")].map(|f| (f, 1));
+    for (n, pair) in steps.windows(2).enumerate() {
+        let [(before, item), (id, _)] = pair else { unreachable!() };
+        let (_, l) = c.line(&format!("trade.{id}")).unwrap();
+        let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
+        assert!(!l.feasible(&with(&[])), "step {}: without the step before's item", n + 2);
+        assert!(l.feasible(&with(&[(got(item), 1)])), "step {}: with it", n + 2);
+        for lang in ["en", "fr"] {
+            let (name, needs) =
+                (text(lang, &format!("trade.{before}")).unwrap(), text(lang, &format!("trade.{id}.needs")));
+            assert!(
+                needs.is_some_and(|t| t.to_lowercase().contains(&name.to_lowercase())),
+                "{lang}: step {} names {name}",
+                n + 2
+            );
+        }
+    }
+    // (the quest ends at the sword: it waits for the receipt as the last step does, not only for an adult)
+    let (_, quest) = c.line("quest.kakariko_village.from_a_pocket_egg_comes").unwrap();
+    let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
+    assert!(!quest.feasible(&with(&[(got("Item_PocketCucco"), 1)])), "the quest: with the Pocket Cucco");
+    assert!(quest.feasible(&with(&[(got("Item_ClaimCheck"), 1)])), "the quest: with the receipt");
+    for lang in ["en", "fr"] {
+        let receipt = text(lang, "trade.death_mountain_trail.trade_11_of_12_biggoron_receipt").unwrap().to_lowercase();
+        let needs = text(lang, "quest.kakariko_village.from_a_pocket_egg_comes.needs").unwrap().to_lowercase();
+        assert!(needs.contains(&receipt), "{lang}: the quest names {receipt}");
+        // (the Cucco Lady trades Cojiro only once Talon is awake: the game checks it on her side, so the step that
+        // says to wake him is Cojiro's, not the Pocket Cucco's, which hatches by itself)
+        let detail = |id: &str| text(lang, &format!("trade.kakariko_village.{id}.detail")).unwrap();
+        assert!(detail("trade_3_of_12_cojiro").contains("Talon"), "{lang}: Cojiro says to wake Talon");
+        assert!(!detail("trade_2_of_12_pocket_cucco").contains("Talon"), "{lang}: the Pocket Cucco hatches by itself");
+    }
+}
+
+#[test]
+fn the_repaired_bridge_and_the_thawed_king_zora_open_their_trades() {
+    let c = shipped();
+    let with = |f: &[&[u8]]| Save::read(&save(&f.iter().map(|n| (hash(n), 1)).collect::<Vec<_>>(), &[], &[])).unwrap();
+    let base: &[&[u8]] = &[b"IsGet.Weapon_Sword_Master", b"IsGet.Item_BrokenSword", b"IsGet.Item_PoacherSaw"];
+    let (_, saw) = c.line("trade.gerudo_valley.trade_7_of_12_broken_goron_sword").unwrap();
+    assert!(!saw.feasible(&with(base)), "no way over the broken bridge");
+    for way in [&b"IsGet.Item_Longshot"[..]] {
+        assert!(saw.feasible(&with(&[base, &[way]].concat())));
+    }
+    let mut bridge = Save::read(&save(
+        &[(hash(b"IsGet.Weapon_Sword_Master"), 1), (hash(b"IsGet.Item_PoacherSaw"), 1)],
+        &[(hash(b"Step_SageOfSpirit"), hash(b"Step05"))],
+        &[],
+    ))
+    .unwrap();
+    assert!(saw.feasible(&bridge), "the bridge repaired");
+    bridge = with(base);
+    assert!(!saw.feasible(&bridge));
+    let (_, frog) = c.line("trade.zora_domain.trade_9_of_12_eyeball_frog").unwrap();
+    let rest: &[&[u8]] = &[b"IsGet.Weapon_Sword_Master", b"IsGet.Item_Prescription"];
+    assert!(!frog.feasible(&with(&[rest, &[b"IsGet.Item_Bottle"]].concat())), "a bottle alone: King Zora still frozen");
+    assert!(frog.feasible(&with(&[rest, &[b"IsGet.Item_Bottle_BlueFire"]].concat())), "Blue Fire");
+    assert!(frog.feasible(&with(&[rest, &[b"SageOfWater_Icedelete"]].concat())), "King Zora thawed already");
+}
+
+#[test]
+fn a_silver_rock_or_block_waits_for_the_silver_gauntlets_not_the_goron_bracelet() {
+    // (the Gerudo Valley grotto by the signboard is under a silver rock; the Spirit Temple's adult side is past a
+    // silver block: a save with only the Goron Bracelet was told it could open their chests)
+    let c = shipped();
+    let flag = |name: &[u8]| hash(name);
+    let base = [(flag(b"IsGet.Weapon_Sword_Master"), 1), (flag(b"IsGet.Item_Melody_SpiritRequiem"), 1)];
+    let with = |more: &[(u32, u32)]| Save::read(&save(&[&base[..], more].concat(), &[], &[])).unwrap();
+    for id in [
+        "chest.gerudo_valley.octorok_grotto_chest",
+        "chest.spirit_temple.corridor_invisible_chest_right",
+        "chest.spirit_temple.corridor_invisible_chest_left",
+        "chest.desert_colossus.mirror_shield_chest",
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        assert!(!l.feasible(&with(&[(flag(b"IsGet.Armor_Child_Gauntlet_Goron"), 1)])), "{id}: the bracelet alone");
+        assert!(l.feasible(&with(&[(flag(b"IsGet.Armor_Adult_Gauntlet_Silver"), 1)])), "{id}: the silver gauntlets");
+    }
+}
+
+#[test]
+fn each_mask_is_borrowed_then_sold_then_paid_for_before_the_next() {
+    // (the Happy Mask Salesman's steps, in the game's order: the shop open, then for each mask borrow, sell, pay)
+    let c = shipped();
+    let lines = [
+        ("trade.market.happy_mask_shop_borrow_the_keaton_mask", "Step01_Hint"),
+        ("trade.kakariko_village.trade_1_of_8_keaton_mask", "Step02"),
+        ("trade.market.happy_mask_shop_pay_for_the_keaton_mask", "UntilRentMaskOfSkull"),
+        ("trade.market.happy_mask_shop_borrow_the_skull_mask", "Step03_Hint"),
+        ("trade.lost_wood.trade_2_of_8_skull_mask", "Step04"),
+        ("trade.market.happy_mask_shop_pay_for_the_skull_mask", "UntilRentMaskOfSpooky"),
+        ("trade.market.happy_mask_shop_borrow_the_spooky_mask", "Step05_Hint"),
+        ("trade.graveyard.trade_3_of_8_spooky_mask", "Step06"),
+        ("trade.market.happy_mask_shop_pay_for_the_spooky_mask", "UntilRentMaskOfBunny"),
+        ("trade.market.happy_mask_shop_borrow_the_bunny_hood", "Step07_Hint"),
+        ("trade.hyrule_field.trade_4_of_8_bunny_hood", "Step08"),
+        ("trade.market.happy_mask_shop_pay_for_the_bunny_hood", "Complete"),
+    ];
+    let steps = [
+        "NotReady",
+        "Ready",
+        "UntilRentMaskOfKeaton",
+        "Step01_Hint",
+        "Step01",
+        "Step02",
+        "UntilRentMaskOfSkull",
+        "Step03_Hint",
+        "Step03",
+        "Step04",
+        "UntilRentMaskOfSpooky",
+        "Step05_Hint",
+        "Step05",
+        "Step06",
+        "UntilRentMaskOfBunny",
+        "Step07_Hint",
+        "Step07",
+        "Step08",
+        "Complete",
+    ];
+    let rank = |s: &str| steps.iter().position(|x| *x == s).unwrap();
+    // (Zelda's Letter, and what the Running Man waits for: the Zora's Sapphire, the Door of Time not yet opened)
+    let flags = [
+        (hash(b"IsGet.Item_ZeldaLetter"), 1),
+        (hash(b"Npc_Hylia_Soldier_003_GateOpen"), 1),
+        (hash(b"IsGet.Item_Stone_Water"), 1),
+    ];
+    for at in steps {
+        let quests =
+            [(hash(b"Step_SubEvent_MaskSalesman"), hash(at.as_bytes())), (hash(b"Step_DoorOfTime"), hash(b"Step03"))];
+        let s = Save::read(&save(&flags, &quests, &[])).unwrap();
+        // the first line not done is the one to do now; every line after it waits for it
+        let next = lines.iter().position(|(_, done)| rank(at) < rank(done));
+        for (n, (id, _)) in lines.iter().enumerate() {
+            let (_, line) = c.line(id).unwrap_or_else(|| panic!("{id}"));
+            let want = match next {
+                Some(k) if n == k => State::Available,
+                Some(k) if n > k => State::Locked,
+                _ => State::Done,
+            };
+            assert_eq!(line.state(&s), want, "{id} at {at}");
+        }
+    }
+}
+
+#[test]
+fn the_first_mask_waits_for_the_kakariko_guard_to_open_the_gate() {
+    let c = shipped();
+    let (_, l) = c.line("trade.market.happy_mask_shop_borrow_the_keaton_mask").unwrap();
+    let letter = Save::read(&save(&[(hash(b"IsGet.Item_ZeldaLetter"), 1)], &[], &[])).unwrap();
+    assert!(!l.feasible(&letter), "the letter alone: the shop is still closed");
+    let gate = Save::read(&save(
+        &[(hash(b"IsGet.Item_ZeldaLetter"), 1), (hash(b"Npc_Hylia_Soldier_003_GateOpen"), 1)],
+        &[],
+        &[],
+    ))
+    .unwrap();
+    assert!(l.feasible(&gate), "the gate open: the shop lends it");
+}
+
+#[test]
+fn the_masks_lent_for_nothing_are_not_lines() {
+    // (the Goron, Zora and Gerudo masks: the shop lends them once the four sales are done, and no one buys them, so
+    // borrowing one moves no quest on)
+    let c = shipped();
+    for id in [
+        "trade.market.trade_6_of_8_goron_mask",
+        "trade.market.trade_7_of_8_zora_mask",
+        "trade.market.trade_8_of_8_gerudo_mask",
+    ] {
+        assert!(c.line(id).is_none(), "{id}");
+    }
+    assert!(
+        c.line("trade.market.trade_5_of_8_mask_of_truth").is_some(),
+        "the Mask of Truth opens a Forest Stage prize"
+    );
 }
 
 #[test]
@@ -996,5 +1294,40 @@ fn the_poe_collector_quest_marks_all_ten_sales_not_one() {
         let v = marked("quest.market.the_poe_collector", &[(points, from), (step, value(start).unwrap())]).unwrap();
         assert_eq!(v[&value(points).unwrap()], 1000, "from {from} points");
         assert_eq!(v[&value(step).unwrap()], value("Complete").unwrap());
+    }
+}
+
+/// #4054: a chest whose item is found nowhere else counts as opened once the item is owned, from the item alone (the
+/// Lens of Truth chest was reported still pending once opened, for a cause not known), and a trapped chest says it
+/// counts once broken (the game sets its key then, not when its lid opens and its trap freezes Link).
+#[test]
+fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_broken() {
+    let c = shipped();
+    for (id, item) in [
+        ("chest.kokiri_forest.kokiri_sword_chest", "IsGet.Weapon_Sword_Kokiri"),
+        ("chest.inside_the_deku_tree.fairy_slingshot_chest", "IsGet.Weapon_Range_SlingShot"),
+        ("chest.dodongo_cavern.bomb_bag_chest", "IsGet.Item_BombBag_Small"),
+        ("chest.inside_jabu_jabu_belly.boomerang_chest", "IsGet.Item_Boomerang"),
+        ("chest.graveyard.hookshot_chest", "IsGet.Item_Hookshot"),
+        ("chest.forest_temple.fairy_bow_chest", "IsGet.Weapon_Range_Bow"),
+        ("chest.fire_temple.megaton_hammer_chest", "IsGet.Item_Hammer"),
+        ("chest.ice_cavern.iron_boots_chest", "IsGet.Armor_Adult_HeavyBoot"),
+        ("chest.water_temple.longshot_chest", "IsGet.Item_Longshot"),
+        ("chest.bottom_of_the_well.lenses_of_truth_chest", "IsGet.Armor_GlassTruth"),
+        ("chest.shadow_temple.hover_boots_chest", "IsGet.Armor_Adult_HoverBoot"),
+        ("chest.desert_colossus.silver_gauntlets_chest", "IsGet.Armor_Adult_Gauntlet_Silver"),
+        ("chest.desert_colossus.mirror_shield_chest", "IsGet.Weapon_Shield_Mirror"),
+        ("chest.gerudo_training_ground.maze_path_final_chest", "IsGet.Item_Arrow_Ice"),
+        ("chest.inside_ganon_castle.shadow_trial_golden_gauntlets_chest", "IsGet.Armor_Adult_Gauntlet_Gold"),
+    ] {
+        let (_, l) = c.line(id).unwrap();
+        assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done in a new save");
+        assert!(l.done(&Save::read(&save(&[(hash(item.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: {item} owned");
+    }
+    for id in SOURCE.lines().filter(|l| l.contains("@") && l.contains(":Obj_TBox_A_04")).map(|l| l.split('\t').next().unwrap()) {
+        for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé")] {
+            let detail = text(lang, &format!("{id}.detail")).unwrap();
+            assert!(detail.contains(word), "{lang}: {id} says it counts {word}: {detail}");
+        }
     }
 }

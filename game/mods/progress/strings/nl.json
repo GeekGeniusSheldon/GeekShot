@@ -36,5 +36,9 @@
  "Close": "Sluiten",
  "{n} feasible": "{n} haalbaar",
  "{n} done": "{n} gedaan",
- "{n} total": "{n} in totaal"
+ "{n} total": "{n} in totaal",
+ "Skull Kid": "Skull Kid",
+ "Skull Kids": "Skull Kids",
+ "Bridge": "Brug",
+ "An exit that leads back to {place}": "Uitgang terug naar {place}"
 }

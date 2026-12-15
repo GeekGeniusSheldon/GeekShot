@@ -36,7 +36,7 @@ rank in the game only. The tests resolve against made-up ids
   - `kind`: `story`, `quest`, `minigame`, `trade`, `chest`, `heart`, `fairy`, `bean`, `poe` or `skulltula`;
     `reward`: `item`, `heart`, `skulltula`, `fairy`, `rupees`, `dungeon`, `upgrade` or `other`.
   - `test`: how a save tells the line is done. `bool F D`, `enum F D END`, `min F D N`, `oneof F D V…`, `gs ID` (a Gold
-    Skulltula: its key or the key + 2), `key ID`, `not TEST`, `TEST/TEST` (either), `count N TEST,TEST…` (at least N of
+    Skulltula: its key or the key + 2), `key ID`, `at ID` (never done: the line's place on the map, for one of several the save does not tell apart, the Big Poes), `not TEST`, `TEST/TEST` (either), `count N TEST,TEST…` (at least N of
     them, N from 1 to their number: the Nth of things alike, done in any order; its tests are of the kinds before it,
     with no `/` and no `count` in them, else the catalogue does not read). F, D, END, N and V are names, read as
     their MurmurHash3 (x86, 32 bits, seed 0, as the game hashes its names), or numbers (digits only); a flag the save

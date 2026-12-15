@@ -36,5 +36,9 @@
  "Close": "Fechar",
  "{n} feasible": "{n} possíveis",
  "{n} done": "{n} feitos",
- "{n} total": "{n} no total"
+ "{n} total": "{n} no total",
+ "Skull Kid": "Skull Kid",
+ "Skull Kids": "Skull Kids",
+ "Bridge": "Ponte",
+ "An exit that leads back to {place}": "Saída que volta para {place}"
 }

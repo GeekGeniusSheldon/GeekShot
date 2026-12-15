@@ -10,8 +10,22 @@ import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
 import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, doorKey,
   bestMap, drawnWith, firstView, fitted, floorAt, floorOf, fullName, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, pointsIn, spread, zones } from "../src/view.ts";
+  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, zones }
+  from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
+import s_de from "../strings/de.json" with { type: "json" };
+import s_es from "../strings/es.json" with { type: "json" };
+import s_es_419 from "../strings/es-419.json" with { type: "json" };
+import s_fr from "../strings/fr.json" with { type: "json" };
+import s_it from "../strings/it.json" with { type: "json" };
+import s_ja from "../strings/ja.json" with { type: "json" };
+import s_ko from "../strings/ko.json" with { type: "json" };
+import s_nl from "../strings/nl.json" with { type: "json" };
+import s_pl from "../strings/pl.json" with { type: "json" };
+import s_pt_BR from "../strings/pt-BR.json" with { type: "json" };
+import s_ru from "../strings/ru.json" with { type: "json" };
+import s_zh_Hans from "../strings/zh-Hans.json" with { type: "json" };
+import s_zh_Hant from "../strings/zh-Hant.json" with { type: "json" };
 
 // (the window has no title of its own: its title bar is the mod's name alone)
 const TITLE = "";
@@ -196,6 +210,16 @@ export default {
     assert.deepEqual(kindCount(c, states, "chest"), { done: 1, total: 3 });
   },
 
+  "what is left is every line not done, whatever its chapter": async (_game, assert) => {
+    // (the story is in its first chapter: the area's lines all come later in it)
+    const c = cat([{ id: "story", place: "Story", area: "Story" }, { id: "later", chapter: 2 }, { id: "now", chapter: 1 },
+      { id: "done", chapter: 1 }]);
+    const states: State[] = ["locked", "locked", "available", "done"];
+    const names = (show: Show): string[] => groups(c, states, "A", show, new Set()).flatMap((g) => g.lines.map((i) => c.lines[i].id));
+    assert.deepEqual(names("feasible"), ["now"]);
+    assert.deepEqual(names("left"), ["now", "later"], "what is feasible, and what is not yet, from any chapter");
+  },
+
   "a line its bean must be planted for shows once it is; one with another way shows all along": async (_game, assert) => {
     const BEAN = "bool IsPlantedMagicBean_SmallFarm.@A_Adult:Obj_SmallFarm_A_01 0", SWORD = "bool IsGet.Weapon_Sword_Master 0";
     const lines: Partial<Line>[] = [
@@ -264,6 +288,9 @@ export default {
     // (none past the labels' reach from where they are seen: the renderer would not draw it, and it would take a slot)
     assert.deepEqual(marks(c, states, at, [0, 0, 0], 5, 6).map((m) => m.line), [1, 4]);
     assert.deepEqual(marks(c, states, at, [10, 0, 0], 5, 6).map((m) => m.line), [0, 4], "from elsewhere, its own nearest");
+    // a Big Poe's point is for the Progress map alone: no label in the world
+    const poe = cat([{ kind: "poe", placements: ["0000000000000010"] }, { placements: ["0000000000000011"] }]);
+    assert.deepEqual(marks(poe, ["available", "available"], at, [0, 0, 0], 5).map((m) => m.line), [1], "no Big Poe label");
   },
 
   "the map tab's points lie at their places on the picture, fitted whole, Link turned the way the camera looks": async (_game, assert) => {
@@ -283,6 +310,38 @@ export default {
     assert.deepEqual(placesOf(inside.lines[0]), [door], "a line done inside a game: its door");
     assert.deepEqual(mapPoints(inside, [0], (l) => placeIn(l, inMap({ [door]: [0, 0, 0] }), ["M"])?.at, f),
       [{ line: 0, x: 0.5, y: 0.5 }], "its point at the door");
+  },
+
+  "while a Big Poe is left, every spawn shows on the map, each for the next one: the save tells not which were caught": async (_game, assert) => {
+    // (three Big Poes, each catalogue line at a spawn of its own, and a chest)
+    const c = cat([...[1, 2, 3].map((n) => ({ id: `poe.hyrule_field.big_poe_${n}`, kind: "poe", placements: [`000000000000000${n}`] })),
+      { placements: ["0000000000000009"] }]);
+    const f = { left: -100, right: 100, top: 100, bottom: -100 };
+    const at = new Map(Object.entries({ "0000000000000001": [-50, 0, 50], "0000000000000002": [0, 0, 50],
+      "0000000000000003": [50, 0, 50], "0000000000000009": [0, 0, -50] } as Record<string, [number, number, number]>)
+      .map(([id, p]) => [id, [{ at: p, map: "M" }]]));
+    const place = (l: Line) => placeIn(l, at, ["M"])?.at;
+    // (one sold: the game counts it, the first line done, but the Poe caught may have been any spawn's)
+    const one: State[] = ["done", "available", "available", "available"];
+    const spots = poeSpots(c, one, [1, 2, 3]);
+    assert.deepEqual(spots, { line: 1, from: [0, 1, 2] }, "the next Big Poe, at every spawn");
+    assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, spots),
+      [{ line: 1, x: 0.25, y: 0.25, spot: 0 }, { line: 1, x: 0.5, y: 0.25, spot: 1 }, { line: 1, x: 0.75, y: 0.25, spot: 2 },
+        { line: 3, x: 0.5, y: 0.75 }],
+      "the first line's spawn still shows, and the other lines' own spawns stand for the next one alone");
+    assert.deepEqual(mapPoints(c, [0, 1, 2, 3], place, f, poeSpots(c, one, [0, 1, 2, 3])).filter((p) => p.line === 0), [],
+      "on All, the line done shows at no spawn");
+    assert.equal(poeSpots(c, ["done", "done", "done", "available"], [0, 1, 2, 3]), null, "all sold: the lines their own");
+    assert.equal(poeSpots(c, one, [3]), null, "no Big Poe in the list (no bow yet, on Feasible): none");
+    // (a Big Poe marked from the List is marked at its own line's spawn, and that spawn's point carries the pin)
+    const points = mapPoints(c, [1, 2, 3], place, f, spots);
+    const pins = (marks: Record<string, number | undefined>) => points.filter((p) => pointMarked(c, p,
+      (id) => (id in marks ? marks[id] : null))).map((p) => p.spot ?? `line ${p.line}`);
+    assert.equal(spotOf(c, 2), 2, "the List's mark of the third Big Poe: at its own spawn");
+    assert.equal(spotOf(c, 3), undefined, "a chest's: at no spawn");
+    assert.deepEqual(pins({ "poe.hyrule_field.big_poe_3": spotOf(c, 2) }), [2], "marked from the List: its spawn pinned");
+    assert.deepEqual(pins({ "poe.hyrule_field.big_poe_2": 0 }), [0], "marked from the map at a spawn: that spawn alone");
+    assert.deepEqual(pins({ "chest.a.l3": undefined }), ["line 3"], "a line of its own: its point");
     assert.deepEqual(spread([[100, 100], [100, 100], [300, 50]], 40), [[85, 100], [115, 100], [300, 50]],
       "a game and its reward at one door side by side, 30 px apart; a point alone stays");
     const ring = spread([[50, 50], [51, 50], [50, 51]], 40);
@@ -310,6 +369,56 @@ export default {
     assert.ok(Math.abs(headingOn(f, 800, 400, 0, 1) + Math.PI / 2) < 1e-9, "+Z is up this picture");
     assert.ok(Math.abs(headingOn({ ...f, top: -50, bottom: 50 }, 800, 400, 0, 1) - Math.PI / 2) < 1e-9, "and down this one");
     assert.deepEqual(["LakeHylia", "LonLonRanch", "Graveyard"].map(mapAreaOf), ["HyruleField", "HyruleField", "Graveyard"]);
+  },
+
+  "the Lost Woods' map shows their way through, their names in every language": async (_game, assert) => {
+    const frame = { left: -200, right: 200, top: -200, bottom: 200 }, v = WOODS.view;
+    for (const [w, h] of [[800, 400], [300, 900]]) {
+      const r = woodsFit(frame, w, h);
+      const at = (x: number, z: number): [number, number] => {
+        const [u, t] = onFrame(frame, [x, 0, z]);
+        return [r.x + u * r.w, r.y + t * r.h];
+      };
+      const [l, top] = at(v.left, v.top), [right, bottom] = at(v.right, v.bottom);
+      assert.ok(l >= -1e-9 && top >= -1e-9 && right <= w + 1e-9 && bottom <= h + 1e-9, `${w}x${h}: the view inside the box`);
+      assert.ok(Math.abs(right - l - w) < 1e-9 || Math.abs(bottom - top - h) < 1e-9, `${w}x${h}: and filling it one way`);
+      assert.ok(Math.abs((right - l) / (bottom - top) - (v.right - v.left) / (v.bottom - v.top)) < 1e-9, "its proportions kept");
+      assert.ok(Math.abs(l + right - w) < 1e-9 && Math.abs(top + bottom - h) < 1e-9, "in the middle");
+    }
+    // (each name's box, not only its point, inside the map's box: a tall narrow pane too)
+    for (const [w, h] of [[800, 400], [450, 650], [300, 900], [200, 200]]) {
+      const r = woodsFit(frame, w, h);
+      for (const [x, z, , , side, gap] of WOODS.labels) {
+        const [u, t] = onFrame(frame, [x, 0, z]);
+        const b = woodsLabelBox(side, r.x + u * r.w, r.y + t * r.h, gap, { width: w, height: h });
+        assert.ok(b.left >= -1e-9 && b.left + b.width <= w + 1e-9 && b.top >= -1e-9 && b.top + 26 <= h + 1e-9,
+          `${w}x${h}: the name at ${x},${z} inside the box (${JSON.stringify(b)})`);
+      }
+    }
+    // (Zora's River's, at the right edge of a 450 x 650 pane: its room is what is left there, 36 px or the left side's)
+    const zr = WOODS.labels.find((l) => l[6] === "ZoraRiver")!, rz = woodsFit(frame, 450, 650);
+    const [zu, zt] = onFrame(frame, [zr[0], 0, zr[1]]);
+    const zb = woodsLabelBox(zr[4], rz.x + zu * rz.w, rz.y + zt * rz.h, zr[5], { width: 450, height: 650 });
+    assert.ok(zb.width >= 100, "it keeps room to be read");
+    const inside = ([x, z]: readonly [number, number]): boolean => x >= v.left && x <= v.right && z >= v.top && z <= v.bottom;
+    for (const at of [...WOODS.clearings, ...WOODS.way, ...WOODS.back, WOODS.theater.stage, ...WOODS.labels.map(
+      (l): [number, number] => [l[0], l[1]])])
+      assert.ok(inside(at), `${at} is in the view`);
+    const words = [...WOODS.labels.filter((l) => l[2] !== "{place}").map((l) => l[2]), "An exit that leads back to {place}"];
+    const all: Record<string, Record<string, string>> = { de: s_de, es: s_es, "es-419": s_es_419, fr: s_fr, it: s_it,
+      ja: s_ja, ko: s_ko, nl: s_nl, pl: s_pl, "pt-BR": s_pt_BR, ru: s_ru, "zh-Hans": s_zh_Hans, "zh-Hant": s_zh_Hant };
+    for (const [lang, strings] of Object.entries(all)) {
+      for (const k of words)
+        assert.ok(strings[k] && (!k.includes("{place}") || strings[k].includes("{place}")), `${lang}: "${k}"`);
+    }
+    // (Goron City's way hidden until bombs or the hammer, Zora's River's until a scale that dives deeper)
+    const hidden = (items: string[]): string => [...woodsHidden((f) => items.includes(f))].sort().join(",");
+    assert.equal(hidden([]), "GoronCity,ZoraRiver", "nothing: both hidden");
+    assert.equal(hidden(["IsGet.Item_BombBag_Small"]), "ZoraRiver", "bombs: Goron City's shown");
+    assert.equal(hidden(["IsGet.Item_Hammer", "IsGet.Item_Scale_Silver"]), "", "the hammer and the silver scale: both shown");
+    assert.equal(hidden(["IsGet.Item_Scale_Gold"]), "GoronCity", "the golden scale: Zora's River's shown");
+    assert.ok(WOODS.labels.some((l) => l[6] === "GoronCity") && WOODS.labels.some((l) => l[6] === "ZoraRiver"),
+      "each hidden way has its label, hidden with it");
   },
 
   // (each point clamped into the box, then fanned round their middle: two of four fell back on one spot at the corner)

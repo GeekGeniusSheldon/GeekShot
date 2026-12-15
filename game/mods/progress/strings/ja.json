@@ -36,5 +36,9 @@
  "Close": "閉じる",
  "{n} feasible": "今取れる {n}",
  "{n} done": "済み {n}",
- "{n} total": "全 {n}"
+ "{n} total": "全 {n}",
+ "Skull Kid": "スタルキッド",
+ "Skull Kids": "スタルキッド",
+ "Bridge": "橋",
+ "An exit that leads back to {place}": "{place}に戻る出口"
 }

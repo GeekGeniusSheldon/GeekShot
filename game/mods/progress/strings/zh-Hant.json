@@ -36,5 +36,9 @@
  "Close": "關閉",
  "{n} feasible": "可取得 {n}",
  "{n} done": "已完成 {n}",
- "{n} total": "共 {n}"
+ "{n} total": "共 {n}",
+ "Skull Kid": "骷髏小孩",
+ "Skull Kids": "骷髏小孩",
+ "Bridge": "橋",
+ "An exit that leads back to {place}": "回到{place}的出口"
 }

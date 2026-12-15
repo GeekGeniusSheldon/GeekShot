@@ -332,24 +332,33 @@ function marksChanged(): void {
     w();
 }
 
+/** The spawn a line shown at several on the map (a Big Poe: poeSpots) was marked at, by the line's id */
+const markSpots = new Map<string, number>();
+export const markedSpot = (id: string): number | undefined => markSpots.get(id);
+
 /** Every mark on the spot taken away */
 export function clearMarks(): void {
   for (const m of marked.values())
     m.remove();
   marked.clear();
+  markSpots.clear();
   marksChanged();
 }
 
-/** A line marked on the spot at `p`, labelled `label` (cut to what the marker layer takes: markLabel), or its mark
- *  taken away when it has one */
-export function toggleMark(id: string, p: Place | null, label: string): void {
+/** A line marked on the spot at `p` (at its spawn `spot`, for a line shown at several), labelled `label` (cut to what
+ *  the marker layer takes: markLabel), or its mark taken away when it has one */
+export function toggleMark(id: string, p: Place | null, label: string, spot?: number): void {
   const had = marked.get(id);
+  markSpots.delete(id);
   if (had) {
     had.remove();
     marked.delete(id);
-  } else if (p)
+  } else if (p) {
     marked.set(id, registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, label: markLabel(label),
       color: MARK_COLOR }));
+    if (spot !== undefined)
+      markSpots.set(id, spot);
+  }
   marksChanged();
 }
 
