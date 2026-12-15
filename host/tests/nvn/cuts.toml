@@ -41,6 +41,42 @@ parts = [
 ]
 
 [[nvn_own_host.mutant]]
+name = "breaks release-resolving, release-called: the free ignores the copies being read"
+replace = [["copy_being_read(copy_reading, nreading, dead[i].p) ? ~0ull", "0 ? ~0ull"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-called: inline_recording names no copy"
+replace = [["    copy_read_begin(h);   /* (until its last read below", "    copy_read_begin(0);   /* (until its last read below"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-resolving: the submit names no copy"
+replace = [["        copy_read_begin(h[i]);", "        copy_read_begin(0);"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-resolving: the submit leaves its slot before its resolve"
+replace = [["        h[i] = submit_handle(h[i], tok, &made[i]);\n", "        copy_read_end();\n        h[i] = submit_handle(h[i], tok, &made[i]);\n"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-called: the call leaves its slot right after its check"
+replace = [["    check_handle(h);\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;", "    check_handle(h);\n    copy_read_end();\n    const copy_prefix *pre = (const copy_prefix *)(uintptr_t)h - 1;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks release-inplace: an unheld in-place resubmission's mark stays at its earlier push"
+replace = [["                for (uint64_t o = __atomic_load_n(q, __ATOMIC_ACQUIRE); !(o & SUBMIT_MARK) && mark_position(o) < to;)", "                for (uint64_t o = 0; o;)"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks unheld: an in-place resubmission stops counting itself before its mark"
+replace = [["        if (made[i] == 2 && !in_place) in_place = 1, __atomic_add_fetch(&copy_readers_over, 1, __ATOMIC_SEQ_CST);", "        if (made[i] == 2 && !in_place) in_place = 1, __atomic_add_fetch(&copy_readers_over, 1, __ATOMIC_SEQ_CST);\n        if (in_place) __atomic_sub_fetch(&copy_readers_over, 1, __ATOMIC_RELEASE), in_place = 0;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks reader-slots: a thread's slot is not given back as it ends"
+replace = [["    if (i < 0 || i >= COPY_READERS) return;", "    return;"]]
+
+[[nvn_own_host.mutant]]
+name = "breaks reader-slots: a reader with no slot is not counted"
+replace = [["    else __atomic_add_fetch(&copy_readers_over, 1, __ATOMIC_SEQ_CST);", "    else (void)0;"]]
+
+[[nvn_own_host.mutant]]
 name = "breaks concurrent-same: if (o & SUBMIT_MARK) break;"
 replace = [["if (o & SUBMIT_MARK) break;", "if (0) break;"]]
 
