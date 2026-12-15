@@ -47,6 +47,9 @@ locations! {
     items_addOrRemove = "items.addOrRemove",
     /// The pouch's count of an item (the manager, a frame, 0, 0).
     items_pouchCount = "items.pouchCount",
+    /// The most of an item Link can hold now, which the pouch's add cuts its count to (the manager, a frame, 0, 0, as
+    /// the count's): his largest bag's for ammunition, 0 with none.
+    items_pouchMax = "items.pouchMax",
     /// The pouch itself.
     items_pouch = "items.pouch",
     /// The pouch's state.

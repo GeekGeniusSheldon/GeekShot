@@ -3968,6 +3968,9 @@ builds.e0f3ccfa = { fn = "f_828d4a70" }
 name = "items.pouchCount"         # (the pouch manager's count of one content)
 builds.e0f3ccfa = { fn = "f_805b63e0" }
 [[location]]
+name = "items.pouchMax"           # (the most of one content Link can hold: what the pouch's add cuts its count to)
+builds.e0f3ccfa = { fn = "f_805b5cf0" }
+[[location]]
 name = "items.pouch"              # (the pouch's slot: the add's x0)
 builds.e0f3ccfa = { data = 0x84c9e0d0 }
 [[location]]

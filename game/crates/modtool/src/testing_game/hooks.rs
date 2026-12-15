@@ -1338,6 +1338,23 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             World::set_no_room(item, a["none"].as_bool().unwrap_or(true));
             Ok(J::Null)
         }
+        "setMost" => {
+            let item = str_of(&a["item"], "setMost(item, most): the item's name")?;
+            if !game_core::items::name_ok(item) {
+                return Err(format!("setMost(item): \"{item}\" is no item name (1 to 63 of A-Z, a-z, 0-9, _)"));
+            }
+            let most = match &a["most"] {
+                J::Null => None,
+                n => Some(
+                    n.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|n| (0..=999).contains(n))
+                        .ok_or("setMost(item, most): most is a whole number of 0 to 999, or null")?,
+                ),
+            };
+            World::set_most(item, most);
+            Ok(J::Null)
+        }
         "takeItem" | "setHeld" => {
             let item = str_of(&a["item"], "takeItem(item): the item's name")?;
             if !game_core::items::name_ok(item) {

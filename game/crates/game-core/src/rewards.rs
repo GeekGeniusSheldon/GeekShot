@@ -629,6 +629,18 @@ impl GiftTable {
         &self.gifts
     }
 
+    /// Whether a gift may give another item in place of `name` given with no giver ([`may_gift`]), on the map `map`
+    /// names (asked only when a gift names one).
+    fn may_give_instead(&self, name: &str, map: impl FnOnce() -> Vec<u8>) -> bool {
+        let map = LazyCell::new(map);
+        self.gifts.iter().any(|g| {
+            g.gives.as_str() == name
+                && g.item.as_str() != name
+                && g.giver == 0
+                && (g.map.is_empty() || map.as_slice() == g.map.bytes())
+        })
+    }
+
     /// The best gift for an item given by name: one with a giver wins over one with a map only, which wins over one
     /// with neither; among equals the later. `giver` and `map` are asked only when a gift names one.
     fn best(&self, name: &[u8], giver: impl FnOnce() -> u64, map: impl FnOnce() -> Vec<u8>) -> Option<&Gift> {
@@ -717,6 +729,15 @@ fn gift_table(gifts: &[Gift], places: &[Reward], ever: &core::sync::atomic::Atom
 #[must_use]
 pub fn gifts_given() -> u32 {
     GIFTS_GIVEN.load(Ordering::Relaxed)
+}
+
+/// Whether a published gift may give another item in place of `name` for a mod's give (`items.grant`): one that gives
+/// instead of it, of another item, with no giver (a give has none: no event's placement) and no map or the current
+/// one, as [`GiftTable::best`] would match it. A give of `name` can then add what that gift names. Any thread.
+#[must_use]
+pub fn may_gift(name: &str) -> bool {
+    let Ok(id) = table_id("rewards.gift") else { return false };
+    tables::with_live::<GiftTable, _>(id, |t| t.is_some_and(|t| t.may_give_instead(name, current_map)))
 }
 
 /// Runs `f` with gifts held off on this thread: an action it calls gives the item it names, at its count (the undo
@@ -1317,6 +1338,27 @@ mod tests {
         let ids: Vec<_> = t.rewards().iter().map(|r| (r.id, r.item.as_str())).collect();
         assert_eq!(ids, [(2, "B"), (5, "C")]);
         assert!(RewardTable::new(&[r(0, "A")]).is_none(), "only id 0: nothing");
+    }
+
+    #[test]
+    fn a_give_with_no_giver_may_be_gifted_only_another_item_with_no_giver_on_its_map() {
+        let g = |giver, map: &str, item: &str| Gift {
+            giver,
+            map: MapName::new(map),
+            gives: ItemName::new("Item_Bomb"),
+            item: ItemName::new(item),
+            count: 1,
+        };
+        let may = |gifts: &[Gift], map: &'static str| {
+            GiftTable::new(gifts, &[]).expect("gifts").may_give_instead("Item_Bomb", || map.as_bytes().to_vec())
+        };
+        assert!(may(&[g(0, "", "Item_Arrow_Normal")], "Field"), "any giver's, any map");
+        assert!(may(&[g(0, "Field", "Item_Arrow_Normal")], "Field"), "this map's");
+        assert!(!may(&[g(0, "Lake", "Item_Arrow_Normal")], "Field"), "another map's");
+        assert!(!may(&[g(7, "", "Item_Arrow_Normal")], "Field"), "an event's giver: never a mod's give");
+        assert!(!may(&[g(0, "", "Item_Bomb")], "Field"), "the same item: no other item in its place");
+        let other = Gift { gives: ItemName::new("Item_DekuNut"), ..g(0, "", "Item_Arrow_Normal") };
+        assert!(!may(&[other], "Field"), "another item's gift");
     }
 
     #[test]

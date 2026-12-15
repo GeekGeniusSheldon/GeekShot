@@ -303,18 +303,22 @@ thread_local! {
     static PICKUP: std::cell::RefCell<PickUp> = std::cell::RefCell::new(PickUp::default());
     /// Rupees added since the last frame, put into the wallet at the next (the pouch's add has no world at hand).
     static WALLET_ADDS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
-    /// The items the pouch has no room for (`game.setNoRoom`): its add of one finishes and takes none.
+    /// The items whose add is never reached (`game.setNoRoom`): the action finishes having added none.
     static NO_ROOM: std::cell::RefCell<std::collections::HashSet<String>> =
         std::cell::RefCell::new(std::collections::HashSet::new());
     /// What the pouch's add reads the game's pouch contents from: the test's PouchActorInfo, as content.read reads it
     /// (`game.contentData`, the mods' content items with it), the session's reader ([`World::set_pouch_rows`]).
     static POUCH_ROWS: std::cell::RefCell<Option<std::sync::Arc<dyn api::services::host::ContentReader>>> =
         const { std::cell::RefCell::new(None) };
+    /// The most Link holds of an item (`game.setMost`): an add past it is taken and adds what fits, and the pouch's
+    /// most (items.pouchMax) answers it.
+    static MOST: std::cell::RefCell<HashMap<String, i32>> = std::cell::RefCell::new(HashMap::new());
 }
 
-/// Whether the pouch's add takes the item, as the game's: none of an item it has no room for (`game.setNoRoom`), nor of
-/// a name its PouchActorInfo has no row of, when the test gave the table (`game.contentData`; without it every name is
-/// pouch content, as the fake game's pouch always took). Either way the game's action finishes, its add never reached.
+/// Whether the pouch's add takes the item, as the game's: none of an item whose add is never reached
+/// (`game.setNoRoom`), nor of a name its PouchActorInfo has no row of, when the test gave the table
+/// (`game.contentData`; without it every name is pouch content, as the fake game's pouch always took). Either way the
+/// game's action finishes, its add never reached.
 fn pouch_takes(name: &str) -> bool {
     if NO_ROOM.with_borrow(|r| r.contains(name)) {
         return false;
@@ -460,14 +464,21 @@ fn gift_action(cell: u64, text: u64, delta: i32) -> (u64, i32) {
 }
 
 /// The pouch's add (`delta` > 0, its sites hit: x1 the cell holding the name's pointer, w3 the count, w4 the game's
-/// reason) or remove (down to none).
+/// reason) or remove (down to none). An add past the most Link holds of the item (`game.setMost`) adds what fits, and
+/// is reported added all the same, as the game's add of ammunition past its bag.
 fn pouch_add(cell: u64, text: u64, name: &str, delta: i32, reason: game_core::items::Reason) {
     let n = held(name);
     // (a rupee goes to the wallet, as the game's: its pouch count stays 0, while the add is reported)
     if name.starts_with("Obj_Rupee_") {
         WALLET_ADDS.set(WALLET_ADDS.get() + i64::from(delta.max(0)) * rupee_worth(name));
     } else {
-        POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), (n + delta).clamp(0, game_core::layout::items::COUNT_MAX)));
+        let mut to = (n + delta).clamp(0, game_core::layout::items::COUNT_MAX);
+        if delta > 0
+            && let Some(most) = MOST.with_borrow(|m| m.get(name).copied())
+        {
+            to = to.min(most.max(n));
+        }
+        POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), to));
     }
     if delta <= 0 {
         return;
@@ -1003,6 +1014,7 @@ impl World {
     fn make_items(&mut self) {
         POUCH.with_borrow_mut(HashMap::clear);
         NO_ROOM.with_borrow_mut(std::collections::HashSet::clear);
+        MOST.with_borrow_mut(HashMap::clear);
         // (a test that ended before its rupees reached the wallet leaves none for the next world)
         WALLET_ADDS.set(0);
         let pouch = self.alloc(0x4000);
@@ -1029,6 +1041,15 @@ impl World {
             host_sys::call::CallResult { x0: u64::from(held(&name) as u32), ..Default::default() }
         });
         locations::set(Location::items_pouchCount, count);
+        // (the most of an item: `game.setMost`'s, else a count no add reaches. In the count's page: a page of its own
+        // would move every later fake address)
+        let most = count + 8;
+        host_sys::fake::add_function(most, |a| {
+            let name = mem_text(read_u64(a[1]));
+            let most = MOST.with_borrow(|m| m.get(&name).copied()).unwrap_or(game_core::layout::items::COUNT_MAX);
+            host_sys::call::CallResult { x0: u64::from(most as u32), ..Default::default() }
+        });
+        locations::set(Location::items_pouchMax, most);
         let change = self.alloc(8);
         host_sys::fake::add_function(change, move |a| {
             use game_core::layout::items as li;
@@ -1614,8 +1635,8 @@ impl World {
         POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), count));
     }
 
-    /// Whether the pouch has no room for an item (`game.setNoRoom`): its add takes none of it, as the game's for a full
-    /// pouch.
+    /// Whether the pouch's add of an item is never reached (`game.setNoRoom`): the action finishes having added none of
+    /// it, as the game's for a name its add does not take. Ammunition with no room is `game.setMost`.
     pub fn set_no_room(name: &str, none: bool) {
         NO_ROOM.with_borrow_mut(|r| if none { r.insert(name.to_owned()) } else { r.remove(name) });
     }
@@ -1623,6 +1644,15 @@ impl World {
     /// What the pouch's add reads the game's pouch contents from (this thread's fake game): the session's reader.
     pub fn set_pouch_rows(reader: Option<std::sync::Arc<dyn api::services::host::ContentReader>>) {
         POUCH_ROWS.with_borrow_mut(|r| *r = reader);
+    }
+
+    /// The most Link holds of an item (`game.setMost`; `None`: no most), as the game's bag holds its ammunition: the
+    /// pouch's add past it is taken and adds what fits.
+    pub fn set_most(name: &str, most: Option<i32>) {
+        MOST.with_borrow_mut(|m| match most {
+            Some(n) => m.insert(name.to_owned(), n),
+            None => m.remove(name),
+        });
     }
 
     fn container(&mut self, kind: FlagKind) -> Option<&mut Container> {

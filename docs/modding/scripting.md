@@ -12,7 +12,7 @@
 > Mods that replace the game's files work today: see [Using mods](../user/using-mods.md).
 
 <!-- generated:version -->
-This guide describes API **0.1** (schema sha256 `6a476cf8db836b66`).
+This guide describes API **0.1** (schema sha256 `5aee6be7fb92fbf3`).
 <!-- /generated:version -->
 The tables marked *from the schema* below are written by the API's generator, as are the [reference](reference.md)
 and the [permission table](permissions.md), so they always say what the API really has.
@@ -323,7 +323,7 @@ flag names: tests, like everything you publish, carry nothing taken from the gam
 | `game.flag(name)` | A flag as the game holds it now, after the mod's writes. Link's `PlayerStatus.Life`, `.MaxLife` and `.CurrentRupee` are his `setPlayer` values while he is there (`player.state()` not null) |
 | `game.writes` | Every write the mod tried: `{ frame, call, flag, before, value, result }`, `result` `"ok"` or the error's name |
 | `game.setVersion({ longshot, gameBuild })` | What `version` says (before `start()`: it is the same for the whole session) |
-| `game.checkPlace(id, { map, resets })`, `game.takeItem(item, count, reason)`, `game.setHeld(item, count)` | Items: a place checked, an item taken, what Link holds; `saveGame` and `loadSlot` (below) keep and give back the mod's grants as the game's saves do ([the items guide](items.md#in-the-fake-game)) |
+| `game.checkPlace(id, { map, resets })`, `game.takeItem(item, count, reason)`, `game.setHeld(item, count)`, `game.setMost(item, most)` | Items: a place checked, an item taken, what Link holds, the most he holds; `saveGame` and `loadSlot` (below) keep and give back the mod's grants as the game's saves do ([the items guide](items.md#in-the-fake-game)) |
 | `game.grant(...)`, `game.revoke(...)` | Permissions. A test starts with the manifest's |
 | `game.removeFeature(...)` | Makes this build lack features, to test your fallback |
 | `game.saveGame(slot)`, `loadSlot(slot)`, `reload()`, `copySlot(a, b)`, `deleteSlot(slot)` | The game's save moments, for `storage.save` ([storage](storage.md#testing-it)) |

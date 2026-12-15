@@ -120,8 +120,24 @@ after a newer request does not hold what that request marked. A full journal
 forgets no write whose count it still waits for.
 A dungeon's small keys taken back are taken from its count ever got too, and given back add none to it.
 
-A give the action finished having added nothing (no add of its tag reached the pouch's add site) is the game's answer
-both for a pouch with no room and for a name it has no pouch content of. The service tells them apart by the table:
+The game has no answer for "no room": its add is reached and taken for every name it has pouch content of, whether or
+not Link can hold more, and comes back with the add site's "added" while the count does not move (seen in the game:
+bombs at the small bag's most, Deku Nuts or Sticks with no bag). Ammunition (`travel::AMMO_BAGS`: Deku Sticks, Deku
+Nuts, Deku Seeds, bombs, Bombchus, arrows) is cut to the most Link can hold, which the add asks the game's own function
+for (`items.pouchMax`, asked as the count is: the pouch manager and a name record): his largest bag's, none with no bag.
+So `give_of` asks that most (`pouch_max`) beside the count before the action. At it, the action is not run and the give
+is `Given::Full`: the grant waits and is tried again every `FULL_RETRY_FRAMES`, the log told once, with nothing reported
+and no window. Below it, the give's count is cut to what fits, as the add cuts it, and so is the count its add reports
+(what `granted` says). Four run as before, and ammunition with no room is then given with nothing added: the undo
+journal's give back, a build with no `items.pouchMax`, a count or a most the game does not answer, and an item a
+published gift may give another item in place of (`rewards::may_gift`: a gift of it with no giver, a give has none,
+and no map or the current one). The count read before the action is the one the game shows, which a change in the
+same frame may not show yet: one taken shows no room for a while (tried again later), one added lets the action run
+and add none. Any other item the game takes as it is (a second Boomerang adds nothing). Otherwise `Given::Full` is an
+action that finished with no add of the give's reached.
+
+A give the action finished having added nothing (no add of its tag reached the pouch's add site) is `Given::Full` too,
+and is the game's answer for a name it has no pouch content of. The service tells no room from such a name by the table:
 a running mod's content item, or a row of `PouchActorInfo` as the mods' layers serve it (`content.read`'s reader, read
 on a thread of its own, `lsmod-pouch`, at most `POUCH_READS_MAX` names at once), is a full pouch, and the grant is tried
 again after `FULL_RETRY_FRAMES`; a name with no row is dropped (`dropped`, a warning in the log). While the row is read

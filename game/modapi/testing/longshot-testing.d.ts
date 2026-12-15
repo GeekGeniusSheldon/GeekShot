@@ -1148,10 +1148,14 @@ declare module "longshot/testing" {
     checkPlace(id: string, options?: { map?: string; resets?: boolean }): this;
     takeItem(item: string, count?: number, reason?: ItemReason): this;
     setHeld(item: string, count: number): this;
-    /** The pouch has no room for the item (`none` false: room again): its add, a grant's, takes none of it, as the
-     *  game's for a full pouch. (The pouch also takes none of a name the PouchActorInfo `contentData` gives has no row
-     *  of, as the game's has no content of it; without that table it takes every name.) */
+    /** The pouch's add of the item, a grant's, is never reached (`none` false: reached again): the action finishes
+     *  having added none, as the game's for a name its add does not take. (The pouch also takes none of a name the
+     *  PouchActorInfo `contentData` gives has no row of, as the game's has no content of it; without that table it
+     *  takes every name.) For ammunition with no room, as the game's bags hold it, use `setMost`. */
     setNoRoom(item: string, none?: boolean): this;
+    /** The most Link holds of the item (`null`, or left out: no most), as the game's bag holds its ammunition: the
+     *  pouch's add past it is taken and adds what fits (none when he holds that many). */
+    setMost(item: string, most?: number | null): this;
     /** Before start(): what `version` says for the session. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;

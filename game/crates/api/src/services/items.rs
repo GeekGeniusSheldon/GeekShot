@@ -1092,9 +1092,11 @@ impl Services {
         }
     }
 
-    /// The grant `i` the game took nothing of: its action finished with nothing added, which is the game's answer both
-    /// for a pouch with no room for it and for a name it has no pouch content of. One it has (or one not told yet:
-    /// [`Services::pouch_content`]) waits and is tried again; one it has not is dropped, with a line in the log.
+    /// The grant `i` the game took nothing of (`Given::Full`): ammunition at the most Link can hold, its action not
+    /// run, or an action that finished with no add of the give's reached, the game's answer for a name it has no pouch
+    /// content of (a fake game's pouch with no room, `setNoRoom`, too). The table tells them apart: one it has (or one
+    /// not told yet: [`Services::pouch_content`]) waits and is tried again; one it has not is dropped, with a line in
+    /// the log.
     fn took_none(&mut self, i: usize) {
         let item = self.items.get_mut().grants[i].item.clone();
         let pouch = self.pouch_content(&item);

@@ -248,9 +248,10 @@ pub struct Moved {
     /// The item that changed: the one asked, or for a give the one the game's add added in its place (a gift,
     /// rewards.gift, changes the name inside the action).
     pub item: String,
-    /// How many the action is known to have moved, at most: a give what its add was asked to add (a pouch with less
-    /// room adds fewer), else what was asked while the add is not watched; a take what was held, at most what was
-    /// asked. 0 when nothing moved (a song known already, a small key count at its most, none held).
+    /// How many the action is known to have moved, at most: a give what its add was asked to add (ammunition cut to
+    /// what fits below the most Link can hold, as the add cuts it), else what was asked while the add is not watched; a
+    /// take what was held, at most what was asked. 0 when nothing moved (a song known already, a small key count at its
+    /// most, none held).
     pub count: i32,
     /// The item's count as the game showed it at the action, before the update that shows the change (`None`: not
     /// known).
@@ -269,9 +270,11 @@ pub enum Given {
     /// The game took it: what it moved (a count of 0 when he had it already: a song known, a dungeon item held, a
     /// small key count at its most). What the undo journal keeps, so that a stop takes back only what the grant added.
     Taken(Moved),
-    /// The action ran and nothing was added: the pouch has no room for it, or the game has no pouch content of the
-    /// name (the items service tells them apart by `PouchActorInfo`). Seen only while the service watches, its add site
-    /// on.
+    /// Nothing was added. Ammunition at the most Link can hold ([`pouch_max`]), whose action is not run (the pouch's
+    /// add would be taken and add none), or an action that ran and reached no add of the give's (seen only while the
+    /// service watches, its add site on): in the game, a name it has no pouch content of; in a fake game, an add never
+    /// reached (`setNoRoom`) too. The items service tells them apart by the name's `PouchActorInfo` row, which
+    /// ammunition has.
     Full,
 }
 
@@ -1355,8 +1358,26 @@ pub fn show(main: &MainThread, name: &str, checked: bool) -> Result<bool, GiveEr
 /// The pouch manager's count of a content by name (`game_items_pouch_count`), `None` when the pouch is not ready or
 /// the call could not be made.
 pub fn pouch_count(caller: &mut impl Caller, name: &str) -> Option<i32> {
+    pouch_ask(caller, name, Location::items_pouchCount, call::items::pouch_count)
+}
+
+/// The most of a content by name Link can hold now, which the pouch's add cuts its count to: for ammunition his
+/// largest bag's ([`crate::travel::AMMO_BAGS`]), 0 with none of them. `None` when the pouch is not ready or this build
+/// cannot ask.
+pub fn pouch_max(caller: &mut impl Caller, name: &str) -> Option<i32> {
+    pouch_ask(caller, name, Location::items_pouchMax, call::items::pouch_max)
+}
+
+/// Asks the pouch manager `ask` (at `loc`) of a content by name, the name record on the stack below the caller's, as
+/// the game's own count and most are asked.
+fn pouch_ask<C: Caller>(
+    caller: &mut C,
+    name: &str,
+    loc: Location,
+    ask: fn(&mut C, u64, u64) -> Result<i32, call::GameCallError>,
+) -> Option<i32> {
     let manager = slot(Location::items_pouchManager)?;
-    if Location::items_pouchCount.func().is_none() || name.len() >= layout::POUCH_NAME_MAX {
+    if loc.func().is_none() || name.len() >= layout::POUCH_NAME_MAX {
         return None;
     }
     let frame = caller.stack_pointer()?.checked_sub(layout::COUNT_FRAME)? & !0xf;
@@ -1367,7 +1388,7 @@ pub fn pouch_count(caller: &mut impl Caller, name: &str) -> Option<i32> {
     if !mem::write_bytes(frame, 0, &f) {
         return None;
     }
-    call::items::pouch_count(caller, frame, manager).ok()
+    ask(caller, frame, manager).ok()
 }
 
 /// How many of the item Link holds now (`game_items_held`): a pouch content's count, 1 or 0 for a song or a dungeon
@@ -1554,6 +1575,19 @@ fn give_of(
         return Err(GiveError::NotNow);
     }
     let before = pouch_count(&mut own, name);
+    // (ammunition: the pouch's add cuts its count to the most Link can hold, and at that most is taken and adds none,
+    // reported added all the same. So it is not run: no room. Not for the undo journal's give back, nor when a gift
+    // may add another item in its place)
+    let most = (!undo && crate::travel::AMMO_BAGS.iter().any(|(ammo, _)| *ammo == name))
+        .then(|| pouch_max(&mut own, name))
+        .flatten()
+        .filter(|m| *m >= 0);
+    if let (Some(b), Some(m)) = (before, most)
+        && b >= m
+        && !crate::rewards::may_gift(name)
+    {
+        return Ok(Given::Full);
+    }
     // (the adds the action makes on this thread are the give's, reported with the tag)
     ADDS.with_borrow_mut(|a| {
         a.tag = tag;
@@ -1579,10 +1613,10 @@ fn give_of(
     {
         return Ok(Given::Taken(moved));
     }
-    // status 2: the action finished, whether or not the pouch had room (a full pouch takes nothing, as for the game's
-    // own events: only the add that happened is reported; a name with no pouch content finishes so too); 3: it
-    // refused; none: not ready. With the add site on (the service watched) a finish with no add of the give's is
-    // `Full`: a full pouch, or a name with no pouch content
+    // status 2: the action finished. Its add, when reached, is taken whether or not there is room (ammunition at its
+    // most is not run, above); a name with no pouch content finishes with no add; 3: it refused; none: not ready. With
+    // the add site on (the service watched) a finish with no add of the give's is `Full`: a name with no pouch content
+    // (or a fake game's add never reached, `setNoRoom`)
     match status {
         None => Err(GiveError::NotNow),
         Some(layout::STATUS_DONE) if added || !watched => {
@@ -1593,8 +1627,21 @@ fn give_of(
                 return Ok(Given::Taken(Moved { item, count: added_count, shown }));
             }
             let after = pouch_count(&mut own, name);
-            // (seen added: the add site's count; not watched: what was asked, at most)
+            // (seen added: the add site's count; not watched: what was asked, at most; ammunition: what fits below
+            // its most, as the add cuts it)
             let unseen = if added { added_count } else { count };
+            let cut = match (before, most) {
+                (Some(b), Some(m)) => unseen.min(m - b).max(0),
+                _ => unseen,
+            };
+            // (what `granted` reports is the add site's count: what fits, as the game's add adds)
+            if cut < unseen && tag != 0 {
+                let mut r = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+                for g in r.grants.iter_mut().filter(|g| g.tag == tag && g.item == name) {
+                    g.count = g.count.min(cut);
+                }
+            }
+            let unseen = cut;
             Ok(Given::Taken(Moved::of(name, pouch_moved(before, after, unseen), before)))
         }
         Some(layout::STATUS_DONE) => Ok(Given::Full),
@@ -2678,6 +2725,60 @@ pub(crate) mod tests {
         assert_eq!(give_of(&main, &none, "Item_Boomerang", 1, 0, true, false), Ok(given), "an add with no tag");
         fake_pouch(held.clone(), |_| game_add("Item_Boomerang", 1, false));
         assert_eq!(give_of(&main, &none, "Item_Boomerang", 1, 0, true, false), Ok(Given::Full), "no room");
+        fake::reset();
+        locations::reset();
+        ADDS.with_borrow_mut(|a| *a = Adds::default());
+    }
+
+    #[test]
+    fn a_give_of_ammunition_at_its_most_is_not_run() {
+        // (Willow Woods' report: the pouch's add of ammunition past the most Link can hold is taken, reported added,
+        // and adds none, so a grant settled given with nothing added. The give asks the most first)
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let main = MainThread::for_tests();
+        let none = Songs::default();
+        let (held, most, ran) = (Rc::new(Cell::new(7)), Rc::new(Cell::new(7)), Rc::new(Cell::new(0)));
+        fake_pouch(held.clone(), {
+            let ran = ran.clone();
+            move |_| {
+                ran.set(ran.get() + 1);
+                game_add("Item_Bomb", 5, true);
+            }
+        });
+        fake::add_function(0x8e10_0000, {
+            let most = most.clone();
+            move |a| {
+                // (the name in the count's frame, as `pouch_count` writes it)
+                let b = fake::read(a[1] + layout::COUNT_NAME, layout::POUCH_NAME_MAX);
+                let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+                assert_eq!(&b[..n], b"Item_Bomb", "the most asked of the item given");
+                CallResult { x0: most.get() as u32 as u64, ..CallResult::default() }
+            }
+        });
+        locations::set(Location::items_pouchMax, 0x8e10_0000);
+        assert_eq!(give_of(&main, &none, "Item_Bomb", 1, 5, true, false), Ok(Given::Full), "at its most");
+        assert_eq!(ran.get(), 0, "no action run: nothing reported added");
+        held.set(5);
+        let fits = Given::Taken(Moved::of("Item_Bomb", 2, Some(5)));
+        assert_eq!(give_of(&main, &none, "Item_Bomb", 5, 6, true, false), Ok(fits), "room for 2 of 5: 2 moved");
+        assert_eq!(ran.get(), 1);
+        held.set(7);
+        assert!(
+            matches!(give_of(&main, &none, "Item_Bomb", 1, 0, true, true), Ok(Given::Taken(_))),
+            "the undo journal's give back is run as before"
+        );
+        assert_eq!(ran.get(), 2);
+        held.set(0);
+        most.set(0);
+        assert_eq!(give_of(&main, &none, "Item_Bomb", 1, 7, true, false), Ok(Given::Full), "no bag: a most of 0");
+        locations::set(Location::items_pouchMax, 0);
+        held.set(7);
+        assert!(
+            matches!(give_of(&main, &none, "Item_Bomb", 1, 8, true, false), Ok(Given::Taken(_))),
+            "a build that cannot ask the most: run as before"
+        );
+        assert_eq!(ran.get(), 3);
         fake::reset();
         locations::reset();
         ADDS.with_borrow_mut(|a| *a = Adds::default());
