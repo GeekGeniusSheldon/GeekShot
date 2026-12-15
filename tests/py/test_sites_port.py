@@ -1052,21 +1052,32 @@ class ClassTableNames(unittest.TestCase):
             [(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200)],
             self.new_strings)
         p.reasons, p.near_miss = {}, {}
+        p.fn_set = {0x901000, 0x901010, 0x901020, 0x903000, 0x904000}
         self.port = p
 
-    def rebuilt(self, slots=None, strings=None, refs=None):
+    NEW_FNS = {0x901000: 3, 0x901010: 3, 0x901020: 3, 0x903000: 32, 0x904000: 30}
+    NEW_REFS = [(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200)]
+    OLD_REFS = [(0x801000, 0, 0x83000), (0x801010, 0, 0x83100), (0x801020, 0, 0x83200)]
+
+    def rebuilt(self, slots=None, strings=None, refs=None, fns=None):
         self.port.new = self.Index(
-            {0x901000: 3, 0x901010: 3, 0x901020: 3, 0x903000: 32, 0x904000: 30},
+            {**self.NEW_FNS, **(fns or {})},
             slots if slots is not None else self.new_slots,
-            refs if refs is not None else [(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200)],
+            refs if refs is not None else list(self.NEW_REFS),
             strings if strings is not None else self.new_strings)
 
-    def rebuilt_old(self, strings):
+    def rebuilt_old(self, slots=None, strings=None, refs=None, fns=None, extra=()):
+        """The old build, with `extra` slots each holding a function of a given size: (slot, address, instructions)"""
+        fns = {0x801000: 3, 0x801010: 3, 0x801020: 3, self.TARGET: 32, **dict(fns or {})}
+        slots_here = {40: 0x801000, 152: 0x801010, 160: 0x801020, 312: self.TARGET}
+        for slot, fn, size in extra:
+            fns[fn] = size
+            slots_here[slot] = fn
         self.port.old = self.Index(
-            {0x801000: 3, 0x801010: 3, 0x801020: 3, self.TARGET: 32},
-            {self.OLD_TBL: {40: 0x801000, 152: 0x801010, 160: 0x801020, 312: self.TARGET}},
-            [(0x801000, 0, 0x83000), (0x801010, 0, 0x83100), (0x801020, 0, 0x83200)],
-            strings)
+            fns,
+            {self.OLD_TBL: slots_here} if slots is None else slots,
+            refs if refs is not None else list(self.OLD_REFS),
+            strings if strings is not None else self.old_strings)
 
     def test_the_class_is_found_by_the_names_its_table_answers(self):
         got, why = self.port.name_anchor(self.TARGET)
@@ -1096,13 +1107,60 @@ class ClassTableNames(unittest.TestCase):
         self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 312: 0x903000}, self.RIVAL: {40: 0x901000, 312: 0x904000}},
                      strings={0x84000: "ExecuteEveryFrame"})
         self.assertIsNone(self.port.name_anchor(self.TARGET))
-        self.assertIn("names", "; ".join(self.port.reasons[self.TARGET]))
+        self.assertIn("2 tables answer the same names at the same slots there",
+                      "; ".join(self.port.reasons[self.TARGET]))
 
     def test_a_slot_naming_no_function_there_is_reported_not_guessed(self):
         self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 152: 0x901010, 160: 0x901020, 312: None},
                             self.RIVAL: {40: 0x901000}})
         self.assertIsNone(self.port.name_anchor(self.TARGET))
         self.assertIn("no function", "; ".join(self.port.reasons[self.TARGET]))
+
+    def test_a_long_function_there_is_not_one_that_answers_a_name(self):
+        """The route reads the three-instruction accessors that answer a name and do nothing else.  Widen that and
+        any method that merely mentions a string lends its table a vote, which is how a rival wins."""
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 152: 0x901010, 312: 0x903000},
+                            self.RIVAL: {312: 0x904000}},
+                     fns={0x901010: 200})
+        self.assertIsNone(self.port.name_anchor(self.TARGET))
+        self.assertIn("fewer than 2", "; ".join(self.port.reasons[self.TARGET]))
+
+    def test_a_long_function_here_does_not_lend_its_table_a_name(self):
+        """The same rule on the side being ported from.  The update lost the class's own name, so the tables that
+        line up do so on the names every class shares plus a debug string a long method happens to mention: only
+        the true table lines up on two of its slots, and it is the one the row should take."""
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 160: 0x901020, 312: 0x903000},
+                            self.RIVAL: {40: 0x901000, 400: 0x901200, 312: 0x904000}},
+                     strings={0x84000: "ExecuteEveryFrame", 0x84200: "Sequence", 0x84600: "DebugTag"},
+                     refs=[*self.NEW_REFS, (0x901200, 0, 0x84600)],
+                     fns={0x901200: 3})
+        self.rebuilt_old(strings={**self.old_strings, 0x83600: "DebugTag"},
+                         extra=((400, 0x801100, 200),),
+                         refs=[*self.OLD_REFS, (0x801100, 0, 0x83600)])
+        self.assertEqual(self.port.name_anchor(self.TARGET)[0], 0x903000)
+
+    def test_one_name_votes_once_however_often_it_is_said(self):
+        """A function that points at the same text twice is still one accessor answering one name, so it votes once
+        and the report says how many slots answered, not how many times they were said."""
+        self.rebuilt(refs=[(0x901000, 0, 0x84000), (0x901010, 0, 0x84100), (0x901020, 0, 0x84200),
+                           (0x901020, 4, 0x84200)])
+        got, why = self.port.name_anchor(self.TARGET)
+        self.assertEqual(got, 0x903000)
+        self.assertIn("3 of its 3 slots", why or "")
+
+    def test_one_answering_slot_is_not_enough_to_call_it_the_same_class(self):
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 312: 0x903000}, self.RIVAL: {312: 0x904000}})
+        self.assertIsNone(self.port.name_anchor(self.TARGET))
+        self.assertIn("fewer than 2", "; ".join(self.port.reasons[self.TARGET]))
+
+    def test_a_rival_holding_the_same_accessors_at_other_slots_gets_no_vote(self):
+        """It is the slot that has to match, not only the accessor: a class table that took the same three accessors
+        into different slots is not this class, and must not be counted against it."""
+        self.rebuilt(slots={self.NEW_TBL: {40: 0x901000, 152: 0x901010, 160: 0x901020, 312: 0x903000},
+                            self.RIVAL: {400: 0x901000, 408: 0x901010, 416: 0x901020, 312: 0x904000}})
+        got, why = self.port.name_anchor(self.TARGET)
+        self.assertEqual(got, 0x903000)
+        self.assertIn("ahead of 0 others", why or "")
 
 
 if __name__ == "__main__":

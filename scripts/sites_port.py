@@ -974,8 +974,10 @@ class Port:
         are short accessors that only answer a name: the class's own, what it derives from, and what its parameters
         are called.  None of those methods has a row, so `slot_anchor` has no placed slot to align the table on; the
         names do.  A name is text, and a recompile keeps text: ask what this table's slots answer, find the same
-        texts there, take the functions that answer them there and the tables that hold those functions at the same
-        slots, then read this function's slot in the one that wins.  Names every class answers ("execute every
+        texts there, find the functions that answer them there and the tables that hold those functions at the same
+        slots, then read this function's slot in the one that wins.  Only a short accessor votes, and it votes once
+        per name: a longer method that merely mentions a string, or one that points at the same text twice, lends no
+        extra weight, and what is counted is the slots that answered.  Names every class answers ("execute every
         frame" and its like) agree at hundreds of tables, so the winner has to be ahead of all of them, and ahead on
         a name that one class answers in each build; the function it names then has to read like the one here, which
         `_once` goes on to check."""
@@ -983,6 +985,8 @@ class Port:
             slots = self.old.tbl_slots(tbl)
             named = {}                              # slot -> the names the function in that slot answers
             for s, f in slots.items():
+                if self.old.functions().get(f, 99) > 8:
+                    continue                        # an accessor answers a name; a method that uses one is not it
                 for _pc, t in self.old.refs_from(f):
                     text = self.old.string_at(t)
                     if text and len(text) <= 40 and "\n" not in text and "%" not in text:
@@ -990,8 +994,8 @@ class Port:
             if len(named) < 2:
                 self.note(target, f"its table's {len(slots)} slots answer {len(named)} names, too few to be known by")
                 continue
-            votes = Counter()
-            once = Counter()                        # votes carried by a name only one class answers
+            agreed = {}                             # new table -> the old slots it answers at those same slots
+            singled = {}                            # new table -> (slot, name) only this class answers
             for s, texts in named.items():
                 for text in texts:
                     here = self.old.strings_named(text)
@@ -1000,14 +1004,17 @@ class Port:
                         continue                    # a whole sentence of game text is not a name
                     single = len(here) == 1 and len(there) == 1
                     for a2 in there:
-                        for holder, _pc in self.new.to_of("refs", a2):
+                        # one function votes once for a name, however many times it points at that text
+                        for holder in {h for h, _pc in self.new.to_of("refs", a2)}:
                             if self.new.functions().get(holder, 99) > 8:
                                 continue            # a name is answered by an accessor, not by code that uses it
                             for ntbl, nslot in self.new.fn_slots(holder):
                                 if nslot == s:
-                                    votes[ntbl] += 1
+                                    agreed.setdefault(ntbl, set()).add(s)
                                     if single:
-                                        once[ntbl] += 1
+                                        singled.setdefault(ntbl, set()).add((s, text))
+            votes = Counter({ntbl: len(held) for ntbl, held in agreed.items()})
+            once = Counter({ntbl: len(pairs) for ntbl, pairs in singled.items()})
             best, votes_n = (votes.most_common(1) or [(None, 0)])[0]
             if best is None:
                 self.note(target, "none of the names its table answers is answered at a table's same slot there")
@@ -1023,7 +1030,7 @@ class Port:
                                   "other classes answer too")
                 continue
             got = self.new.stored(best, mine)
-            if got is None or got not in self.new.functions():
+            if got is None or got not in self.fn_set:
                 self.note(target, "its table lines up there, but the slot that named it holds no function there")
                 continue
             return got, (f"the names its table answers: {votes_n} of its {len(named)} slots are answered at the same "
