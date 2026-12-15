@@ -357,20 +357,50 @@ fn name_json(name: &str) -> J {
 }
 
 /// An output size's choice: Custom for the player's own (Custom output size says which), else the picture it makes
-/// (the Aspect ratio's widening), `(Native)` the monitor's own, `(reduced)` the game's reduced one.
+/// (the Aspect ratio's widening) and its shape: `Native` the monitor's own size, the game's own 2560x1440 `Game's`
+/// alone.
 fn size_json(z: &host_sys::settings_link::LsSize) -> J {
     if z.custom != 0 {
         return text_json("Custom");
     }
     let (w, h) = if z.picture_w != 0 { (z.picture_w, z.picture_h) } else { (z.w, z.h) };
-    let key = if z.native != 0 {
-        "%ux%u (Native)"
-    } else if z.reduced != 0 {
-        "%ux%u (reduced)"
+    let shape = super::output::shape((u32::from(w), u32::from(h)));
+    if z.native != 0 {
+        json!({ "key": "%ux%u (%s, Native)", "vars": [w, h, shape] })
+    } else if (w, h) == (2560, 1440) {
+        json!({ "key": "%ux%u (Game's)", "vars": [w, h] })
     } else {
-        "%ux%u"
-    };
-    json!({ "key": key, "vars": [w, h] })
+        json!({ "key": "%ux%u (%s)", "vars": [w, h, shape] })
+    }
+}
+
+/// The Output resolution's own text, as its closed row shows it (`value` the row's, `ultrawide` the Aspect ratio's): the
+/// list's ([`size_json`]: the picture and its shape) less `Native` (a narrow row cuts it); for a 16:9 size the host widens with the Aspect
+/// ratio at the monitor's shape (a file that follows the monitor it starts on), the picture drawn, 2584x1080 (21:9)
+/// for 1920x1080 on a 21:9 monitor, a Custom 1600x904 2160x904. `None` for any other Custom (its field says the size)
+/// or a value past the sizes.
+fn output_closed_text(r: &MenuRow, value: i64, ultrawide: i64, caps: &LsCapabilities) -> Option<J> {
+    let SettingKind::Choice { choices, .. } = &r.kind else { return None };
+    let own = i64::try_from(choices.len()).ok()?;
+    let z = caps.sizes().get(usize::try_from(value.checked_sub(r.native.first)?.checked_sub(own)?).ok()?).copied()?;
+    if z.w == 0 {
+        return None;
+    }
+    // (the list's text less "Native"; a 16:9 size the host widens, the picture it draws, a Custom one's too (its field
+    //  keeps the size typed); any other Custom the list's "Custom")
+    let size = (u32::from(z.w), u32::from(z.h));
+    let widened = if ultrawide != 0 { super::devices::widened_picture(size) } else { None };
+    if z.custom != 0 && widened.is_none() {
+        return None;
+    }
+    Some(match widened {
+        Some((w, h)) => json!({ "key": "%ux%u (%s)", "vars": [w, h, super::output::shape((w, h))] }),
+        None if z.native != 0 => {
+            let (w, h) = if z.picture_w != 0 { (z.picture_w, z.picture_h) } else { (z.w, z.h) };
+            json!({ "key": "%ux%u (%s)", "vars": [w, h, super::output::shape((u32::from(w), u32::from(h)))] })
+        }
+        None => size_json(&z),
+    })
 }
 
 /// The choices a row's own go on with (`choicesFrom`), from this PC's capabilities; none for a list they do not carry.
@@ -399,16 +429,9 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
                 })
                 .collect()
         }
-        // (a shape, "21:9"; the monitor's own named so, as the Aspect ratio row named it; "" its shape not known)
-        "aspects" => c
-            .aspects()
-            .into_iter()
-            .map(|(shape, own)| match (shape.is_empty(), own) {
-                (true, _) => text_json("Monitor's shape"),
-                (false, true) => json!({ "key": "%s (monitor's)", "vars": [shape] }),
-                (false, false) => name_json(&shape),
-            })
-            .collect(),
+        // (the Aspect ratio's shapes past its own two, 2 on, each by its name: the monitor's shape, its value 1, is the
+        // row's own choice, named by [`monitor_shape_choice`])
+        "aspects" => c.aspects().into_iter().filter(|(_, own)| !own).map(|(shape, _)| name_json(&shape)).collect(),
         // (each language by its own name: never translated)
         "menuLanguages" => c.menu_langs().iter().map(|n| name_json(n)).collect(),
         // (the game's, then those the mods on add: the codec's values past the game's 16, api::game_languages; only
@@ -425,6 +448,16 @@ fn list_choices(list: &str, caps: Option<&LsCapabilities>) -> Vec<J> {
         "nfcTags" => c.nfc_tags().iter().map(|n| name_json(n)).collect(),
         _ => Vec::new(),
     }
+}
+
+/// The monitor's shape as the Aspect ratio names its value 1, `"21:9 (monitor's)"`.
+fn monitor_choice(shape: &str) -> J {
+    json!({ "key": "%s (monitor's)", "vars": [shape] })
+}
+
+/// The Aspect ratio's Monitor's shape by the shape of the monitor (the capabilities' `aspects`), `None` not known.
+fn monitor_shape_choice(c: &LsCapabilities) -> Option<J> {
+    c.aspects().into_iter().find(|(shape, own)| *own && !shape.is_empty()).map(|(shape, _)| monitor_choice(&shape))
 }
 
 /// The choices `list` (a row's `choicesFrom`) goes on with now, each as its English text (`"%ux%u"` with its numbers):
@@ -474,6 +507,12 @@ fn plain_text(t: &J) -> String {
     out
 }
 
+/// Whether a row's choices are this PC's: a list's (`choicesFrom`), or an own choice named by the PC (Display Hz,
+/// the monitor's shape), so [`choices_of_in`] and the capabilities build them.
+fn this_pcs_choices(r: &MenuRow) -> bool {
+    r.native.choices_from.is_some() || matches!(r.key.as_str(), "frame_generation_target" | "ultrawide")
+}
+
 /// A row's choices, its own then its list's, then the chosen device while it is not connected (its last entry).
 fn choices_of(r: &MenuRow, caps: Option<&LsCapabilities>) -> Vec<J> {
     let status = r.native.choices_from.as_ref().and_then(|_| link::status());
@@ -489,6 +528,13 @@ fn choices_of_in(r: &MenuRow, caps: Option<&LsCapabilities>, status: Option<&lin
         && let Some(first) = out.first_mut()
     {
         *first = label;
+    }
+    // (the Aspect ratio's Monitor's shape by the monitor's shape where it is known: "21:9 (monitor's)")
+    if r.key == "ultrawide"
+        && let Some(label) = caps.and_then(monitor_shape_choice)
+        && let Some(own) = out.get_mut(1)
+    {
+        *own = label;
     }
     if let Some(list) = &r.native.choices_from {
         out.extend(list_choices(list, caps));
@@ -732,9 +778,7 @@ fn service_decl_said(
     say_j: &impl Fn(&J) -> String,
 ) -> J {
     let choices: Vec<J> = match &r.kind {
-        SettingKind::Choice { choices, .. }
-            if r.native.choices_from.is_none() && r.key != "frame_generation_target" =>
-        {
+        SettingKind::Choice { choices, .. } if !this_pcs_choices(r) => {
             choices.iter().map(|c| J::String(say_lit(c))).collect()
         }
         SettingKind::Choice { .. } => choices_of_in(r, caps, status).iter().map(|t| J::String(say_j(t))).collect(),
@@ -1050,7 +1094,7 @@ fn service_state_json_in(
         usize::try_from(index)
             .ok()
             .and_then(|i| {
-                if r.native.choices_from.is_none() && r.key != "frame_generation_target" {
+                if !this_pcs_choices(r) {
                     choices.get(i).map(|c| text_json(c))
                 } else {
                     choices_of_in(r, caps, status).get(i).cloned()
@@ -1709,6 +1753,16 @@ impl Services {
                 let Some(r) = index.placed(k) else { return J::Null };
                 let mut j = service_state_json_in(r, caps.as_deref(), status.as_ref(), pending.iter().any(|p| p == k));
                 self.rules_state(rows, index, r, &mut j, status.as_ref(), caps.as_deref(), gyro);
+                // (the Output resolution's closed row: the picture drawn, short)
+                if k == "output_res"
+                    && let Some(c) = caps.as_deref()
+                {
+                    let value = j["value"].as_i64().unwrap_or(0);
+                    let ultrawide = index.placed("ultrawide").map_or(0, |u| int_of_value(&u.value));
+                    if let Some(t) = output_closed_text(r, value, ultrawide, c) {
+                        j["text"] = t;
+                    }
+                }
                 j
             })
             .collect()
@@ -1902,8 +1956,7 @@ impl SettingsHostApi for Services {
         };
         let has_rules = !r.native.text_when.is_empty();
         let is_choice = matches!(r.kind, SettingKind::Choice { .. });
-        let needs_caps =
-            has_rules || (is_choice && (r.native.choices_from.is_some() || r.key == "frame_generation_target"));
+        let needs_caps = has_rules || (is_choice && this_pcs_choices(r));
         let caps = needs_caps.then(caps).flatten();
         let status = (has_rules || (is_choice && r.native.choices_from.is_some())).then(link::status).flatten();
         let choices = is_choice.then(|| choices_of_in(r, caps.as_deref(), status.as_ref()));
@@ -2445,11 +2498,15 @@ mod tests {
         caps.sizes[1] = host_sys::settings_link::LsSize { w: 3840, h: 2160, native: 1, ..Default::default() };
         caps.locked[0].key[..10].copy_from_slice(b"output_res");
         caps.locked[0].why[..4].copy_from_slice(b"Busy");
-        let r = choice("output_res", &["2048x1152 (Original)"], Some("outputSizes"), 2);
+        let r = choice("output_res", &["2048x1152 (16:9)"], Some("outputSizes"), 2);
         let d = service_decl_json(&r, Some(&caps));
         assert_eq!((d["lo"].clone(), d["hi"].clone()), (json!(0), json!(2)), "its own, then the PC's two");
-        assert_eq!(d["choices"][1], json!({ "key": "%ux%u", "vars": [3440, 1440] }), "the picture it makes");
-        assert_eq!(d["choices"][2], json!({ "key": "%ux%u (Native)", "vars": [3840, 2160] }));
+        assert_eq!(
+            d["choices"][1],
+            json!({ "key": "%ux%u (%s)", "vars": [3440, 1440, "21:9"] }),
+            "the picture it makes"
+        );
+        assert_eq!(d["choices"][2], json!({ "key": "%ux%u (%s, Native)", "vars": [3840, 2160, "16:9"] }));
         assert_eq!(d["shownOrder"], json!([2, 1, 0]), "the most pixels first, the game's own among them");
         assert_eq!(d["notPickable"], json!([]));
         let st = service_state_json(&r, Some(&caps), true);
@@ -2459,6 +2516,35 @@ mod tests {
         assert_eq!(service_value(&r, 3), None, "past the list");
         let none = service_decl_json(&r, None);
         assert_eq!(none["hi"], 0, "no capabilities yet: its own choice alone");
+    }
+
+    /// The Aspect ratio offers the two pictures the host draws, `ultrawide=0` the game's 16:9 and `ultrawide=1` the
+    /// monitor's shape, the latter by the monitor's shape where it is known, then the other shapes of the Output
+    /// resolution's sizes, each a move of the Output resolution to a size of it. Since #2822 its shapes included 16:9 and
+    /// the monitor's own again ("16:9", "32:9" on a 21:9 monitor), each saved as a number past 1 that the host reads as
+    /// the monitor's shape, moving nothing: a "16:9" drew 21:9.
+    #[test]
+    fn the_aspect_ratio_offers_the_games_16_9_the_monitors_shape_then_the_others() {
+        use crate::services::output::{Output, Screens, Start};
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man = crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), crate::manifest::Reader::System)
+            .expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        let crate::manifest::SettingType::Choice { options } = &spec.kind else { panic!("a choice") };
+        let own: Vec<&'static str> = options.iter().map(|o| &*Box::leak(o.clone().into_boxed_str())).collect();
+        let texts = |screen: Option<(u32, u32)>| {
+            let start = Start { ultrawide: true, size: (2560, 1440), ..Start::default() };
+            let o = Output::new(start, Screens { modes: Vec::new(), window: screen, main: screen });
+            let mut caps = LsCapabilities::default();
+            o.capabilities(&mut caps);
+            let r = choice("ultrawide", &own, spec.native.choices_from.as_deref(), 1);
+            let d = service_decl_json(&r, Some(&caps));
+            d["choices"].as_array().expect("choices").iter().map(plain_text).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(Some((3440, 1440))), ["Game's 16:9", "21:9 (monitor's)", "32:9"], "16:9 and 21:9 once");
+        assert_eq!(texts(Some((1920, 1080))), ["Game's 16:9", "16:9 (monitor's)", "21:9", "32:9"]);
+        assert_eq!(texts(Some((1600, 1200))), ["Game's 16:9", "4:3 (monitor's)", "21:9", "32:9"]);
+        assert_eq!(texts(None), ["Game's 16:9", "Monitor's shape", "21:9", "32:9"], "the monitor's shape not known");
     }
 
     /// The Output resolution's list: Custom first, then the most pixels first, of the sizes that make one picture the
@@ -2473,11 +2559,11 @@ mod tests {
         caps.sizes[1] = wide(5120, 2880);
         caps.sizes[2] = LsSize { native: 1, ..wide(5120, 2160) };
         caps.sizes[3] = LsSize { custom: 1, ..Default::default() };
-        let r = choice("output_res", &["2048x1152 (Original)"], Some("outputSizes"), 3);
+        let r = choice("output_res", &["2048x1152 (16:9)"], Some("outputSizes"), 3);
         let d = service_decl_json(&r, Some(&caps));
         assert_eq!(d["shownOrder"], json!([4, 3, 1, 2, 0]), "Custom, 5120x2160's three, the game's own");
         assert_eq!(d["notPickable"], json!([4]), "the empty Custom alone");
-        assert_eq!(d["choices"][3], json!({ "key": "%ux%u (Native)", "vars": [5120, 2160] }));
+        assert_eq!(d["choices"][3], json!({ "key": "%ux%u (%s, Native)", "vars": [5120, 2160, "21:9"] }));
         assert_eq!(d["choices"][4], text_json("Custom"));
         assert!(pickable_in(&r, &caps, 1) && pickable_in(&r, &caps, 3), "each size settable, 5120x2160's too");
         assert!(!pickable_in(&r, &caps, 4), "not an empty Custom");
@@ -2487,6 +2573,67 @@ mod tests {
         assert_eq!(d["shownOrder"][0], json!(4));
         assert_eq!(d["notPickable"], json!([]));
         assert_eq!(d["choices"][4], text_json("Custom"));
+    }
+
+    /// The Output resolution's closed row: the list's picture and its shape, "Native" left to the list (a narrow row cut
+    /// it to "1920x1080 (16:9, Nat..."); the game's 2560x1440 as the list names it; Custom's field says its size; a
+    /// 16:9 size with the monitor's shape the picture the host draws on a 21:9 monitor.
+    #[test]
+    fn the_closed_output_row_is_its_size_and_shape_native_in_the_list() {
+        use host_sys::settings_link::LsSize;
+        let mut caps = LsCapabilities { n_sizes: 3, ..LsCapabilities::default() };
+        let own = |w, h| LsSize { w, h, picture_w: w, picture_h: h, ..Default::default() };
+        caps.sizes[0] = LsSize { native: 1, ..own(1920, 1080) };
+        caps.sizes[1] = own(2560, 1440);
+        caps.sizes[2] = LsSize { custom: 1, ..Default::default() };
+        let r = choice("output_res", &["2048x1152 (16:9)"], Some("outputSizes"), 1);
+        let d = service_decl_json(&r, Some(&caps));
+        assert_eq!(d["choices"][1], json!({ "key": "%ux%u (%s, Native)", "vars": [1920, 1080, "16:9"] }), "the list's");
+        let closed = |v: i64| output_closed_text(&r, v, 0, &caps);
+        assert_eq!(closed(1), Some(json!({ "key": "%ux%u (%s)", "vars": [1920, 1080, "16:9"] })), "the closed row's");
+        assert_eq!(closed(2), Some(json!({ "key": "%ux%u (Game's)", "vars": [2560, 1440] })));
+        assert_eq!(closed(3), None, "Custom: its field");
+        assert_eq!(closed(0), None, "the game's own: its own choice's text");
+        assert_eq!(closed(9), None, "past the sizes");
+        // (the Aspect ratio at the monitor's shape with no run's Output known: the size as it is)
+        assert_eq!(output_closed_text(&r, 1, 1, &caps), closed(1));
+        // (a native 2560x1440, and a size whose picture is another past the budget: the list's picture and shape)
+        caps.sizes[0] = LsSize { native: 1, ..own(2560, 1440) };
+        caps.sizes[1] = LsSize { picture_w: 6256, picture_h: 1760, ..own(7680, 2160) };
+        let closed = |v: i64| output_closed_text(&r, v, 0, &caps);
+        assert_eq!(closed(1), Some(json!({ "key": "%ux%u (%s)", "vars": [2560, 1440, "16:9"] })));
+        assert_eq!(closed(2), Some(json!({ "key": "%ux%u (%s)", "vars": [6256, 1760, "32:9"] })));
+        // (the run's Output known, a 3440x1440 monitor: 1920x1080 with the monitor's shape is the picture drawn)
+        caps.sizes[0] = LsSize { native: 1, ..own(1920, 1080) };
+        let closed_at = |ultrawide: i64| output_closed_text(&r, 1, ultrawide, &caps);
+        let screen = Some((3440, 1440));
+        let start = crate::services::output::Start { ultrawide: true, size: (1920, 1080), ..Default::default() };
+        let screens =
+            crate::services::output::Screens { modes: vec![(1920, 1080), (3440, 1440)], window: screen, main: screen };
+        crate::services::devices::set_output_for_tests(Some(crate::services::output::Output::new(start, screens)));
+        assert_eq!(closed_at(1), Some(json!({ "key": "%ux%u (%s)", "vars": [2584, 1080, "21:9"] })), "widened");
+        assert_eq!(closed_at(0), Some(json!({ "key": "%ux%u (%s)", "vars": [1920, 1080, "16:9"] })), "the game's 16:9");
+        // (a saved Custom 16:9 size with the monitor's shape: the picture drawn; its field keeps 1600x904)
+        caps.sizes[2] = LsSize { custom: 1, ..own(1600, 904) };
+        let custom_at = |ultrawide: i64| output_closed_text(&r, 3, ultrawide, &caps);
+        assert_eq!(custom_at(1), Some(json!({ "key": "%ux%u (%s)", "vars": [2160, 904, "21:9"] })), "Custom, widened");
+        assert_eq!(custom_at(0), None, "Custom at the game's 16:9: the list's Custom");
+        // (a headset following a 1296x1440 display: 2560x1440 with the monitor's shape the eye's 1296x1440, with the
+        //  game's 16:9 picked while running the size itself, the picture the next start draws (BeanBot F19))
+        let eye = Some((1296, 1440));
+        let start =
+            crate::services::output::Start { headset: true, ultrawide: true, size: (2560, 1440), ..Default::default() };
+        let screens = crate::services::output::Screens { modes: vec![(2560, 1440)], window: eye, main: eye };
+        let o = crate::services::output::Output::new(start, screens);
+        let mut caps = LsCapabilities::default();
+        o.capabilities(&mut caps);
+        let at = caps.sizes().iter().position(|z| (z.w, z.h) == (2560, 1440)).expect("2560x1440 listed");
+        crate::services::devices::set_output_for_tests(Some(o));
+        let value = 1 + i64::try_from(at).unwrap();
+        let eye_at = |ultrawide: i64| output_closed_text(&r, value, ultrawide, &caps);
+        assert_eq!(eye_at(1), Some(json!({ "key": "%ux%u (%s)", "vars": [1296, 1440, "9:10"] })), "the eye");
+        assert_eq!(eye_at(0), Some(json!({ "key": "%ux%u (Game's)", "vars": [2560, 1440] })), "the game's 16:9");
+        crate::services::devices::set_output_for_tests(None);
     }
 
     /// [`pickable`] with these capabilities.
@@ -2945,9 +3092,9 @@ mod tests {
             .expect("value");
         let asked_res = link::fake_capabilities_asked();
         let list = out.as_array().expect("array");
-        assert_eq!(list[1], "1280x720");
-        assert_eq!(list[2], "1920x1080 (Native)");
-        assert_eq!(list[3], "2560x1440");
+        assert_eq!(list[1], "1280x720 (16:9)");
+        assert_eq!(list[2], "1920x1080 (16:9, Native)");
+        assert_eq!(list[3], "2560x1440 (Game's)");
         assert!(asked_res <= 1, "expected <= 1 capabilities() call for 4 choicesFrom values, got {asked_res}");
 
         // decls() caches per (mod_id, generation, keys, pages) and invalidates when generation moves on.

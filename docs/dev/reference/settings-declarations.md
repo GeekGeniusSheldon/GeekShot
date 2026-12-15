@@ -83,8 +83,10 @@ recording page's buttons (`api::services::recordings`).
 | `flags` | `restart`, `presetExempt`, `stopsAtEnds`, `wraps`, `commitOnRelease` (set when the drag ends), `hints`, `game` (not an area mod's) |
 
 A row's state (`rows`) is its value, `shown` (its own rule and what this PC can run), its value's text, its hint (a
-restart waiting, why an upscaler cannot run here) and `locked`, why it is locked: a locked row is drawn disabled and its
-`set` rejects with `locked`.
+restart waiting, why an upscaler cannot run here) and `locked`, why it is locked: a locked row is drawn disabled. Its
+`set` rejects with `locked` when its mod locked the row (`settings.setLocked`, a native mod's `native_set_locked`); a
+lock of its declaration's `lockedWhen` only draws it so, and a `set` still takes (the Aspect ratio under the Handheld
+profile: its saved value stays the player's while the profile draws the game's 16:9).
 
 **A binding.** A control's inputs: two of the gamepad's (slots 0 and 1), two keys (2 and 3) and its toggle (4).
 `binding(key)` reads them from the host (`host_sys::bindings`). An input another control uses is never taken silently:
@@ -153,9 +155,9 @@ An expression: whole numbers, strings in quotes, names, `( )`, `!`, unary `-`, `
 - `render.w`, `render.h`: the 3D's size at Render resolution value `value` under the Upscaler now, at the picture shown, as
   the renderer draws it (`LsRendererStatus.render_size`, `gpu/vk/upscaler_rows.h` `render_size`); 0 at Auto, whose size moves as it runs;
 - the computed facts, each with the names it reads (`settings::facts::COMPUTED`): `fg.running` (Frame generation as it
-  runs while a change waits for a restart), `dlss.envPresetLetter`, `aspect.compare` and `output.compare` (a listed shape
-  or size against 16:9 or the screen), `dlss5.preset`, `dlss5.noCustom`, `simTurf.preset`, and the text fact
-  `upscalers.whyLine` (the row's own line with why DLSS, FSR 4 and XeSS are not offered).
+  runs while a change waits for a restart), `dlss.envPresetLetter`, `aspect.compare` (the monitor's shape against 16:9)
+  and `output.compare` (a listed size against 16:9 or the screen), `dlss5.preset`, `dlss5.noCustom`, `simTurf.preset`,
+  and the text fact `upscalers.whyLine` (the row's own line with why DLSS, FSR 4 and XeSS are not offered).
 
 What stays code: a binding's inputs (by its kind), a device list's missing device (by its `choicesFrom`), the Play
 recording rows (`services::recordings`), and the computed facts above.

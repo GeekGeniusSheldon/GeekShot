@@ -28,6 +28,8 @@ hos-sync.workspace = true
 renhdrum.workspace = true
 # (the audio renderer's mixing loops, which host/nn_audio.c calls: host/audio_dsp.h)
 hos-audio-dsp.workspace = true
+# (the widescreen picture's size, which host/nn_applet.c, hos_main.c and rx_backend.c call: host/hos_wide_size.h)
+wide-size.workspace = true
 
 [lints]
 workspace = true

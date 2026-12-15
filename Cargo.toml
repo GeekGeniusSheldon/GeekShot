@@ -40,6 +40,7 @@ members = [
     "game/crates/occ-raster",
     "game/crates/hos-sync",
     "game/crates/hos-audio-dsp",
+    "game/crates/wide-size",
     "game/crates/site-table",
     "game/crates/game-sites",
     "game/crates/schema",
@@ -132,6 +133,8 @@ occ-raster = { path = "game/crates/occ-raster" }
 hos-sync = { path = "game/crates/hos-sync" }
 # (the audio renderer's mixing loops, which host/nn_audio.c calls: HOS_NATIVE_AUDIO_DSP)
 hos-audio-dsp = { path = "game/crates/hos-audio-dsp" }
+# (the widescreen picture's size, once: host/hos_wide_size.h's C, the widescreen mod and the menu's Output resolution)
+wide-size = { path = "game/crates/wide-size" }
 game-sites = { path = "game/crates/game-sites" }
 schema = { path = "game/crates/schema" }
 content = { path = "game/crates/content" }

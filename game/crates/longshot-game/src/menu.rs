@@ -582,12 +582,16 @@ mod tests {
             // SAFETY: test: the built list owns what its pointers point at.
             unsafe { core::ffi::CStr::from_ptr(*b.rows[0].choices.add(i)) }.to_str().unwrap().to_owned()
         };
-        assert_eq!((text(0), text(1), text(2)), ("Game's (2048x1152)".into(), "1280x720".into(), "1920x1080".into()));
+        // (each size with its shape, as the Insert menu names it)
+        assert_eq!(
+            (text(0), text(1), text(2)),
+            ("Game's (2048x1152)".into(), "1280x720 (16:9)".into(), "1920x1080 (16:9)".into())
+        );
         // (and its value's text, the bridge's row's text: a listed size by its own)
         fake_set(Some(caps), None);
         let said = text_of(&b.from[0], 2);
         fake_set(None, None);
-        assert_eq!(said, "1920x1080");
+        assert_eq!(said, "1920x1080 (16:9)");
     }
 
     #[test]

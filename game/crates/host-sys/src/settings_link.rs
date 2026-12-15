@@ -270,8 +270,8 @@ impl LsCapabilities {
         names(&self.mics, self.n_mics)
     }
 
-    /// The Aspect ratio's values, each `(shape, the monitor's own)`: a shape `"21:9"`, `""` the monitor's when its own
-    /// is not known.
+    /// The Aspect ratio's value past its Game's 16:9, `(shape, the monitor's own)`: the shape of the monitor the host
+    /// widened to, `"21:9"`, `""` where it is not known.
     #[must_use]
     pub fn aspects(&self) -> Vec<(String, bool)> {
         list(&self.aspects, self.n_aspects)

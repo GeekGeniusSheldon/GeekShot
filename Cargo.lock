@@ -140,6 +140,7 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
  "ts-transform",
+ "wide-size",
 ]
 
 [[package]]
@@ -3353,6 +3354,7 @@ dependencies = [
  "sysmod-widescreen",
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
+ "wide-size",
 ]
 
 [[package]]
@@ -3380,6 +3382,7 @@ dependencies = [
  "hos-sync",
  "longshot-game",
  "renhdrum",
+ "wide-size",
 ]
 
 [[package]]
@@ -6764,6 +6767,7 @@ dependencies = [
  "guest",
  "host-sys",
  "thiserror 2.0.21",
+ "wide-size",
 ]
 
 [[package]]
@@ -7774,6 +7778,10 @@ dependencies = [
  "raw-window-handle",
  "static_assertions",
 ]
+
+[[package]]
+name = "wide-size"
+version = "0.1.0"
 
 [[package]]
 name = "winapi-util"

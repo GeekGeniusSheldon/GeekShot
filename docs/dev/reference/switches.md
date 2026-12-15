@@ -395,7 +395,7 @@ took each one's place).
 |---|---|
 | `HOS_FULLSCREEN=0/1` | Fullscreen |
 | `HOS_FULLSCREEN_FRAMED=0` | Windows: the plain borderless fullscreen window. On by default, the fullscreen window keeps its caption's style bits with no frame area: the same picture and the same flips; for AMD's Windows driver, which rested the GPU's clock under the plain fullscreen window ([`host/fullscreen_style.h`](../../../host/fullscreen_style.h)) |
-| `HOS_ASPECT=<ratio>`, `HOS_HANDHELD=1` | Aspect ratio, handheld profile |
+| `HOS_ASPECT=<ratio>` (2.3889 or 21:9), `HOS_HANDHELD=1` | Aspect ratio, handheld profile |
 | `HOS_FPS_MAX=<30, 45 or 61..1000>` | Game frame rate cap |
 | `RX_VK_DEVICE=<n>` | GPU device (the index of `vk: device <n>` in the log) |
 | `RX_VK_DLSS=0/1/2`, `RX_VK_FSR4=0/1/2`, `RX_VK_XESS=0/1/2`, `RX_VK_FSR=0/1` | Upscaler: `0` never, `1` the upscaler, `2` its native AA |

@@ -1,5 +1,5 @@
-//! The picture's size and shape for the screen (the widescreen part of `host/hos_main.c`'s boot, over
-//! [`crate::wide`]'s size math), and the values every widescreen site reads (`hos_wide_out`,
+//! The picture's size and shape for the screen (the widescreen part of `host/hos_main.c`'s boot, over `wide_size`'s
+//! exact sizes, the host's and the Insert menu's too), and the values every widescreen site reads (`hos_wide_out`,
 //! `hos_wide_scene`, `hos_wide_ratio`, `hos_wide_squeeze`, `hos_wide_margin`, `hos_wide_keep_mask`).
 //!
 //! The host decides the shape the screen asks for (the monitor's, `HOS_ASPECT`, the Aspect ratio row: `game-core`'s
@@ -14,7 +14,9 @@
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use crate::wide::{narrower, output_own_shape, size_words, wide_clamp, wide_picture};
+use wide_size::Ratio;
+
+use crate::wide::size_words;
 
 /// 16:9, the game's shape.
 pub const SIXTEEN_NINE: f64 = 16.0 / 9.0;
@@ -44,25 +46,20 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// The picture for a screen of ratio `want` (0: none known), at an Output resolution of `output` and at most
-    /// `max_px` pixels (`game-core`'s `wide_max_px`): `None` for 16:9 (within 1%), the game's own picture. An output of a
-    /// shape of its own (21:9, 16:10, 4:3, a 32:9 surround) asks for that shape, over `want`, and keeps its own size
-    /// when the game accepts it (7680 x 2160: [`wide_picture`]) unless `max_set`, an explicit `HOS_WIDE_MAX_PX`. For a
-    /// `headset` (the VR Headset row, as the run started) the picture may be narrower than 5:4, down to 3:4: an eye's
-    /// shape ([`wide_clamp`]).
+    /// The picture for a screen of shape `want` ([`Ratio::NONE`]: none known), at an Output resolution of `output` and
+    /// at most `max_px` pixels (`wide_size::max_pixels`): `None` for 16:9 (within 1%), the game's own picture. An
+    /// output of a shape of its own (21:9, 16:10, 4:3, a 32:9 surround) asks for that shape, over `want`, and keeps its
+    /// own size when the game accepts it (7680 x 2160: `wide_size::wide_picture`) unless `max_set`, an explicit
+    /// `HOS_WIDE_MAX_PX`. A screen narrower than 16:9 too, 16:10 to 5:4: the picture keeps the game's height and is
+    /// narrower (taller at the smallest outputs, 640 wide at least: 640 x 512 from 640 x 360 at 5:4), the cameras take its ratio, and the HUD fills its width instead of a middle 16:9 wider than the
+    /// screen. For a `headset` (the VR Headset row, as the run started) the picture may be narrower than 5:4, down to
+    /// 3:4, square or taller too: an eye's shape (`wide_size::Ratio::clamp_for`). The sizes are `wide_size`'s, exact:
+    /// the menu's Output resolution says the same.
     #[must_use]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "casts of positive sizes")]
-    pub fn for_screen(want: f64, output: (u32, u32), max_px: f64, max_set: bool, headset: bool) -> Option<Picture> {
-        let (output_w, output_h) = output;
-        let want = if output_own_shape(output_w, output_h) { f64::from(output_w) / f64::from(output_h) } else { want };
-        // (a screen narrower than 16:9 too, 16:10 to 5:4 (a headset's eye, to 3:4): the picture keeps the game's height
-        // and is narrower, the cameras take its ratio, and the HUD fills its width instead of a middle 16:9 wider than
-        // the screen)
-        if !(want > SIXTEEN_NINE * 1.01 || narrower(want, headset)) {
-            return None;
-        }
-        let (ow, oh) = wide_picture(output_w, output_h, wide_clamp(want, headset), max_px, max_set);
-        let scene = ((f64::from(ow) * 0.75 / 8.0 + 0.5) as u32 * 8, oh * 3 / 4);
+    #[allow(clippy::cast_possible_truncation, reason = "a picture's ratio and shares for the cameras: floats")]
+    pub fn for_screen(want: Ratio, output: (u32, u32), max_px: u64, max_set: bool, headset: bool) -> Option<Picture> {
+        let (ow, oh) = wide_size::picture(want, output, max_px, max_set, headset)?;
+        let scene = wide_size::scene((ow, oh));
         let shape = f64::from(ow) / f64::from(oh);
         let squeeze = (SIXTEEN_NINE / shape).min(1.0) as f32;
         Some(Picture { out: (ow, oh), scene, ratio: ow as f32 / oh as f32, squeeze, margin: (1.0 - squeeze) / 2.0 })
@@ -212,17 +209,17 @@ pub fn present_mask(renderer: u32, forced: Option<u32>, ratio: f32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wide::WIDE_MAX_PX;
+    use wide_size::WIDE_MAX_PX;
 
     #[test]
     fn a_16_9_screen_has_the_games_picture() {
-        assert_eq!(Picture::for_screen(16.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false, false), None);
-        assert_eq!(Picture::for_screen(0.0, (2560, 1440), WIDE_MAX_PX, false, false), None, "no screen known");
+        assert_eq!(Picture::for_screen(Ratio::GAME, (2560, 1440), WIDE_MAX_PX, false, false), None);
+        assert_eq!(Picture::for_screen(Ratio::NONE, (2560, 1440), WIDE_MAX_PX, false, false), None, "no screen known");
     }
 
     #[test]
     fn an_ultrawide_screen_keeps_the_height() {
-        let p = Picture::for_screen(21.0 / 9.0, (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
+        let p = Picture::for_screen(Ratio::new(21, 9), (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (3360, 1440));
         assert_eq!(p.scene, (2520, 1080));
         assert!((p.ratio - 3360.0 / 1440.0).abs() < 1e-6);
@@ -236,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_narrower_screen_uses_the_whole_width() {
-        let p = Picture::for_screen(4.0 / 3.0, (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
+        let p = Picture::for_screen(Ratio::new(4, 3), (2560, 1440), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (1920, 1440));
         assert_eq!(p.scene, (1440, 1080));
         assert_eq!((p.squeeze, p.margin), (1.0, 0.0));
@@ -244,7 +241,7 @@ mod tests {
 
     #[test]
     fn an_output_of_its_own_shape_asks_for_it() {
-        let p = Picture::for_screen(16.0 / 9.0, (2560, 1600), WIDE_MAX_PX, false, false).unwrap();
+        let p = Picture::for_screen(Ratio::GAME, (2560, 1600), WIDE_MAX_PX, false, false).unwrap();
         assert_eq!(p.out, (2560, 1600), "16:10 at the output's height");
         assert_eq!(p.scene, (1920, 1200));
     }
@@ -265,9 +262,9 @@ mod tests {
         )
     }
 
-    /// The screen's ratio as the host's start hands it over: a float (host/hos_main.c's `want`), widened.
-    fn screen(want: &str) -> f64 {
-        f64::from(want.parse::<f32>().unwrap())
+    /// The screen's shape as the host's start hands it over: `HOS_ASPECT`'s text, two whole numbers.
+    fn text(want: &str) -> Ratio {
+        Ratio::parse(want).unwrap_or(Ratio::NONE)
     }
 
     // (`the_shapes_of_every_screen` holds this table to its cases: the host's C compiled them before the math moved
@@ -298,7 +295,7 @@ mod tests {
             ("5.333333", 2160, "7680x1440 5760x1080 5.3333 0.3333 0.3333"),
         ];
         for (want, height, expect) in cases {
-            let got = shape(Picture::for_screen(screen(want), (height * 16 / 9, height), WIDE_MAX_PX, false, false));
+            let got = shape(Picture::for_screen(text(want), (height * 16 / 9, height), WIDE_MAX_PX, false, false));
             assert_eq!(got, expect, "ratio {want} at {height}");
         }
         // (an output of a 48:9 shape of its own: a surround, whatever the screen says)
@@ -309,12 +306,12 @@ mod tests {
             (7680, 2160, "7680x2160 5760x1620 3.5556 0.5000 0.2500"),
         ];
         for (width, height, expect) in surrounds {
-            let got = shape(Picture::for_screen(screen("1.7778"), (width, height), WIDE_MAX_PX, false, false));
+            let got = shape(Picture::for_screen(text("1.7778"), (width, height), WIDE_MAX_PX, false, false));
             assert_eq!(got, expect, "explicit surround {width}x{height}");
         }
         // (HOS_WIDE_MAX_PX at 3840 x 2160's pixels, the cap before: 21:9 at the 4K output below native, and 48:9 at
         // 1440 at its aligned 6528 x 1224)
-        let old_cap = crate::wide::wide_max_px(Some("8294400"));
+        let old_cap = wide_size::max_pixels(Some("8294400"));
         let capped = [
             ("2.3704", (3840, 2160), "4416x1864 3312x1398 2.3691 0.7504 0.1248"),
             ("5.333333", (2560, 1440), "6528x1224 4896x918 5.3333 0.3333 0.3333"),
@@ -322,7 +319,7 @@ mod tests {
             ("1.7778", (7680, 1440), "6528x1224 4896x918 5.3333 0.3333 0.3333"),
         ];
         for (want, output, expect) in capped {
-            let got = shape(Picture::for_screen(screen(want), output, old_cap, true, false));
+            let got = shape(Picture::for_screen(text(want), output, old_cap, true, false));
             assert_eq!(got, expect, "HOS_WIDE_MAX_PX=8294400, ratio {want} at {output:?}");
         }
     }
@@ -339,7 +336,7 @@ mod tests {
             // (a 1.1 screen: 5:4 for a screen, its own shape for a headset)
             ("1.1", "1800x1440 1352x1080 1.2500 1.0000 0.0000", "1584x1440 1192x1080 1.1000 1.0000 0.0000"),
         ] {
-            let at = |headset| shape(Picture::for_screen(screen(want), (2560, 1440), WIDE_MAX_PX, false, headset));
+            let at = |headset| shape(Picture::for_screen(text(want), (2560, 1440), WIDE_MAX_PX, false, headset));
             assert_eq!(at(false), flat, "a screen of {want}");
             assert_eq!(at(true), headset, "a headset of {want}");
         }
@@ -348,8 +345,8 @@ mod tests {
             for height in [1080, 1440, 2160] {
                 let output = (height * 16 / 9, height);
                 assert_eq!(
-                    Picture::for_screen(screen(want), output, WIDE_MAX_PX, false, true),
-                    Picture::for_screen(screen(want), output, WIDE_MAX_PX, false, false),
+                    Picture::for_screen(text(want), output, WIDE_MAX_PX, false, true),
+                    Picture::for_screen(text(want), output, WIDE_MAX_PX, false, false),
                     "ratio {want} at {height}"
                 );
             }

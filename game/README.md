@@ -94,6 +94,7 @@ where things are.
 | `crates/occ-raster` | The software occlusion rasterizer and Hi-Z pyramid (f_808226e0) on host code (`HOS_NATIVE_OCC_RASTER`): an AVX2 / scalar kernel that gives the game's bits, and the hook on the `occ.raster` site |
 | `crates/hos-sync` | nn::os's mutexes, condition variables, events, semaphores and reader/writer locks on host code (`HOS_NATIVE_SYNC_FAST`): their objects, the lookup by guest address and the waits, which `host/nn_os_sync.c` calls (`host/nn_os_sync_native.h`); linked by `longshot-rs`, not by the game side |
 | `crates/hos-audio-dsp` | The audio renderer's mixing loops on host code (`HOS_NATIVE_AUDIO_DSP`): the kernels `host/nn_audio.c` calls (`host/audio_dsp.h`), each giving its C loop's bits |
+| `crates/wide-size` | The widescreen picture's size, exact and once: the host's C (`host/hos_wide_size.h`, linked by `longshot-rs`), the widescreen mod and the Insert menu's Output resolution take their sizes from it |
 | `crates/content` | What mods add to the game's files: RomFS layers, texts, packs, patches |
 | `crates/api` | The mod API: services, permissions, the undo journal, storage, settings, the loader |
 | `crates/script` | Script mods: QuickJS-ng, budgets, TypeScript |

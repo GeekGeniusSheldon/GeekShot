@@ -406,9 +406,10 @@ pub fn preview(a: &J) -> Result<J, String> {
     Ok(J::Null)
 }
 
-/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...] })`: what this PC can run, as
-/// the renderer's capabilities say it: each output size, the picture it makes, and whether it is the monitor's own or
-/// Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet).
+/// `game.menu.caps({ sizes?: [[w, h, pictureW?, pictureH?, "native" | "custom"?], ...], aspect?: "21:9",
+/// shapes?: ["4:3", ...] })`: what this PC can run, as the renderer's capabilities say it: each output size, the
+/// picture it makes, and whether it is the monitor's own or Custom (`[0, 0, 0, 0, "custom"]`: Custom with no size yet);
+/// the monitor's shape, the Aspect ratio's value 1 (`""` not known), and the other shapes it offers, 2 on.
 pub fn caps(a: &J) -> Result<J, String> {
     bump();
     let mut c = host_sys::settings_link::LsCapabilities::default();
@@ -425,6 +426,16 @@ pub fn caps(a: &J) -> Result<J, String> {
             ..Default::default()
         };
         c.n_sizes = u16::try_from(i + 1).unwrap_or(u16::MAX);
+    }
+    if let Some(shape) = a.get("aspect").and_then(J::as_str) {
+        let shapes = a.get("shapes").and_then(J::as_array).into_iter().flatten().filter_map(J::as_str);
+        let mut n = 0;
+        for (field, name) in c.aspects.iter_mut().zip(std::iter::once(shape).chain(shapes)) {
+            let at = name.len().min(field.len() - 1);
+            field[..at].copy_from_slice(&name.as_bytes()[..at]);
+            n += 1;
+        }
+        (c.n_aspects, c.aspect_monitors) = (n, 1);
     }
     host_sys::settings_link::fake_set(Some(c), host_sys::settings_link::status());
     Ok(J::Null)

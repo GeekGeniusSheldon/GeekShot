@@ -10,6 +10,8 @@ build = "build.rs"
 
 [dependencies]
 named-enum.workspace = true
+# (the widescreen picture's size, exact, as the host's start works it out: the Output resolution's pictures)
+wide-size.workspace = true
 guest = { workspace = true, optional = true }
 host-sys = { workspace = true, optional = true }
 game-core = { workspace = true, optional = true }

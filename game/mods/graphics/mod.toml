@@ -392,21 +392,34 @@ place = { tab = "graphics", section = "more", after = "gpu_device" }
 [[settings]]
 id = "ultrawide"
 hintWhen = [
-  { when = "value >= 2 && aspect.compare == 1", text = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
-  { when = "value >= 2 && aspect.compare == 2", text = "Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9." },
-  { when = "value >= 2 && aspect.compare == 3", text = "Narrower than 16:9: the camera sees more above and below. The HUD fills the width." },
-  { when = "value >= 2 && aspect.compare == 4", text = "The game's own shape." },
+  { when = "value == 1 && aspect.compare == 2", text = "Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9." },
+  { when = "value == 1 && aspect.compare == 3", text = "Narrower than 16:9: the camera sees more above and below. The HUD fills the width." },
+  { when = "value >= 2", text = "This shape at the same height: the Output resolution moves to a size of it, the picture that size's shape." },
+]
+# (the monitor's shape names Monitor's shape where it is known, "21:9 (monitor's)": settings_host.rs choices_of_in;
+# the other shapes of the Output resolution's sizes follow it, 2 on (choicesFrom "aspects", api services/output.rs
+# aspect_shapes). It and the Output resolution move each other, one picture: game/crates/api/src/settings/service.rs
+# pair_follows; an Output resolution of a shape of its own shows that shape (service.rs options_value). Locked where
+# something else chooses, first match: the environment's, the Handheld profile's; textWhen shows the picture drawn, the
+# menu's rows.tsx valueText)
+lockedWhen = [
+  { when = "env.HOS_ASPECT", text = "%s is set: it chooses for this run.", vars = ["'HOS_ASPECT'"] },
+  { when = "handheld_profile != 0", text = "The Handheld profile uses the game's 16:9." },
+]
+textWhen = [
+  { when = "env.HOS_ASPECT" },
+  { when = "handheld_profile != 0", text = "Game's 16:9" },
 ]
 type = "choice"
 options = [
   { label = "Game's 16:9", hint = "The game's own shape." },
   { label = "Monitor's shape", hint = "Your monitor's own shape: the picture fills it. The HUD keeps its 16:9 shape in the middle." },
 ]
-default = 1
 choicesFrom = "aspects"
+default = 1
 codec = "aspect"
 label = "Aspect ratio"
-help = "The picture's shape: your monitor's own (the default: wider on an ultrawide, narrower on 4:3 or 16:10), the game's 16:9, or another your screen has. The Output resolution lists that shape's sizes. Applies after a restart."
+help = "The picture's shape: your monitor's own (the default: wider on an ultrawide, narrower on 4:3 or 16:10), the game's 16:9, or another shape of the Output resolution's sizes. Each moves the Output resolution to a size of that shape at the same height (4:3 from 1920x1080: 1440x1080). The Handheld profile draws the game's 16:9. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -425,12 +438,12 @@ hintWhen = [
 ]
 type = "choice"
 options = [
-  { label = "2048x1152 (Original)", hint = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
+  { label = "2048x1152 (16:9)", hint = "The game's own reduced size, 80% of its 2560x1440: lighter on the GPU." },
 ]
 choicesFrom = "outputSizes"
 codec = "size"
 label = "Output resolution"
-help = "The game's whole frame, HUD included, before it is scaled to the window. Docked only. On supported Windows setups, 1024x576 can be previewed from 1280x720. Other changes apply after a restart."
+help = "The game's whole frame, HUD included, before it is scaled to the window, each size with its picture's shape. A size that is not 16:9 draws its own shape, whatever the Aspect ratio. Docked only. On supported Windows setups, 1024x576 can be previewed from 1280x720. Other changes apply after a restart."
 store = "options"
 restart = true
 presetExempt = true

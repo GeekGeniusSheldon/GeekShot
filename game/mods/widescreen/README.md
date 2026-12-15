@@ -34,8 +34,8 @@ more above and below. The mod gives the cameras the picture's ratio at its sites
 (`game_core::camera::lens::set_picture`), which opens the angle on a narrower picture. The rule is Metal Goose Solid's.
 
 A picture stops at 5:4 and needs a shape wider than square. With the VR Headset row on as the run starts, it may be
-narrower, to 3:4: an eye is about square (`wide.rs`'s `wide_clamp` and `narrower`, and their C twin in
-`host/hos_wide_size.h`). Every shape from 5:4 up is the same either way.
+narrower, to 3:4: an eye is about square (`game/crates/wide-size`'s `Ratio::clamp_for` and `Ratio::shaped_for`, which
+the host's C takes too). Every shape from 5:4 up is the same either way.
 
 ## API and permissions
 

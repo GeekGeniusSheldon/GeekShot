@@ -17,3 +17,6 @@ pub use hos_sync;
 pub use longshot_game;
 /// RenHDrum (third_party/renhdrum): its `renhdrum_*` C ABI, which host/rumble_renhdrum.c calls.
 pub use renhdrum;
+/// The widescreen picture's size (game/crates/wide-size): its `hos_output_*` and `hos_wide_*` C ABI, which
+/// host/nn_applet.c, host/hos_main.c and host/rx_backend.c call (host/hos_wide_size.h).
+pub use wide_size;

@@ -1,0 +1,11 @@
+[package]
+name = "wide-size"
+description = "The widescreen picture's size, once: the host (its C ABI), the widescreen system mod and the Insert menu's Output resolution all take it from here, in exact integer arithmetic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true

@@ -386,7 +386,27 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
             let text = crate::reshade::canonical(&options.line(&s.id)?);
             J::from(crate::reshade::installed().value_of(&text)?)
         }
-        Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
+        // (the Aspect ratio: 0 the game's 16:9, 1 the monitor's shape, as saved; a line past 1 (a shape chosen, or one
+        // of the list #2822 offered) is the monitor's shape, as the host and the widescreen mod read it
+        // (`ultrawide != 0`). An Output resolution of a shape of its own shows that shape, 2 on, whatever the line
+        // says: the picture is that size's (services::output::Output::aspect_value; before the run's Output is made,
+        // as in the fake game, by the capabilities' shapes: caps_aspect_value)
+        Codec::Aspect if choice => {
+            use crate::services::{devices, output};
+            let size = options.line("output_res").map(|t| output::line_size(&t));
+            let shown = size.and_then(|z| {
+                if devices::output_made() {
+                    devices::aspect_value(z)
+                } else {
+                    output::caps_aspect_value(&host_sys::settings_link::capabilities()?, z)
+                }
+            });
+            match shown {
+                Some(shape) => J::from(shape),
+                None => J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?.min(1)),
+            }
+        }
+        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
         // (the game's language by its code, its place in the row's list: 0, Auto, none chosen or one no mod on adds)
@@ -418,7 +438,7 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
 
 /// Custom output size's text as `output_res`'s line, as its field took it: empty the game's own (`0x0`); else the
 /// width, an x and the height, each rounded down to a multiple of 8, a size the game can draw (at least 640x360, at
-/// most 7680x2160's pixels, from 5:4 to 48:9 in shape: `host/hos_wide_size.h` `hos_output_size_valid`).
+/// most 7680x2160's pixels, from 5:4 to 48:9 in shape: `wide_size::output_size_valid`, the host's check).
 pub fn output_text_line(text: &str) -> Result<String, String> {
     let t = text.trim();
     if t.is_empty() {
@@ -429,10 +449,7 @@ pub fn output_text_line(text: &str) -> Result<String, String> {
         .and_then(|(w, h)| Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?)));
     let Some((w, h)) = parsed else { return Err("Type the width, an x, then the height: 3440x1440.".into()) };
     let (w, h) = (w & !7, h & !7);
-    let pixels = u64::from(w) * u64::from(h);
-    // (5:4 <= w/h <= 48:9, in whole numbers: 4w >= 5h... w*4 >= h*5 and w*9 <= h*48)
-    let shaped = u64::from(w) * 4 >= u64::from(h) * 5 && u64::from(w) * 9 <= u64::from(h) * 48;
-    if w < 640 || h < 360 || pixels > 7680 * 2160 || !shaped {
+    if !wide_size::output_size_valid((w, h)) {
         return Err(
             "Not a size the game can draw: at least 640x360, at most 7680x2160's pixels, from 5:4 to 48:9 in shape."
                 .into(),
@@ -502,7 +519,18 @@ fn options_lines(
             let text = crate::reshade::installed().text_of(index()).ok_or("not one of the presets installed")?;
             vec![(s.id.clone(), text)]
         }
-        Codec::Int | Codec::Aspect | Codec::Mic | Codec::Gpu if choice => {
+        // (the Aspect ratio's value as it is: past 1 a shape (the capabilities' `aspects` past the monitor's), which
+        // moves the Output resolution to a size of it (settings::service pair_follows) and reads as the monitor's
+        // shape to the host, the picture that size's own shape whatever this line says)
+        Codec::Aspect if choice => {
+            let caps = sampled.cloned().or_else(host_sys::settings_link::capabilities);
+            let shapes = caps.map_or(0, |c| c.aspects().iter().filter(|(_, own)| !own).count());
+            if !(0..=i64::try_from(shapes).unwrap_or(0) + 1).contains(&index()) {
+                return Err("not one of the Aspect ratio's shapes".into());
+            }
+            vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
+        }
+        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
             // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
             let caps = || sampled.cloned().or_else(host_sys::settings_link::capabilities);
@@ -1581,6 +1609,86 @@ impl Settings {
         self.fire_with(main, storage, || running.to_vec())
     }
 
+    /// The Aspect ratio and the Output resolution kept one picture (`services::output`): the player's change of one
+    /// (`key`, from the menu, its Reset or the control bridge alike) moves the other, as the player's change too. The
+    /// Aspect ratio moves the Output resolution to the same height at its shape (the game's 16:9, the monitor's, or
+    /// another: 4:3 from 1920x1080 is 1440x1080; typed as Custom's where the list has no such size; the game's own
+    /// 2048x1152 back by its own value; a shape with no size the game takes there sets the Aspect ratio back to the
+    /// picture the Output resolution draws); an Output resolution chosen sets the Aspect ratio to the shape it draws (a
+    /// shape of its own shows as itself: `options_value`). Not under the Handheld profile or `HOS_ASPECT`, which choose the picture
+    /// themselves, nor into a row the run sets or its mod locked.
+    fn pair_follows(&mut self, storage: &mut Storage, id: &str, key: &str) {
+        use crate::services::{devices, output};
+        let line = |k: &str| self.options.line(k);
+        if key != "ultrawide" {
+            // (the player's own Output resolution: the way back no longer returns a size they moved from)
+            devices::forget_move();
+        }
+        let handheld = line("handheld_profile").and_then(|t| leading_int(&t)).unwrap_or(0) != 0;
+        if handheld || host_sys::paths::switch("HOS_ASPECT").is_some() {
+            return;
+        }
+        let Some(size) = line("output_res").map(|t| output::line_size(&t)) else { return };
+        let mut moved = None;
+        let (other, value, said) = if key == "ultrawide" {
+            let value = line("ultrawide").and_then(|t| leading_int(&t)).unwrap_or(1);
+            if let Some(to) = devices::aspect_output(size, value) {
+                let said = format!("the Output resolution {}x{} -> {}x{}", size.0, size.1, to.0, to.1);
+                moved = Some((size, to));
+                if to == output::GAME {
+                    ("output_res", J::from(0), said)
+                } else {
+                    ("custom_output_size", J::String(format!("{}x{}", to.0, to.1)), said)
+                }
+            } else {
+                // (no size of that shape the game takes from this one: the Aspect ratio back to the picture drawn,
+                //  the pair as it was)
+                let Some(back) = devices::aspect_kept(size, value) else { return };
+                let said = format!("no size of that shape from {}x{}: the Aspect ratio back to {back}", size.0, size.1);
+                ("ultrawide", J::from(back), said)
+            }
+        } else {
+            // (a 16:9 size on a 16:9 monitor, or one not known, after a shape (`ultrawide=2` on): the line back to the
+            // monitor's shape, the default the row shows, the same picture as the game's 16:9 there)
+            let saved = line("ultrawide").and_then(|t| leading_int(&t)).unwrap_or(1);
+            let Some(monitor) =
+                devices::output_aspect(size).or((saved >= 2 && !output::own_shape(size)).then_some(true))
+            else {
+                return;
+            };
+            let said = format!(
+                "the Aspect ratio -> {}, the picture {}x{} draws",
+                if monitor { "the monitor's shape" } else { "the game's 16:9" },
+                size.0,
+                size.1
+            );
+            ("ultrawide", J::from(i64::from(monitor)), said)
+        };
+        // (Custom's text writes the Output resolution's line: a run's or a mod's lock on that row holds it too, as does
+        // a row's declared "lockedBy")
+        let held = |k: &str| {
+            self.locked_now.contains_key(&(id.to_owned(), k.to_owned()))
+                || self.native_spec(id, k).is_some_and(|(i, n)| self.declared_lock(storage, id, &n.decls[i]).is_some())
+        };
+        if held(other) || (other == "custom_output_size" && held("output_res")) {
+            return;
+        }
+        let Some((i, n)) = self.native_spec(id, other) else { return };
+        let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
+        match self.put_sampled(storage, id, ver, &s, kept, Some(&value), true, None) {
+            Ok(true) => {
+                self.queue(id, other, Source::Player);
+                host_sys::log::info(&format!("menu: the {key} change moves the pair to one picture: {said}"));
+                // (kept only once applied: a held row or a refused change moved nothing to come back from)
+                if let Some((from, to)) = moved {
+                    devices::keep_move(from, to);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => host_sys::log::warn(&format!("menu: {other} could not follow {key}: {}", e.message)),
+        }
+    }
+
     /// [`Settings::fire`], `running` asked for only when there is something to tell (a save's change, a change
     /// queued): a frame with nothing to tell makes no list.
     pub fn fire_with(
@@ -1607,6 +1715,9 @@ impl Settings {
                 Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
                     self.queue(&id, &key, Source::Player);
                     self.menu_dirty = true;
+                    if changed && matches!(key.as_str(), "ultrawide" | "output_res" | "custom_output_size") {
+                        self.pair_follows(storage, &id, &key);
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -2041,6 +2152,112 @@ mod tests {
                 .unwrap()
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A saved Aspect ratio past the monitor's shape (`ultrawide=2` and on: a shape chosen, or one of the list #2822
+    /// offered, which the host and the widescreen mod read as `!= 0`) reads as the monitor's shape, the picture it
+    /// drew, unless the Output resolution is of a shape of its own: then that shape, the picture drawn.
+    #[test]
+    fn a_saved_aspect_ratio_past_the_monitors_shape_reads_as_the_monitors_shape() {
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let spec = man.settings.iter().find(|s| s.id == "ultrawide").expect("the Aspect ratio");
+        for (line, value) in [("0", 0), ("1", 1), ("2", 1), ("4", 1), ("9", 1)] {
+            let opts = MemOptions::with(&[("ultrawide", line)]);
+            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "ultrawide={line}");
+        }
+        // (kept as the host's number in the settings file, as before, not by its two names)
+        assert_eq!(crate::settings::decl::decl_of(spec).choice_names(), None);
+
+        // (the shapes past the two, from the capabilities (the run's Output not made, as here): an Output resolution
+        // of one shows it whatever the line says, 2 on; a 16:9 one or the monitor's shape the line's)
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        for (field, name) in caps.aspects.iter_mut().zip(["21:9", "4:3", "16:10"]) {
+            field[..name.len()].copy_from_slice(name.as_bytes());
+        }
+        (caps.n_aspects, caps.aspect_monitors) = (3, 1);
+        host_sys::settings_link::fake_set(Some(caps.clone()), None);
+        for (size, line, value) in [
+            ("1440x1080", "0", 2),
+            ("1024x768", "1", 2),
+            ("1728x1080", "9", 3),
+            ("2560x1080", "0", 0),
+            ("2560x1080", "3", 1),
+            ("1920x1080", "2", 1),
+        ] {
+            let opts = MemOptions::with(&[("ultrawide", line), ("output_res", size)]);
+            assert_eq!(options_value(&opts, spec), Some(J::from(value)), "{size}, ultrawide={line}");
+        }
+        // (written as it is, up to the last shape the capabilities list)
+        for (v, ok) in [(0, true), (1, true), (2, true), (3, true), (4, false), (-1, false)] {
+            assert_eq!(options_lines(spec, &J::from(v), Some(&caps)).is_ok(), ok, "{v}");
+        }
+        assert_eq!(
+            options_lines(spec, &J::from(3), Some(&caps)).ok(),
+            Some(vec![("ultrawide".to_owned(), "3".to_owned())])
+        );
+        host_sys::settings_link::fake_set(None, None);
+    }
+
+    /// The Aspect ratio and the Output resolution move each other through the menu (`pair_follows`), at a 16:9
+    /// monitor: a shape moves the size to it at the same height and the way back returns it; the monitor's shape picked
+    /// while the line already says so, at a 4:3 size the row shows as 4:3, still moves (the change is the shown
+    /// value's); and a 16:9 size typed after a shape puts the line back to the monitor's shape.
+    #[test]
+    fn the_aspect_ratio_and_the_output_resolution_move_each_other_from_the_menu() {
+        use crate::services::{devices, output};
+        host_sys::fake::reset();
+        let screen = (1920, 1080);
+        let modes = vec![screen, (1440, 1080), (2560, 1080), (1920, 1200), (1280, 1024)];
+        let o = output::Output::new(
+            output::Start { ultrawide: true, ..output::Start::default() },
+            output::Screens { modes, window: Some(screen), main: Some(screen) },
+        );
+        let four_three = 2 + i64::try_from(o.aspect_shapes().iter().position(|s| s == "4:3").expect("4:3")).unwrap();
+        // (the capabilities the host hands the game from it: the row's values to check a write against)
+        let mut caps = host_sys::settings_link::LsCapabilities::default();
+        o.capabilities(&mut caps);
+        host_sys::settings_link::fake_set(Some(caps), None);
+        devices::set_output_for_tests(Some(o));
+        devices::forget_move();
+
+        let path = format!("{}/../../mods/graphics/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man =
+            crate::manifest::parse_toml(&std::fs::read(path).expect("mod.toml"), Reader::System).expect("graphics");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(crate::settings::decl::decl_of).collect();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[("output_res", "1920x1080"), ("ultrawide", "1")]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &decls);
+        s.fire(&main, &mut st, &[]);
+        let mut pick = |key: &str, v: SettingValue| {
+            s.menu().set("system/graphics", key, v);
+            s.fire(&main, &mut st, &[]);
+            (opts.line("output_res").unwrap_or_default(), opts.line("ultrawide").unwrap_or_default())
+        };
+
+        // (4:3 from 1920x1080: 1440x1080, and back with the monitor's shape)
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)), ("1440x1080".into(), four_three.to_string()));
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1920x1080".into(), "1".into()));
+        // (the way back is the size the move came from, kept by the move: 1600x896, not 1592x896, the 16:9 size at
+        // 1192x896's height)
+        opts.set_line("output_res", "1600x896");
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)), ("1192x896".into(), four_three.to_string()));
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1600x896".into(), "1".into()));
+        // (a 4:3 size with the line at 1: the row shows 4:3, so the monitor's shape picked is a change, and moves it)
+        opts.set_line("output_res", "1440x1080");
+        devices::forget_move();
+        assert_eq!(pick("ultrawide", SettingValue::Int(1)), ("1920x1080".into(), "1".into()));
+        // (a shape, then a 16:9 size typed: the line back to the monitor's shape, the row's default here)
+        assert_eq!(pick("ultrawide", SettingValue::Int(four_three)).1, four_three.to_string());
+        assert_eq!(
+            pick("custom_output_size", SettingValue::Text("2560x1440".into())),
+            ("2560x1440".into(), "1".into())
+        );
+        devices::set_output_for_tests(None);
+        host_sys::settings_link::fake_set(None, None);
     }
 
     #[test]

@@ -482,14 +482,15 @@ fn a_list_choices_line_compares_it() {
             Some(Val::Int(if k == "value" { self.0 } else { self.1 }))
         }
     }
-    let shape = |s: &str, own: bool| Rule::first(&d["ultrawide"].hint_when, &V(2, aspect_compare(s, own)));
+    // (the monitor's shape, the row's value 1)
+    let shape = |s: &str| Rule::first(&d["ultrawide"].hint_when, &V(1, aspect_compare(s)));
     assert_eq!(
-        shape("21:9", false),
+        shape("21:9"),
         Some(t("Wider than 16:9: the camera sees more at the sides. The HUD and menus keep the middle 16:9."))
     );
-    assert!(shape("4:3", false).unwrap()["key"].as_str().unwrap().starts_with("Narrower than 16:9"));
-    assert!(shape("32:9", true).unwrap()["key"].as_str().unwrap().starts_with("Your monitor's own shape"));
-    assert_eq!(shape("", false), None);
+    assert!(shape("4:3").unwrap()["key"].as_str().unwrap().starts_with("Narrower than 16:9"));
+    assert_eq!(shape(""), None, "not known: Monitor's shape's own hint");
+    assert_eq!(Rule::first(&d["ultrawide"].hint_when, &V(0, aspect_compare("21:9"))), None, "the game's 16:9: its own");
     let size = |z: &LsSize, n: Option<&LsSize>| Rule::first(&d["output_res"].hint_when, &V(1, output_compare(z, n)));
     let native = LsSize { w: 2560, h: 1440, native: 1, ..LsSize::default() };
     assert!(size(&native, Some(&native)).unwrap()["key"].as_str().unwrap().starts_with("Your screen's own size"));
@@ -575,6 +576,63 @@ fn unavailable_turf_shows_the_original_fallback_and_locks_the_choice() {
     a.caps = Some(LsCapabilities::default());
     assert_eq!(a.ctx(2, |c| Rule::first(&row.text_when, c)), Some(t("Original")));
     assert!(a.ctx(2, |c| Rule::first(&row.locked_when, c)).is_some());
+}
+
+/// The Aspect ratio is locked only where something else chooses the picture: the Handheld profile draws the game's
+/// 16:9. An Output resolution of any shape, on any monitor (a 16:9 one too), leaves the choice to the player: the two
+/// rows move each other (a third shape's size shows that shape, `settings::service`'s `options_value`).
+#[test]
+fn the_aspect_ratio_is_locked_only_where_something_else_chooses_the_picture() {
+    use crate::services::output::{Output, Screens, Start};
+    let d = declared();
+    let row = &d["ultrawide"];
+    let caps = |screen: (u32, u32)| {
+        let start = Start { ultrawide: true, size: (2560, 1440), ..Start::default() };
+        let modes = vec![(3440, 1440), (2560, 1080), (2560, 1440), (1920, 1080), (1024, 768), screen];
+        let o = Output::new(start, Screens { modes, window: Some(screen), main: Some(screen) });
+        let mut c = LsCapabilities::default();
+        o.capabilities(&mut c);
+        c
+    };
+    // (the Output resolution's value of a size: the game's own 0, then the list's)
+    let value_of = |c: &LsCapabilities, size: (u16, u16)| {
+        let at = c.sizes().iter().position(|z| (z.w, z.h) == size).expect("listed");
+        i64::try_from(at).expect("small") + 1
+    };
+    let mut a = At::new();
+    let locked = |a: &At| a.ctx(1, |c| Rule::first(&row.locked_when, c));
+    let shown = |a: &At| a.ctx(1, |c| Rule::first(&row.text_when, c));
+    let wide = caps((3440, 1440));
+    a.settings.insert("output_res", value_of(&wide, (2560, 1440)));
+    a.settings.insert("handheld_profile", 0);
+    a.caps = Some(wide);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "21:9 monitor, 16:9 output: the player's choice");
+    // (the game's own 2048x1152, and a size of the monitor's shape: the rows move each other)
+    for size in [None, Some((2560, 1080)), Some((3440, 1440))] {
+        a.settings.insert("output_res", size.map_or(0, |z| value_of(a.caps.as_ref().expect("caps"), z)));
+        assert_eq!((locked(&a), shown(&a)), (None, None), "{size:?}: the player's choice");
+    }
+    // (a 16:9 size past the widening budget at the monitor's shape: the picture the host draws for it, 5120x2144)
+    a.settings.insert("output_res", value_of(a.caps.as_ref().expect("caps"), (5120, 2880)));
+    assert_eq!(locked(&a), None, "5120x2880 at 21:9 is drawn 5120x2144");
+    a.settings.insert("output_res", value_of(a.caps.as_ref().expect("caps"), (3840, 2160)));
+    assert_eq!(locked(&a), None, "3840x2160 at 21:9 is drawn 5120x2144");
+
+    a.settings.insert("handheld_profile", 1);
+    assert_eq!(locked(&a), Some(t("The Handheld profile uses the game's 16:9.")));
+    assert_eq!(shown(&a), Some(t("Game's 16:9")));
+    a.settings.insert("handheld_profile", 0);
+
+    // (a size of a third shape: the row shows it as its own value and moves the size back, never locked)
+    let four_three = value_of(a.caps.as_ref().expect("caps"), (1024, 768));
+    a.settings.insert("output_res", four_three);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "a 4:3 Output resolution: the player's choice");
+
+    // (a 16:9 monitor: the other shapes are still the player's)
+    let sixteen_nine = caps((1920, 1080));
+    a.settings.insert("output_res", value_of(&sixteen_nine, (1920, 1080)));
+    a.caps = Some(sixteen_nine);
+    assert_eq!((locked(&a), shown(&a)), (None, None), "a 16:9 monitor: the player's choice");
 }
 
 /// Texts of the rows' data no strings file has yet (English until translated): every other sentence the data says is

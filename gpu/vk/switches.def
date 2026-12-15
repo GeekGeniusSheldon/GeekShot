@@ -9,7 +9,7 @@
 // The rows were first written on 2026-11-16 from a reading of each switch's code: where a row and the code disagree, the
 // code is right and the row wants correcting.
 SW(HOS_AB, diag, string, "off: no A/B", "<switch>=<value>[,<seconds>[,<warm-up s>]]: after the warm-up (20 s) the switch alternates every period (3 s) between its normal value and <value>, an A/B within one run; the frame trace gets ab_side (scripts/perf.py ab).")
-SW(HOS_ASPECT, player, float, "the menu's Aspect ratio row (ultrawide=)", "Sets the picture's aspect ratio (e.g. 2.3889) over the options file's Aspect ratio.")
+SW(HOS_ASPECT, player, string, "the menu's Aspect ratio row (ultrawide=)", "Sets the picture's aspect ratio (e.g. 2.3889, or 21:9) over the options file's Aspect ratio; the game's own size (no Output resolution chosen) keeps its 16:9.")
 SW(HOS_AUDIO, kill, bool, "sound device opened", "=0 opens no sound device; the mixer still runs.")
 SW(HOS_AUDIO_DEVICE, player, string, "the saved audio device choice, else the system default", "Names the audio output device for this run, over the menu's saved device choice.")
 SW(HOS_AUDIO_DUMP, diag, string, "no dump", "Writes the mixed output to the named WAV file.")
@@ -269,7 +269,7 @@ SW(HOS_WAKE_LAT, diag, bool, "off", "Every 5 s, per thread: how event and queue 
 SW(HOS_WATCH, diag, string, "off", "Sets CPU data breakpoints on up to 4 guest addresses listed in the named file, when it exists. Needs HOS_SANDBOX=0: the sandbox refuses perf_event_open.")
 SW(HOS_WEB_SPIN_SLEEP, kill, bool, "web build: sleeps use a timed wait, then a short spin", "=1 spins the whole sleep, as before.")
 SW(HOS_WIDE_KEEP, diag, string, "the renderer's keep mask (the Ultrawide menus row)", "A hex mask (bits 0 to 4) forced over the renderer's choice of which menus stay 16:9 on a wide screen; bit 4, the system overlay's screen, then also stands at Extended.")
-SW(HOS_WIDE_MAX_PX, tune, float, "5120 x 2160 pixels (11059200); with it unset, a valid output size already of the picture's shape keeps its own pixels past that (7680 x 2160, 5120 x 2800)", "Sets the most pixels a widescreen picture may take, a native output of the picture's shape too.")
+SW(HOS_WIDE_MAX_PX, tune, float, "5120 x 2160 pixels (11059200); with it unset, a valid output size already of the picture's shape keeps its own pixels past that (7680 x 2160, 5120 x 2880)", "Sets the most pixels a widescreen picture may take, a native output of the picture's shape too; from 1920 x 360's (691200) to 7680 x 2160's (16588800), the pictures the game draws, a value outside them moved to them (logged at the start); under 640 x 360's, the default. Decimal only (a hex value is read as none).")
 SW(HOS_WINDOW_NOACTIVATE, diag, bool, "off: the window opens in front", "=1 opens the window behind the one in front, so test runs do not take the keyboard.")
 SW(HOS_WINDOW_SIZE, tune, string, "1280x720", "Sets the window's client size as WxH (each at least 64).")
 SW(HOS_WINDOW_TITLE, tune, string, "'Longshot'", "The window's title on Linux (SDL).")

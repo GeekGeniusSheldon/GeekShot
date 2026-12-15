@@ -16,6 +16,7 @@ game-core.workspace = true
 game-sites.workspace = true
 guest.workspace = true
 thiserror.workspace = true
+wide-size.workspace = true
 
 # (the tests link the crates the game side is built on with their fake host, as api's do)
 [dev-dependencies]

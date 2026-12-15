@@ -124,7 +124,9 @@ function UpscalerRow({ d, s, style, focus }: RowProps) {
   );
 }
 
-/** The Output resolution row: Custom first, then the most pixels first (the game's `shownOrder`), each picture once by
+/** The Output resolution row: its closed row the game's own short text (`s.text`: the size and its shape, "Native"
+ *  left to the list; the picture drawn for a size the Aspect ratio widens). Custom first, then the most pixels first
+ *  (the game's `shownOrder`), each picture once by
  *  its text (the sizes that make one picture are named alike): the value's entry, else the first of them. Every size
  *  stays a value the game takes. Custom output size's field is drawn under it while the value is Custom, and once
  *  Custom with no size yet (`notPickable`: no value to set, offered all the same) is picked: its field takes the focus,
@@ -166,7 +168,7 @@ function OutputResRow({ d, s, style, focus, custom, customFocus }: RowProps) {
     <>
       <Field label={d.label} style={style}>
         <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
-          options={shownOrder(d, values, texts)} value={index}
+          options={shownOrder(d, values, texts)} value={index} valueText={asked ? undefined : s.text || undefined}
           onReset={() => { setAskedAt(null); resetRow(d); }}
           onChange={(i) => {
             const v = shown[i];
@@ -267,8 +269,9 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   }
   const shown = shownOrder(d, values);   // (its declaration's order; a limit's "no limit" first)
   const index = Math.max(shown.indexOf(s.value), 0);
-  // Auto and Custom describe the closed control. The dropdown always names the preset it selects.
-  const valueText = d.page === "sim_turf_settings" && s.text ? s.text : undefined;
+  // Auto and Custom describe the closed control. The dropdown always names the preset it selects. The Aspect ratio's
+  // names the picture drawn while it is locked (graphics mod.toml's textWhen: the Handheld profile's, HOS_ASPECT's).
+  const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : undefined;
   const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));
   return (
     <Field label={d.label} style={style}>

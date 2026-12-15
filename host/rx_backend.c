@@ -465,10 +465,11 @@ static int host_screen_size(int *width, int *height) {
     return hos_sdl_desktop_size(width, height);
 #endif
 }
-/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864; else the widescreen
-   picture hos_main.c made where an output is chosen or for a headset (hos_wide_reported), or the Output resolution's size
-   (the game's own, none chosen, 2048 x 1152) widened here where it made none: not run yet (--prepare-shaders), or the
-   picture is 16:9 and this leaves it so. */
+/* (MkwVkHost.output_picture) the picture the run started with: the Handheld profile's 1536 x 864; the game's own
+   2048 x 1152, which keeps its 16:9 for a screen (hos_main.c); else the widescreen picture hos_main.c made where an output
+   is chosen or for a headset (hos_wide_reported), or the Output resolution's size widened here where it made none: not
+   run yet (--prepare-shaders), or the picture is 16:9 and this leaves it so. The shape is the start's: HOS_ASPECT's
+   where it is set, else the screen's where the Aspect ratio follows it (hos_wide_start_shape). */
 static void host_output_picture(uint32_t *width, uint32_t *height) {
     extern volatile uint64_t hos_wide_out;
     int hos_output_chosen(void);   /* nn_applet.c */
@@ -482,11 +483,22 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
         *width = (uint32_t)wide, *height = (uint32_t)(wide >> 32);
         return;
     }
-    const uint32_t ow = chosen ? hos_output_size(0) : 2048, oh = chosen ? hos_output_size(1) : 1152;
     int sw = 0, sh = 0;
     if (!host_screen_size(&sw, &sh)) sw = sh = 0;
+    unsigned ws = 0, hs = 0;
+    uint32_t an = 0, ad = 0;
+    const int aspect_set = hos_wide_aspect_env(&an, &ad);
+    const int follows =
+        hos_wide_start_shape_of(aspect_set, an, ad, HOS_SETTING_START(ultrawide, 1) != 0, sw, sh, &ws, &hs);
+    /* (none chosen: the game's own 2048 x 1152, 16:9; a headset's at an eye's shape from the 2560 x 1440 hos_output_size is
+       then, the picture hos_main.c makes: hos_wide_eye) */
+    if (!chosen && !hos_wide_eye(headset, ws, hs)) {
+        *width = 2048, *height = 1152;
+        return;
+    }
+    const uint32_t ow = hos_output_size(0), oh = hos_output_size(1);
     unsigned w = 0, h = 0;
-    hos_wide_shown(ow, oh, HOS_SETTING_START(ultrawide, 1) != 0, headset, sw, sh, hos_wide_max_px(), &w, &h);
+    hos_wide_shown(ow, oh, follows, headset, ws, hs, hos_wide_max_env(), &w, &h);
     *width = w, *height = h;
 }
 static void host_wide_sides(MkwVkWideSides *out) {   /* (MkwVkHost.wide_sides: the widescreen system mod's) */
