@@ -773,7 +773,8 @@ declare module "longshot/testing" {
     /** The player drags its title bar by dx, dy target px. A window with titleBar false has none (an error): the
      *  player cannot move it; its place is its x, y or dock. */
     move(window: UiWindow | string, dx: number, dy: number): void;
-    /** The player drags its resize grip by dx, dy target px. */
+    /** The player drags its resize grip by dx, dy target px. Only a resizable window, not fullscreen and not popped
+     *  out, has one (an error otherwise). */
     resize(window: UiWindow | string, dx: number, dy: number): void;
     /** The player clicks where no window is: the input back to the game, the windows left open. */
     clickOutside(): void;

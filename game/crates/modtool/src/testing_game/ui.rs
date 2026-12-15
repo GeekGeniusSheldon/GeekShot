@@ -616,6 +616,11 @@ impl FakeUi {
                             .into()
                     });
                 }
+                if op == "resize" && !with(|g| g.core.has_grip(key)) {
+                    return Err("game.ui.resize: the window has no grip (not resizable, fullscreen, closed or popped \
+                                out): the player cannot resize it"
+                        .into());
+                }
                 let hs = with(|g| g.core.window_handles(key)).ok_or("game.ui: the window is not drawn")?;
                 let at = match op {
                     "close" => hs[1],

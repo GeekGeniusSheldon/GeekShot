@@ -5329,6 +5329,310 @@ fn a_title_bar_drag_ends_when_its_window_loses_the_bar() {
 }
 
 #[test]
+fn a_resizable_window_dragged_by_its_grip_follows_the_pointer_and_says_its_new_size() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.commit(json!([["set", 1, {"title": "W", "onClose": true, "resizable": true, "width": 400, "height": 300,
+        "onResize": true}]]));
+    u.tick(&Input::default());
+    let s = u.core.scale_of((1, 1));
+    let f = u.core.window_frame((1, 1)).unwrap();
+    let held = |p: [f32; 2], pressed: u32| Input {
+        pointer: p,
+        pressed,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    };
+    let at = [f[2] - 10.0, f[3] - 10.0];
+    u.tick(&held(at, button::LEFT));
+    assert!(matches!(u.core.widgets.drag, Some(Drag::Resize(..))), "taken by its grip");
+    let to = [at[0] + 100.0 * s, at[1] + 50.0 * s];
+    u.tick(&held(to, 0));
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert_eq!([g[0], g[1]], [f[0], f[1]], "its top-left stays");
+    assert!(((g[2] - g[0]) - (f[2] - f[0]) - 100.0 * s).abs() < 1.0, "wider by the drag: {f:?} -> {g:?}");
+    assert!(((g[3] - g[1]) - (f[3] - f[1]) - 50.0 * s).abs() < 1.0, "taller by the drag: {f:?} -> {g:?}");
+    u.core.take_events();
+    // (let go a little further on, in the same input: the size it was left at, not the one last laid out)
+    u.tick(&Input { released: button::LEFT, ..held([to[0] + 20.0 * s, to[1] + 10.0 * s], 0) });
+    let sizes: Vec<_> = u.core.take_events().into_iter().filter(|e| e.kind == Ev::Resize).map(|e| e.payload).collect();
+    assert!(
+        matches!(sizes[..], [Payload::Size(w, h)] if (w - 520.0).abs() < 0.5 && (h - 360.0).abs() < 0.5),
+        "onResize says the size it was left at: {sizes:?}"
+    );
+    let g = u.core.window_frame((1, 1)).unwrap();
+    // (the size kept while the mod's own stays the same, and when the mod takes it as its own: not re-centred)
+    u.commit(json!([["set", 1, {"title": "W2", "onClose": true, "resizable": true, "width": 400, "height": 300,
+        "onResize": true, "onMove": true}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "kept");
+    // (moved by its bar: its size kept, and kept when the mod writes onMove's place back as its x and y)
+    let bar = [g[0] + 30.0, g[1] + 10.0];
+    u.tick(&held(bar, button::LEFT));
+    u.tick(&held([bar[0] + 30.0, bar[1] + 20.0], 0));
+    u.core.take_events();
+    u.tick(&Input { released: button::LEFT, ..held([bar[0] + 30.0, bar[1] + 20.0], 0) });
+    let moved = u.core.take_events().into_iter().find(|e| e.kind == Ev::Move).map(|e| e.payload);
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(((g[2] - g[0]) - 520.0 * s).abs() < 1.0, "its size kept by the move: {g:?}");
+    let Some(Payload::Point(x, y)) = moved else { panic!("onMove: {moved:?}") };
+    u.commit(json!([["set", 1, {"title": "W2", "onClose": true, "resizable": true, "width": 400, "height": 300,
+        "x": x, "y": y, "onResize": true}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "kept with the mod's x and y");
+    let [Payload::Size(w, h)] = sizes[..] else { unreachable!() };
+    u.commit(json!([["set", 1, {"title": "W2", "onClose": true, "resizable": true, "width": w, "height": h,
+        "onResize": true}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "kept where it was, its size the mod's");
+    // (a new size from the mod wins again, and a move after does not bring the player's back)
+    u.commit(json!([["set", 1, {"title": "W", "onClose": true, "resizable": true, "width": 420, "height": 300,
+        "onResize": true}]]));
+    u.tick(&Input::default());
+    let h = u.core.window_frame((1, 1)).unwrap();
+    assert!(((h[2] - h[0]) - 420.0 * s).abs() < 1.0, "the mod's new width: {h:?}");
+    let bar = [h[0] + 30.0, h[1] + 10.0];
+    u.tick(&held(bar, button::LEFT));
+    u.tick(&held([bar[0] + 30.0, bar[1] + 20.0], 0));
+    u.tick(&Input { released: button::LEFT, ..held([bar[0] + 30.0, bar[1] + 20.0], 0) });
+    let m = u.core.window_frame((1, 1)).unwrap();
+    assert!((m[0] - h[0] - 30.0).abs() < 1.0, "moved: {h:?} -> {m:?}");
+    assert!(((m[2] - m[0]) - 420.0 * s).abs() < 1.0, "still the mod's width: {m:?}");
+}
+
+#[test]
+fn a_fullscreen_window_has_no_grip() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.commit(json!([["set", 1, {"title": "W", "onClose": true, "resizable": true, "fullscreen": true,
+        "onResize": true}]]));
+    u.tick(&Input::default());
+    let f = u.core.window_frame((1, 1)).unwrap();
+    let p = [f[2] - 10.0, f[3] - 10.0];
+    u.tick(&Input {
+        pointer: p,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    assert!(!matches!(u.core.widgets.drag, Some(Drag::Resize(..))), "no resize of a window that fills the screen");
+}
+
+/// The left button held with the pointer at `p` in the game's picture (`pressed`: this tick's press).
+fn pressing(p: [f32; 2], pressed: u32) -> Input {
+    Input { pointer: p, pressed, buttons: button::LEFT, flags: flag::POINTER_IN, ..Input::default() }
+}
+
+/// Window 1 of [`window`] given `props` (resizable, onResize) and laid out: its frame and its scale.
+fn resizable(u: &mut Ui, props: Value) -> ([f32; 4], f32) {
+    window(u);
+    u.commit(json!([["set", 1, props]]));
+    u.tick(&Input::default());
+    (u.core.window_frame((1, 1)).unwrap(), u.core.scale_of((1, 1)))
+}
+
+/// Its grip taken and dragged by `d` (target px): the pointer where it is now.
+fn drag_grip(u: &mut Ui, f: [f32; 4], d: [f32; 2]) -> [f32; 2] {
+    let at = [f[2] - 10.0, f[3] - 10.0];
+    u.tick(&pressing(at, button::LEFT));
+    assert!(matches!(u.core.widgets.drag, Some(Drag::Resize(..))), "taken by its grip");
+    let to = [at[0] + d[0], at[1] + d[1]];
+    u.tick(&pressing(to, 0));
+    to
+}
+
+/// This tick's onResize sizes.
+fn resizes(u: &mut Ui) -> Vec<Payload> {
+    u.core.take_events().into_iter().filter(|e| e.kind == Ev::Resize).map(|e| e.payload).collect()
+}
+
+fn about(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.5
+}
+
+#[test]
+fn a_grip_let_go_outside_the_games_picture_leaves_the_window_at_its_last_size() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    let g = u.core.window_frame((1, 1)).unwrap();
+    u.core.take_events();
+    // (the host's release with the pointer outside: no place, the button up)
+    u.tick(&Input { released: button::LEFT, ..Input::default() });
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "its last size, not one at the picture's corner");
+    let r = resizes(&mut u);
+    assert!(matches!(r[..], [Payload::Size(w, h)] if about(w, 500.0) && about(h, 350.0)), "{r:?} (to {to:?})");
+}
+
+#[test]
+fn a_grip_near_the_screens_edge_stays_on_it() {
+    let mut u = Ui::new();
+    let (_, s) = resizable(&mut u, json!({"resizable": true, "width": 100, "height": 100, "onResize": true}));
+    // (narrower than its bar's boxes, against the screen's right edge)
+    u.commit(json!([["set", 1, {"x": 1920.0 / s - 100.0, "y": 300}]]));
+    u.tick(&Input::default());
+    let f = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(f[2], 1920.0), "against the edge: {f:?}");
+    drag_grip(&mut u, f, [0.0, 20.0 * s]);
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(g[2] <= 1920.5, "its grip on the screen: {f:?} -> {g:?}");
+    assert!(g[2] - g[0] >= 3.0 * TITLE_BAR * s - 0.5, "as wide as its bar's boxes: {g:?}");
+}
+
+#[test]
+fn on_resize_gives_the_size_laid_out_within_the_style_s_limits() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.commit(json!([["style", 92, {"maxSize": {"width": 450}}],
+        ["set", 1, {"style": 92, "resizable": true, "width": 400, "height": 300, "onResize": true}]]));
+    u.tick(&Input::default());
+    let (f, s) = (u.core.window_frame((1, 1)).unwrap(), u.core.scale_of((1, 1)));
+    let to = drag_grip(&mut u, f, [120.0 * s, 0.0]);
+    u.core.take_events();
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(g[2] - g[0], 450.0 * s), "drawn at its most: {g:?}");
+    let r = resizes(&mut u);
+    let [Payload::Size(w, h)] = r[..] else { panic!("{r:?}") };
+    assert!(about(w, 450.0), "the size drawn: {r:?}");
+    u.commit(json!([["set", 1, {"width": w, "height": h}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "written back: the same frame");
+}
+
+#[test]
+fn a_padded_window_sized_by_its_content_follows_its_grip_and_its_size_written_back_keeps_it() {
+    let mut u = Ui::new();
+    window(&mut u);
+    u.commit(json!([["style", 92, {"boxSizing": "contentBox", "padding": 20}],
+        ["set", 1, {"style": 92, "resizable": true, "width": 400, "height": 300, "onResize": true}]]));
+    u.tick(&Input::default());
+    let (f, s) = (u.core.window_frame((1, 1)).unwrap(), u.core.scale_of((1, 1)));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(g[2] - g[0], f[2] - f[0] + 100.0 * s), "wider by the drag: {f:?} -> {g:?}");
+    assert!(about(g[3] - g[1], f[3] - f[1] + 50.0 * s), "taller by the drag: {f:?} -> {g:?}");
+    u.core.take_events();
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    let r = resizes(&mut u);
+    let [Payload::Size(w, h)] = r[..] else { panic!("{r:?}") };
+    assert!(about(w, 500.0) && about(h, 350.0), "as its props take it: {r:?}");
+    u.commit(json!([["set", 1, {"width": w, "height": h}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "written back: the same frame");
+}
+
+#[test]
+fn a_size_given_by_the_mod_while_the_grip_is_held_ends_the_resize() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.core.take_events();
+    // (the mod's new width comes with the release)
+    u.commit(json!([["set", 1, {"width": 420}]]));
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    assert!(resizes(&mut u).is_empty(), "no onResize: the mod's size won");
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(g[2] - g[0], 420.0 * s), "the mod's width: {g:?}");
+}
+
+#[test]
+fn a_place_given_by_the_mod_while_the_grip_is_held_ends_the_resize_at_the_mod_s_size() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.core.take_events();
+    // (the mod moves it: its size is its own again, not the one dragged so far)
+    u.commit(json!([["set", 1, {"x": 100, "y": 100}]]));
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    assert!(resizes(&mut u).is_empty(), "no onResize: the mod's place won");
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(g[2] - g[0], f[2] - f[0]) && about(g[3] - g[1], f[3] - f[1]), "its own size: {f:?} -> {g:?}");
+}
+
+#[test]
+fn a_size_the_mod_replaced_does_not_come_back_with_its_old_props() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    u.commit(json!([["set", 1, {"width": 420}]]));
+    u.tick(&Input::default());
+    u.commit(json!([["set", 1, {"width": 400}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(f), "the mod's 400 x 300, where the mod puts it");
+}
+
+#[test]
+fn a_window_closed_while_its_grip_is_held_says_no_size() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.core.take_events();
+    u.tick(&Input { nav: navb::BACK, ..pressing(to, 0) });
+    assert!(u.core.widgets.closed.get(&(1, 1)).copied().unwrap_or(false), "closed");
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    assert!(resizes(&mut u).is_empty(), "no onResize for a closed window");
+    assert!(u.core.widgets.places.get(&(1, 1)).is_none_or(|p| p.w == 0.0), "the size dragged so far dropped");
+}
+
+#[test]
+fn a_click_on_the_grip_keeps_a_window_sized_by_its_contents() {
+    let mut u = Ui::new();
+    let (f, _) = resizable(&mut u, json!({"resizable": true, "onResize": true}));
+    let at = [f[2] - 10.0, f[3] - 10.0];
+    u.tick(&pressing(at, button::LEFT));
+    u.tick(&pressing(at, 0));
+    u.tick(&Input { released: button::LEFT, ..pressing(at, 0) });
+    assert!(u.core.widgets.places.get(&(1, 1)).is_none_or(|p| p.w == 0.0), "no size of the player's");
+    assert!(resizes(&mut u).is_empty(), "nothing resized: no onResize");
+    // (nor for one the player resized before)
+    let s = u.core.scale_of((1, 1));
+    let to = drag_grip(&mut u, f, [100.0 * s, 0.0]);
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    u.core.take_events();
+    let g = u.core.window_frame((1, 1)).unwrap();
+    let at = [g[2] - 10.0, g[3] - 10.0];
+    u.tick(&pressing(at, button::LEFT));
+    u.tick(&Input { released: button::LEFT, ..pressing(at, 0) });
+    assert!(resizes(&mut u).is_empty(), "pressed and let go where it was: no onResize");
+    assert_eq!(u.core.window_frame((1, 1)), Some(g));
+}
+
+#[test]
+fn a_window_removed_for_good_leaves_no_place() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    assert!(u.core.widgets.places.contains_key(&(1, 1)));
+    u.commit(json!([["unmount", 1]]));
+    u.tick(&Input::default());
+    assert!(u.core.widgets.places.contains_key(&(1, 1)), "kept while unmounted");
+    u.commit(json!([["remove", 1]]));
+    u.tick(&Input::default());
+    assert!(!u.core.widgets.places.contains_key(&(1, 1)), "gone with it");
+}
+
+#[test]
+fn a_centred_window_whose_mod_writes_on_resize_s_size_back_stays_where_it_was_left() {
+    let mut u = Ui::new();
+    let (f, s) = resizable(&mut u, json!({"resizable": true, "width": 400, "height": 300, "onResize": true}));
+    let to = drag_grip(&mut u, f, [100.0 * s, 50.0 * s]);
+    u.core.take_events();
+    u.tick(&Input { released: button::LEFT, ..pressing(to, 0) });
+    let r = resizes(&mut u);
+    let [Payload::Size(w, h)] = r[..] else { panic!("{r:?}") };
+    let g = u.core.window_frame((1, 1)).unwrap();
+    assert!(about(g[0], f[0]) && about(g[1], f[1]), "its top-left where it was: {f:?} -> {g:?}");
+    u.commit(json!([["set", 1, {"width": w, "height": h}]]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.window_frame((1, 1)), Some(g), "not centred again at its new size");
+}
+
+#[test]
 fn back_in_a_desktop_window_brought_back_that_tick_brings_it_back_open_and_a_later_back_closes_it() {
     let mut u = Ui::new();
     window(&mut u);

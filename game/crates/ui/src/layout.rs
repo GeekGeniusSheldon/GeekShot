@@ -109,6 +109,8 @@ pub struct LayoutCx<'a> {
     pub glyphs: u32,
     /// A Slider's value while it is dragged and not yet the mod's (`commitOnRelease`, or a frame ahead of the mod).
     pub pending: &'a dyn Fn(u32) -> Option<f64>,
+    /// The root window's size as the player left it by its grip (width, body's height), virtual px: over its own.
+    pub resized: Option<[f32; 2]>,
     /// The root's own size, virtual px, whatever its props and style say (a popped-out window whose system window the
     /// player resized); none: its own. Its style's least and most sizes still hold.
     pub root_size: Option<[f32; 2]>,
@@ -399,6 +401,12 @@ impl Build<'_, '_, '_, '_> {
                 if s.size.height.is_auto()
                     && let Some(h) = p.height
                 {
+                    s.size.height = Dimension::length(h + title_bar(p));
+                }
+                if parent == usize::MAX
+                    && let Some([w, h]) = self.cx.resized
+                {
+                    s.size.width = Dimension::length(w);
                     s.size.height = Dimension::length(h + title_bar(p));
                 }
             }

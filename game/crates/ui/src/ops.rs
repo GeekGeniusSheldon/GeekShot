@@ -604,6 +604,10 @@ pub fn style_list(v: &Value) -> R<Arc<[u32]>> {
 /// The largest id.
 pub const MAX_ID: u32 = 0x7FFF_FFFF;
 
+/// The least and the most a Window's `width` and `height` take, virtual px (a size the player resizes it to is kept
+/// within them, so that the mod can write it back).
+pub const WINDOW_SIZE: [f32; 2] = [1.0, 8192.0];
+
 /// An Icon's `src` for the game's icon of an item: this, then the item's name (no path of a mod's file has a ':').
 pub const ITEM_PREFIX: &str = "item:";
 
@@ -1273,9 +1277,9 @@ impl NodeProps {
                 }
                 "x" | "y" | "width" | "height" => {
                     only(&[K::Window])?;
-                    let lo = if matches!(k, "x" | "y") { 0.0 } else { 1.0 };
+                    let [lo, hi] = if matches!(k, "x" | "y") { [0.0, 8192.0] } else { WINDOW_SIZE.map(f64::from) };
                     #[allow(clippy::cast_possible_truncation)]
-                    let n = if off { None } else { Some(number(v, k, lo, 8192.0)? as f32) };
+                    let n = if off { None } else { Some(number(v, k, lo, hi)? as f32) };
                     match k {
                         "x" => self.x = n,
                         "y" => self.y = n,
