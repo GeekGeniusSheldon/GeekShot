@@ -1,5 +1,7 @@
 // RX_VK_PRESENT_PROBE's resources retired at the window's close (both paths: vk_main.cpp's and Streamline's), with any of
 // its creates failing: kept while the idle wait fails, destroyed once after it succeeds, after presentation and the locks.
+// With the headset session on a queue of its own and its runtime stalled there, the idle wait is the renderer's queues' alone
+// (PRF-39): a wait for the whole device, or for that queue, would never end.
 #include "self_run.h"
 #include "source_text.h"
 #include "model_probe.h"
@@ -12,10 +14,11 @@ void streamline_close() {
 #include "cut/present_probe_retire_streamline.inc"
 }
 
-static int run_case(const char* name) {   // ("<create that fails> <0 ordinary | 1 Streamline>")
+static int run_case(const char* name) {   // ("<create that fails> <0 ordinary | 1 Streamline> <1: a stalled headset queue>")
   tracking = true;
-  int streamline = 0;
-  if (std::sscanf(name, "%d %d", &fail_at, &streamline) != 2) return 1;
+  int streamline = 0, headset = 0;
+  if (std::sscanf(name, "%d %d %d", &fail_at, &streamline, &headset) != 3) return 1;
+  if (headset) dev.headset_queue = handle<VkQueue>(0x31);
   TempDir dir;
   ScopedEnv on("RX_VK_PRESENT_PROBE", (dir / "probe.csv").c_str());
   if (probe_ready(0) != (fail_at < 0)) return 2;
@@ -43,7 +46,16 @@ TEST_CASE("every create failing in turn, on both close paths") {   // (query poo
     for (int failure = -1; failure <= 1 + 4 * 32; failure = failure < 0 ? 1 : failure + 1) {
       CAPTURE(path);
       CAPTURE(failure);
-      CHECK(run_self(std::to_string(failure) + " " + std::to_string(path)).status == 0);
+      CHECK(run_self(std::to_string(failure) + " " + std::to_string(path) + " 0").status == 0);
+    }
+}
+
+TEST_CASE("the headset session's queue stalled: the close's idle wait is the renderer's queues'") {
+  for (int path : {0, 1})
+    for (int failure : {-1, 1}) {
+      CAPTURE(path);
+      CAPTURE(failure);
+      CHECK(run_self(std::to_string(failure) + " " + std::to_string(path) + " 1").status == 0);
     }
 }
 

@@ -58,3 +58,5 @@ ls_test(replay_bench SOURCES replay_bench_selftest.cpp "${REPO}/host/nvn_layout.
 ls_test(sync_watch_event SOURCES sync_watch_event.cpp CUTS swe_kick swe_fns swe_signal NO_DOCTEST INCLUDES "${REPO}/gpu/vk"
         FLAGS -O1 -fwrapv -Wno-unused-function WARN TIMEOUT 300)
 ls_test(sync_watch_switch SOURCES sync_watch_switch.cpp CUTS swe_switch NO_DOCTEST)
+ls_test(queue_hold_watch SOURCES queue_hold_watch.cpp CUTS qhw_queue_mutex qhw_watch FLAGS -Wall -Wextra -Wno-unused-parameter
+        -Wno-unused-function)

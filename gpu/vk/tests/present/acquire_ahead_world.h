@@ -214,6 +214,9 @@ void presenter_run() {   // (the presenter thread's turn: the present handed ove
   if (!gate_signalled) gate_signal();   // (presenter_loop's, right after its present: the present gate, #3298)
   presenter_lk = &lk;
   struct Off { ~Off() { presenter_lk = nullptr; } } off;
+  // (the present's stages, as presenter_loop times them: none long here)
+  const auto t0 = std::chrono::steady_clock::now(), t1 = t0, t1p = t0, tq = t0, tp = t0;
+  const double waited_ms = 0;
 #include "cut/aa_loop_end.inc"
 }
 bool present_out(uint32_t index, std::unique_lock<QueueLock>& qk, OutputTrialSource trial, bool preview_path) {   // (present_out's hand-over, present_image's present)

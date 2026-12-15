@@ -1,5 +1,5 @@
 /* (longshot) The headset's choices as plain functions (gpu/vk/vk_headset.cpp, vk_headset_picture.cpp): where the screen stands,
-   which copy of the game's picture is written and shown, what a session state asks for. No Vulkan and no OpenXR:
+   which copy of the game's picture is written and shown, what a session state asks for, which queue the session is on. No Vulkan and no OpenXR:
    gpu/vk/tests/headset/headset_rules.cpp compiles them as they are. Metres, right-handed, x right, y up, -z ahead, as OpenXR's spaces. */
 #pragma once
 
@@ -114,5 +114,9 @@ inline std::vector<std::string> words(const std::string& list) {
     }
     return out;
 }
+
+/// The session's own queue in the replay's family: the next after the taken ones (the replay's, and the present gate's), when the
+/// family has it; -1 none (the session then shares the replay's queue and its lock)
+inline int session_queue(uint32_t family_queues, uint32_t taken) { return taken < family_queues ? (int)taken : -1; }
 
 }  // namespace mkwvk::headset_rules

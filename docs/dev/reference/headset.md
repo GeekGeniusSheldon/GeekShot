@@ -18,7 +18,7 @@ instance is made, so a change takes a restart. A run with no window starts the h
    then the active runtime, then its headset. The instance extensions it asks for are added.
 2. Before the device: the GPU it drives must be the game's, and the device has every extension it asks for. With more than
    one GPU the player chooses the headset's in **GPU device**: the game does not move to it by itself.
-3. `start`: the session on the replay's own device and queue, then the thread.
+3. `start`: the session on the replay's own device, on a queue of its own, then the thread.
 
 A step that fails turns the headset off for the run, with one warn line that names it (`vk: headset: ...: off this run`).
 On Linux, with the row on, the [sandbox](sandbox.md#a-headset) gives the active runtime's manifest, its library's folder
@@ -115,10 +115,31 @@ in front of the head when the first frame is shown, after the headset was taken 
 swapchain is written only when there is a newer picture; a runtime shows the image released last. Before the first picture
 the screen is black, so a frame always has a layer.
 
-The runtime may use the session's queue inside the calls XR_KHR_vulkan_enable names, so each is made through `held()`, under
-`dev.present_mu` as the replay's own submits are, one call at a time and never across a wait (`xrWaitFrame`,
-`xrWaitSwapchainImage`, the fence). The thread records into a command buffer of its own, outside the recorder
-(`gpu/vk/tests/recorder/recorder_sync.cpp`).
+The session has a queue of its own: the replay family's next one (`dev.headset_queue`), which the device makes with the row
+on when the family has one to spare (`headset_rules::session_queue`). The runtime may use that queue inside the calls
+XR_KHR_vulkan_enable names, so each is made through `held()` under the queue's own lock (`dev.headset_queue_mu`), one call at
+a time and never across a wait of the thread's own (`xrWaitFrame`, `xrWaitSwapchainImage`, the fence). The controllers'
+calls (`xrSyncActions`, the action states, `xrLocateSpace`, the vibration) are not among them: the thread makes them with no
+lock held, and they put no work on a queue. An out-of-process
+runtime's frame calls may wait for its server, and the server for the session's GPU work. On the replay's queue that work is
+queued behind the replay's own, and the call holds `dev.present_mu`, which every replay submit takes; on its own queue a
+runtime that waits holds the headset's screen alone. (PRF-39: with WiVRn on a Quest 3 the game stopped for 5 s every 30 to
+60 s, the recorder blocked on `dev.present_mu`; the log did not say which thread held it.) The copy into the screen's
+swapchain waits on the replay's timeline for the picture it reads: that wait is what makes the picture's writes seen on the
+other queue, and the timeline is past its value already. The renderer's idle waits (`device_wait_idle_locked`, the probe's,
+the benchmark's) then wait for the renderer's own queues one by one (`vkQueueWaitIdle`), never for the device: the session's
+queue is the runtime's, and a runtime stalled there, or a copy left behind by a close that gave up on it, holds neither the
+game nor its close. Where the family has no queue to spare (one queue, or two with the present gate taking the second), or
+with `RX_VK_HEADSET_QUEUE=0`, the session is on the replay's queue under `dev.present_mu`, as before, and the idle waits are
+the whole device's; the log says which (`on a queue of its own`, `on the replay's queue`, and why on its own line).
+
+A call made through `held()` (the calls above that may use the queue) that takes 100 ms or more is said, with its name, its
+time and its queue, once the queue's lock is let go: `vk: headset: the OpenXR runtime's xrEndFrame took ... ms, on the
+session's own queue` (at most once a second, the others counted in the next line). The thread's own waits (`xrWaitFrame`,
+`xrWaitSwapchainImage`) are not timed: they wait for the headset's display by design. A hold of the replay's queue's lock
+that long is said too, by the thread that held it ([threads](threads.md)).
+
+The thread records into a command buffer of its own, outside the recorder (`gpu/vk/tests/recorder/recorder_sync.cpp`).
 
 | Case | What happens |
 |---|---|
@@ -127,3 +148,4 @@ The runtime may use the session's queue inside the calls XR_KHR_vulkan_enable na
 | A call of the thread fails | The same, the line names the call |
 | The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`gpu/vk/tests/headset/headset_close_gpu.cpp`) |
 | The GPU lost | As without a headset |
+| The runtime stalls in a call that may use the queue | On the session's own queue, its screen in the headset stops and the replay's submits go on (the line above names a call made through `held()`). The controllers are read at each frame, so after 200 ms they are gone as a pad (`hid: VR controllers gone`, their buttons let go) until the frames come again |

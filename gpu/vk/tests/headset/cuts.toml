@@ -81,6 +81,12 @@ replace = [
 ]
 
 [[headset_rules.mutant]]
+name = "a queue the family does not have taken"
+replace = [
+  ["return taken < family_queues ? (int)taken : -1;", "return (int)taken;"],
+]
+
+[[headset_rules.mutant]]
 name = "an extension list's NUL kept"
 replace = [
   ["list[end] != ' ' && list[end]", "list[end] != ' '"],
@@ -90,9 +96,17 @@ replace = [
 source = "gpu/vk/vk_headset.cpp"
 parts = [
   { block = "void let_go() {" },
-  { block = "bool submit_and_wait() {" },
+  { block = "bool submit_and_wait(const Picture* p) {" },
   { block = "void run() {" },
 ]
+
+[[headset_close_gpu.mutant]]
+name = "the copy on the replay's queue whatever the session's"
+replace = [["r = vkQueueSubmit2(session_queue(), 1, &si, s.fence);", "r = vkQueueSubmit2(dev.queue, 1, &si, s.fence);"]]
+
+[[headset_close_gpu.mutant]]
+name = "the copy not waiting for its picture on the replay's timeline"
+replace = [["si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &after;", "(void)after;"]]
 
 [headset_start_close]
 source = "gpu/vk/vk_headset.cpp"
@@ -153,3 +167,38 @@ replace = [
   ["return (location_flags & (kOrientationValid | kOrientationTracked)) == (kOrientationValid | kOrientationTracked);",
    "return (location_flags & kOrientationValid) != 0;"],
 ]
+
+# (test_headset_queue: the session's queue and its lock, and the runtime's calls under it)
+[headset_queue_mutex]
+source = "gpu/vk/vk_internal.h"
+between = ["/// (longshot) A call that may wait, made with a queue's lock held", "\nstruct Device {"]
+
+[headset_queue_hold]
+source = "gpu/vk/vk_headset_picture.cpp"
+parts = [
+  { block = "VkQueue session_queue() {" },
+  { block = "uint32_t session_queue_index() {" },
+  { block = "std::unique_lock<QueueMutex> queue_hold() {" },
+]
+
+[[headset_queue_hold.mutant]]
+name = "the session made on the replay's queue's index, its calls under its own queue's lock"
+replace = [["uint32_t session_queue_index() { return dev.headset_queue ? dev.headset_queue_index : 0; }", "uint32_t session_queue_index() { return 0; }"]]
+
+[[headset_queue_hold.mutant]]
+name = "the runtime's calls under the replay's queue's lock, as on main"
+replace = [
+  ["if (dev.headset_queue) return std::unique_lock(dev.headset_queue_mu);", ""],
+]
+
+[headset_held]
+source = "gpu/vk/vk_headset.cpp"
+between = ["/// A runtime call that may use the session's queue, named", "#define HELD(call, ...)"]
+
+[[headset_held.mutant]]
+name = "a slow runtime call not said"
+replace = [["    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n", ""]]
+
+[[headset_held.mutant]]
+name = "a slow runtime call said under the queue's lock"
+replace = [["        ns = named.ns();\n    }\n    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);", "        ns = named.ns();\n        if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n    }"]]

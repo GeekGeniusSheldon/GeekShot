@@ -124,7 +124,7 @@ bool picture_take(uint64_t after, Picture& out) {
     if (k < 0 || s.values[k] <= after) return false;
     s.reading = k;
     const Slot& sl = s.slots[k];
-    out = {sl.image, sl.w, sl.h, s.values[k]};
+    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline()};
     return true;
 }
 void picture_give() {
@@ -133,7 +133,11 @@ void picture_give() {
     s.reading = -1;
 }
 
+VkQueue session_queue() { return dev.headset_queue ? dev.headset_queue : dev.queue; }
+uint32_t session_queue_index() { return dev.headset_queue ? dev.headset_queue_index : 0; }
+
 std::unique_lock<QueueMutex> queue_hold() {
+    if (dev.headset_queue) return std::unique_lock(dev.headset_queue_mu);
     // (RX_VK_RECORDER_PARTS: a picture shown is done on the GPU, so nothing the headset submits needs a part still in the ring)
     const rec::Settled settled;
     return std::unique_lock(dev.present_mu);

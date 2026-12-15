@@ -619,7 +619,7 @@ bool create_device() {
             if ((families[i].queueFlags & VK_QUEUE_COMPUTE_BIT) && !(families[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
                 compute_family = i;
     }
-    static const float priorities[2] = {1.0f, 1.0f};
+    static const float priorities[3] = {1.0f, 1.0f, 1.0f};
     std::vector<VkDeviceQueueCreateInfo> qs;
     auto queues = [&](uint32_t family, uint32_t count) {
         for (auto& x : qs)
@@ -966,6 +966,14 @@ bool create_device() {
             logf("vk: the present gate: off, the replay's queue family has one queue");
         }
     }
+    // (longshot) The headset session's own queue (vk_headset.cpp): the replay family's next, with the Headset row on and a queue to
+    // spare. The OpenXR runtime's calls and the headset's copy are then made under its own lock, never under dev.present_mu, which
+    // every replay submit takes: an out-of-process runtime's frame calls may wait for its server, and its server for the session's
+    // GPU work, which on the replay's queue is queued behind the replay's own (PRF-39: with WiVRn on a Quest 3 the game stopped
+    // for 5 s every 30 to 60 s with the recorder blocked on dev.present_mu; which holder, not yet logged). The family's global
+    // priority, if one was asked, is this queue's too. None to spare: on the replay's queue, as before
+    const int headset_queue = headset::own_queue(families[dev.queue_family].queueCount, gate_queue ? 2 : 1);
+    if (headset_queue >= 0) queues(dev.queue_family, (uint32_t)headset_queue + 1);
     // (longshot) The queues' global priority (VK_KHR_global_priority, else VK_EXT_global_priority): the replay's queue's is
     // the device policy's (device_policy.h replay_queue_priority: none by default; with the Debug tab's Game queue priority
     // row at Low, low with NVIDIA's driver on Windows and a fixed frame generation multiplier at the start; its switch over
@@ -1143,6 +1151,9 @@ bool create_device() {
     dev.present_family = dev.queue_family;
     if (compute_family != UINT32_MAX) vkGetDeviceQueue(dev.device, compute_family, 0, &dev.present_queue), dev.present_family = compute_family;
     if (gate_queue) vkGetDeviceQueue(dev.device, dev.queue_family, 1, &dev.present_queue), dev.present_family = dev.queue_family;
+    dev.headset_queue = VK_NULL_HANDLE;
+    if (headset_queue >= 0)
+        vkGetDeviceQueue(dev.device, dev.queue_family, (uint32_t)headset_queue, &dev.headset_queue), dev.headset_queue_index = (uint32_t)headset_queue;
     {
         const VkPhysicalDevicePresentIdFeaturesKHR* pid = reflex_present_id_features();
         dev.present_wait = want_present_wait && (pid ? pid->presentId : present_id.presentId) && present_wait.presentWait;

@@ -43,6 +43,7 @@ struct Dev {
   uint32_t queue_family = 0, present_family = 0;
   bool present_queue_supported = false, host_query_reset = true;
   VkQueue queue = handle<VkQueue>(0x30), present_queue = VK_NULL_HANDLE;
+  VkQueue headset_queue = VK_NULL_HANDLE;   // (probe_retirement: the headset session's own queue, its runtime stalled on it)
   VkPhysicalDeviceProperties props{};
   std::mutex present_queue_mu, presenter_queue_mu;
 } dev;
@@ -182,7 +183,17 @@ VkResult vkGetQueryPoolResults(VkDevice, VkQueryPool, uint32_t first, uint32_t c
   }
   return all ? VK_SUCCESS : VK_NOT_READY;
 }
-VkResult vkDeviceWaitIdle(VkDevice) { ++waits; return idle_ok ? VK_SUCCESS : VK_ERROR_DEVICE_LOST; }
+// (with a headset session's queue whose runtime is stalled: a wait for the whole device, or for that queue, never ends)
+VkResult vkDeviceWaitIdle(VkDevice) {
+  if (dev.headset_queue) std::abort();
+  ++waits;
+  return idle_ok ? VK_SUCCESS : VK_ERROR_DEVICE_LOST;
+}
+VkResult vkQueueWaitIdle(VkQueue q) {
+  if (q != dev.queue && q != dev.present_queue) std::abort();
+  ++waits;
+  return idle_ok ? VK_SUCCESS : VK_ERROR_DEVICE_LOST;
+}
 void vkDestroyFence(VkDevice, VkFence h, const VkAllocationCallbacks*) { gone(h); }
 void vkDestroyCommandPool(VkDevice, VkCommandPool h, const VkAllocationCallbacks*) { gone(h); }
 void vkDestroyQueryPool(VkDevice, VkQueryPool h, const VkAllocationCallbacks*) { gone(h); }
@@ -190,3 +201,4 @@ void vkDestroyQueryPool(VkDevice, VkQueryPool h, const VkAllocationCallbacks*) {
 using namespace vkx;
 void queue_flush_locked() { ++flushes; }
 void present_gate_release_locked() {}   // (the present gate, #3298: none made here)
+struct QueueCall { explicit QueueCall(const char*) {} };   // (vk_internal.h: a long hold's line names the call)

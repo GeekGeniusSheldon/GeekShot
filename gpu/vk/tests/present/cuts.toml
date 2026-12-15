@@ -90,7 +90,7 @@ parts = [{block = "void fixed_dues("}, {block = "ClockPlace fixed_clock("}, {blo
 # (present_queue_default: create_device's choice of the presents' own queue)
 [present_queue_choice]
 source = "gpu/vk/vk_main.cpp"
-between = ["uint32_t compute_family = UINT32_MAX;", "    static const float priorities[2] = {1.0f, 1.0f};"]
+between = ["uint32_t compute_family = UINT32_MAX;", "    static const float priorities[3] = {1.0f, 1.0f, 1.0f};"]
 
 [[present_queue_choice.mutant]]
 name = "the presents' own queue by default"
@@ -109,7 +109,8 @@ between = ["probe_copy_stamp(f.cmd", ";"]
 # (test_present_probe_retirement: the idle wait and the retirement; each window close's own retirement statement)
 [present_probe_retire]
 source = "gpu/vk/vk_replay.cpp"
-parts = [{block = "bool device_idle_for_probe_locked() {"}, {block = "bool present_probe_has_resources() {"},
+parts = [{block = "static VkResult renderer_queues_wait_idle() {"}, {block = "bool device_idle_for_probe_locked() {"},
+         {block = "bool present_probe_has_resources() {"},
          {block = "void present_probe_retire() {"}]
 
 [present_probe_retire_ordinary]
@@ -122,7 +123,11 @@ between = ["if (dev.device && device_idle_for_probe_locked()) present_probe_reti
 
 [[present_probe_retire.mutant]]
 name = "retired without the idle wait's answer"
-replace = [["return vkDeviceWaitIdle(dev.device) == VK_SUCCESS;", "vkDeviceWaitIdle(dev.device); return true;"]]
+replace = [["return renderer_queues_wait_idle() == VK_SUCCESS;", "renderer_queues_wait_idle(); return true;"]]
+
+[[present_probe_retire.mutant]]
+name = "the whole device waited with the headset session on a queue of its own"
+replace = [["    if (!dev.headset_queue) {\n        const QueueCall named(\"vkDeviceWaitIdle\");", "    {\n        const QueueCall named(\"vkDeviceWaitIdle\");"]]
 
 [[present_probe.mutant]]
 name = "the reader's thread object kept after its join"
@@ -200,7 +205,7 @@ replace = [["presenter.cv.wait_for(lk, std::chrono::milliseconds(limit_ms), idle
 
 [aa_loop_head]
 source = "gpu/vk/vk_replay.cpp"
-between = ["        const uint32_t index = presenter.index;", "        lk.unlock();"]
+between = ["        const uint32_t index = presenter.index;", "        lk.unlock();\n        const auto t0 = std::chrono::steady_clock::now();"]
 
 [aa_loop_end]
 source = "gpu/vk/vk_replay.cpp"
@@ -314,6 +319,16 @@ block = "struct Presenter {"
 [gate_hidden_loop]
 source = "gpu/vk/vk_replay.cpp"
 between = ["void presenter_loop() {", "\nbool present_thread_on() {"]
+
+[[gate_hidden_loop.mutant]]
+name = "the gate's watch on FIFO calls alone, as before PRF-39"
+replace = [["const bool watch_gate = !gate_signalled;", "const bool watch_gate = !gate_signalled && dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR;"]]
+output = "FAIL immediate, held: the next frame's work is let go"
+
+[[gate_hidden_loop.mutant]]
+name = "the stage line written with presenter.mu held"
+replace = [["            lk.unlock();\n            logf(\"%s\", stage_line);\n            lk.lock();", "            logf(\"%s\", stage_line);"]]
+output = "FAIL hidden: the stage line is written with presenter.mu let go"
 
 # (test_present_semaphores: the swapchain's making, retirement, losses, close and start's guard, and present_image's start)
 [sem_reflex_reset]

@@ -90,6 +90,12 @@ Every hand-off is a job or a present, but for the recorder's packets:
    fence, so the call does not wait for the GPU with the replay's submits held behind it. The recorder thread takes it
    for each part's submit; any other thread about to take it waits first until the parts handed over are submitted
    (`QueueMutex`, `vk_internal.h`), so that its submit, present or idle wait comes after them.
+   The headset session has a queue of its own and its own lock ([headset](headset.md#the-thread)): an OpenXR runtime's
+   calls, which may wait for its server, are never made under `dev.present_mu` where the family has a queue to spare.
+   A hold of `dev.present_mu` of 100 ms or more is said by the thread that held it, with the longest named call it made in
+   it (`QueueCall`: an idle wait, a present, a runtime's call), at most once a second, once the lock is let go: `vk: the
+   replay's queue's lock (dev.present_mu) held ... ms by <thread>, ... ms of it in <call>`. Guest threads are named by the
+   line's own prefix.
 6. **Every wait is bounded.** The presenter waits for a copy at most 4 s and a drain at most 5 s; a readback waits at
    most `RX_VK_READBACK_WAIT_MS` (250 ms) for its value; a device lost ends the waits.
 
@@ -222,15 +228,17 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   watch's below goes on the presents' queue, so they run in increasing order; one refused is signalled from the CPU once that queue is idle, and the
   gate's value for a present is armed before the replay's queue lock is let go after the copy (`present_gate_arm`), so no
   submit slips in between.
-  A FIFO present call the gate waits for is timed (`present_gate_watch`): NVIDIA's driver on Wayland does not come
-  back from `vkQueuePresentKHR` while the window is not shown (another workspace, a locked screen), and a gate held for that
-  call held every later submit until the GPU hang watch ended the game, 30 s after the window was hidden ("the GPU hung").
+  Every present call the gate waits for is timed (`present_gate_watch`): NVIDIA's driver on Wayland does not come
+  back from `vkQueuePresentKHR` under FIFO while the window is not shown (another workspace, a locked screen), and a gate held
+  for that call held every later submit until the GPU hang watch ended the game, 30 s after the window was hidden ("the GPU
+  hung"). The watch covered FIFO calls alone until PRF-39: in headset mode the window is immediate (V-Sync Auto is Off
+  there), and the game froze for 5 s at a time with a present not made.
   Once a call has been held 100 ms (`kPresentGateHoldMs`), the watch's thread attempts a CPU release. It waits first for
   earlier signals queued on the presents' queue (a CPU signal may not overtake a queued one), outside the gate's lock.
   After the release, the frame's work goes on without its present's order. The presenter waits for the window in its
   present call as it did before the gate.
-  The presenter publishes each gated FIFO call with no lock or system call (a sequence lock the watch reads every 50 ms
-  or at the call's deadline). For the first four calls that reach the threshold, the log names FIFO at the first attempt,
+  The presenter publishes each gated call with no lock or system call (a sequence lock the watch reads every 50 ms
+  or at the call's deadline). For the first four calls that reach the threshold, the log says so at the first attempt,
   records its outcome, and records any later release by the watch.
   Without the gate a second queue took turns with the replay on the GPU and presents came 2 to 4 ms later
   ([architecture.md, Frame generation's presents](architecture.md#frame-generations-presents)); held still, the replay
@@ -259,6 +267,11 @@ Elsewhere the call returns at once and the thread costs a hand-off.
   one before's where that wait blocked until it was shown; one that came back with it shown already gives no sample
   (below the refresh, most). The log: `vk: under FIFO each present waits until ... is shown (...)` at the first present
   and at a change.
+- A present with a stage of 100 ms or more is said with each stage's time, at most once a second, the line written with
+  `presenter.mu` let go: `vk: presenter thread:
+  a present's stage took 100 ms or more: the copy's fence ..., its pacing ..., the queue's lock ..., vkQueuePresentKHR
+  ... (immediate, VkResult 0), the wait until shown ..., after it ...`. A drain that gives up after 5 s (`its present not
+  made in 5 s`) is followed by the line that says which stage held it, once the present comes back.
 - With NVIDIA Reflex its present id goes with the present, and the presenter marks the present's end.
 - Frame interpolation's presents are made by its display thread, as before.
 - **Acquire ahead** (on by default, `LONGSHOT_SET=system/renderer-settings:acquire_ahead=Off` or `RX_VK_ACQUIRE_AHEAD=0` turns it off): after a game frame's present that came back `VK_SUCCESS`, the presenter asks for the next present's image at once (a timeout of 0), while the swapchain is still its own. With AMD's Windows driver `vkAcquireNextImageKHR` returns at once and the wait is in the acquire's fence, which the system signals at its next composition: in a window the render thread waited 2.3 to 2.7 ms a frame for it at its present (RX 9070 XT, a 1280x720 window on a 144 Hz desktop). Asked for a present ahead, the image is nearly always free when the next present comes. Drivers that wait in the acquire itself (NVIDIA's, Mesa's) answer the zero-timeout acquire at once, with an image or with none, so the presenter never waits there. The present still waits up to 250 ms for an image that is not, then holds it (#1376); a swapchain made again lets it go. An image held for 1 s is taken as never coming back and the present makes the swapchain again itself (then after 2 s, then every 4 s, while none comes back; `vk: the window's image was not given back in ... s: the swapchain made again`): the system lets an image go when another is shown, and while one is held nothing else is presented, so with frame generation on AMD's Windows driver one held after Alt+Tab, or after a hitch in full screen, froze the picture until F11 (#1482). Not under frame generation or FIFO, and not for the start-up screen. The log's first present says which way it went (`vk: acquire ahead: ...`).
