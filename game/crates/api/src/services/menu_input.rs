@@ -21,6 +21,8 @@ pub mod out {
     pub const PASS_INPUT: u32 = 4;
     /// A Keybind listens.
     pub const LISTENS: u32 = 2048;
+    /// The Keybind listening is a pad's: the controller's buttons are its own.
+    pub const LISTENS_PAD: u32 = 4096;
 }
 
 /// `game_ui::input::nav`.
@@ -349,6 +351,12 @@ pub struct Present {
     pub nav: u32,
     /// A key to take out of the present's keys (the compact menu's).
     pub swallow: Option<u16>,
+    /// The UI is told the controller's buttons held (what a pad Keybind takes): only with the game in front (Controller
+    /// in background feeds a pad that is not the player's here), and the menu open or a pad Keybind listening.
+    pub pad_held: bool,
+    /// The game's window is not in front (a window of its own, not headless): the controller is not the player's here,
+    /// and a pad Keybind listening stops with no change rather than take a let-go that was never made.
+    pub pad_lost: bool,
 }
 
 /// What a present's input says that the menu reads.
@@ -543,10 +551,12 @@ impl Menu {
         let pads = if i.front { i.pad } else { 0 };
         let pressed = pads & !self.pad_begin;
         let chord = 1u32 << pad::BACK | 1 << pad::START;
-        let chord_now = pads & chord == chord && self.pad_begin & chord != chord;
+        // (not while a pad Keybind listens: Minus with Plus, a paddle, are buttons it takes)
+        let pad_free = self.flags & out::LISTENS_PAD == 0;
+        let chord_now = pads & chord == chord && self.pad_begin & chord != chord && pad_free;
         self.pad_begin = pads;
         shell.pad_used = pressed != 0;
-        let hit = |p: i32| pressed >> p & 1 != 0;
+        let hit = |p: i32| pad_free && pressed >> p & 1 != 0;
         let button = match i.menu_button {
             1 => Some(pad::GUIDE),
             2 => Some(pad::LPADDLE1),
@@ -674,7 +684,14 @@ impl Menu {
     pub fn present(&mut self, i: &Input<'_>, down: &dyn Fn(i32) -> bool, counts: &dyn Fn(i32) -> bool) -> Present {
         let host = self.hosted_page();
         let hosting = host.is_some() && self.hosted;
-        let mut p = Present { menu_open: self.open || (hosting && !self.offscreen), hosting, ..Present::default() };
+        let pad_held = self.front && (self.open || self.flags & out::LISTENS_PAD != 0);
+        let mut p = Present {
+            menu_open: self.open || (hosting && !self.offscreen),
+            hosting,
+            pad_held,
+            pad_lost: !self.front && !self.offscreen,
+            ..Present::default()
+        };
         p.host = host;
         let pressed = i.pad & !self.pad_present;
         self.pad_present = i.pad;

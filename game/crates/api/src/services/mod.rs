@@ -506,6 +506,12 @@ impl Services {
             .into_iter()
             .map(|(id, path, payload)| Outgoing { path, to: Some(ModId::new(id)), payload })
             .collect();
+        // (a keybind changed: the mod's actions on it rebound now, not at its next start)
+        for o in &out {
+            if let (Some(id), "settings.changed", Some(Value::String(key))) = (&o.to, o.path, o.payload.field("id")) {
+                self.actions_rebind(id, key);
+            }
+        }
         let changed = self.perms.get_mut().fire(main);
         // (a mod whose grants changed has its network grant sent again)
         let mut regrant: Vec<ModId> = changed.iter().map(|(id, _)| ModId::new(id.as_str())).collect();

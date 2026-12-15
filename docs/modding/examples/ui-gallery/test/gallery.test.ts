@@ -98,4 +98,22 @@ export default {
       assert.ok(png.length > 8 && png[0] === 0x89, `a picture in theme ${theme}`);
     }
   },
+
+  "a pad Keybind takes the controller's buttons held, not a key": async (game, assert) => {
+    await focusWindow(game);
+    const pad = () => game.ui.find({ focusKey: "pad" });
+    game.ui.click(pad().id);
+    await game.frames(1);
+    game.ui.key(0x71);   // (F2: no button)
+    await game.frames(2);
+    assert.equal(pad().value, "", "a key is no button");
+    game.input.setPad({ buttons: { l: true } });
+    await game.frames(2);
+    game.input.setPad({ buttons: { r: true } });
+    await game.frames(2);
+    assert.equal(pad().value, "", "nothing while a button is held");
+    game.input.setPad({ buttons: { l: false, r: false } });
+    await game.frames(3);
+    assert.equal(pad().value, "l+r", "L and R, held together, then let go");
+  },
 } satisfies Tests;

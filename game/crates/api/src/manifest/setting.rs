@@ -1425,6 +1425,11 @@ mod tests {
         assert!(pad_ok("zl+zr") && pad_ok("minus+RS") && pad_ok("L+R") && !pad_ok("l+") && !pad_ok("q"));
         assert_eq!(pad_chord("l+R"), Some(1 << 4 | 1 << 5));
         assert_eq!(pad_chord("Up"), pad_chord("dpadUp"));
+        // (a pad Keybind's value, the UI's names of each control and of a chord, reads back as its bits)
+        #[cfg(feature = "runtime")]
+        for chord in (0..16).map(|i| 1u32 << i).chain([0x30, 0xC00, 0xFFFF]) {
+            assert_eq!(pad_chord(&game_ui::widgets::pad_name(chord)), Some(chord), "{chord:#x}");
+        }
     }
 
     #[test]

@@ -531,6 +531,30 @@ impl Services {
             i.rumble = None;
         }
     }
+
+    /// A keybind setting of `id` changed (the Mods tab's rebind, a reset, the mod's own set): its actions on it take its
+    /// key and chord now, as `input.action` read them when it made them.
+    pub(crate) fn actions_rebind(&mut self, id: &ModId, setting: &str) {
+        if !self.input.get_mut().actions.iter_mut().any(|(_, o, a)| o == id && a.setting == setting) {
+            return;
+        }
+        let Some(m) = self.manifest(id.as_str()) else { return };
+        let found = self.settings.get_mut().keybind(self.storage.get_mut(), id.as_str(), &m, setting);
+        let Ok(Some((key, pad))) = found else { return };
+        let (key, pad) = (key.unwrap_or_default(), pad.unwrap_or_default());
+        let chord = if pad.is_empty() { Some(0) } else { parse_chord(&pad) };
+        let Some(chord) = chord else {
+            host_sys::log::warn(&format!("mods: {id}: action {setting}'s pad {pad:?} is no chord: it keeps its last"));
+            return;
+        };
+        for (_, owner, a) in self.input.get_mut().actions.iter_mut() {
+            if owner == id && a.setting == setting {
+                a.key.clone_from(&key);
+                a.chord = chord;
+            }
+        }
+        host_sys::log::info(&format!("mods: {id}: action {setting} now on key {key:?} and pad {pad:?}"));
+    }
 }
 
 impl InputApi for Services {

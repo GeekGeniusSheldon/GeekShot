@@ -695,11 +695,11 @@ const SliderFace = memo(function SliderFace(p: { text: boolean }): UiNode {
   );
 });
 
-const KeybindFace = memo(function KeybindFace(p: { name: string }): UiNode {
+const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean }): UiNode {
   return (
     <>
       <Text style={s.keyName} maxLines={1}>{p.name}</Text>
-      <Text style={s.keyWait} maxLines={1}>Press a key</Text>
+      <Text style={s.keyWait} maxLines={1}>{p.pad ? "Press a button" : "Press a key"}</Text>
     </>
   );
 });
@@ -717,10 +717,10 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 }
 
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
- *  ("Press a key"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
+ *  ("Press a key", "Press a button"), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
 export function Keybind(p: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode {
   return (
-    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} /></KeybindBase>
+    <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
   );
 }
 

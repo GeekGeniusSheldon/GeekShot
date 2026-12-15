@@ -36,8 +36,27 @@ const SHELL_PAUSE_HEADER: u32 = 32;
 const PROMPT_SWITCH: i32 = 0;
 
 fn bound() -> (i32, i32) {
+    crate::options::early_doc().with_binds(confirm_back_inputs)
+}
+
+/// The pad inputs bound to A and B (the menu's Confirm and Back).
+fn confirm_back_inputs(t: &binds::Table) -> (i32, i32) {
     use binds::{Set, control};
-    crate::options::early_doc().with_binds(|t| (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0)))
+    (t.binding(Set::Pad, control::A, 0), t.binding(Set::Pad, control::B, 0))
+}
+
+/// The Switch's controls the pads' inputs `raw` (`hos_pad_raw`, a bit a `HOS_PAD_*`) press by the player's bindings `t`
+/// (either slot), a bit each in `PadButton`'s order: the game's read, which `input.action` matches a pad Keybind's chord
+/// against. An input that is the HUD shortcut's presses no control, as in play (`host/nn_hid.c` `bound_pad_buttons`).
+fn controls_held(t: &binds::Table, raw: u32) -> u32 {
+    use binds::{SWITCH_N, Set, control::HUD};
+    let bit = |p: i32| u32::try_from(p).ok().filter(|&p| p < 32).map_or(0, |p| 1u32 << p);
+    let raw = raw & !(bit(t.binding(Set::Pad, HUD, 0)) | bit(t.binding(Set::Pad, HUD, 1)));
+    let pressed = |p: i32| raw & bit(p) != 0;
+    let hid = (0..SWITCH_N)
+        .filter(|&c| pressed(t.binding(Set::Pad, c, 0)) || pressed(t.binding(Set::Pad, c, 1)))
+        .fold(0, |all, c| all | 1 << c);
+    host_sys::input::api_from_hid(hid)
 }
 
 // A headless renderer without overlays never calls game_ui_begin. A stall between
@@ -115,18 +134,27 @@ pub unsafe extern "C" fn game_ui_begin(flags: u32, reserved: *mut u32) -> u32 {
 /// (the Menu size's) come back for the menu's page, unit 0 without one.
 pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32) {
     let settings = link::now();
+    let raw = host::pad_raw();
+    // (one read of the bindings: Confirm and Back, and with a button held the controls it presses, what a pad Keybind
+    // takes)
+    let (bound, controls) = crate::options::early_doc()
+        .with_binds(|t| (confirm_back_inputs(t), if raw != 0 { controls_held(t, raw) } else { 0 }));
     let read = MenuInput {
         keys: &inp.keys,
         typed: !inp.text.is_empty(),
         pressed: inp.pressed,
         compact_key: settings.as_ref().map_or(0, |s| s.compact_menu_key),
-        pad: host::pad_raw(),
-        bound: bound(),
+        pad: raw,
+        bound,
         nintendo: host::prompts_face() == PROMPT_SWITCH,
     };
     let (confirm, back) = menu::confirm_back(read.bound.0, read.bound.1);
     let compact = menu::compact_button(read.nintendo, confirm, back);
     let p: Present = menu::with(|m| m.present(&read, &host::key_held, &host::keyboard_counts));
+    if p.pad_held {
+        inp.pad = controls;
+    }
+    inp.pad_lost = p.pad_lost;
     inp.set_playstation_action_buttons(confirm, back, compact);
     let size = apply(inp, &p, width, height, settings.as_ref().map_or(0, |s| s.menu_size));
     let letterbox = crate::sysmods::pause_letterbox();
@@ -691,5 +719,18 @@ mod tests {
         let (moving, _) = pause_body_rects(canvas, 0.0, rise, None, Some(split - shift));
         assert_eq!(moving[3], split - shift);
         assert_eq!(moving[3] - moving[1], rest[3] - rest[1]);
+    }
+
+    #[test]
+    fn the_hud_shortcut_s_button_names_no_control_as_in_play() {
+        use binds::{Set, Table, control};
+        let mut t = Table::default();
+        let a = t.binding(Set::Pad, control::A, 0);
+        let raw = 1u32 << a;
+        assert_eq!(controls_held(&t, raw), 1, "A's input: PadButton a");
+        // (the Toggle HUD shortcut on that input: it owns it, the game reads no A from it)
+        t.set(Set::Pad, control::HUD, 0, a);
+        assert_eq!(t.binding(Set::Pad, control::A, 0), a, "A keeps it in the table");
+        assert_eq!(controls_held(&t, raw), 0);
     }
 }

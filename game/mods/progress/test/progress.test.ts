@@ -941,6 +941,26 @@ export default {
   },
 
   // (HUD roots are drawn under the windows and the window's card is 90% opaque: the panel showed through it)
+  "its controller chord rebound in the menu opens the window at once, the old chord no more": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    await game.frames(1);
+    const chord = async (buttons: Record<string, boolean>): Promise<void> => {
+      game.input.setPad({ buttons });
+      await game.frames(2);
+      game.input.setPad({ buttons: {} });
+      await game.frames(2);
+      await drawn(game);
+    };
+    // (the Mods tab's Keybinds page: ls+rs, its default, rebound to l+r while the mod runs)
+    game.setSetting("progress_open", { key: "F2", pad: "l+r" });
+    await game.frames(2);
+    await chord({ ls: true, rs: true });
+    assert.ok(!game.ui.window(TITLE)?.open, "the old chord opens nothing");
+    await chord({ l: true, r: true });
+    assert.ok(game.ui.window(TITLE)?.open, "the new chord opens it");
+  },
+
   "the corner panel always shown goes while the window is open, and comes back once it closes": async (game, assert) => {
     valley(game);
     game.setSetting("progress_corner", 2);

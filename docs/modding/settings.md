@@ -387,8 +387,9 @@ an optional one is switched there ([Permissions](scripting.md#permissions)).
 In the menu, a text is typed in printable ASCII, up to 63 characters (the menu's own field), a secret's as stars, from
 the keyboard or the controller (Up and Down choose a character at the caret, the shoulders add and remove one; a number
 and a color likewise, from their own characters); a longer text, or one in another script, is set by the mod or in the launcher (the menu does not open one longer than its
-field, so it is never cut short by an edit). A keybind's key is set from the keyboard; its button keeps its
-default there.
+field, so it is never cut short by an edit). A keybind's key is set from the keyboard; its controller field records a
+button or a chord: press it (or click it), then press the button, or hold the chord's buttons, and let go (`l+r`). Esc
+cancels, Delete clears. A change reaches the mod's [action](input.md) at once.
 
 ## What needs the game to check
 

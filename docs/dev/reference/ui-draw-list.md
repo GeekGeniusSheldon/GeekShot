@@ -329,7 +329,11 @@ gets no input: `ui_captures_input` says so), `TEXT` (a field is typed into; `ime
 (the focused window leaves the game its keys and controller), `POINTER_OVER`, `ANIMATING` (tick again even with no
 input), `COPY` (the player copied or cut a field's selection: put `copy`, `ncopy` bytes of UTF-8, on the system's
 clipboard, `MkwVkHost.clipboard_put`; said once), `POINTER` and `PAD` (the last input was the pointer, or the
-controller: the Insert menu's controller bar shows in the controller's alone; every present while it holds). `BACK` and `CLOSE` are the hosted page's, once each: Back it did not take, a `@close` control pressed (the menu closes). `label` and `help` are the focused control's own (its `label` and
+controller: the Insert menu's controller bar shows in the controller's alone; every present while it holds). `LISTENS`: a
+Keybind waits for its key (every key sent, the modifiers too); with `LISTENS_PAD` it is a pad Keybind, which takes the
+Switch's controls held (`Input::pad`, the game's read through the player's bindings, filled by `longshot-game`
+`menu_input.rs`, not the renderer) as its button or chord, once all are let go, and of the keys only Esc (stop) and
+Delete (clear): the controller's moves are none meanwhile, and the menu's Select with Start does not close it. `BACK` and `CLOSE` are the hosted page's, once each: Back it did not take, a `@close` control pressed (the menu closes). `label` and `help` are the focused control's own (its `label` and
 `help` props, UTF-8, NULL none), for a host that shows them (the Insert menu's help box). `focus` names the focused control for a host's status (the control bridge's `overlays.focus`): its `label`, else a Tabs' shown title, else its `focusKey`. The texts live until the next
 `game_ui_present`. `cursor` is the system cursor's shape for what is under the pointer, every present
 (`MKW_UI_CURSOR_*`: 0 the arrow, `POINTER` a hand where a click does something, `TEXT` an I-beam over a text field, the

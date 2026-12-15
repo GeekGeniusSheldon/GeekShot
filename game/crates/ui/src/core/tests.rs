@@ -4367,6 +4367,153 @@ fn a_listening_keybind_takes_the_mouse_side_buttons() {
     }
 }
 
+/// A pad Keybind (`pad`: a keybind setting's second field in the Mods tab) takes the controller's buttons, never a key
+/// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The controls pressed while it
+/// listens are its chord, named in `PadButton`'s order once all are let go; the button held as it began (the A that
+/// started it) is no part of it; the controller's moves do nothing meanwhile (B is a button to take). The keyboard's
+/// Esc stops it, Delete clears it. A key Keybind still takes a key.
+#[test]
+fn a_pad_keybind_keeps_the_let_gos_between_two_ticks() {
+    // (presents the UI did not take yet are merged into one tick: Left, nothing, Right was dpadLeft+dpadRight)
+    const A: u32 = 1;
+    const B: u32 = 1 << 1;
+    const L: u32 = 1 << 4;
+    const R: u32 = 1 << 5;
+    const LEFT: u32 = 1 << 12;
+    const UP: u32 = 1 << 13;
+    const RIGHT: u32 = 1 << 14;
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let changes = |u: &mut Ui| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    let pad = |pad: u32| Input { pad, flags: flag::PAD, ..Input::default() };
+    let merged = |presents: &[u32]| {
+        presents.iter().skip(1).fold(pad(presents[0]), |earlier, &p| {
+            let mut now = pad(p);
+            now.absorb(earlier);
+            now
+        })
+    };
+    let listen = |u: &mut Ui| {
+        u.tick(&Input { nav: navb::CONFIRM, ..pad(A) });
+        u.tick(&pad(0));
+        assert!(u.core.output().flags & out::LISTENS_PAD != 0, "listening");
+    };
+    listen(&mut u);
+    let m = merged(&[LEFT, 0, RIGHT]);
+    assert_eq!((m.pad, m.pad_trail.iter().collect::<Vec<_>>()), (RIGHT, vec![LEFT, 0]));
+    u.tick(&m);
+    assert_eq!(changes(&mut u), [Payload::Text("dpadLeft".into())], "Left let go ended it: Right came after");
+    u.tick(&pad(0));
+    // (several let-gos in one tick: R let go first does not end L+R; then all let go, then Up)
+    listen(&mut u);
+    u.tick(&merged(&[L | R, R, 0, UP]));
+    assert_eq!(changes(&mut u), [Payload::Text("l+r".into())], "ended at the let-go of both, before Up");
+    u.tick(&pad(0));
+    // (the A that started it let go in the same tick as two taps: the first tap is the button)
+    u.tick(&Input { nav: navb::CONFIRM, ..pad(A) });
+    u.tick(&merged(&[A, 0, LEFT, 0, RIGHT, 0, UP]));
+    assert_eq!(changes(&mut u), [Payload::Text("dpadLeft".into())]);
+    u.tick(&pad(0));
+    // (a tap between two ticks is still taken)
+    listen(&mut u);
+    u.tick(&merged(&[B, 0]));
+    assert_eq!(changes(&mut u), [Payload::Text("b".into())]);
+    // (L, L+R, R, nothing: one chord, let go one button at a time)
+    listen(&mut u);
+    u.tick(&merged(&[L, L | R, R, 0]));
+    assert_eq!(changes(&mut u), [Payload::Text("l+r".into())]);
+    // (nothing let go: one chord held, as before)
+    listen(&mut u);
+    u.tick(&merged(&[L, L | R]));
+    u.tick(&pad(0));
+    assert_eq!(changes(&mut u), [Payload::Text("l+r".into())]);
+    // (the game's window no longer in front: what was held is not let go, nothing is kept)
+    listen(&mut u);
+    u.tick(&pad(L));
+    u.tick(&Input { pad_lost: true, ..pad(0) });
+    assert_eq!(changes(&mut u), [], "no chord from a lost front");
+    assert!(u.core.output().flags & out::LISTENS == 0, "it stopped");
+    // (the trail keeps its first changes; past them, the newest last)
+    let mut t = crate::input::PadTrail::default();
+    for p in 1..=20 {
+        t.push(p);
+        t.push(p);
+    }
+    let kept: Vec<u32> = t.iter().collect();
+    assert_eq!(kept.len(), crate::input::PadTrail::N);
+    assert_eq!((kept[0], kept[14], kept[15]), (1, 15, 20));
+}
+
+#[test]
+fn a_pad_keybind_takes_a_chord_of_the_controllers_buttons_not_a_key() {
+    const A: u32 = 1;
+    const B: u32 = 1 << 1;
+    const L: u32 = 1 << 4;
+    const R: u32 = 1 << 5;
+    const F2: u16 = 0x71;
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": true}],
+        ["create", 3, "Keybind", {"style": 91, "onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let changes = |u: &mut Ui, node: u32| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == node && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    let listens = |u: &mut Ui| u.core.output().flags & out::LISTENS != 0;
+    let pad = |pad: u32, nav: u32| Input { pad, nav, flags: flag::PAD, ..Input::default() };
+    // (A pressed on it: it listens, the A still held)
+    u.tick(&pad(A, navb::CONFIRM));
+    assert!(listens(&mut u), "listening");
+    u.tick(&Input { keys: vec![F2], nav: 0, pad: A, ..Input::default() });
+    assert_eq!(changes(&mut u, 2), [], "a key is no button");
+    assert!(listens(&mut u), "still listening after a key");
+    // (L with the A still held, then R as the A is let go; L let go first: nothing until R is too)
+    u.tick(&pad(A | L, navb::TAB_PREV));
+    u.tick(&pad(L | R, navb::TAB_NEXT));
+    u.tick(&pad(R, 0));
+    assert_eq!(changes(&mut u, 2), [], "a button still held");
+    assert!(listens(&mut u), "still listening while a button is held");
+    u.tick(&pad(0, 0));
+    assert_eq!(changes(&mut u, 2), [Payload::Text("l+r".into())], "the chord, without the A that started it");
+    assert!(!listens(&mut u), "it has its chord");
+    // (B, the Back button, is a button to take)
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&pad(0, 0));
+    u.tick(&pad(B, navb::BACK));
+    assert!(listens(&mut u), "B does not stop it");
+    u.tick(&pad(0, 0));
+    assert_eq!(changes(&mut u, 2), [Payload::Text("b".into())]);
+    // (the keyboard's Esc stops it, Delete clears it)
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&Input { keys: vec![vk::ESCAPE], nav: navb::BACK, pad: A, ..Input::default() });
+    assert!(!listens(&mut u), "Esc stops it");
+    assert_eq!(changes(&mut u, 2), []);
+    u.tick(&pad(0, 0));
+    u.tick(&pad(A, navb::CONFIRM));
+    u.tick(&Input { keys: vec![vk::DELETE], nav: navb::RESET, ..Input::default() });
+    assert_eq!(changes(&mut u, 2), [Payload::Text(String::new())], "Delete clears it");
+    // (a key Keybind, clicked: it takes a key as before)
+    let r = u.core.hit((1, 3)).unwrap().rect;
+    let p = [(r[0] + r[2]) * 0.5, (r[1] + r[3]) * 0.5];
+    u.tick(&Input {
+        pointer: p,
+        pressed: button::LEFT,
+        buttons: button::LEFT,
+        flags: flag::POINTER_IN,
+        ..Input::default()
+    });
+    u.tick(&Input { pointer: p, released: button::LEFT, flags: flag::POINTER_IN, ..Input::default() });
+    assert!(listens(&mut u), "the key Keybind listens");
+    u.tick(&Input { pointer: p, keys: vec![F2], flags: flag::POINTER_IN, ..Input::default() });
+    assert_eq!(changes(&mut u, 3), [Payload::Text("F2".into())], "a key Keybind takes a key");
+}
+
 #[test]
 fn playstation_face_caps_render_the_bound_buttons_at_both_screen_scales() {
     use crate::icons::PlayStationButton::{Circle, Cross, Square, Triangle};
