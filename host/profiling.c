@@ -34,7 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(__APPLE__)
 #include <elf.h>
 #endif
 #ifdef _WIN32
@@ -367,6 +367,9 @@ static void symbols_collect(void) {
     free(rows);
     free(blob);
 }
+#elif defined(__APPLE__)
+/* (macOS: longshot_vk is a Mach-O dylib, no ELF symbol table to read: the profile names no renderer symbols) */
+static void symbols_collect(void) { symbols_note("no renderer symbols on macOS"); }
 #else
 static void symbols_collect(void) {
     char path[MAX_PATH + 32];

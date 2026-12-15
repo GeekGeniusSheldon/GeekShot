@@ -354,7 +354,7 @@ mod os {
             m.msg_iovlen = 1;
             m.msg_control = ctl.as_mut_ptr().cast();
             m.msg_controllen = std::mem::size_of_val(&ctl) as _;
-            let n = libc::recvmsg(raw, &raw mut m, libc::MSG_CMSG_CLOEXEC | libc::MSG_DONTWAIT);
+            let n = libc::recvmsg(raw, &raw mut m, super::super::CMSG_CLOEXEC | libc::MSG_DONTWAIT);
             let mut fds = 0;
             let mut c = libc::CMSG_FIRSTHDR(&raw const m);
             while !c.is_null() {
@@ -363,6 +363,8 @@ mod os {
                     let k = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize) / std::mem::size_of::<libc::c_int>();
                     for i in 0..k {
                         let fd = std::ptr::read_unaligned(data.add(i));
+                        #[cfg(target_os = "macos")]
+                        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
                         match keep.as_deref_mut() {
                             Some(slot) if fds == 0 => *slot = fd,
                             _ => {
@@ -548,10 +550,23 @@ pub(crate) mod tests {
         let mut sv = [-1; 2];
         // SAFETY: two new descriptors written into sv, each owned once below.
         unsafe {
+            #[cfg(not(target_os = "macos"))]
             assert_eq!(
                 libc::socketpair(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0, sv.as_mut_ptr()),
                 0
             );
+            // (macOS: no SOCK_SEQPACKET nor SOCK_CLOEXEC for AF_UNIX; the builder's message pair (build_core::channel::message_socketpair))
+            #[cfg(target_os = "macos")]
+            {
+                assert_eq!(libc::socketpair(libc::AF_UNIX, libc::SOCK_DGRAM, 0, sv.as_mut_ptr()), 0);
+                let size: libc::c_int = 4 << 20;   // (as message_socketpair: a frame and more fit one datagram)
+                for fd in sv {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                    for opt in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
+                        libc::setsockopt(fd, libc::SOL_SOCKET, opt, (&raw const size).cast(), size_of::<libc::c_int>() as _);
+                    }
+                }
+            }
         }
         let mut c = Conn::new();
         c.adopt(sv[0]);

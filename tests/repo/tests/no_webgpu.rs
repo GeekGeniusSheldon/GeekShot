@@ -24,7 +24,7 @@ fn function<'a>(text: &'a str, head: &str) -> &'a str {
 #[test]
 fn no_webgpu_renderer_and_no_wgpu_native() {
     // (the builder: build-compile and build-driver name no wgpu-native and compile nothing of gpu/render; the Linux host
-    // leaves rx_nowgpu.c out for linux_stubs.c, the Windows one compiles it)
+    // and the macOS ones leave rx_nowgpu.c out for linux_stubs.c, the Windows one compiles it)
     let mut build = String::new();
     for krate in ["build-compile", "build-driver"] {
         for p in walk(&format!("builder/crates/{krate}/src"), &[".rs"], &[]) {
@@ -39,9 +39,9 @@ fn no_webgpu_renderer_and_no_wgpu_native() {
     assert!(!build.contains("gpu/render") && !build.contains("join(\"render\")"), "the builder compiles gpu/render");
     let plan = read("builder/crates/build-compile/src/plan.rs");
     assert!(
-        plan.contains(r#"&& !(linux && matches!(f, "display.c" | "mf_av1.c" | "rx_nowgpu.c"))"#)
+        plan.contains(r#"&& !((linux || macos) && matches!(f, "display.c" | "mf_av1.c" | "rx_nowgpu.c"))"#)
             && plan.contains("\"linux_stubs.c\""),
-        "the builder leaves host/rx_nowgpu.c out of the Windows build, or compiles it on Linux"
+        "the builder leaves host/rx_nowgpu.c out of the Windows build, or compiles it on Linux or macOS"
     );
     let sources: Vec<String> = std::fs::read_dir(root().join("gpu/render"))
         .map(|d| {

@@ -96,15 +96,37 @@ fn link_inputs(cmd: &[String], output: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (objs, others)
 }
 
-/// The maps the command asks for: `-Map=<file>` (lld), `/map:<file>` (lld-link, and lld's MinGW driver).
+/// The maps the command asks for: `-Map=<file>` (lld), `/map:<file>` (lld-link, and lld's MinGW driver)
+/// and `-map <file>` (ld64, split as `-Xlinker -map -Xlinker <file>` or `-Wl,-map,<file>`).
 fn link_maps(cmd: &[String]) -> Vec<PathBuf> {
-    cmd.iter()
-        .filter_map(|a| {
-            let a = a.strip_prefix("-Xlink=").unwrap_or(a);
-            let lower = a.to_lowercase();
-            ["--map=", "-map=", "/map:"].iter().find_map(|p| lower.starts_with(p).then(|| PathBuf::from(&a[p.len()..])))
-        })
-        .collect()
+    // (the linker's own arguments, `-Wl,a,b` and `-Xlinker a` unwrapped, so a split `-map <path>` (ld64's) reads as a pair)
+    let mut args: Vec<&str> = Vec::new();
+    let mut it = cmd.iter();
+    while let Some(a) = it.next() {
+        if a == "-Xlinker" {
+            args.extend(it.next().map(String::as_str));
+        } else if let Some(rest) = a.strip_prefix("-Wl,") {
+            args.extend(rest.split(','));
+        } else {
+            args.push(a);
+        }
+    }
+    let mut maps = Vec::new();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        if a == "-map" {
+            maps.extend(args.next().map(PathBuf::from));
+            continue;
+        }
+        let a = a.strip_prefix("-Xlink=").unwrap_or(a);
+        let lower = a.to_lowercase();
+        maps.extend(
+            ["--map=", "-map=", "/map:"]
+                .iter()
+                .find_map(|p| lower.starts_with(p).then(|| PathBuf::from(&a[p.len()..]))),
+        );
+    }
+    maps
 }
 
 fn link_key(cmd: &[String], output: &Path, compiler_id: &str) -> Option<String> {
@@ -140,6 +162,9 @@ fn link_trace(cmd: &[String]) -> Option<Vec<String>> {
         Some(vec!["-Wl,--verbose".into()])
     } else if t.contains("linux") {
         Some(vec!["-Wl,--trace".into()])
+    } else if t.contains("apple") || t.contains("darwin") {
+        // (ld64 and ld-prime: -t prints each file it loads, an archive's member as archive(member))
+        Some(vec!["-Wl,-t".into()])
     } else {
         None
     }
@@ -580,5 +605,14 @@ mod tests {
         let cmd: Vec<String> =
             ["clang", "-Xlinker", "-Map=/o/x.map", "-Xlinker", "-Xlink=/map:/o/y.map"].map(String::from).to_vec();
         assert_eq!(link_maps(&cmd), [PathBuf::from("/o/x.map"), PathBuf::from("/o/y.map")]);
+    }
+
+    #[test]
+    fn split_map_options_are_maps() {
+        let cmd: Vec<String> =
+            ["clang", "-Xlinker", "-map", "-Xlinker", "/o/a.map", "-Wl,-map,/o/b.map", "-o", "/o/game"]
+                .map(String::from)
+                .to_vec();
+        assert_eq!(link_maps(&cmd), [PathBuf::from("/o/a.map"), PathBuf::from("/o/b.map")]);
     }
 }

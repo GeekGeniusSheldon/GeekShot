@@ -32,7 +32,8 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 108   /* (108, size and size_gen last on MkwVkPopout: a pop-out's system window as the player resized it, and that resize's number)
+#define MKWVK_API_VERSION 109   /* (109, macOS: the Apple callbacks last on MkwVkHost, inside #if __APPLE__)
+                                   (108, size and size_gen last on MkwVkPopout: a pop-out's system window as the player resized it, and that resize's number)
                                    (107, no member: the program hook list can omit draws with GAME_HOOK_SKIP_DRAWS)
                                    (106, ui_begin's pause flags, UI frame 17 and the NVN draws marking the pause visit)
                                    (105, moves last on MkwVkPointer: a still mouse in a window that moved or was resized) (104, nvn_program_bound and nvn_gpu_snapshot last on MkwVkHost: whether a live recording binds a program the game releases, whose code the renderer then keeps, read by a copy that holds the mapping and commits nothing; no 103: #3496 landed as 104) (102, shot_pair last on MkwVkRenderer: paired control bridge captures) (101, no member: game_program_hooks' list tells the world's lighting composite, GAME_HOOK_WORLD, which the ray tracing no longer names) (100, ui_hits last on MkwVkHost: a click or the wheel over a mod's UI window is the UI's, not the game's; released on MkwVkPointer: a button's release latched as its press) (99, MkwVkHost.popouts gives repeats in a separate queue, and ui_present takes separate navigation repeats) (98, display_refresh_mhz last on MkwVkRenderer: the host runs menus at the display's refresh) (97, page_written last on MkwVkHost: the soft write watch's mark of one page, read and left set) (96: the renderer knows no menu: the Insert menu, its devices, the Output resolution's sizes and Save my pipeline list are the game's: ui_begin and output_picture last on MkwVkHost, pipeline_list last on MkwVkRenderer; no mic_*, audio_output_*, monitor_*, nfc_*, input_*, rumble_test, screen_size, mod_keys, mods_state, keyboard_counts, builder_save_download or builder_open on MkwVkHost, no MkwVkInputStatus, no control_state on MkwVkRenderer) (95, game_fog_palette_next last on MkwVkHost: fog palette load notifications) (94, popouts_able, popouts and popout_show last on MkwVkHost: a mod window popped out into a system window of its own, drawn by the renderer, shown by the host) (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
@@ -493,6 +494,20 @@ typedef struct MkwVkHost {
        pool's mapping held through the copy, and no page faulted in or committed (one the game gave back fails it). 1 with every
        byte copied, else 0. Any thread */
     int (*nvn_gpu_snapshot)(uint64_t gpu, void *dst, uint64_t n);
+#if defined(__APPLE__)
+    /* (macOS, version 109) the library SDL loaded before its window, retained for the process; and SDL's instance
+       extensions captured on the main thread before the renderer starts (1: success, 0: headless) */
+    void *(*vulkan_library)(void);
+    int (*vulkan_extensions)(uint32_t *count, const char *const **names);
+    /* (macOS, version 109) Pin the FULL outward-rounded import backing, as half-open guest offsets.
+       A successful pin (1) prevents replacement/discard remapping until its matching unpin, including
+       duplicate ranges. Pin before import preparation; unpin only after the final Vulkan owner is destroyed. */
+    int (*guest_import_pin)(uint64_t lo, uint64_t hi);
+    void (*guest_import_unpin)(uint64_t lo, uint64_t hi);
+    /* (macOS, version 109) A number for guest offsets [lo, hi) that changes whenever the host replaces pages there or
+       changes their protection (host/posix/darwin_guest_mem.c): a refused import is asked again only once it changed. */
+    uint64_t (*guest_backing_generation)(uint64_t lo, uint64_t hi);
+#endif
 } MkwVkHost;
 
 /* One completed temporal-upscale sample; all zero while inactive. */

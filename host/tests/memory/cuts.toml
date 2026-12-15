@@ -80,7 +80,7 @@ replace = [["    else if (oom_say()) InterlockedExchange(&oom_state, 2);", "    
 
 [alloc_thread_oom]
 source = "host/posix/win32_posix.c"
-between = ["typedef struct {\n    HObj h;\n    pthread_t th;", "} HThread;"]
+between = ["typedef struct HThread {\n    HObj h;\n    pthread_t th;", "} HThread;"]
 
 [alloc_thread_new]
 source = "host/posix/win32_posix.c"

@@ -184,8 +184,8 @@ parts = [{block = "static int64_t host_collect(uint32_t **pages) {", unique = fa
 name = "the host's callbacks with the walks swapped"
 replace = [["4096);\n    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);",
             "4096);\n    return collect_summary_wanted() ? collect_in(ranges, n, pages) : collect_sum(ranges, n, pages);"],
-           ["pages) {\n    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);",
-            "pages) {\n    return collect_summary_wanted() ? collect_in(ranges, n, pages) : collect_sum(ranges, n, pages);"]]
+           ["pages) {\n#if defined(__APPLE__)\n    hos_posix_guest_watch_mark();\n#endif\n    return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);",
+            "pages) {\n#if defined(__APPLE__)\n    hos_posix_guest_watch_mark();\n#endif\n    return collect_summary_wanted() ? collect_in(ranges, n, pages) : collect_sum(ranges, n, pages);"]]
 
 # The GPU address space's mappings (map_pages.c): every mapping's guest pages are set in the bitmap, whatever its GPU address.
 [map_pages_space]

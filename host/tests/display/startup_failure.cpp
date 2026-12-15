@@ -40,6 +40,12 @@ static unsigned start_threads, start_named, start_waited, start_closed;
 static unsigned start_relisted;
 static bool in_start;
 static std::vector<std::string> logs;
+#if defined(__APPLE__)
+static const unsigned end_flushes = 1;   // (macOS: main's end after the game's thread flushes the log and marks the clean end)
+#else
+static const unsigned end_flushes = 0;
+#endif
+void hos_discord_start() {} // Inert optional IPC startup; the fixture exercises display startup only.
 
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
@@ -159,15 +165,28 @@ static void hos_restart_ask() {}
 static void rx_close_asked() {}
 static void hos_window_closed_exit() {}
 static int game_module_first(int, char**) { return 1; }   // (host/hos_main.c: the game module's table, loaded)
-static int started_by_builder() { return 1; }   // (host/hos_main.c: the builder's channel, here as though it started the game)
+static int builder_started, profiling_env_set, options_chosen;   // (main's environment handoff, in its order)
+static int started_by_builder() { return ++builder_started; }   // (host/hos_main.c: the builder's channel, here as though it started the game)
 static void wait_for_debugger() {}   // (host/hos_main.c: LONGSHOT_WAIT_FOR_DEBUGGER, not set here)
 static void hos_start_mark(const char*) {}   // (host/start_timeline.h: the start's marks, none kept here)
 static void hos_game_layout() {}   // (longshot-game's layout.rs: the game folder's cache/ and logs/)
-static void hos_options_choose() {}   // (host/options_path.c: the settings file, the profile's)
+static void hos_options_choose() { ++options_chosen; }   // (host/options_path.c: the settings file, the profile's)
 static void driver_cache_room() {}   // (host/hos_main.c: the drivers' shader caches' size, #2033)
 static void driver_cache_folder() {}   // (host/hos_main.c: the folder __GL_SHADER_DISK_CACHE_PATH names, made)
 static void driver_env_choose() {}   // (host/hos_main.c: RADV_FORCE_VRS_CONFIG_FILE dropped)
-static void hos_profiling_env() {}   // (host/profiling.c: HOS_PROFILE=1's switches)
+static void hos_profiling_env() { ++profiling_env_set; }   // (host/profiling.c: HOS_PROFILE=1's switches)
+#if defined(__APPLE__)
+// Darwin's main points VK_DRIVER_FILES at the packaged Vulkan driver (host/posix/darwin_vulkan.c: setenv) once the
+// builder's environment is in place (its channel, HOS_PROFILE's switches, the settings file) and before any display or
+// game thread reads the environment.
+static int chose_driver;
+static void hos_darwin_vulkan_choose_driver() {
+    require(builder_started == 1 && profiling_env_set == 1 && options_chosen == 1,
+            "Vulkan driver chosen before the builder's environment was in place");
+    require(!loads && !inits && !threads && !windows && !offscreen, "Vulkan driver chosen after display or game work began");
+    ++chose_driver;
+}
+#endif
 static int game_mod_tool(int, char**) { return -1; }   // (game/game.h: not the mod tools' command line, the game starts)
 static int game_start_args(int, char**) { return -1; }   // (game/game.h: no test mode's switches here, the game starts)
 static void user_dir_early() {}   // (host/hos_main.c: the user folder the builder said, taken before the sandbox)
@@ -222,6 +241,9 @@ int fixture_main(int argc, char** argv) {
         try { status = app_main(app_argc, app_argv); }
         catch (const ProcessExit& exit) { status = exit.code; }
         require(game_argc == app_argc && game_argv == app_argv, "changed argument handoff");
+#if defined(__APPLE__)
+        require(chose_driver == 1, "packaged Vulkan driver not chosen once at startup");
+#endif
         if (mode == "load_failure" || mode == "init_failure" || mode == "window_failure") {
             require(status == 1, "unexpected display failure did not exit nonzero");
             require(flushes == 1 && logs.size() == 1, "startup error not logged and flushed once");
@@ -237,11 +259,11 @@ int fixture_main(int argc, char** argv) {
             require(start_threads == 1 && start_named == 1 && start_waited == 1 && start_closed == 1,
                     "the headless renderer did not start on a thread of its own, named, waited for and closed");
             require(start_relisted == 1, "the all-thread sampler was not asked to list the start's thread");
-            require(!loads && !inits && !windows && !visible_window_started && !flushes,
+            require(!loads && !inits && !windows && !visible_window_started && flushes == end_flushes,
                     "explicit headless used the display");
         } else if (mode == "visible_success" || mode == "launcher_startup" || mode == "headless_zero" || path_value) {
             require(status == 0 && threads == 1 && waited == 1 && loads && inits == 1 && windows == 1 &&
-                    visible_window_started == 1 && !offscreen && !flushes && !sleeps,
+                    visible_window_started == 1 && !offscreen && flushes == end_flushes && !sleeps,
                     "changed successful visible startup handshake");
         } else if (mode == "thread_failure") {
             require(status == 1 && !threads && !windows && !offscreen && !waited,
@@ -249,7 +271,8 @@ int fixture_main(int argc, char** argv) {
         } else if (preparing) {
             require(status == (mode == "prepare_no_vulkan" ? 3 : 0) && threads == 1 && prepares == 1,
                     "display startup intercepted the preparation worker's exit");
-            require(!loads && !inits && !windows && !visible_window_started && !offscreen && !flushes,
+            require(!loads && !inits && !windows && !visible_window_started && !offscreen &&
+                    flushes == (status == 0 ? end_flushes : 0u),
                     "shader preparation tried to use the display");
         } else throw std::runtime_error("unknown fixture case");
         std::printf("PASS %s\n", mode.c_str());

@@ -21,6 +21,10 @@
 #include "hos_wide_size.h"
 #include "../gpu/vk/dlss_math.h"
 #include "control.h"
+#if defined(__APPLE__)
+#include "posix/darwin_vulkan.h"
+#include "posix/darwin_mem.h"
+#endif
 #include "../gpu/vk/compat/longshot_env.h"   /* (env_value_off: the switches' one rule) */
 #include "../game/game.h"   /* (the game's hooks this file calls) */
 
@@ -225,9 +229,12 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
     }
 #endif
     size_t n = 0, cap = 4096;
-    uint32_t *out = malloc(cap * sizeof *out);
+    /* (the host's fatal allocation path, not a -1: a walk that gave up would lose the marks it had taken, which the
+       renderer never sees again) */
+    uint32_t *out = hos_xmalloc(cap * sizeof *out, "the written pages' list");
     for (int r = 0; r < nranges; r++) {
         const uint64_t lo = ranges[r][0], hi = ranges[r][1] < hos_guest_size() ? ranges[r][1] : hos_guest_size();
+        if (lo >= hi) continue;   /* (an empty range consumes no mark) */
         uint64_t p1 = (hi + 4095) >> 12;
         if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
 #if HOS_MARKS_VECTOR
@@ -275,7 +282,7 @@ static int64_t collect_in(const uint64_t (*ranges)[2], int nranges, uint32_t **p
                 }
             }
             if (__atomic_load_n(&A64_DIRTY[p], __ATOMIC_RELAXED) && __atomic_exchange_n(&A64_DIRTY[p], 0, __ATOMIC_ACQUIRE)) {
-                if (n == cap) out = realloc(out, (cap *= 2) * sizeof *out);
+                if (n == cap) out = hos_xrealloc(out, (cap *= 2) * sizeof *out, "the written pages' list");
                 out[n++] = (uint32_t)p;
             }
             p++;
@@ -413,12 +420,19 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
 static int64_t host_collect(uint32_t **pages) {
     static uint64_t (*ranges)[2];
     if (!ranges) ranges = malloc(sizeof *ranges * 4096);
+    if (!ranges) { *pages = NULL; return -1; }
+#if defined(__APPLE__)
+    hos_posix_guest_watch_mark();
+#endif
     const int n = hos_gpu_guest_ranges(ranges, 4096);
     return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
 }
 /* (only within the given guest ranges: the submit-time capture of the mirrored pools, a small part of the 20 ms the
    whole collection takes) */
 static int64_t host_collect_in(const uint64_t (*ranges)[2], int n, uint32_t **pages) {
+#if defined(__APPLE__)
+    hos_posix_guest_watch_mark();
+#endif
     return collect_summary_wanted() ? collect_sum(ranges, n, pages) : collect_in(ranges, n, pages);
 }
 /* (version 97) one page's mark, read and left as it is (the collection reads and clears them: collect_in, collect_sum; a
@@ -818,6 +832,14 @@ static const MkwVkHost vk_host = {
     .ui_hits = hos_display_ui_hits,   /* (version 100, longshot: a click over a UI window is the UI's, the same files) */
     .nvn_program_bound = nvn_program_bound,   /* (version 103, longshot: a released program's code kept while a recording binds it) */
     .nvn_gpu_snapshot = nvn_gpu_snapshot,   /* (version 103, longshot: and read by a copy that holds the mapping, commits nothing) */
+#if defined(__APPLE__)
+    /* (macOS: the Vulkan library and extensions SDL loaded, the import pins, and the Metal cache's check; vk_api.h) */
+    .vulkan_library = hos_darwin_vulkan_library,
+    .vulkan_extensions = hos_darwin_vulkan_extensions,
+    .guest_import_pin = hos_posix_guest_import_pin,
+    .guest_import_unpin = hos_posix_guest_import_unpin,
+    .guest_backing_generation = hos_posix_guest_backing_generation,
+#endif
 };
 
 static const MkwVkRenderer *vk;   /* the Vulkan back end, when it was chosen and started */

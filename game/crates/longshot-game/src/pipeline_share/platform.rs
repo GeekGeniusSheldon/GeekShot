@@ -106,12 +106,19 @@ mod os {
 
     /// `xdg-open` of `what`, not waited for (a run no builder serves alone: the sandbox's game starts no program).
     fn spawn(what: &std::ffi::OsStr) {
-        let mut c = Command::new("xdg-open");
+        // (macOS: `open`, its own opener)
+        let mut c = Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
         c.arg(what).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         // SAFETY: one system call between fork and exec: a browser or file manager keeps none of the game's files.
         unsafe {
             c.pre_exec(|| {
+                #[cfg(not(target_os = "macos"))]
                 libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
+                // (macOS: no close_range; each descriptor past the standard three set close-on-exec)
+                #[cfg(target_os = "macos")]
+                for fd in 3..libc::getdtablesize() {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
                 Ok(())
             });
         }

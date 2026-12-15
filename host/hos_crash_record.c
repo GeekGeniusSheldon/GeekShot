@@ -15,6 +15,9 @@
 #include <windows.h>
 #else
 #include <signal.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -106,7 +109,19 @@ static uint32_t copy_in(size_t at, uintptr_t from, size_t size) {
     }
     return (uint32_t)n;
 #else
-    const ssize_t n = pwrite(block_fd, (const void *)from, size, (off_t)at);
+    ssize_t n = pwrite(block_fd, (const void *)from, size, (off_t)at);
+    if (n <= 0) {
+        /* (a copy that runs past what is mapped fails whole (EFAULT): a page at a time then, up to the first that fails, as on
+           Windows) */
+        size_t done = 0;
+        while (done < size) {
+            size_t page = 4096 - ((from + done) & 4095);
+            if (page > size - done) page = size - done;
+            if (pwrite(block_fd, (const void *)(from + done), page, (off_t)(at + done)) != (ssize_t)page) break;
+            done += page;
+        }
+        n = (ssize_t)done;
+    }
     return n > 0 ? (uint32_t)n : 0;
 #endif
 }
@@ -150,7 +165,13 @@ int hos_crash_record_write(const HosCrashContext *c) {
         flags |= HOS_CRASH_F_CONTEXT;
     }
 #else
+#if defined(__APPLE__)
+    uint64_t tid64 = 0;
+    pthread_threadid_np(NULL, &tid64);
+    b->tid = (uint32_t)tid64;
+#else
     b->tid = (uint32_t)syscall(SYS_gettid);
+#endif
     /* (the copies the record falls back on where the builder may not read this process: bounded, from each stack up) */
     b->stack_bytes = copy_in(HOS_CRASH_STACK_AT, c->sp, HOS_CRASH_STACK_CAP);
     if ((flags & HOS_CRASH_F_GUEST) && b->guest[31] < c->guest_size)

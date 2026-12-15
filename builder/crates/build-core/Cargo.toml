@@ -20,7 +20,7 @@ sha1_smol.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# (prctl: a child killed with the builder, child.rs; the game's channel, a SOCK_SEQPACKET pair, channel.rs)
+# (prctl on Linux: a child killed with the builder, child.rs; fcntl and signals on every Unix; the game's channel, a SOCK_SEQPACKET pair, channel.rs)
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]

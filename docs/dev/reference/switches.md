@@ -666,6 +666,15 @@ They were the switches `RX_VK_SHADOW_BIAS`, `RX_VK_CASCADE_BIAS` (and its log, `
 | `HOS_MIC_LOG=1` | Each microphone stream's frames read and its peak, once a second (`audio in:`) |
 | `HOS_MOTION_DEBUG=1` | The motion sensors: what the game gets, twice a second |
 
+### macOS
+
+| Switch | What it does |
+|---|---|
+| `RX_VK_DRIVER=moltenvk\|kosmickrisp` | The packaged Vulkan driver the game points the loader at (`VK_DRIVER_FILES`, set in `main` before any thread: `host/posix/darwin_vulkan.c`). Unset: MoltenVK where it is packaged, else KosmicKrisp; a driver not packaged beside the game is not used (the log says so). `VK_DRIVER_FILES` or `VK_ICD_FILENAMES` set by you wins over the default, not over this |
+| `RX_VK_LIBRARY=<path>` | The Vulkan library loaded first, before `libvulkan.1.dylib` and `libMoltenVK.dylib` beside the game and the system's `libvulkan.1.dylib` (`host/posix/darwin_vulkan.c`); the log names the one that loaded |
+| `HOS_NATIVE_CLOTH` | Off on Apple silicon (arm64), whatever it says: the cloth kernels are x86-64 code, so the cloth runs lifted (`game/crates/cloth`); under Rosetta (an x86-64 game) as on Linux |
+| `RX_VK_PRECOMPILE_STALL_S=<s>` | How long the precompile waits with nothing finished, once every item has been handed out, before the game starts and the last builds go on behind it (30; 0: wait for all) |
+
 ## DLSS 5
 
 | Switch | Use |

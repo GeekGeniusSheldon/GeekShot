@@ -3,6 +3,9 @@
    out differently (both read here at their offsets: SDL_Event is 128 bytes in SDL3, 56 in SDL2). */
 #include "hos.h"
 #include "hos_sdl.h"
+#if defined(__APPLE__)
+#include "posix/darwin_vulkan.h"
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -198,6 +201,9 @@ int hos_sdl_load(void) {
         HMODULE m = want && atoi(want) == 2 ? NULL : load_one("SDL3.dll");
         if (m && get_all(m, 1)) version = 3;
         else if ((m = load_one("SDL2.dll")) && get_all(m, 0)) version = 2;
+#if defined(__APPLE__)
+        if (version) hos_darwin_vulkan_sdl(m, version);
+#endif
         hos_log(version ? "sdl: SDL%d" : "sdl: no SDL3 or SDL2 found: no window, sound or SDL controllers", version);
         /* (no window: nothing reads SDL's quit event, and SDL's own SIGINT/SIGTERM handlers turned a timeout's or a service
            manager's SIGTERM into it: the run went on until SIGKILL. SDL installs them when its first subsystem starts
@@ -271,6 +277,9 @@ const char *hos_sdl_error(void) { return version ? CALL(const char *(*)(void), G
 /* ---- the window ---- */
 enum { WIN_HIDDEN = 0x8, WIN_RESIZABLE = 0x20, WIN_HIGH_DENSITY = 0x2000, WIN_VULKAN = 0x10000000, CENTRED = 0x2FFF0000 };
 void *hos_sdl_window(const char *title, int width, int height, int hidden) {
+#if defined(__APPLE__)
+    if (!hos_darwin_vulkan_prepare()) return NULL;
+#endif
     const uint32_t flags = WIN_RESIZABLE | WIN_HIGH_DENSITY | WIN_VULKAN | (hidden ? WIN_HIDDEN : 0);
     if (version == 2)
         return CALL(void *(*)(const char *, int, int, int, int, uint32_t), CreateWindow)(
@@ -1120,6 +1129,7 @@ static void pull2(void *p, uint8_t *out, int len) {   /* (SDL2: a device callbac
     s->pull(s->user, out, len);
 }
 static SRWLOCK audio_open_lock = SRWLOCK_INIT;
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int frames,
                         void (*pull)(void *user, uint8_t *out, int len), void *user) {
     uint32_t physical = 0xFFFFFFFFu;
@@ -1181,6 +1191,7 @@ void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int f
     p->device = dev;
     return p;
 }
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 void hos_sdl_audio_close(void *audio) {
     Pull *p = (Pull *)audio;
     if (!p) return;
@@ -1189,6 +1200,7 @@ void hos_sdl_audio_close(void *audio) {
     else ((void (*)(uint32_t))playback.Close)(p->device);
     free(p);
 }
+__attribute__((visibility("default")))   /* (the renderer's waveOut finds it in the executable: win32_posix.c) */
 int hos_sdl_audio_alive(void *audio) {
     Pull *p = (Pull *)audio;
     if (!p) return 0;
@@ -1210,6 +1222,7 @@ int hos_sdl_audio_alive(void *audio) {
         ((int (*)(uint32_t))playback.Status)(p->device) == 0) p->alive = 0;   /* SDL_AUDIO_STOPPED */
     return p->alive;
 }
+
 /* SDL3's format of the default device; SDL2's default audio info (2.24 on: the bundled 2.32 has it). Looked up here,
    not at load: an SDL without it still plays, in stereo. */
 int hos_sdl_audio_channels(void) {

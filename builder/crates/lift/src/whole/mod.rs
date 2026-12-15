@@ -220,7 +220,10 @@ fn tables_key(k: &mut Key, tables: &Path) -> Result<()> {
 
 /// The options that change every function's IR.
 fn codegen_text(o: &LiftOptions) -> String {
-    format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split)
+    let text = format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split);
+    // (the inline assembly's register constraint: a native arm64 builder's IR and a Rosetta x86-64 builder's, from the
+    // same sources and options, never share a lift store's units)
+    if llvm::ASM_ARCH == "x86_64" { text } else { format!("{text} asm={}", llvm::ASM_ARCH) }
 }
 
 /// What of [`LiftOptions::fp_nan_mid`] a hot unit of `functions` is made with: on, and which of its functions are

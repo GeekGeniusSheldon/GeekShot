@@ -250,6 +250,8 @@ mod prepare_tests {
         o.settings = Settings::from_lookup(|n| (n == "LONGSHOT_CARGO").then(|| cargo_path.clone()));
         let tc = toolchain::Toolchain {
             windows: false,
+            macos: false,
+            arch: "x86_64".into(),
             mingw: None,
             cc,
             cxx: "clang++".into(),
@@ -284,6 +286,8 @@ mod prepare_tests {
         let tc = toolchain::Toolchain {
             windows: false,
             mingw: None,
+            macos: false,
+            arch: String::new(),
             cc: "clang".into(),
             cxx: "clang++".into(),
             cxx_mode: vec![],
@@ -342,6 +346,8 @@ mod prepare_tests {
         let tc = toolchain::Toolchain {
             windows: false,
             mingw: None,
+            macos: false,
+            arch: String::new(),
             cc: clang.clone(),
             cxx: "clang++".into(),
             cxx_mode: vec![],
@@ -1033,8 +1039,21 @@ pub(crate) fn game_exe_name(linux: bool) -> &'static str {
 
 /// A file copied beside the game when it is not there with the same size.
 fn beside(from: &Path, to: &Path) -> Result<()> {
-    if from.is_file() && std::fs::metadata(to).map(|m| m.len()).ok() != std::fs::metadata(from).map(|m| m.len()).ok() {
-        std::fs::copy(from, to).at(to)?;
+    if !from.is_file() {
+        return Ok(());
+    }
+    // (the same bytes already there: left alone; a different file of the same size is copied too)
+    let same = std::fs::metadata(to).map(|m| m.len()).ok() == std::fs::metadata(from).map(|m| m.len()).ok()
+        && matches!((std::fs::read(from), std::fs::read(to)), (Ok(a), Ok(b)) if a == b);
+    if !same {
+        // (copied to a temporary name first and renamed over the old copy, so a failed copy leaves the installed one in place;
+        // the rename also replaces a read-only copy (Homebrew's 0444 dylibs), which fs::copy keeps from its source)
+        // (a fresh name for each copy (process id and a counter), so it is never a configured input sitting in the same folder)
+        let tmp = build_core::fsx::temporary(to);
+        if let Err(e) = std::fs::copy(from, &tmp).at(&tmp).and_then(|_| std::fs::rename(&tmp, to).at(to)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e);
+        }
     }
     Ok(())
 }
@@ -1065,13 +1084,15 @@ fn links(
     rust: &RustLink,
 ) -> Result<Links> {
     let s = &o.settings;
-    let linux = !tc.windows;
+    let linux = !tc.windows && !tc.macos;
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
     // (lld's own threads: the link runs alone, after the compile, with the build's workers)
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else { format!("/threads:{jobs}") }]);
+    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else if tc.windows { format!("/threads:{jobs}") } else { String::new() }]);
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
+    } else if tc.macos {
+        Vec::new()
     } else {
         // (setupapi: host/hos_sdl.c's pads' containers)
         [
@@ -1110,12 +1131,33 @@ fn links(
         game_module = Some(so);
     }
     if p.link_game {
-        let exe = l.out.join(game_exe_name(linux));
+        let exe = l.out.join(game_exe_name(!tc.windows));
         let rsp = l.out.join("objs.rsp");
         link::response_file(&rsp, &objs(Module::Game))?;
         let rust_link = rust.get(o, r, tc, l)?;
         let mut cmd: Vec<String>;
-        if linux {
+        if tc.macos {
+            // (Mach-O: the C driver, Apple's SDK/deployment target, dead stripping, the host's symbols the renderer reads by
+            // name exported, and a map; no ELF flags. The hot-order file is not produced by the Rust lift, so it is omitted.)
+            cmd = vec![if s.tracy { &tc.cxx } else { &tc.cc }.display().to_string()];
+            if s.tracy {
+                cmd.extend(tc.cxx_mode.iter().cloned());
+            }
+            cmd.extend(tc.target.iter().cloned());
+            cmd.extend(tc.native_link.iter().cloned());
+            cmd.extend(["-o".into(), exe.display().to_string()]);
+            cmd.extend(tc.linker(&[
+                "-map".into(), format!("{}.map", exe.display()),
+                "-dead_strip".into(), "-undefined".into(), "error".into(), "-headerpad_max_install_names".into(),
+                "-exported_symbol".into(), "_hos_posix_*".into(), "-exported_symbol".into(), "_hos_sdl_audio_*".into(), "-rpath".into(), "@executable_path".into(),
+            ]));
+            cmd.push(format!("@{}", rsp.display()));
+            cmd.extend(rust_link.iter().cloned());
+            // (the game's Rust carries C++, the mods' shader compiler's: the system's libc++ after it, as linux_cxx_runtime)
+            cmd.push("-lc++".into());
+            cmd.extend(p.ffmpeg_macos_libs.iter().cloned());
+            cmd.extend(host_libs.iter().cloned());
+        } else if linux {
             // (Tracy's client is C++: the C++ driver links, its runtime inside, its C API exported for the renderer)
             cmd = vec![if s.tracy { &tc.cxx } else { &tc.cc }.display().to_string()];
             if s.tracy {
@@ -1225,6 +1267,39 @@ fn links(
             if let Some(sdl) = s.sdl2.as_ref().filter(|p| p.exists()) {
                 std::fs::copy(sdl, l.out.join("libSDL2-2.0.so.0")).at(sdl)?; // (tools.lock's sdl)
             }
+        } else if tc.macos {
+            // (the runtime dylibs beside the game: SDL by name, MoltenVK directly or under the loader, SDL3 for the compat SDL2;
+            // FFmpeg stays where the compile linked it (an absolute prefix), for this Mac's own build)
+            for (path, name) in [
+                (s.sdl2.as_ref(), "libSDL2-2.0.0.dylib"),
+                (s.moltenvk.as_ref(), "libMoltenVK.dylib"),
+                (s.sdl3.as_ref(), "libSDL3.0.dylib"),
+                (s.vulkan_loader.as_ref(), "libvulkan.1.dylib"),
+                (s.kosmickrisp.as_ref(), "libvulkan_kosmickrisp.dylib"),
+            ] {
+                let at = l.out.join(name);
+                if let Some(p) = path.filter(|p| p.is_file()) {
+                    beside(p, &at)?;
+                } else if at.exists() {
+                    // (not packaged this time: an earlier build's would be packaged again, and the game would load it)
+                    std::fs::remove_file(&at).at(&at)?;
+                }
+            }
+            // (under the loader, each packaged driver's manifest beside it, the one the game names in VK_DRIVER_FILES
+            // (host/posix/darwin_vulkan.c): the loader finds no system driver on a Mac without one. A driver not packaged
+            // this time loses the manifest an earlier build wrote)
+            let loader = s.vulkan_loader.as_ref().is_some_and(|p| p.is_file());
+            for (path, lib, json, portability) in [
+                (s.moltenvk.as_ref(), "libMoltenVK.dylib", "vulkan_moltenvk_icd.json", true),
+                (s.kosmickrisp.as_ref(), "libvulkan_kosmickrisp.dylib", "vulkan_kosmickrisp_icd.json", false),
+            ] {
+                let at = l.out.join(json);
+                if loader && path.is_some_and(|p| p.is_file()) {
+                    std::fs::write(&at, icd_manifest(lib, portability)).at(&at)?;
+                } else if at.exists() {
+                    std::fs::remove_file(&at).at(&at)?;
+                }
+            }
         } else {
             // (a shared FFmpeg's DLLs beside it; the static one needs none)
             if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
@@ -1250,6 +1325,15 @@ fn links(
         Err(f) => return Ok(Err(f)),
     };
     Ok(Ok(Linked { game, game_module, renderer: module }))
+}
+
+/// (macOS) A Vulkan loader's driver manifest for `lib` beside it (the loader reads a `./` path from the manifest's own
+/// folder); `portability`: a driver the loader lists only to an instance that asks for portability drivers (MoltenVK).
+fn icd_manifest(lib: &str, portability: bool) -> String {
+    format!(
+        "{{\n  \"file_format_version\": \"1.0.1\",\n  \"ICD\": {{\n    \"library_path\": \"./{lib}\",\n    \
+         \"api_version\": \"1.3.0\",\n    \"is_portability_driver\": {portability}\n  }}\n}}\n"
+    )
 }
 
 /// The file calls the confined game's file layer wraps (host/hos_file_linux.c), at the executable's link and the
@@ -1373,19 +1457,40 @@ fn link_renderer(
     jobs: usize,
 ) -> Result<std::result::Result<Option<PathBuf>, Failure>> {
     let s = &o.settings;
-    let linux = !tc.windows;
+    let linux = !tc.windows && !tc.macos;
     let log = |t: &str| r.log(t);
     let vk_objs: Vec<PathBuf> =
         p.units.iter().filter(|u| u.module == Module::Renderer).map(|u| u.object.clone()).collect();
     if vk_objs.is_empty() {
         return Ok(Ok(None));
     }
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else { format!("/threads:{jobs}") }]);
-    let vdll = l.out.join(if linux { "longshot_vk.so" } else { "longshot_vk.dll" });
+    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else if tc.windows { format!("/threads:{jobs}") } else { String::new() }]);
+    let vdll = l.out.join(if tc.macos { "longshot_vk.dylib" } else if linux { "longshot_vk.so" } else { "longshot_vk.dll" });
     let vrsp = l.out.join("vk_objs.rsp");
     link::response_file(&vrsp, &vk_objs)?;
     let mut cmd: Vec<String>;
-    if linux {
+    if tc.macos {
+        // (Mach-O: two-level namespace, no undefined symbols, an @rpath install name and @loader_path for the dylibs beside it)
+        cmd = vec![tc.cxx.display().to_string()];
+        cmd.extend(tc.cxx_mode.iter().cloned());
+        cmd.extend(tc.target.iter().cloned());
+        cmd.extend(tc.native_link.iter().cloned());
+        cmd.extend(["-dynamiclib".into(), "-o".into(), vdll.display().to_string()]);
+        cmd.extend(tc.linker(&[
+            "-map".into(), format!("{}.map", vdll.display()),
+            "-dead_strip".into(), "-undefined".into(), "error".into(), "-headerpad_max_install_names".into(),
+            "-install_name".into(), "@rpath/longshot_vk.dylib".into(), "-rpath".into(), "@loader_path".into(),
+            // (host/posix/win32_posix.c's weak references, which the renderer's own copy leaves unresolved where the host
+            // has none: Mach-O resolves a weak one at load only when told it may be absent here)
+            "-U".into(), "_game_builder_message_box".into(), "-U".into(), "_hos_log_close".into(),
+            // (waveOut's SDL audio, win32_posix.c: the executable's, which exports it; the renderer plays no sound)
+            "-U".into(), "_hos_sdl_audio_open".into(), "-U".into(), "_hos_sdl_audio_close".into(),
+            "-U".into(), "_hos_sdl_audio_alive".into(),
+        ]));
+        cmd.push(format!("@{}", vrsp.display()));
+        // (the system's libc++, the same one the host links: one C++ runtime in the process)
+        cmd.push("-stdlib=libc++".into());
+    } else if linux {
         // (its C++ runtime inside: the game folder runs where tools.lock's sysroot is older than the system)
         cmd = vec![tc.cxx.display().to_string()];
         cmd.extend(tc.cxx_mode.iter().cloned());
@@ -1609,7 +1714,7 @@ pub fn link_prepare(
     jobs: usize,
     rust: &RustLink,
 ) -> Result<Option<PathBuf>> {
-    if tc.windows || !p.link_game || o.settings.tracy {
+    if tc.windows || tc.macos || !p.link_game || o.settings.tracy {
         return Ok(None);
     }
     let log = |t: &str| r.log(t);

@@ -108,6 +108,10 @@ fn value_on(v: &str) -> bool {
 }
 
 fn read_mode() -> Mode {
+    // (the kernels are x86-64 code: elsewhere, macOS arm64, the cloth stays lifted whatever the switch says)
+    if !cfg!(target_arch = "x86_64") {
+        return Mode::Off;
+    }
     match host_sys::paths::switch("HOS_NATIVE_CLOTH") {
         None => Mode::On,
         Some(v) if !value_on(&v) => Mode::Off,

@@ -14,6 +14,9 @@
 void hos_input_clear_toggles(void);
 void hos_fast_forward_key_down(void), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
 #include "../hos_sdl.h"
+#if defined(__APPLE__)
+#include "darwin_vulkan.h"
+#endif
 
 /* (the window's app id: an applications menu entry for the game names it as its StartupWMClass) */
 #define HOS_APP_ID "dev.magicbean.Longshot"
@@ -711,6 +714,10 @@ int hos_display_init(void) {
        Under gamescope (XDG_CURRENT_DESKTOP names it: Steam Deck game mode) SDL keeps its own order.) */
     const char* desktop = getenv("XDG_CURRENT_DESKTOP");
     const int gamescope = desktop && strstr(desktop, "gamescope");
+#if defined(__APPLE__)
+    if (!getenv("SDL_VIDEODRIVER") && !getenv("SDL_VIDEO_DRIVER") && !gamescope)
+        hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", "cocoa");
+#else
     /* (started by Steam on a Steam Deck's desktop session, ask for an X11 window first. Steam is an X11 client and
        does not follow the focus of a native Wayland window, so it keeps the desktop layout bound to the controller and
        the player's presses arrive as the desktop's keys (a controller button opening the in-game menu, L2 sending
@@ -723,6 +730,7 @@ int hos_display_init(void) {
     const char* order = hos_sdl_video_order(steam_launch, gamescope, hos_sdl_is_deck());
     if (!hos_env_set("SDL_VIDEODRIVER") && !hos_env_set("SDL_VIDEO_DRIVER") && order)
         hos_sdl_hint(hos_sdl_load() == 3 ? "SDL_VIDEO_DRIVER" : "SDL_VIDEODRIVER", order);
+#endif
     /* (SDL2 on Wayland: libdecor from the start. SDL2 2.32 asks for the compositor's decorations before the window's first
        configure, and a compositor that answers "the client draws them" (COSMIC) has it unmap and map the window again
        with libdecor inside that wait, which then waits forever on a field the switch cleared: no window, no renderer.
@@ -1311,6 +1319,15 @@ void hos_display_loop(void) {
         ExitProcess(1);
     }
     vk_window.window = window;
+#if defined(__APPLE__)
+    if (!hos_darwin_vulkan_capture(window)) {
+        hos_log("display: no Vulkan instance extensions for the SDL window");
+        hos_log_flush();
+        void hos_crash_clean_end(void);
+        hos_crash_clean_end();
+        ExitProcess(1);
+    }
+#endif
     __atomic_store_n(&hos_posix_window[0], 1, __ATOMIC_RELEASE);
     {   /* the window's icon: longshot.png in the game folder (longshot-builder puts the compact mark there),
            for X11 and the compositors that take one from the window; the others find it through the menu entry. (The folder, not

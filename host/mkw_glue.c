@@ -18,7 +18,12 @@
 #ifndef _WIN32
 #include <dlfcn.h>
 #include <execinfo.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <unistd.h>
+#else
 #include <sys/sysinfo.h>
+#endif
 #endif
 
 /* ---- the guest window ---------------------------------------------------------------------------------------
@@ -137,6 +142,13 @@ static void alloc_gave_up(size_t n, const char *what, int notice) {
 #ifdef _WIN32
     MEMORYSTATUSEX m = {.dwLength = sizeof m};
     if (GlobalMemoryStatusEx(&m)) left = m.ullAvailPageFile >> 20;
+#elif defined(__APPLE__)
+    /* (macOS has no /proc: free, inactive and speculative pages are what the host can hand out; swap is not counted) */
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &count) == KERN_SUCCESS)
+        left = ((unsigned long long)(vm.free_count + vm.inactive_count + vm.speculative_count) *
+                (unsigned long long)getpagesize()) >> 20;
 #else
     struct sysinfo si;
     if (!sysinfo(&si)) left = ((unsigned long long)si.freeram + si.bufferram + si.freeswap) * si.mem_unit >> 20;
@@ -192,9 +204,15 @@ int hos_commit(uint64_t addr, uint64_t size) {
     const uint64_t lo = addr & ~0xFFFFULL, hi = (addr + size + 0xFFFF) & ~0xFFFFULL;
     if (!VirtualAlloc(GP(lo), (SIZE_T)(hi - lo), MEM_COMMIT, PAGE_READWRITE)) {
         const DWORD err = GetLastError();
+#if defined(__APPLE__)
+        hos_fatal(NULL, "mem: cannot commit guest range %#llx..%#llx (error %lu)",
+                  (unsigned long long)lo, (unsigned long long)hi, (unsigned long)err);
+        return 0;
+#else
         if (err == ERROR_COMMITMENT_LIMIT && commit_wait(GP(lo), (SIZE_T)(hi - lo))) return 1;
         commit_refused(lo, hi - lo, err);
         return 0;
+#endif
     }
     return 1;
 }
@@ -300,6 +318,10 @@ static LONG CALLBACK stack_on_touch(EXCEPTION_POINTERS *info) {
 static uint64_t peek_guest(uint64_t a) {
     MEMORY_BASIC_INFORMATION mbi;
     if (a >= HOS_GUEST_SPACE - 8 || !VirtualQuery(GP(a), &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return 0;
+#if defined(__APPLE__)
+    if (!(mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)) ||
+        mbi.RegionSize < (uintptr_t)GP(a) - (uintptr_t)mbi.BaseAddress + 8) return 0;
+#endif
     return G64(a);
 }
 

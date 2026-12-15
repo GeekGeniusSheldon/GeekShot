@@ -17,7 +17,7 @@ static __thread char tls_block[61936];
 static void *volatile tls_keep;   /* (escaped, so the TLS segment stays) */
 static __thread DWORD last_error;
 static DWORD error_of(int e) { return (DWORD)e; }
-typedef struct HThread { pthread_t th; pid_t tid; LPTHREAD_START_ROUTINE fn; void *arg; int refs; } HThread;
+typedef struct HThread { pthread_t th; pid_t tid; pthread_mutex_t mu; pthread_cond_t cv; LPTHREAD_START_ROUTINE fn; void *arg; int refs; } HThread;
 static HThread *thread_new(void) { return (HThread *)calloc(1, sizeof(HThread)); }
 static void *thread_entry(void *p) {
     HThread *t = (HThread *)p;

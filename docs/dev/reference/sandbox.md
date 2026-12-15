@@ -699,6 +699,16 @@ Steam's, as it does on SteamOS; `/run/pressure-vessel` and `/run/host` are bound
 The log, near its top: `sandbox: the private folders: /run, /tmp hidden ...`, then one `sandbox: bound back <path>` line
 a path; or the held line saying why not.
 
+## macOS
+
+macOS has no sandbox for the game yet (`host/sandbox_darwin.c`); `HOS_SANDBOX` is read with the same words as on Linux,
+in any case:
+
+| Value | What happens on macOS |
+|---|---|
+| unset, `0`, or `1` (or `on`, `true`, `yes`) | The game starts **unconfined**: `1` does not confine it. The log says `sandbox: not confined (no macOS sandbox yet)`, and a player's script mods are held, as on a Linux that could not confine them, so they never run with everything your user can do. |
+| `strict` | The game does not start. It says why on stderr before it ends (`sandbox: HOS_SANDBOX=strict and macOS has no sandbox for the game yet ...`): the log is not open that early. |
+
 ## Windows
 
 With it on (the same `HOS_SANDBOX` values as Linux), the builder starts the game inside an **AppContainer**

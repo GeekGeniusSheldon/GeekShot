@@ -12,14 +12,32 @@
 #include <fcntl.h>
 #include <fnmatch.h>
 #include <limits.h>
+#if defined(__APPLE__)
+#include "darwin_wait.h"
+#else
 #include <link.h>
 #include <linux/futex.h>
+#endif
 #include <signal.h>
 #include <sys/file.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#if defined(__APPLE__)
+#include <sys/ucontext.h>   /* signal context types only; Darwin fibers do not use the deprecated routines */
+#else
 #include <ucontext.h>
+#endif
+#if defined(__APPLE__)
+#include "darwin_mem.h"
+#include "darwin_fault.h"
+#include "darwin_vulkan.h"
+#include "darwin_fiber.h"
+#include "darwin_process.h"
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#include <mach-o/dyld.h>
+#endif
 
 /* the guest window (builder/rt/a64.h A64_HOST_BASE, host/hos.h HOS_GUEST_SPACE): one mapping, all of it
    readable and writable, which VirtualQuery reports as committed without asking the kernel */
@@ -51,27 +69,50 @@ typedef struct { int type; } HObj;
 static int is(HANDLE h, int type) { return h && h != INVALID_HANDLE_VALUE && (uintptr_t)h > 0x10000 && ((HObj *)h)->type == type; }
 
 static int64_t now_ns(void) {
+#if defined(__APPLE__)
+    return darwin_now_ns();
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#endif
 }
 static struct timespec abs_after_ms(DWORD ms) {
     struct timespec ts;
+#if defined(__APPLE__)
+    clock_gettime(CLOCK_UPTIME_RAW, &ts);
+#else
     clock_gettime(CLOCK_MONOTONIC, &ts);
+#endif
     ts.tv_sec += ms / 1000;
     ts.tv_nsec += (long)(ms % 1000) * 1000000L;
     if (ts.tv_nsec >= 1000000000L) ts.tv_sec++, ts.tv_nsec -= 1000000000L;
     return ts;
 }
 static void monitor_init(pthread_mutex_t *mu, pthread_cond_t *cv) {
+#if defined(__APPLE__)
+    darwin_monitor_init(mu, cv);
+#else
     pthread_condattr_t a;
     pthread_condattr_init(&a);
     pthread_condattr_setclock(&a, CLOCK_MONOTONIC);
     pthread_cond_init(cv, &a);
     pthread_condattr_destroy(&a);
     pthread_mutex_init(mu, NULL);
+#endif
 }
 /* waits for pred() under mu, at most ms: WAIT_OBJECT_0 or WAIT_TIMEOUT */
+#if defined(__APPLE__)
+#define MONITOR_WAIT(mu, cv, pred, ms, result)                                                                        \
+    do {                                                                                                           \
+        struct timespec until_ = abs_after_ms(ms);                                                                 \
+        (result) = WAIT_OBJECT_0;                                                                                  \
+        while (!(pred)) {                                                                                          \
+            if ((ms) == INFINITE) pthread_cond_wait((cv), (mu));                                                   \
+            else if (darwin_cond_timedwait((cv), (mu), &until_) == ETIMEDOUT && !(pred)) { (result) = WAIT_TIMEOUT; break; } \
+        }                                                                                                          \
+    } while (0)
+#else
 #define MONITOR_WAIT(mu, cv, pred, ms, result)                                                                        \
     do {                                                                                                              \
         struct timespec until_ = abs_after_ms(ms);                                                                    \
@@ -81,11 +122,16 @@ static void monitor_init(pthread_mutex_t *mu, pthread_cond_t *cv) {
             else if (pthread_cond_timedwait((cv), (mu), &until_) == ETIMEDOUT && !(pred)) { (result) = WAIT_TIMEOUT; break; } \
         }                                                                                                             \
     } while (0)
+#endif
 
 /* ---- futexes: condition variables, WaitOnAddress ---- */
+#if defined(__APPLE__)
+/* The sequence word is waited on through the public Darwin API below. */
+#else
 static long futex(volatile uint32_t *a, int op, uint32_t v, const struct timespec *ts) {
     return syscall(SYS_futex, a, op, v, ts, NULL, 0);
 }
+#endif
 static struct timespec rel_ms(DWORD ms) {
     struct timespec ts = {(time_t)(ms / 1000), (long)(ms % 1000) * 1000000L};
     return ts;
@@ -95,7 +141,11 @@ static struct timespec rel_ms(DWORD ms) {
 static void cv_wake(CONDITION_VARIABLE *cv, int count) {
     if (!__atomic_load_n(&cv->waiters, __ATOMIC_SEQ_CST)) return;
     __atomic_add_fetch(&cv->seq, 1, __ATOMIC_SEQ_CST);
+#if defined(__APPLE__)
+    darwin_wake_word(&cv->seq, count > 1);
+#else
     futex(&cv->seq, FUTEX_WAKE_PRIVATE, count, NULL);
+#endif
 }
 void WakeConditionVariable(CONDITION_VARIABLE *cv) { cv_wake(cv, 1); }
 void WakeAllConditionVariable(CONDITION_VARIABLE *cv) { cv_wake(cv, INT_MAX); }
@@ -103,19 +153,31 @@ static BOOL cv_wait(CONDITION_VARIABLE *cv, DWORD ms, void (*unlock)(void *), vo
     __atomic_add_fetch(&cv->waiters, 1, __ATOMIC_SEQ_CST);
     const uint32_t seq = __atomic_load_n(&cv->seq, __ATOMIC_SEQ_CST);
     unlock(l);
+#if defined(__APPLE__)
+    const long r = darwin_wait_word(&cv->seq, seq, ms);
+#else
     struct timespec ts = rel_ms(ms);
     const long r = futex(&cv->seq, FUTEX_WAIT_PRIVATE, seq, ms == INFINITE ? NULL : &ts);
+#endif
     const int timed_out = r == -1 && errno == ETIMEDOUT;
     __atomic_sub_fetch(&cv->waiters, 1, __ATOMIC_SEQ_CST);
     relock(l, flags);
     if (timed_out) { last_error = ERROR_TIMEOUT; return FALSE; }
     return TRUE;
 }
+#if defined(__APPLE__)
+static void srw_unlock(void *l) { pthread_rwlock_unlock(&((SRWLOCK *)l)->lock); }
+static void srw_relock(void *l, ULONG flags) {
+    if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) AcquireSRWLockShared((SRWLOCK *)l);
+    else AcquireSRWLockExclusive((SRWLOCK *)l);
+}
+#else
 static void srw_unlock(void *l) { pthread_rwlock_unlock((pthread_rwlock_t *)l); }
 static void srw_relock(void *l, ULONG flags) {
     if (flags & CONDITION_VARIABLE_LOCKMODE_SHARED) pthread_rwlock_rdlock((pthread_rwlock_t *)l);
     else pthread_rwlock_wrlock((pthread_rwlock_t *)l);
 }
+#endif
 static void cs_unlock(void *l) { pthread_mutex_unlock((pthread_mutex_t *)l); }
 static void cs_relock(void *l, ULONG flags) { (void)flags; pthread_mutex_lock((pthread_mutex_t *)l); }
 BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *l, DWORD ms, ULONG flags) {
@@ -133,33 +195,54 @@ void InitializeCriticalSection(CRITICAL_SECTION *cs) {
 }
 /* (any size: the futex is the aligned 32-bit word holding the address, woken by any change near it) */
 BOOL WaitOnAddress(volatile void *addr, void *compare, SIZE_T size, DWORD ms) {
+#if defined(__APPLE__)
+    const long r = darwin_wait_address(addr, compare, size, ms);
+#else
     volatile uint32_t *w = (volatile uint32_t *)((uintptr_t)addr & ~(uintptr_t)3);
     const uint32_t seen = *w;
     if (memcmp((const void *)addr, compare, size)) return TRUE;
     struct timespec ts = rel_ms(ms);
     const long r = futex(w, FUTEX_WAIT_PRIVATE, seen, ms == INFINITE ? NULL : &ts);
+#endif
     if (r == -1 && errno == ETIMEDOUT) { last_error = ERROR_TIMEOUT; return FALSE; }
     return TRUE;
 }
+#if defined(__APPLE__)
+void WakeByAddressSingle(void *addr) { darwin_wake_address(addr); }
+void WakeByAddressAll(void *addr) { darwin_wake_address(addr); }
+#else
 void WakeByAddressSingle(void *addr) { futex((volatile uint32_t *)((uintptr_t)addr & ~(uintptr_t)3), FUTEX_WAKE_PRIVATE, INT_MAX, NULL); }
 void WakeByAddressAll(void *addr) { futex((volatile uint32_t *)((uintptr_t)addr & ~(uintptr_t)3), FUTEX_WAKE_PRIVATE, INT_MAX, NULL); }
+#endif
 
 /* A guest atomic word needs the kernel's 32-bit comparison, with no plain read by the caller. */
 int hos_posix_wait_atomic32(volatile uint32_t *word, uint32_t expected, DWORD ms) {
+#if defined(__APPLE__)
+    const long r = darwin_wait_word(word, expected, ms);
+#else
     struct timespec ts = rel_ms(ms);
     const long r = futex(word, FUTEX_WAIT_PRIVATE, expected, ms == INFINITE ? NULL : &ts);
+#endif
     return r == 0 || errno == EAGAIN || errno == EINTR;
 }
 
 void hos_posix_wake_atomic32(volatile uint32_t *word, int all) {
+#if defined(__APPLE__)
+    darwin_wake_word(word, all);
+#else
     futex(word, FUTEX_WAKE_PRIVATE, all ? INT_MAX : 1, NULL);
+#endif
 }
 
 /* ---- time ---- */
 void Sleep(DWORD ms) {
     if (!ms) { sched_yield(); return; }
+#if defined(__APPLE__)
+    darwin_wait_until_ns(now_ns() + (int64_t)ms * 1000000LL);
+#else
     struct timespec ts = rel_ms(ms);
     while (nanosleep(&ts, &ts) && errno == EINTR) {}
+#endif
 }
 void GetSystemTimeAsFileTime(FILETIME *ft) {
     struct timespec ts;
@@ -183,10 +266,19 @@ BOOL SetWaitableTimerEx(HANDLE h, const LARGE_INTEGER *due, LONG period, void *f
 }
 
 /* ---- threads ---- */
-typedef struct {
+typedef struct HThread {
     HObj h;
     pthread_t th;
+#if defined(__APPLE__)
+    uint64_t tid;                   /* Darwin's real thread ID is 64 bits. */
+    thread_t port;                 /* The 32-bit Win32 ID is this task's Mach port name, not a truncated tid. */
+    int ready, init_error;
+    FILETIME created, exited;
+    uint64_t user_ns, kernel_ns;
+    struct HThread *next;
+#else
     volatile pid_t tid;
+#endif
     pthread_mutex_t mu;
     pthread_cond_t cv;
     int done, priority;
@@ -198,8 +290,39 @@ typedef struct {
     char name[64];
 } HThread;
 static __thread HThread *self_thread;
+#if defined(__APPLE__)
+static pthread_mutex_t threads_mu = PTHREAD_MUTEX_INITIALIZER;
+static HThread *host_threads;
+static int thread_attach(HThread *t) {
+    t->th = pthread_self();
+    const int e = darwin_thread_attach(t->th, &t->tid, &t->port);
+    if (e) return e;
+    GetSystemTimeAsFileTime(&t->created);
+    pthread_mutex_lock(&threads_mu);
+    t->next = host_threads;
+    host_threads = t;
+    pthread_mutex_unlock(&threads_mu);
+    return 0;
+}
+static int thread_cpu(HThread *t) {
+    return darwin_thread_cpu(t->port, &t->user_ns, &t->kernel_ns);
+}
+#endif
 static void thread_unref(HThread *t) {
+#if defined(__APPLE__)
+    pthread_mutex_lock(&threads_mu);
+    const int last = __atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0;
+    if (last) {
+        HThread **at = &host_threads;
+        while (*at && *at != t) at = &(*at)->next;
+        if (*at) *at = t->next;
+    }
+    pthread_mutex_unlock(&threads_mu);
+    if (last) {
+        darwin_thread_release(t->port);
+#else
     if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) == 0) {
+#endif
         pthread_mutex_destroy(&t->mu);
         pthread_cond_destroy(&t->cv);
         free(t);
@@ -223,6 +346,7 @@ static HThread *thread_new(void) {
    first GetCurrentThread call in SetThreadDescription / SetThreadPriority), so a thread made inside a pinned replay
    (ReplayPin in gpu/vk/vk_replay.cpp) starts with the process's affinity as on Windows rather than inheriting the pin.
    (A thread that never registers here, a std::thread that calls none of these or a library's, keeps what it inherited) */
+#if !defined(__APPLE__)
 static DWORD_PTR process_affinity;
 __attribute__((constructor)) static void init_process_affinity(void) {
     cpu_set_t s;
@@ -238,6 +362,7 @@ static void apply_process_affinity(pthread_t th) {
     for (int i = 0; i < 64; i++) if (process_affinity >> i & 1) CPU_SET(i, &want);
     pthread_setaffinity_np(th, sizeof want, &want);
 }
+#endif
 /* A thread this file did not start gives its record back when it ends: the key's destructor (a std::thread that called
    GetCurrentThread or GetCurrentThreadId, one per helper of a big texture). CreateThread's threads leave the key clear:
    thread_finish gives theirs back, and clears the key first for a registered thread that calls ExitThread. The main thread
@@ -246,6 +371,10 @@ static pthread_key_t self_key;
 static pthread_once_t self_key_once = PTHREAD_ONCE_INIT;
 static void thread_done(HThread *t, DWORD code) {
     pthread_mutex_lock(&t->mu);
+#if defined(__APPLE__)
+    (void)thread_cpu(t);   /* (the thread's last CPU time and its end, for GetThreadTimes) */
+    GetSystemTimeAsFileTime(&t->exited);
+#endif
     t->done = 1, t->code = code;
     pthread_cond_broadcast(&t->cv);
     pthread_mutex_unlock(&t->mu);
@@ -257,13 +386,22 @@ static void self_key_make(void) { pthread_key_create(&self_key, self_key_end); }
 static HThread *thread_self(void) {
     if (!self_thread) {   /* (a thread this file did not start: the main thread, a library's) */
         HThread *t = thread_new();
+        if (!t) return NULL;
+        t->refs = 1;   /* (kept for the thread's life) */
+#if defined(__APPLE__)
+        const int e = thread_attach(t);
+        if (e) { thread_unref(t); last_error = error_of(e); return NULL; }
+        t->ready = 1;
+#else
         t->th = pthread_self();
         t->tid = (pid_t)syscall(SYS_gettid);
-        t->refs = 1;   /* (kept for the thread's life) */
+#endif
         self_thread = t;
         pthread_once(&self_key_once, self_key_make);
         pthread_setspecific(self_key, t);
-        apply_process_affinity(t->th);
+#if !defined(__APPLE__)
+        apply_process_affinity(t->th);   /* (macOS: SetThreadAffinityMask pins nothing there, so there is nothing to undo) */
+#endif
     }
     return self_thread;
 }
@@ -282,6 +420,14 @@ static void thread_finish(DWORD code) {
 static void *thread_entry(void *p) {
     HThread *t = (HThread *)p;
     self_thread = t;
+#if defined(__APPLE__)
+    pthread_mutex_lock(&t->mu);
+    t->init_error = thread_attach(t);
+    t->ready = 1;
+    pthread_cond_broadcast(&t->cv);
+    pthread_mutex_unlock(&t->mu);
+    thread_finish(t->init_error ? (DWORD)t->init_error : t->fn(t->arg));
+#else
     t->tid = (pid_t)syscall(SYS_gettid);
     /* (longshot: unless its maker has pinned it by its handle already, hos_thread_start's hos_thread_pin right after
        CreateThread: the reset coming second would have put a game thread back on the reserved core) */
@@ -294,6 +440,7 @@ static void *thread_entry(void *p) {
     __builtin_ia32_ldmxcsr(0x1F80);
 #endif
     thread_finish(t->fn(t->arg));
+#endif
     return NULL;
 }
 /* Round a stack request up to a page multiple; 0 when it cannot be represented (a request that large is no stack). */
@@ -306,6 +453,10 @@ static SIZE_T stack_round(SIZE_T n) {
    the Deck, whose host binary's block is 0x00f1f0 = 61,936 bytes, while the same request starts in a small program) or, on a
    glibc that takes it, leaves a few KiB of usable stack. This is a floor, not the whole of glibc's reservation: a library
    loaded at startup brings its own block, so a refused creation is retried larger below. Read from the phdrs, once. */
+#if defined(__APPLE__)
+/* (Darwin: the thread's TLS is not on its stack: no floor) */
+static SIZE_T static_tls_size(void) { return 0; }
+#else
 static int tls_of_main(struct dl_phdr_info *info, size_t size, void *data) {
     (void)size;
     if (info->dlpi_name && info->dlpi_name[0]) return 0;   /* (a library's, not the executable's) */
@@ -321,6 +472,7 @@ static SIZE_T static_tls_size(void) {
     pthread_once(&static_tls_once, static_tls_read);
     return static_tls;
 }
+#endif
 /* The size a CreateThread request becomes: the executable's static TLS block plus 64 KiB when the request is smaller (glibc
    puts that block on the thread's stack, and a glibc that accepts the small size leaves a few KiB usable), the request itself
    when it is already bigger, the executable's 8 MB when none is asked, and 0 when it could not be a stack at all. */
@@ -337,6 +489,14 @@ static SIZE_T stack_want(SIZE_T stack) {
 }
 HANDLE CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, void *arg, DWORD flags, DWORD *id) {
     (void)attr;
+    if (!fn || flags & ~(DWORD)STACK_SIZE_PARAM_IS_A_RESERVATION) {   /* (every system: no flag this file does not do) */
+        last_error = flags & CREATE_SUSPENDED ? ERROR_NOT_SUPPORTED : ERROR_INVALID_PARAMETER;
+        return NULL;                /* never start a requested suspended thread at once */
+    }
+#if defined(__APPLE__)
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0 || stack > SIZE_MAX - (size_t)page) { last_error = ERROR_INVALID_PARAMETER; return NULL; }
+#endif
     HThread *t = thread_new();
     if (!t) {
         last_error = ERROR_NOT_ENOUGH_MEMORY;
@@ -344,6 +504,18 @@ HANDLE CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, void *a
     }
     t->fn = fn, t->arg = arg, t->refs = 2;   /* (the handle's and the thread's own) */
     pthread_attr_t a;
+#if defined(__APPLE__)
+    int r = pthread_attr_init(&a);
+    if (!r) {
+        const size_t size = stack ? (stack + (size_t)page - 1) / (size_t)page * (size_t)page : (8u << 20);
+        r = pthread_attr_setstacksize(&a, size);
+        if (!r) r = pthread_attr_setguardsize(&a, (size_t)page);
+        if (!r) r = pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+        pthread_t th;
+        if (!r) r = pthread_create(&th, &a, thread_entry, t);
+        pthread_attr_destroy(&a);
+    }
+#else
     pthread_attr_init(&a);
     /* (Windows' default is the executable's: 8 MB here, as longshot-game.exe's /stack; guest threads ask 64 MB) */
     SIZE_T want = stack_want(stack);
@@ -364,30 +536,87 @@ HANDLE CreateThread(void *attr, SIZE_T stack, LPTHREAD_START_ROUTINE fn, void *a
         want = next;
     }
     pthread_attr_destroy(&a);
+#endif
     if (r) {
+        pthread_mutex_destroy(&t->mu);
+        pthread_cond_destroy(&t->cv);
         free(t);
         last_error = error_of(r);
         return NULL;
     }
+#if defined(__APPLE__)
+    pthread_mutex_lock(&t->mu);
+    while (!t->ready) pthread_cond_wait(&t->cv, &t->mu);
+    const int init_error = t->init_error;
+    if (id) *id = t->port;
+    pthread_mutex_unlock(&t->mu);
+    if (init_error) { thread_unref(t); last_error = error_of(init_error); return NULL; }
+#else
     if (id) {
         while (!t->tid) sched_yield();
         *id = (DWORD)t->tid;
     }
+#endif
     return t;
 }
 HANDLE GetCurrentThread(void) { return PSEUDO_THREAD; }
-DWORD GetCurrentThreadId(void) { return (DWORD)thread_self()->tid; }
+DWORD GetCurrentThreadId(void) {
+    HThread *t = thread_self();
+    if (!t) return 0;
+#if defined(__APPLE__)
+    return t->port;
+#else
+    return (DWORD)t->tid;
+#endif
+}
 DWORD GetThreadId(HANDLE h) {
     HThread *t = thread_of(h);
-    if (!t) return 0;
+    if (!t) { last_error = ERROR_INVALID_HANDLE; return 0; }
+#if defined(__APPLE__)
+    return t->port;
+#else
     while (!t->tid && !t->done) sched_yield();
     return (DWORD)t->tid;
+#endif
 }
+#if defined(__APPLE__)
+uint64_t darwin_thread_id(HANDLE h) {
+    HThread *t = thread_of(h);
+    return t ? t->tid : 0;
+}
+int darwin_thread_name(uint64_t tid, char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    out[0] = 0;
+    pthread_mutex_lock(&threads_mu);
+    for (HThread *t = host_threads; t; t = t->next) {
+        if (t->tid != tid) continue;
+        pthread_mutex_lock(&t->mu);
+        snprintf(out, cap, "%s", t->name);
+        pthread_mutex_unlock(&t->mu);
+        break;
+    }
+    pthread_mutex_unlock(&threads_mu);
+    return out[0] != 0;
+}
+#endif
 DWORD GetProcessId(HANDLE p) { (void)p; return (DWORD)getpid(); }
 HANDLE OpenThread(DWORD access, BOOL inherit, DWORD id) {
+#if defined(__APPLE__)
+    (void)access;
+    if (inherit) { last_error = ERROR_NOT_SUPPORTED; return NULL; }
+    if (id == pthread_mach_thread_np(pthread_self())) (void)thread_self();
+    pthread_mutex_lock(&threads_mu);
+    HThread *t = host_threads;
+    while (t && t->port != id) t = t->next;
+    if (t) __atomic_add_fetch(&t->refs, 1, __ATOMIC_ACQ_REL);
+    pthread_mutex_unlock(&threads_mu);
+    if (!t) last_error = ERROR_INVALID_PARAMETER;
+    return t;
+#else
     (void)access, (void)inherit, (void)id;
     last_error = ERROR_NOT_SUPPORTED;
     return NULL;
+#endif
 }
 BOOL DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, HANDLE *out, DWORD access, BOOL inherit, DWORD options) {
     (void)sp, (void)tp, (void)access, (void)inherit, (void)options;
@@ -401,6 +630,20 @@ BOOL DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, HANDLE *out, DWORD access
 BOOL SetThreadPriority(HANDLE h, int p) {
     HThread *t = thread_of(h);
     if (!t) { last_error = ERROR_INVALID_HANDLE; return FALSE; }
+#if defined(__APPLE__)
+    if (p != THREAD_PRIORITY_IDLE && p != THREAD_PRIORITY_TIME_CRITICAL && (p < -2 || p > 2)) {
+        last_error = ERROR_INVALID_PARAMETER;
+        return FALSE;
+    }
+    const thread_precedence_policy_data_t policy = {p};
+    pthread_mutex_lock(&t->mu);
+    const kern_return_t r = t->done ? KERN_TERMINATED : thread_policy_set(t->port, THREAD_PRECEDENCE_POLICY,
+        (thread_policy_t)&policy, THREAD_PRECEDENCE_POLICY_COUNT);
+    if (r == KERN_SUCCESS) t->priority = p;
+    pthread_mutex_unlock(&t->mu);
+    if (r != KERN_SUCCESS) { last_error = r == KERN_TERMINATED ? ERROR_INVALID_HANDLE : ERROR_ACCESS_DENIED; return FALSE; }
+    return TRUE;                    /* relative precedence, not a real-time or CPU-placement promise */
+#else
     t->priority = p;
     const int nice = p <= THREAD_PRIORITY_IDLE ? 19 : p <= THREAD_PRIORITY_LOWEST ? 10 : p == THREAD_PRIORITY_BELOW_NORMAL ? 5 : 0;
     if (!nice) return TRUE;
@@ -408,14 +651,27 @@ BOOL SetThreadPriority(HANDLE h, int p) {
     while (!t->tid && !t->done) sched_yield();
     if (t->tid) setpriority(PRIO_PROCESS, (id_t)t->tid, nice);
     return TRUE;
+#endif
 }
 int GetThreadPriority(HANDLE h) {
     HThread *t = thread_of(h);
+#if defined(__APPLE__)
+    if (!t) { last_error = ERROR_INVALID_HANDLE; return INT_MAX; }
+    pthread_mutex_lock(&t->mu);
+    const int p = t->priority;
+    pthread_mutex_unlock(&t->mu);
+    return p;
+#else
     return t ? t->priority : 0;
+#endif
 }
 DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask) {
     HThread *t = thread_of(h);
     if (!t || !mask) { last_error = ERROR_INVALID_PARAMETER; return 0; }
+#if defined(__APPLE__)
+    last_error = ERROR_NOT_SUPPORTED;   /* Darwin affinity tags are cache hints, not logical-CPU masks. */
+    return 0;
+#else
     cpu_set_t old, want;
     CPU_ZERO(&old);
     pthread_getaffinity_np(t->th, sizeof old, &old);
@@ -429,14 +685,22 @@ DWORD_PTR SetThreadAffinityMask(HANDLE h, DWORD_PTR mask) {
     DWORD_PTR r = 0;
     for (int i = 0; i < 64; i++) if (CPU_ISSET(i, &old)) r |= (DWORD_PTR)1 << i;
     return r ? r : 1;
+#endif
 }
 BOOL GetProcessAffinityMask(HANDLE p, DWORD_PTR *proc, DWORD_PTR *sys) {
     (void)p;
+#if defined(__APPLE__)
+    if (proc) *proc = 0;
+    if (sys) *sys = 0;
+    last_error = ERROR_NOT_SUPPORTED;
+    return FALSE;
+#else
     if (!process_affinity) init_process_affinity();   /* (the constructor did not run, or the call failed then) */
     long n = sysconf(_SC_NPROCESSORS_CONF);
     *proc = process_affinity;
     *sys = n >= 64 ? ~(DWORD_PTR)0 : (((DWORD_PTR)1 << n) - 1);
     return TRUE;
+#endif
 }
 int WideCharToMultiByte(UINT cp, DWORD flags, LPCWSTR w, int n, LPSTR s, int cap, LPCSTR def, BOOL *used) {
     (void)cp, (void)flags, (void)def;
@@ -482,6 +746,22 @@ int MultiByteToWideChar(UINT cp, DWORD flags, LPCSTR s, int n, LPWSTR w, int cap
 HRESULT SetThreadDescription(HANDLE h, PCWSTR name) {
     HThread *t = thread_of(h);
     if (!t) return (HRESULT)0x80070006;
+#if defined(__APPLE__)
+    if (!name) return (HRESULT)0x80070057;
+    char utf8[sizeof t->name];
+    const int need = WideCharToMultiByte(CP_UTF8, 0, name, -1, NULL, 0, NULL, NULL);
+    if (need <= 0 || (size_t)need > sizeof utf8) return (HRESULT)0x8007007A;
+    WideCharToMultiByte(CP_UTF8, 0, name, -1, utf8, sizeof utf8, NULL, NULL);
+    pthread_mutex_lock(&t->mu);
+    memcpy(t->name, utf8, (size_t)need);
+    const int current = pthread_equal(t->th, pthread_self());
+    const int e = current ? pthread_setname_np(utf8) : 0;
+    pthread_mutex_unlock(&t->mu);
+    if (e) return (HRESULT)(0x80070000u | (unsigned)error_of(e));
+    /* Only the target pthread can set Darwin's kernel name. The complete label is still available to
+       GetThreadDescription and our profiler; S_FALSE distinguishes that from a kernel-name update. */
+    return current ? S_OK : S_FALSE;
+#else
     WideCharToMultiByte(CP_UTF8, 0, name, -1, t->name, sizeof t->name - 1, NULL, NULL);
     t->name[sizeof t->name - 1] = 0;
     char shortname[16];
@@ -491,13 +771,24 @@ HRESULT SetThreadDescription(HANDLE h, PCWSTR name) {
     if (pthread_equal(t->th, pthread_self())) HT_THREAD_NAME(t->name);   /* (LONGSHOT_TRACY: the whole name) */
 #endif
     return S_OK;
+#endif
 }
 HRESULT GetThreadDescription(HANDLE h, PWSTR *name) {
     HThread *t = thread_of(h);
     if (!t) return (HRESULT)0x80070006;
+#if defined(__APPLE__)
+    if (!name) return (HRESULT)0x80070057;
+    pthread_mutex_lock(&t->mu);
+#endif
     const int n = MultiByteToWideChar(CP_UTF8, 0, t->name, -1, NULL, 0);
     *name = (PWSTR)calloc((size_t)n + 1, sizeof(wchar_t));
+#if defined(__APPLE__)
+    if (!*name) { pthread_mutex_unlock(&t->mu); return (HRESULT)0x8007000E; }
+#endif
     MultiByteToWideChar(CP_UTF8, 0, t->name, -1, *name, n);
+#if defined(__APPLE__)
+    pthread_mutex_unlock(&t->mu);
+#endif
     return S_OK;
 }
 void *LocalFree(void *p) { free(p); return NULL; }
@@ -507,12 +798,27 @@ static void filetime_ns(FILETIME *ft, int64_t ns) {
 }
 BOOL GetThreadTimes(HANDLE h, FILETIME *create, FILETIME *exit_, FILETIME *kernel, FILETIME *user) {
     HThread *t = thread_of(h);
+#if defined(__APPLE__)
+    if (!t || !create || !exit_ || !kernel || !user) { last_error = ERROR_INVALID_PARAMETER; return FALSE; }
+    pthread_mutex_lock(&t->mu);
+    const int e = t->done ? 0 : thread_cpu(t);
+    if (!e) {
+        *create = t->created;
+        *exit_ = t->exited;
+        filetime_ns(kernel, (int64_t)t->kernel_ns);
+        filetime_ns(user, (int64_t)t->user_ns);
+    }
+    pthread_mutex_unlock(&t->mu);
+    if (e) { last_error = ERROR_INVALID_HANDLE; return FALSE; }
+    return TRUE;
+#else
     clockid_t clk;
     struct timespec ts;
     if (!t || t->done || pthread_getcpuclockid(t->th, &clk) || clock_gettime(clk, &ts)) { last_error = ERROR_INVALID_HANDLE; return FALSE; }
     filetime_ns(create, 0), filetime_ns(exit_, 0), filetime_ns(kernel, 0);
     filetime_ns(user, (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec);
     return TRUE;
+#endif
 }
 /* (no suspending another thread: the samplers that do it find nothing to sample) */
 DWORD SuspendThread(HANDLE h) { (void)h; last_error = ERROR_NOT_SUPPORTED; return (DWORD)-1; }
@@ -528,6 +834,9 @@ BOOL GetExitCodeThread(HANDLE h, DWORD *code) {
     return TRUE;
 }
 void ExitThread(DWORD code) {
+#if defined(__APPLE__)
+    darwin_fiber_before_thread_exit(code);
+#endif
     thread_finish(code);
     pthread_exit(NULL);
 }
@@ -617,8 +926,12 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms) {
         pthread_mutex_unlock(&t->mu);
     } else if (is(h, H_TIMER)) {
         const int64_t due = ((HTimer *)h)->due;
+#if defined(__APPLE__)
+        if (darwin_wait_until_ns(due)) { fail_errno(); return WAIT_FAILED; }
+#else
         struct timespec ts = {(time_t)(due / 1000000000LL), (long)(due % 1000000000LL)};
         while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, NULL) == EINTR) {}
+#endif
         r = WAIT_OBJECT_0;
     } else {
         last_error = ERROR_INVALID_HANDLE;
@@ -642,6 +955,37 @@ DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms) {
 }
 
 /* ---- fibers ---- */
+#if defined(__APPLE__)
+void *ConvertThreadToFiberEx(void *param, DWORD flags) {
+    if (flags & ~(DWORD)FIBER_FLAG_FLOAT_SWITCH) { last_error = ERROR_INVALID_PARAMETER; return NULL; }
+    void *f = darwin_fiber_convert(param, ExitThread);
+    if (!f) last_error = error_of(errno);
+    return f;
+}
+void *ConvertThreadToFiber(void *param) { return ConvertThreadToFiberEx(param, 0); }
+BOOL ConvertFiberToThread(void) {
+    const int e = darwin_fiber_unconvert();
+    if (e) last_error = error_of(e);
+    return !e;
+}
+void *CreateFiberEx(SIZE_T commit, SIZE_T reserve, DWORD flags, LPFIBER_START_ROUTINE fn, void *param) {
+    if (flags & ~(DWORD)FIBER_FLAG_FLOAT_SWITCH) { last_error = ERROR_INVALID_PARAMETER; return NULL; }
+    void *f = darwin_fiber_create(reserve > commit ? reserve : commit, fn, param);
+    if (!f) last_error = error_of(errno);
+    return f;
+}
+void *CreateFiber(SIZE_T stack, LPFIBER_START_ROUTINE fn, void *param) { return CreateFiberEx(stack, stack, 0, fn, param); }
+void SwitchToFiber(void *fiber) {
+    const int e = darwin_fiber_switch(fiber);
+    if (e) last_error = error_of(e);
+}
+void DeleteFiber(void *fiber) {
+    const int e = darwin_fiber_delete(fiber);
+    if (e) last_error = error_of(e);
+}
+void *GetCurrentFiber(void) { return darwin_fiber_current(); }
+void *GetFiberData(void) { return darwin_fiber_data(); }
+#else
 typedef struct {
     ucontext_t uc;
     void *param, *stack;
@@ -703,8 +1047,10 @@ void DeleteFiber(void *p) {
 }
 void *GetCurrentFiber(void) { return cur_fiber; }
 void *GetFiberData(void) { return cur_fiber ? cur_fiber->param : NULL; }
+#endif
 
 /* ---- processors ---- */
+#if !defined(__APPLE__)
 static int read_int(const char *path) {
     FILE *f = fopen(path, "r");
     int v = -1;
@@ -714,7 +1060,14 @@ static int read_int(const char *path) {
     }
     return v;
 }
+#endif
 BOOL GetLogicalProcessorInformation(SYSTEM_LOGICAL_PROCESSOR_INFORMATION *info, DWORD *len) {
+#if defined(__APPLE__)
+    (void)info;
+    if (len) *len = 0;
+    last_error = ERROR_NOT_SUPPORTED;   /* public sysctls give counts, not a logical-CPU/cache mapping */
+    return FALSE;
+#else
     /* one RelationProcessorCore entry per physical core, its logical processors (SMT siblings) in the mask */
     int core_of[64], pkg_of[64], n = 0;
     long cpus = sysconf(_SC_NPROCESSORS_CONF);
@@ -743,10 +1096,15 @@ BOOL GetLogicalProcessorInformation(SYSTEM_LOGICAL_PROCESSOR_INFORMATION *info, 
     }
     *len = need;
     return TRUE;
+#endif
 }
 void GetSystemInfo(SYSTEM_INFO *si) {
     memset(si, 0, sizeof *si);
-    si->wProcessorArchitecture = 9;   /* (PROCESSOR_ARCHITECTURE_AMD64) */
+#if defined(__APPLE__) && defined(__aarch64__)
+    si->wProcessorArchitecture = 12;  /* PROCESSOR_ARCHITECTURE_ARM64 */
+#else
+    si->wProcessorArchitecture = 9;   /* PROCESSOR_ARCHITECTURE_AMD64 */
+#endif
     si->dwPageSize = (DWORD)sysconf(_SC_PAGESIZE);
     si->dwAllocationGranularity = 0x10000;
     si->dwNumberOfProcessors = (DWORD)sysconf(_SC_NPROCESSORS_ONLN);
@@ -768,56 +1126,144 @@ static int prot_of(DWORD p) {
     default: return PROT_READ | PROT_WRITE;
     }
 }
+#if defined(__APPLE__)
+static DWORD page_protect(int p) {
+    if (p & PROT_EXEC) return p & PROT_WRITE ? PAGE_EXECUTE_READWRITE : p & PROT_READ ? PAGE_EXECUTE_READ : PAGE_EXECUTE;
+    return p & PROT_WRITE ? PAGE_READWRITE : p & PROT_READ ? PAGE_READONLY : PAGE_NOACCESS;
+}
+/* Function pointers may be image-local; guest backing/ownership never is. */
+static pthread_once_t guest_memory_once = PTHREAD_ONCE_INIT;
+static int (*guest_commit)(void *, size_t);
+static int (*guest_discard)(void *, size_t);
+static int (*guest_protect)(void *, size_t, int, int *);
+static void guest_memory_resolve(void) {
+    guest_commit = (int (*)(void *, size_t))dlsym(RTLD_MAIN_ONLY, "hos_posix_guest_commit");
+    guest_discard = (int (*)(void *, size_t))dlsym(RTLD_MAIN_ONLY, "hos_posix_guest_discard");
+    guest_protect = (int (*)(void *, size_t, int, int *))dlsym(RTLD_MAIN_ONLY, "hos_posix_guest_protect");
+}
+static int guest_memory_services(void) {
+    pthread_once(&guest_memory_once, guest_memory_resolve);
+    if (guest_commit && guest_discard && guest_protect) return 1;
+    errno = ENOSYS;
+    return 0;
+}
+static int touches_guest(const void *addr, size_t size) {
+    const uintptr_t lo = (uintptr_t)addr;
+    return lo < GUEST_HI && (lo >= GUEST_LO || size > GUEST_LO - lo);
+}
+#endif
 /* the reservations VirtualAlloc made, for MEM_RELEASE (which gives no size) */
 static struct { uintptr_t base; size_t size; } regions[256];
 static pthread_mutex_t regions_mu = PTHREAD_MUTEX_INITIALIZER;
 /* guest pages given back so that they read as zero: MADV_REMOVE when the window is the memfd's (hos_main.c), as
    MADV_DONTNEED leaves a shared mapping's pages as they were; MADV_DONTNEED elsewhere */
 static int discard_pages(void *p, size_t n) {
+#if defined(__APPLE__)
+    if (touches_guest(p, n)) return guest_memory_services() ? guest_discard(p, n) : -1;
+    return darwin_mem_discard(p, n);
+#else
     typedef int (*DiscardFn)(void *, size_t);
     static DiscardFn fn;
     static int looked;
     if (!looked) fn = (DiscardFn)dlsym(RTLD_DEFAULT, "hos_posix_guest_discard"), looked = 1;
     if (fn && (uintptr_t)p >= GUEST_LO && (uintptr_t)p + n <= GUEST_HI) return fn(p, n);
     return madvise(p, n, MADV_DONTNEED);
+#endif
 }
 void *VirtualAlloc(void *addr, SIZE_T size, DWORD type, DWORD protect) {
+#if defined(__APPLE__)
+    if (!size || size > UINTPTR_MAX - (uintptr_t)addr || (uintptr_t)addr + size > UINTPTR_MAX - 4095) {
+        last_error = ERROR_INVALID_PARAMETER;
+        return NULL;
+    }
+    if (addr && (type & MEM_RESERVE) && touches_guest(addr, size)) {
+        /* Only the canonical host reserves this window. No image-local release
+           record may later unmap backing protected by an import pin. */
+        last_error = ERROR_ALREADY_EXISTS;
+        return NULL;
+    }
+#endif
     const uintptr_t page = 4096;
     if (type & MEM_RESET) {   /* (the contents are not wanted any more: they read as zero after this) */
         const uintptr_t lo = ((uintptr_t)addr + page - 1) & ~(page - 1), hi = ((uintptr_t)addr + size) & ~(page - 1);
+#if defined(__APPLE__)
+        if (hi > lo && discard_pages((void *)lo, hi - lo)) { fail_errno(); return NULL; }
+#else
         if (hi > lo) discard_pages((void *)lo, hi - lo);
+#endif
         return addr;
     }
     if (addr && (type & MEM_COMMIT) && !(type & MEM_RESERVE)) {
         /* (inside a reservation: made accessible; the guest window is accessible already) */
+#if defined(__APPLE__)
+        if (touches_guest(addr, size)) {
+            if (!guest_memory_services() || guest_commit(addr, size)) { fail_errno(); return NULL; }
+            return addr;
+        }
+        if (darwin_mem_protect(addr, size, prot_of(protect))) { fail_errno(); return NULL; }
+#else
         if ((uintptr_t)addr >= GUEST_LO && (uintptr_t)addr + size <= GUEST_HI) return addr;
         const uintptr_t lo = (uintptr_t)addr & ~(page - 1), hi = ((uintptr_t)addr + size + page - 1) & ~(page - 1);
         if (mprotect((void *)lo, hi - lo, prot_of(protect))) { fail_errno(); return NULL; }
+#endif
         return addr;
     }
     const int prot = (type & MEM_COMMIT) ? prot_of(protect) : PROT_NONE;
+#if defined(__APPLE__)
+    void *p = darwin_mem_map(addr, size, prot);
+#else
     void *p = mmap(addr, size, prot, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | (addr ? MAP_FIXED_NOREPLACE : 0), -1, 0);
+#endif
     if (p == MAP_FAILED || (addr && p != addr)) {
         if (p != MAP_FAILED) munmap(p, size);
+#if defined(__APPLE__)
+        fail_errno();
+#else
         last_error = ERROR_INVALID_PARAMETER;
+#endif
         return NULL;
     }
+#if defined(__APPLE__)
+    const size_t mask = (size_t)getpagesize() - 1;
+    size = (size + mask) & ~mask;
+#endif
     pthread_mutex_lock(&regions_mu);
+#if defined(__APPLE__)
+    int recorded = 0;
+    for (int i = 0; i < 256; i++)
+        if (!regions[i].base) { regions[i].base = (uintptr_t)p, regions[i].size = size; recorded = 1; break; }
+    pthread_mutex_unlock(&regions_mu);
+    if (!recorded) { munmap(p, size); last_error = ERROR_NOT_ENOUGH_MEMORY; return NULL; }
+#else
     for (int i = 0; i < 256; i++)
         if (!regions[i].base) { regions[i].base = (uintptr_t)p, regions[i].size = size; break; }
     pthread_mutex_unlock(&regions_mu);
+#endif
     return p;
 }
 BOOL VirtualFree(void *addr, SIZE_T size, DWORD type) {
     if (type & MEM_DECOMMIT) {   /* (kept mapped: decommitted memory reads as zero when touched again) */
+#if defined(__APPLE__)
+        if (size > UINTPTR_MAX - (uintptr_t)addr || (uintptr_t)addr + size > UINTPTR_MAX - 4095) {
+            last_error = ERROR_INVALID_PARAMETER;
+            return FALSE;
+        }
+#endif
         const uintptr_t lo = (uintptr_t)addr & ~(uintptr_t)4095, hi = ((uintptr_t)addr + size + 4095) & ~(uintptr_t)4095;
         return discard_pages((void *)lo, hi - lo) == 0 ? TRUE : fail_errno();
     }
     if (type & MEM_RELEASE) {
+#if defined(__APPLE__)
+        if (touches_guest(addr, size)) { last_error = ERROR_INVALID_PARAMETER; return FALSE; }
+#endif
         pthread_mutex_lock(&regions_mu);
         for (int i = 0; i < 256; i++)
             if (regions[i].base == (uintptr_t)addr) {
+#if defined(__APPLE__)
+                if (munmap(addr, regions[i].size)) { pthread_mutex_unlock(&regions_mu); return fail_errno(); }
+#else
                 munmap(addr, regions[i].size);
+#endif
                 regions[i].base = 0;
                 pthread_mutex_unlock(&regions_mu);
                 return TRUE;
@@ -829,13 +1275,66 @@ BOOL VirtualFree(void *addr, SIZE_T size, DWORD type) {
     return FALSE;
 }
 BOOL VirtualProtect(void *addr, SIZE_T size, DWORD protect, DWORD *old) {
+#if defined(__APPLE__)
+    int prior;
+    if (touches_guest(addr, size)) {
+        if (!guest_memory_services() || guest_protect(addr, size, prot_of(protect), &prior)) return fail_errno();
+    } else {
+        DarwinMemInfo info;
+        if (darwin_mem_query(addr, &info) || !info.mapped) { last_error = ERROR_INVALID_PARAMETER; return FALSE; }
+        prior = info.protect;
+        if (darwin_mem_protect(addr, size, prot_of(protect))) return fail_errno();
+    }
+    if (old) *old = page_protect(prior);
+    return TRUE;
+#else
     const uintptr_t lo = (uintptr_t)addr & ~(uintptr_t)4095, hi = ((uintptr_t)addr + size + 4095) & ~(uintptr_t)4095;
     if (old) *old = PAGE_READWRITE;
     return mprotect((void *)lo, hi - lo, prot_of(protect)) == 0 ? TRUE : fail_errno();
+#endif
 }
 SIZE_T VirtualQuery(const void *addr, MEMORY_BASIC_INFORMATION *mbi, SIZE_T size) {
+#if defined(__APPLE__)
+    if (!mbi || size < sizeof *mbi) { last_error = ERROR_INVALID_PARAMETER; return 0; }
+#else
     if (size < sizeof *mbi) return 0;
+#endif
     memset(mbi, 0, sizeof *mbi);
+#if defined(__APPLE__)
+    DarwinMemInfo info;
+    if (darwin_mem_query(addr, &info)) { fail_errno(); return 0; }
+    const uintptr_t a = (uintptr_t)addr, page = a & ~((uintptr_t)getpagesize() - 1);
+    mbi->BaseAddress = (void *)page;
+    mbi->RegionSize = info.end - page;
+    if (!info.mapped) {
+        mbi->State = MEM_FREE;
+        mbi->Protect = PAGE_NOACCESS;
+        return sizeof *mbi;
+    }
+    mbi->AllocationBase = (void *)info.base;
+    mbi->Protect = mbi->AllocationProtect = page_protect(info.protect);
+    mbi->State = info.protect ? MEM_COMMIT : MEM_RESERVE;
+    mbi->Type = info.shared ? MEM_MAPPED : MEM_PRIVATE;
+    if (a >= GUEST_LO && a < GUEST_HI) {
+        /* The guest's demand-paged window was committed at reservation, even
+           when VirtualProtect subsequently makes a page NOACCESS/RO. */
+        mbi->AllocationBase = (void *)GUEST_LO;
+        mbi->AllocationProtect = PAGE_READWRITE;
+        mbi->State = MEM_COMMIT;
+        if (mbi->RegionSize > GUEST_HI - page) mbi->RegionSize = GUEST_HI - page;
+    } else {
+        pthread_mutex_lock(&regions_mu);
+        for (int i = 0; i < 256; i++) {
+            if (a < regions[i].base || a - regions[i].base >= regions[i].size) continue;
+            mbi->AllocationBase = (void *)regions[i].base;
+            const size_t left = regions[i].size - (page - regions[i].base);
+            if (mbi->RegionSize > left) mbi->RegionSize = left;
+            break;
+        }
+        pthread_mutex_unlock(&regions_mu);
+    }
+    return sizeof *mbi;
+#else
     const uintptr_t a = (uintptr_t)addr, page = a & ~(uintptr_t)4095;
     mbi->BaseAddress = (void *)page;
     if (a >= GUEST_LO && a < GUEST_HI) {
@@ -869,14 +1368,21 @@ SIZE_T VirtualQuery(const void *addr, MEMORY_BASIC_INFORMATION *mbi, SIZE_T size
         break;
     }
     if (f) fclose(f);
+#endif
     return sizeof *mbi;
 }
 
 /* ---- modules ---- */
 static void exe_path(char *out, size_t cap) {
+#if defined(__APPLE__)
+    const int e = darwin_executable_path(out, cap);
+    if (e) { if (cap) out[0] = 0; last_error = error_of(e); }
+#else
     const ssize_t n = readlink("/proc/self/exe", out, cap - 1);
     out[n > 0 ? n : 0] = 0;
+#endif
 }
+#if !defined(__APPLE__)
 /* a Windows library name, as the Linux one: SDL3.dll -> libSDL3.so.0, SDL2.dll -> libSDL2-2.0.so.0,
    vulkan-1.dll -> libvulkan.so.1, x.dll -> x.so */
 static const char *linux_name(const char *base) {
@@ -886,11 +1392,18 @@ static const char *linux_name(const char *base) {
         if (!strcasecmp(base, map[i][0])) return map[i][1];
     return NULL;
 }
+#endif
 static __thread char load_error[512];   /* (dlerror()'s text for the last failure: hos_load_error) */
 HMODULE LoadLibraryA(LPCSTR name) {
     load_error[0] = 0;
     if (!name) return NULL;
     char path[PATH_MAX];
+#if defined(__APPLE__)
+    if (!hos_darwin_library_path(name, path, sizeof path)) { last_error = ERROR_FILE_NOT_FOUND; return NULL; }
+    HMODULE handle = darwin_module_open(path, load_error, sizeof load_error);
+    if (!handle) last_error = load_error[0] ? ERROR_FILE_NOT_FOUND : ERROR_NOT_ENOUGH_MEMORY;
+    return handle;
+#else
     snprintf(path, sizeof path, "%s", name);
     for (char *p = path; *p; p++) if (*p == '\\') *p = '/';
     char *slash = strrchr(path, '/');
@@ -905,6 +1418,7 @@ HMODULE LoadLibraryA(LPCSTR name) {
             strcpy(path + n - 4, ".so");
         }
     }
+#endif
     HMODULE m = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!m) {
         last_error = ERROR_FILE_NOT_FOUND;
@@ -914,10 +1428,27 @@ HMODULE LoadLibraryA(LPCSTR name) {
     return m;
 }
 const char *hos_load_error(void) { return load_error; }
-BOOL FreeLibrary(HMODULE m) { return m && dlclose(m) == 0; }
-FARPROC GetProcAddress(HMODULE m, LPCSTR name) { return m ? (FARPROC)dlsym(m, name) : NULL; }
+BOOL FreeLibrary(HMODULE m) {
+#if defined(__APPLE__)
+    const int ok = darwin_module_close(m);
+    if (!ok) last_error = ERROR_INVALID_HANDLE;
+    return ok;
+#else
+    return m && dlclose(m) == 0;
+#endif
+}
+FARPROC GetProcAddress(HMODULE m, LPCSTR name) {
+#if defined(__APPLE__)
+    if (m == (HMODULE)_dyld_get_image_header(0)) return (FARPROC)dlsym(RTLD_MAIN_ONLY, name);
+#endif
+    return m ? (FARPROC)dlsym(m, name) : NULL;
+}
 HMODULE GetModuleHandleA(LPCSTR name) {
+#if defined(__APPLE__)
+    if (!name) return (HMODULE)_dyld_get_image_header(0);   /* the executable, even when called from the renderer */
+#else
     if (!name) return dlopen(NULL, RTLD_NOW);
+#endif
     return NULL;   /* (Windows' own modules: none here) */
 }
 BOOL GetModuleHandleExA(DWORD flags, LPCSTR name, HMODULE *out) {
@@ -932,6 +1463,19 @@ BOOL GetModuleHandleExA(DWORD flags, LPCSTR name, HMODULE *out) {
     return TRUE;
 }
 DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD cap) {
+#if defined(__APPLE__)
+    if (!out || !cap) { last_error = ERROR_INVALID_PARAMETER; return 0; }
+    char path[PATH_MAX] = "";
+    if (!m || m == (HMODULE)_dyld_get_image_header(0)) exe_path(path, sizeof path);
+    else darwin_module_path(m, path, sizeof path);
+    if (!path[0]) { out[0] = 0; last_error = ERROR_INVALID_HANDLE; return 0; }
+    const size_t n = strlen(path);
+    const size_t copy = n < cap - 1 ? n : cap - 1;
+    memcpy(out, path, copy);
+    out[copy] = 0;
+    if (n >= cap) { last_error = ERROR_INSUFFICIENT_BUFFER; return cap; }
+    return (DWORD)n;
+#else
     char path[PATH_MAX] = "";
     Dl_info di;
     if (!m) {
@@ -954,6 +1498,7 @@ DWORD GetModuleFileNameA(HMODULE m, LPSTR out, DWORD cap) {
     memcpy(out, path, k);
     out[k] = 0;
     return (DWORD)k;
+#endif
 }
 static void slashes(char *dst, size_t cap, const char *src) {
     snprintf(dst, cap, "%s", src);
@@ -1294,20 +1839,28 @@ static struct sigaction previous[32];
 static pthread_mutex_t handlers_mu = PTHREAD_MUTEX_INITIALIZER;
 
 static void context_from(CONTEXT *c, const ucontext_t *uc) {
+#if defined(__APPLE__)
+    darwin_fault_context_from(c, uc);
+#else
     const greg_t *g = uc->uc_mcontext.gregs;
     c->Rax = (DWORD64)g[REG_RAX], c->Rcx = (DWORD64)g[REG_RCX], c->Rdx = (DWORD64)g[REG_RDX], c->Rbx = (DWORD64)g[REG_RBX];
     c->Rsp = (DWORD64)g[REG_RSP], c->Rbp = (DWORD64)g[REG_RBP], c->Rsi = (DWORD64)g[REG_RSI], c->Rdi = (DWORD64)g[REG_RDI];
     c->R8 = (DWORD64)g[REG_R8], c->R9 = (DWORD64)g[REG_R9], c->R10 = (DWORD64)g[REG_R10], c->R11 = (DWORD64)g[REG_R11];
     c->R12 = (DWORD64)g[REG_R12], c->R13 = (DWORD64)g[REG_R13], c->R14 = (DWORD64)g[REG_R14], c->R15 = (DWORD64)g[REG_R15];
     c->Rip = (DWORD64)g[REG_RIP], c->EFlags = (DWORD)g[REG_EFL], c->ContextFlags = CONTEXT_FULL;
+#endif
 }
 static void context_to(ucontext_t *uc, const CONTEXT *c) {
+#if defined(__APPLE__)
+    darwin_fault_context_to(uc, c);
+#else
     greg_t *g = uc->uc_mcontext.gregs;
     g[REG_RAX] = (greg_t)c->Rax, g[REG_RCX] = (greg_t)c->Rcx, g[REG_RDX] = (greg_t)c->Rdx, g[REG_RBX] = (greg_t)c->Rbx;
     g[REG_RSP] = (greg_t)c->Rsp, g[REG_RBP] = (greg_t)c->Rbp, g[REG_RSI] = (greg_t)c->Rsi, g[REG_RDI] = (greg_t)c->Rdi;
     g[REG_R8] = (greg_t)c->R8, g[REG_R9] = (greg_t)c->R9, g[REG_R10] = (greg_t)c->R10, g[REG_R11] = (greg_t)c->R11;
     g[REG_R12] = (greg_t)c->R12, g[REG_R13] = (greg_t)c->R13, g[REG_R14] = (greg_t)c->R14, g[REG_R15] = (greg_t)c->R15;
     g[REG_RIP] = (greg_t)c->Rip;
+#endif
 }
 static void on_signal(int sig, siginfo_t *si, void *uctx) {
     ucontext_t *uc = (ucontext_t *)uctx;
@@ -1321,7 +1874,11 @@ static void on_signal(int sig, siginfo_t *si, void *uctx) {
     rec.ExceptionAddress = (void *)(uintptr_t)ctx.Rip;
     if (sig == SIGSEGV || sig == SIGBUS) {
         rec.NumberParameters = 2;
+#if defined(__APPLE__)
+        rec.ExceptionInformation[0] = darwin_fault_access(uc);
+#else
         rec.ExceptionInformation[0] = (uc->uc_mcontext.gregs[REG_ERR] & 2) ? 1 : 0;   /* (1: a write) */
+#endif
         rec.ExceptionInformation[1] = (ULONG_PTR)si->si_addr;
     }
     EXCEPTION_POINTERS ep = {&rec, &ctx};
@@ -1362,8 +1919,12 @@ static void install_signals(void) {
         struct sigaction sa;
         memset(&sa, 0, sizeof sa);
         sa.sa_sigaction = on_signal;
+#if defined(__APPLE__)
+        darwin_fault_action(&sa);
+#else
         sa.sa_flags = SA_SIGINFO | SA_NODEFER;
         sigemptyset(&sa.sa_mask);
+#endif
         sigaction(sigs[i], &sa, &previous[sigs[i]]);
     }
 }
@@ -1474,19 +2035,34 @@ int MessageBoxA(HWND w, LPCSTR text, LPCSTR caption, UINT type) {
     if (game_builder_message_box && game_builder_message_box(caption ? caption : "Longshot", text ? text : "") >= 0)
         return 1;
     typedef int (*ShowFn)(uint32_t, const char *, const char *, void *);   /* (SDL3's and SDL2's alike; its result unread) */
+#if defined(__APPLE__)
+    void *sdl = dlopen("libSDL3.0.dylib", RTLD_NOW | RTLD_NOLOAD);
+    if (!sdl) sdl = dlopen("libSDL2-2.0.0.dylib", RTLD_NOW | RTLD_NOLOAD);
+#else
     void *sdl = dlopen("libSDL3.so.0", RTLD_NOW | RTLD_NOLOAD);
     if (!sdl) sdl = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_NOLOAD);
+    #endif
     ShowFn show = sdl ? (ShowFn)dlsym(sdl, "SDL_ShowSimpleMessageBox") : NULL;
     if (show) show(0x10, caption ? caption : "Longshot", text ? text : "", NULL);
+    if (sdl) dlclose(sdl);   /* RTLD_NOLOAD still takes a reference; the already loaded SDL keeps its own. */
     return 1;
 }
 
 /* ---- waveOut on SDL's audio (host/hos_sdl.c): a callback takes the written blocks in order and marks them done ---- */
 /* (the executable's: this file is in the Vulkan back end too, which plays no sound and has no hos_sdl.c) */
+/* (macOS: the renderer's link leaves these three to the executable at load, -U in build-compile lib.rs; the executable
+   exports them. Elsewhere a weak reference the executable's own definition fills) */
 void *hos_sdl_audio_open(unsigned device, int freq, int channels, int s16, int frames, void (*pull)(void *user, uint8_t *out, int len), void *user)
     __attribute__((weak));
 void hos_sdl_audio_close(void *audio) __attribute__((weak));
 int hos_sdl_audio_alive(void *audio) __attribute__((weak));
+static int wave_audio_ready(void) { return hos_sdl_audio_open && hos_sdl_audio_close && hos_sdl_audio_alive; }
+static void *wave_audio_open(unsigned device, int freq, int channels, int s16, int frames,
+                             void (*pull)(void *user, uint8_t *out, int len), void *user) {
+    return hos_sdl_audio_open ? hos_sdl_audio_open(device, freq, channels, s16, frames, pull, user) : NULL;
+}
+static void wave_audio_close(void *audio) { if (hos_sdl_audio_close) hos_sdl_audio_close(audio); }
+static int wave_audio_alive(void *audio) { return hos_sdl_audio_alive ? hos_sdl_audio_alive(audio) : 0; }
 typedef struct {
     pthread_mutex_t mu;
     WAVEHDR *q[64];
@@ -1514,11 +2090,11 @@ static void wave_pull(void *user, uint8_t *out, int len) {
 MMRESULT waveOutOpen(HWAVEOUT *out, UINT device, const WAVEFORMATEX *f, DWORD_PTR cb, DWORD_PTR inst, DWORD flags) {
     (void)cb, (void)inst, (void)flags;
     /* (the same SDL as the window's and the controllers', beside the executable first: hos_sdl.c) */
-    if (!hos_sdl_audio_open || !hos_sdl_audio_close || !hos_sdl_audio_alive || !out || !f) return MMSYSERR_ERROR;
+    if (!wave_audio_ready() || !out || !f) return MMSYSERR_ERROR;
     WaveOut *w = (WaveOut *)calloc(1, sizeof *w);
     if (!w) return MMSYSERR_ERROR;
     if (pthread_mutex_init(&w->mu, NULL)) { free(w); return MMSYSERR_ERROR; }
-    w->audio = hos_sdl_audio_open(device, (int)f->nSamplesPerSec, (int)f->nChannels, f->wBitsPerSample == 16, 0, wave_pull, w);
+    w->audio = wave_audio_open(device, (int)f->nSamplesPerSec, (int)f->nChannels, f->wBitsPerSample == 16, 0, wave_pull, w);
     if (!w->audio) {
         pthread_mutex_destroy(&w->mu);
         free(w);
@@ -1532,7 +2108,7 @@ MMRESULT waveOutUnprepareHeader(HWAVEOUT w, WAVEHDR *h, UINT size) { (void)w, (v
 MMRESULT waveOutWrite(HWAVEOUT hw, WAVEHDR *h, UINT size) {
     (void)size;
     WaveOut *w = (WaveOut *)hw;
-    if (!hos_sdl_audio_alive(w->audio)) return MMSYSERR_NODRIVER;
+    if (!wave_audio_alive(w->audio)) return MMSYSERR_NODRIVER;
     pthread_mutex_lock(&w->mu);
     if (w->count >= 60) {
         WAVEHDR *old = w->q[w->head];
@@ -1562,7 +2138,7 @@ MMRESULT waveOutClose(HWAVEOUT hw) {
     WaveOut *w = (WaveOut *)hw;
     if (!w) return MMSYSERR_ERROR;
     /* Closing synchronizes callbacks before their queue/userdata are destroyed. Holding mu would deadlock. */
-    hos_sdl_audio_close(w->audio);
+    wave_audio_close(w->audio);
     waveOutReset(hw);
     pthread_mutex_destroy(&w->mu);
     free(w);

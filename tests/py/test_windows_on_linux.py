@@ -2,6 +2,7 @@
 # Linux llvm-mingw is tools.lock's, the bundle's dav1d has its recipe, and ci.yml runs the renderer's build check.
 from tests.py.support import ROOT, load
 import json
+import os
 from pathlib import Path
 import re
 import unittest
@@ -83,6 +84,20 @@ class WindowsOnLinuxTests(unittest.TestCase):
         self.assertEqual(check.syntax_only(argv("host/a.c")),
                          ["clang", "-I%s/host" % root, '-DLONGSHOT_VERSION="v3.1 (source)"', "%s/host/a.c" % root,
                           "-fsyntax-only"])
+        # (Windows' extended-length paths: a UNC checkout's \\?\UNC\ is its ordinary \\server\share, in the sources
+        # matched and in the arguments clang is given)
+        self.assertEqual(check.plain(r"\\?\UNC\srv\share\ls\host\a.c"), r"\\srv\share\ls\host\a.c")
+        self.assertEqual(check.plain(r"\\?\C:\ls\host\a.c"), r"C:\ls\host\a.c")
+        self.assertEqual(check.plain(r"-I\\?\unc\srv\share\ls\host"), r"-I\\srv\share\ls\host")
+        self.assertEqual(check.syntax_only(["clang", r"-I\\?\UNC\srv\s\host", "-c", r"\\?\UNC\srv\s\host\a.c"]),
+                         ["clang", r"-I\\srv\s\host", r"\\srv\s\host\a.c", "-fsyntax-only"])
+        unc = r"\\srv\share\ls"
+        plan_unc = json.dumps({"fate": "compile", "name": "a.c", "source": "\\\\?\\UNC\\srv\\share\\ls\\host\\a.c",
+                               "argv": ["clang"]}) + "\n"
+        if os.name == "nt":
+            self.assertEqual(len(check.host_commands(plan_unc, ("host",), root=unc)), 1)
+        else:   # (here a backslash is no separator: the match is by the text plain makes)
+            self.assertTrue(check.plain(json.loads(plan_unc)["source"]).startswith(unc + "\\host\\"))
         self.assertIn('"--json"', (ROOT / "scripts" / "check_host_compile.py").read_text(encoding="utf-8"))
         self.assertIn('"--json"', (ROOT / "builder" / "crates" / "build-compile" / "examples" / "plan.rs")
                       .read_text(encoding="utf-8"))

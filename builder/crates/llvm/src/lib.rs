@@ -69,6 +69,11 @@ pub mod abi {
     pub const MEMORY_BASE: u64 = 0x1000_0000_0000;
 }
 
+/// The architecture the IR's inline assembly is written for (an empty `asm` in a vector register: `=x` on x86-64, `=w`
+/// on arm64): the builder's own, as the module's target is. IR made for one does not compile for the other, so a lift's
+/// keys carry it wherever it is not x86-64 (lift's `codegen_text`; x86-64's keys stay as they were).
+pub const ASM_ARCH: &str = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
+
 /// What the build asks of the lifted code, decided when the IR is written. The ABI's part (polls, the bitmap, the
 /// pages, the base) is fixed for a game module ([`abi`], [`Options::abi_differs`]); a test's standalone IR may differ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1663,7 +1668,9 @@ impl<'m, 'f> FnWriter<'m, 'f> {
             v = b;
         }
         let o = self.temp();
-        self.line(format!("{o} = call {carrier} asm \"\", \"=x,0\"({carrier} {v}) #6"));
+        // (x86-64: an SSE register; arm64: its FP/SIMD register class `w`. Either way an empty asm, so LLVM cannot see the bits.)
+        let reg = if ASM_ARCH == "x86_64" { "=x,0" } else { "=w,0" };
+        self.line(format!("{o} = call {carrier} asm \"\", \"{reg}\"({carrier} {v}) #6"));
         if carrier == t {
             return format!("{t} {o}");
         }

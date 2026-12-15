@@ -182,9 +182,10 @@ impl Joiner {
     }
 }
 
-/// Whether this system's channel is a byte stream (Windows' two anonymous pipes: a frame read as its header then its
-/// payload) rather than datagrams (Linux's SOCK_SEQPACKET socket: one read, one frame).
-pub const STREAM: bool = cfg!(windows);
+/// Whether this system's channel is a byte stream (Windows' two anonymous pipes, macOS's SOCK_STREAM socket pair: a
+/// frame read as its header then its payload) rather than datagrams (Linux's SOCK_SEQPACKET socket: one read, one
+/// frame).
+pub const STREAM: bool = cfg!(any(windows, target_os = "macos"));
 
 /// `message` written as its [`BUILDER_JSON`] frames (type `ty`), one write each (on a datagram socket, one datagram
 /// each). `InvalidInput` when it is over [`MESSAGE_MAX`].

@@ -69,6 +69,13 @@ const char *hos_version(void);   /* (host/version.c: the one file builder/crates
 #endif
 #include "steam_shader_env.h"
 #include "hos_atomic_file.h"   /* (the files the saves' move copies, saves-moved.txt and the stand-ins' clean-up: whole or not at all) */
+#if defined(__APPLE__)
+#include "posix/darwin_mem.h"
+#include "posix/darwin_process.h"
+#include <dlfcn.h>
+#include <sys/sysctl.h>
+extern char **environ;
+#endif
 /* (linux) the separator of the paths the executable's folder is joined with */
 #ifdef _WIN32
 #define SEP 92
@@ -179,6 +186,17 @@ static int reserve_guest(void) {
     void hos_commit_init(void);
     hos_commit_init();
     return VirtualAlloc((void *)A64_HOST_BASE, GUEST_SPACE, MEM_RESERVE, PAGE_NOACCESS) == (void *)A64_HOST_BASE;
+#elif defined(__APPLE__)
+    /* Keep the whole window RW and demand-paged, without replacing an occupant. */
+    void hos_commit_init(void);
+    hos_commit_init();
+    const int ok = hos_posix_guest_reserve((void *)A64_HOST_BASE, GUEST_SPACE) == (void *)A64_HOST_BASE;
+    if (!ok) {
+        const char *why = errno == EEXIST ? "address range already occupied" : strerror(errno);
+        hos_log("mem: cannot reserve macOS guest window at %#llx (%llu GiB): %s",
+                (unsigned long long)A64_HOST_BASE, (unsigned long long)(GUEST_SPACE >> 30), why);
+    }
+    return ok;
 #else
     /* (linux) the whole window readable and writable at once, its pages made as they are first touched (no commit
        step: MAP_NORESERVE). Decommitting is madvise (host/posix/win32_posix.c VirtualFree): the pages read as zero. */
@@ -262,9 +280,11 @@ static int reserve_guest(void) {
    they read as zero again on either kind of mapping */
 int hos_guest_memfd = -1;
 int hos_posix_guest_memfd(void) { return hos_guest_memfd; }
+#if !defined(__APPLE__)
 int hos_posix_guest_discard(void *p, size_t n) {
     return madvise(p, n, hos_guest_memfd >= 0 ? MADV_REMOVE : MADV_DONTNEED);
 }
+#endif
 #endif
 
 /* The guest window, for the renderer (MkwVkHost.guest_base and guest_size, host/rx_backend.c). */
@@ -387,6 +407,19 @@ static unsigned long long shared_gpu_mb(void) {
 #endif
 /* unified GPU memory: end */
 static int memory_notice_text(unsigned long long ram_mb, unsigned long long swap_mb, char *out, size_t cap) {
+#if defined(__APPLE__)
+    /* (swap_mb UINT64_MAX: memory_notice could not read vm.swapusage. Physical RAM alone decides, and the text then
+       claims no swap figure.) */
+    if (ram_mb >= HOS_MEMORY_NEEDED_MB) return 0;
+    char swap_text[64] = "; its allocated swap could not be read";
+    if (swap_mb != UINT64_MAX) snprintf(swap_text, sizeof swap_text, " and currently %.1f GiB of allocated swap", swap_mb / 1024.0);
+    snprintf(out, cap,
+             "This Mac has %.1f GiB of RAM%s. Longshot recommends 16 GB of RAM or more; "
+             "the game alone can use more than 13 GiB.\n\nmacOS manages swap dynamically; this is not a fixed memory limit. "
+             "Heavy swapping can make the game and desktop unresponsive. Close other programs before playing. The game starts anyway.",
+             ram_mb / 1024.0, swap_text);
+    return 1;
+#else
 #if defined(__linux__) && !defined(_WIN32)
     if (ram_mb < HOS_MEMORY_NEEDED_MB) {
         snprintf(out, cap,
@@ -405,6 +438,7 @@ static int memory_notice_text(unsigned long long ram_mb, unsigned long long swap
              "let it manage the page file's size), then start the game again. It starts now anyway.",
              ram_mb / 1024.0, swap_mb / 1024.0, HOS_MEMORY_NEEDED_MB / 1024);
     return 1;
+#endif
 }
 #ifndef A64_MEM_ZERO
 static void memory_notice(void) {
@@ -419,15 +453,43 @@ static void memory_notice(void) {
     if (sysinfo(&si)) return;
     ram = ((unsigned long long)si.totalram * si.mem_unit) >> 20, swap = ((unsigned long long)si.totalswap * si.mem_unit) >> 20;
     gpu = shared_gpu_mb();
+#elif defined(__APPLE__)
+    char swap_text[48] = "allocated swap unavailable";   /* (the boot lines' swap figure, or that there is none) */
+    uint64_t physical = 0;
+    struct xsw_usage usage;
+    size_t size = sizeof physical;
+    if (sysctlbyname("hw.memsize", &physical, &size, NULL, 0)) {
+        hos_log("boot: cannot query physical RAM on macOS (%s)", strerror(errno));
+        return;
+    }
+    ram = physical >> 20;
+    size = sizeof usage;
+    if (sysctlbyname("vm.swapusage", &usage, &size, NULL, 0)) {
+        /* (the warning depends on physical RAM alone: still decide and show it, without a swap figure) */
+        hos_log("boot: %llu MB of RAM; allocated swap is unavailable (%s)", ram, strerror(errno));
+        swap = UINT64_MAX;
+    } else {
+        swap = usage.xsu_total >> 20;
+        snprintf(swap_text, sizeof swap_text, "%llu MB of swap", swap);
+        hos_log("boot: macOS manages swap dynamically; the swap figure is currently allocated, not a fixed commit limit");
+    }
 #else
     return;
 #endif
     char text[768], counted[96] = "";
     if (gpu) snprintf(counted, sizeof counted, ", %llu MB the GPU keeps for itself (counted)", gpu);
     if (!memory_notice_text(ram + gpu, swap, text, sizeof text)) {
+#if defined(__APPLE__)
+        hos_log("boot: %llu MB of memory, %s", ram, swap_text);
+#else
         hos_log("boot: %llu MB of memory, %llu MB of swap%s", ram, swap, counted);
+#endif
         return;
     }
+#if defined(__APPLE__)
+    hos_log("boot: LOW MEMORY: %llu MB of memory, %s; below %llu MB of physical RAM: heavy swapping can make "
+            "the game and desktop unresponsive (16 GB RAM or more recommended)", ram, swap_text, HOS_MEMORY_NEEDED_MB);
+#endif
 #if defined(__linux__) && !defined(_WIN32)
     if (gpu) {
         const size_t used = strlen(text);
@@ -436,7 +498,7 @@ static void memory_notice(void) {
     }
     hos_log("boot: LOW MEMORY: %llu MB of memory, %llu MB of swap%s; below %llu MB of physical RAM: heavy swapping can make "
             "the game and desktop unresponsive (16 GB RAM or more recommended)", ram, swap, counted, HOS_MEMORY_NEEDED_MB);
-#else
+#elif !defined(__APPLE__)
     hos_log("boot: LOW MEMORY: %llu MB of memory, %llu MB of swap, below the ~%llu MB the game needs", ram, swap, HOS_MEMORY_NEEDED_MB);
 #endif
     if (env_on("HOS_HEADLESS")) return;
@@ -1031,6 +1093,16 @@ static DWORD WINAPI game_thread(void *p) {
 static void driver_cache_room(void) {
     setenv("__GL_SHADER_DISK_CACHE_SIZE", "10737418240", 0);   /* (10 GiB, bytes) */
     setenv("MESA_SHADER_CACHE_MAX_SIZE", "10G", 0);
+#if defined(__APPLE__)
+    /* (On by default here: MoltenVK's Metal device with shouldMaximizeConcurrentCompilation. Without it Metal runs 2
+       compiler services for the MSL-to-library compiles, nearly all of a warm start's precompile; with it, 12 on an M4 Max.
+       What chose the default was one comparison on that M4 Max: a warm start's precompile took 153 s with it and 476 s
+       without, with 46% of the CPU idle without it. Its build revisions, its other settings and how many runs it took
+       are not recorded here, so it is an indication, not a measurement: compare unset against
+       MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION=0 before relying on it. MoltenVK reads its settings once, when it
+       is loaded; a value the player set is kept, and 0 keeps it off) */
+    setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1", 0);
+#endif
 }
 #include <errno.h>
 #include <sys/stat.h>
@@ -1122,6 +1194,12 @@ int main(int argc, char **argv) {
         if (code >= 0) return code;
     }
     hos_options_choose();   /* (host/options_path.c) */
+#if defined(__APPLE__)
+    {   /* (the packaged Vulkan driver, KosmicKrisp or MoltenVK, set in the environment before any thread reads it) */
+        void hos_darwin_vulkan_choose_driver(void);
+        hos_darwin_vulkan_choose_driver();
+    }
+#endif
     driver_cache_room();
     driver_cache_folder();
     driver_env_choose();
@@ -1160,6 +1238,15 @@ int main(int argc, char **argv) {
     if (window) hos_display_loop();   /* (does not return: the window's events until the process ends) */
     void hos_display_wait_windowless(HANDLE game);
     hos_display_wait_windowless(t);   /* (no window: the menu's Restart now and Quit, until the game's thread ends) */
+#if defined(__APPLE__)
+    /* game_main may end only its pthread. Do not run C++ static destructors under the remaining
+       threads/GPU work; use the same process teardown as the ordinary game/window exit paths. */
+    hos_log_flush();
+    void hos_crash_clean_end(void);
+    hos_crash_clean_end();
+    ExitProcess(0);
+#else
     return 0;
+#endif
 }
 #endif

@@ -25,6 +25,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <wchar.h>
+#if defined(__APPLE__)
+#include "darwin_wait.h"
+#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -119,6 +122,7 @@ static inline int localtime_s(struct tm *out, const time_t *t) { return localtim
 #define ERROR_NOT_SUPPORTED 50L
 #define ERROR_FILE_EXISTS 80L
 #define ERROR_INVALID_PARAMETER 87L
+#define ERROR_INSUFFICIENT_BUFFER 122L
 #define ERROR_ALREADY_EXISTS 183L
 #define ERROR_COMMITMENT_LIMIT 1455L
 #define ERROR_NOT_ALL_ASSIGNED 1300L
@@ -148,16 +152,36 @@ void SetLastError(DWORD e);
 #define InterlockedCompareExchangePointer InterlockedCompareExchange
 #define MemoryBarrier() __atomic_thread_fence(__ATOMIC_SEQ_CST)
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
+#if defined(__APPLE__)
+#include "darwin_cpu.h"
+#define YieldProcessor() darwin_cpu_pause()
+#else
 #define YieldProcessor() __builtin_ia32_pause()
+#endif
 
+#if defined(__APPLE__)
+/* SRW storage can start at zero, but the native lock must be initialized before use. */
+typedef DarwinSRWLock SRWLOCK, *PSRWLOCK;
+#define SRWLOCK_INIT DARWIN_SRWLOCK_INIT
+#else
 /* ---- locks: SRW locks are POSIX rwlocks (zero-initialised is valid, as on Windows); condition variables a futex
    word, so they wait with either an SRW lock or a critical section ---- */
 typedef pthread_rwlock_t SRWLOCK, *PSRWLOCK;
 #define SRWLOCK_INIT PTHREAD_RWLOCK_INITIALIZER
+#endif
 typedef struct { volatile uint32_t seq, waiters; } CONDITION_VARIABLE, *PCONDITION_VARIABLE;
 #define CONDITION_VARIABLE_INIT {0, 0}
 #define CONDITION_VARIABLE_LOCKMODE_SHARED 0x1
 typedef pthread_mutex_t CRITICAL_SECTION, *LPCRITICAL_SECTION;
+#if defined(__APPLE__)
+static inline void InitializeSRWLock(SRWLOCK *l) { darwin_srw_init(l); }
+static inline void AcquireSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_wrlock(darwin_srw_native(l)); }
+static inline void ReleaseSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_unlock(&l->lock); }
+static inline void AcquireSRWLockShared(SRWLOCK *l) { pthread_rwlock_rdlock(darwin_srw_native(l)); }
+static inline void ReleaseSRWLockShared(SRWLOCK *l) { pthread_rwlock_unlock(&l->lock); }
+static inline BOOL TryAcquireSRWLockExclusive(SRWLOCK *l) { return darwin_srw_trylock(l, 0); }
+static inline BOOL TryAcquireSRWLockShared(SRWLOCK *l) { return darwin_srw_trylock(l, 1); }
+#else
 static inline void InitializeSRWLock(SRWLOCK *l) { pthread_rwlock_init(l, NULL); }
 static inline void AcquireSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_wrlock(l); }
 static inline void ReleaseSRWLockExclusive(SRWLOCK *l) { pthread_rwlock_unlock(l); }
@@ -165,6 +189,7 @@ static inline void AcquireSRWLockShared(SRWLOCK *l) { pthread_rwlock_rdlock(l); 
 static inline void ReleaseSRWLockShared(SRWLOCK *l) { pthread_rwlock_unlock(l); }
 static inline BOOL TryAcquireSRWLockExclusive(SRWLOCK *l) { return pthread_rwlock_trywrlock(l) == 0; }
 static inline BOOL TryAcquireSRWLockShared(SRWLOCK *l) { return pthread_rwlock_tryrdlock(l) == 0; }
+#endif
 void InitializeCriticalSection(CRITICAL_SECTION *cs);
 static inline BOOL InitializeCriticalSectionAndSpinCount(CRITICAL_SECTION *cs, DWORD n) { (void)n; InitializeCriticalSection(cs); return TRUE; }
 static inline void EnterCriticalSection(CRITICAL_SECTION *cs) { pthread_mutex_lock(cs); }
@@ -188,15 +213,23 @@ void WakeByAddressAll(void *addr);
 /* ---- time ---- */
 static inline BOOL QueryPerformanceFrequency(LARGE_INTEGER *f) { f->QuadPart = 1000000000LL; return TRUE; }
 static inline BOOL QueryPerformanceCounter(LARGE_INTEGER *c) {
+#if defined(__APPLE__)
+    c->QuadPart = darwin_now_ns();
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     c->QuadPart = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+#endif
     return TRUE;
 }
 static inline ULONGLONG GetTickCount64(void) {
+#if defined(__APPLE__)
+    return (ULONGLONG)(darwin_now_ns() / 1000000LL);
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (ULONGLONG)ts.tv_sec * 1000 + (ULONGLONG)ts.tv_nsec / 1000000;
+#endif
 }
 static inline DWORD GetTickCount(void) { return (DWORD)GetTickCount64(); }
 void Sleep(DWORD ms);
@@ -240,6 +273,12 @@ static inline HANDLE GetCurrentProcess(void) { return (HANDLE)(intptr_t)-1; }
 static inline DWORD GetCurrentProcessId(void) { return (DWORD)getpid(); }
 DWORD GetCurrentThreadId(void);
 DWORD GetThreadId(HANDLE t);
+#if defined(__APPLE__)
+/* Win32's DWORD identities are task-local Mach port names. Use these helpers for native diagnostics;
+   Darwin's 64-bit thread IDs are never narrowed to DWORD, nor confused with those port names. */
+uint64_t darwin_thread_id(HANDLE t);
+int darwin_thread_name(uint64_t tid, char *out, size_t cap);
+#endif
 DWORD GetProcessId(HANDLE p);
 HANDLE OpenThread(DWORD access, BOOL inherit, DWORD id);
 BOOL DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, HANDLE *out, DWORD access, BOOL inherit, DWORD options);
@@ -267,7 +306,7 @@ DWORD WaitForSingleObject(HANDLE h, DWORD ms);
 DWORD WaitForMultipleObjects(DWORD n, const HANDLE *hs, BOOL all, DWORD ms);
 void *LocalFree(void *p);
 
-/* fibers: ucontext, each on its own stack */
+/* fibers: native guarded contexts on Darwin, ucontext elsewhere; user fibers may migrate between pthreads */
 #define FIBER_FLAG_FLOAT_SWITCH 0x1
 typedef void (*LPFIBER_START_ROUTINE)(void *);
 void *ConvertThreadToFiberEx(void *param, DWORD flags);
@@ -446,6 +485,10 @@ typedef struct _EXCEPTION_RECORD {
     DWORD NumberParameters;
     ULONG_PTR ExceptionInformation[EXCEPTION_MAXIMUM_PARAMETERS];
 } EXCEPTION_RECORD, *PEXCEPTION_RECORD;
+#if defined(__APPLE__)
+/* Darwin arm64 uses Rip/Rsp as host PC/SP; all x64-only slots below are zero.
+   darwin_fault.h documents the signal-only context contract. */
+#endif
 typedef struct {
     DWORD64 Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8, R9, R10, R11, R12, R13, R14, R15, Rip;
     DWORD EFlags, ContextFlags;

@@ -18,6 +18,7 @@
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -25,9 +26,36 @@
 #include <time.h>
 #include <unistd.h>
 #include <utime.h>
+#if defined(__APPLE__)
+/* (macOS has neither accept4 nor SOCK_CLOEXEC: the descriptors marked close-on-exec after) */
+#include <fcntl.h>
+#define SOCK_CLOEXEC 0
+static int accept4(int fd, struct sockaddr *a, socklen_t *n, int flags) {
+    (void)flags;
+    const int c = accept(fd, a, n);
+    if (c >= 0) fcntl(c, F_SETFD, FD_CLOEXEC);
+    return c;
+}
+#endif
 #endif
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL:%d %s\n", __LINE__, #x); exit(1); } } while (0)
+/* A failed check: said, then this process ends. (POSIX) The bridge quit_case forked ends first: it holds this process's
+   stdout and stderr, so a test that reads them to their end (test_control.py) would wait for it to its time limit, and it
+   would serve on, orphaned. */
+#ifndef _WIN32
+static pid_t forked_bridge;
+#endif
+static _Noreturn void check_failed(int line, const char *what) {
+    fprintf(stderr, "FAIL:%d %s\n", line, what);
+#ifndef _WIN32
+    if (forked_bridge > 0) {
+        kill(forked_bridge, SIGKILL);
+        waitpid(forked_bridge, NULL, 0);
+    }
+#endif
+    exit(1);
+}
+#define CHECK(x) do { if (!(x)) check_failed(__LINE__, #x); } while (0)
 
 /* ---- the platform: sleep, threads, a lock ---- */
 #ifdef _WIN32
@@ -560,20 +588,41 @@ static DWORD wait_exit(HANDLE p, DWORD ms) {
 }
 #endif
 
-static void quit_case(const char *folder) {
+#ifndef _WIN32
+void (*hos_control_test_bound)(void);   /* (once host/control.c's hook between bind and listen; main's handed transport has no listen, so "slow" no longer pauses) */
+static void listen_late(void) { sleep_ms(300); }
+#endif
+
+/* quit: a child serves while the parent asks it to quit. how (POSIX): "slow", the child's bridge waits 300 ms between its
+   socket's bind and its listen; "fail", a check fails in the parent once the child serves (test_control.py wants the 1
+   it ends with, and the child gone with it) */
+static void quit_case(const char *folder, const char *how) {
     transport_name(folder, "quit");
 #ifdef _WIN32
+    (void)how;
     HANDLE child = spawn_self("quitserve", sock_path);
 #else
+    if (!strcmp(how, "slow")) hos_control_test_bound = listen_late;
+    int ready[2];   /* (the child's word that its bridge listens, which hos_control_serve returns after. The socket's file
+                       is there before that, from its bind: a connect between the two is refused) */
+    CHECK(pipe(ready) == 0);
     const pid_t child = fork();
     if (child == 0) {
         builder_listen();
         if (!hos_control_serve(sock_path, &game)) _exit(3);
         start_thread(game_thread, NULL);
+        CHECK(write(ready[1], "", 1) == 1);
+        close(ready[1]);
         for (;;) pause();
     }
-    struct stat st;
-    for (int i = 0; i < 500 && stat(sock_path, &st); i++) sleep_ms(2);
+    CHECK(child > 0);
+    forked_bridge = child;
+    close(ready[1]);
+    struct pollfd heard = {ready[0], POLLIN, 0};
+    char word = 1;
+    CHECK(poll(&heard, 1, 10000) == 1 && read(ready[0], &word, 1) == 1 && word == 0);   /* (none: the bridge did not start) */
+    close(ready[0]);
+    if (!strcmp(how, "fail")) CHECK(!"a failure injected once the child serves");
 #endif
     Client *c = dial();
     char line[4096];
@@ -585,7 +634,11 @@ static void quit_case(const char *folder) {
     CHECK(CreateFileA(sock_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL) == INVALID_HANDLE_VALUE);
 #else
     int status = 0;
-    CHECK(waitpid(child, &status, 0) == child);
+    pid_t gone = 0;
+    for (int waited = 0; !gone && waited < 5000; waited++)   /* (5 s at most, as on Windows) */
+        if (!(gone = waitpid(child, &status, WNOHANG))) sleep_ms(1);
+    CHECK(gone == child);
+    forked_bridge = 0;
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     CHECK(!hear(c, line, sizeof line, 2000));   /* (the connection ended with the game) */
     hangup(c);
@@ -780,7 +833,7 @@ int main(int argc, char **argv) {
         for (;;) sleep_ms(1000);
     }
 #endif
-    if (argc > 2 && !strcmp(argv[2], "quit")) return quit_case(argv[1]), 0;
+    if (argc > 2 && !strcmp(argv[2], "quit")) return quit_case(argv[1], argc > 3 ? argv[3] : ""), 0;
     if (argc > 2 && !strcmp(argv[2], "relaunch")) return relaunch_case(argv[1]), 0;
     if (argc > 2 && !strcmp(argv[2], "level")) return level_unit(), 0;
     if (argc > 2 && !strcmp(argv[2], "mem")) return mem_case(argv[1]), 0;

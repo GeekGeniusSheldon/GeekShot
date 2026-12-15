@@ -25,6 +25,9 @@
 #include "control.h"
 #include "control_menu_key.h"
 #include "../game/game.h"   /* (the game's hooks this file calls) */
+#if defined(__APPLE__)
+#include "posix/darwin_control_sockets.h"
+#endif
 #include "../gpu/vk/vk_api.h"
 
 #include <ctype.h>
@@ -2388,14 +2391,24 @@ static void transport_wait(int ms) {
     for (int i = 0; i < CTL_CONNS; i++) {
         Conn *c = &G.conns[i];
         if (!c->used) continue;
+#if defined(__APPLE__)
+        if (c->eof && hos_darwin_control_closed(c->fd)) c->closing = 1;
+#endif
         fds[n].fd = c->fd, fds[n].events = (short)((c->eof ? 0 : POLLIN) | (c->out.n ? POLLOUT : 0)), idx[n++] = i;
     }
     if (poll(fds, (nfds_t)n, ms) <= 0) return;
     for (int k = 0; k < n; k++) {
         Conn *c = &G.conns[idx[k]];
         if (fds[k].revents & POLLOUT) conn_write(c);
-        if (c->eof) {   /* (only its replies left to send: gone altogether, they cannot be) */
-            if (fds[k].revents & (POLLHUP | POLLERR)) c->closing = 1;
+        /* (a connection at its end with only replies left to send: on Linux gone when the poll says so; on macOS the
+           hos_darwin_control_closed check above decides instead) */
+#if defined(__APPLE__)
+        const int hung_up = 0;
+#else
+        const int hung_up = (fds[k].revents & (POLLHUP | POLLERR)) != 0;
+#endif
+        if (c->eof) {
+            if (hung_up) c->closing = 1;
         } else if (fds[k].revents & (POLLIN | POLLHUP | POLLERR)) {
             char buf[16384];
             const ssize_t r = recv(c->fd, buf, sizeof buf, MSG_DONTWAIT);

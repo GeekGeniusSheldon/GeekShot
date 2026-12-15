@@ -1722,10 +1722,9 @@ fn the_hot_split_is_in_the_key_only_when_on() {
     // build_driver::stages::lift_options; longshot-builder's tests/hot_split.rs checks that default)
     assert_eq!(o.hot_split, None, "LiftOptions::new: off until the build sets it");
     // (off, the options' text is a lift's without the option, so no unit's key moves)
-    assert_eq!(
-        codegen_text(&o),
-        format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split)
-    );
+    let plain = format!("{:?} mark_each={} no_simplify={} split={:?}", o.codegen, o.mark_each, o.no_simplify, o.split);
+    let plain = if llvm::ASM_ARCH == "x86_64" { plain } else { format!("{plain} asm={}", llvm::ASM_ARCH) };
+    assert_eq!(codegen_text(&o), plain);
     // (a profile of the made-up build: f0 ran most and is hot, f1 ran once; their words as image_dir has them)
     let hash = profile::code_hash([0x9400_0004, 0x9100_0400, 0xd65f_03c0]);
     let f1_hash = profile::code_hash([0x9100_0400, 0x9400_0003, 0xd65f_03c0]);

@@ -157,6 +157,19 @@ or user site changes what they import):
 python3 -m unittest tests.py.test_job_queue
 ```
 
+The macOS host checks are not `unittest` modules and `test.py` doesn't run them: each is a script that compiles its C
+and assembly fixtures with the system clang and runs them, printing PASS (or SKIP off macOS, or on a macOS too old for
+it) and exiting nonzero on a failure. Run them from the checkout's root (`--help` has the rest). On Apple silicon,
+`--arch arm64 --arch x86_64` checks both slices, and the x86_64 one needs Rosetta; an Intel Mac can't run the arm64
+fixtures, so run them there with `--arch x86_64` only:
+
+```sh
+python3 -I -B tests/test_arm64_host.py           # the arm64 host's CPU paths
+python3 -I -B tests/test_darwin_host.py          # the Darwin host layer (it runs test_arm64_host.py's checks too)
+python3 -I -B tests/test_darwin_fault_context.py # the fault bridge
+python3 -I -B tests/test_darwin_waits.py         # the synchronization waits (macOS 14.4 or newer)
+```
+
 ## Fixing a bug
 
 Write the failing check first: a doctest case, a cut mutant or a Rust `#[test]`, in the folder of the code that broke.

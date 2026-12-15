@@ -55,11 +55,12 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end 
     const std::map<std::string, std::vector<std::string>> expected = {
         {"control.c", {"ExitProcess(0);"}},
         {"display.c", {"ExitProcess(1);", "ExitProcess(1);"}},   // (a window or the renderer that did not start, #2102)
-        {"hos_main.c", {"ExitProcess(result);"}},
+        {"hos_main.c", {"ExitProcess(result);", "ExitProcess(0);"}},
         {"hos_close.c", {"ExitProcess((UINT)quit_code);", "ExitProcess((UINT)code);", "ExitProcess(0);"}},
         {"hos_svc.c", {"ExitProcess(0);"}},
         {"hos_thread.c", {"ExitProcess(3);"}},   // (fatal: a record, not a clean end)
-        {"posix/display_sdl.c", {"ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);"}},
+        {"posix/display_sdl.c", {"ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);", "ExitProcess(1);"}},
+        {"posix/darwin_fault.c", {"_exit(128 + sig);"}},   // (longshot: a fault while one is dispatched: fatal, a record)
         {"windows_stop.c", {"TerminateProcess(GetCurrentProcess(), 0);", "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);"}},
         {"posix/win32_posix.c", {"_exit((int)code);", "ExitProcess(code);"}},
         {"sandbox_windows.c", {"TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);"}},
@@ -79,7 +80,7 @@ TEST_CASE("every exit of the game is classified: a normal one marks a clean end 
                 const std::string c = m->str(), prefix = text.substr(text.rfind('\n', at) + 1, at - text.rfind('\n', at) - 1);
                 if (std::regex_search(prefix, decl)) continue;
                 seen[rel].push_back(c);
-                const bool exempt = rel == "hos_thread.c" || rel == "posix/win32_posix.c" ||
+                const bool exempt = rel == "hos_thread.c" || rel == "posix/win32_posix.c" || rel == "posix/darwin_fault.c" ||
                     c == "TerminateProcess(GetCurrentProcess(), STOP_TIMEOUT_EXIT);" ||
                     c == "TerminateProcess(GetCurrentProcess(), SBXW_PROBE_EXIT);" ||
                     c == "TerminateProcess(GetCurrentProcess(), SBXW_NEED_EXIT);" ||
