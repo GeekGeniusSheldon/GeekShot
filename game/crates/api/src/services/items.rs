@@ -1054,8 +1054,8 @@ impl Services {
         let g = &mut it.grants[i];
         g.tag = tag;
         let took_none = match game_core::items::give(main, &g.item, g.count, tag) {
-            Err(game_core::items::GiveError::NotNow) => false,
-            Ok(game_core::items::Given::Full) => true,
+            Err(game_core::items::GiveError::NotNow) => None,
+            Ok(game_core::items::Given::Full { no_room }) => Some(no_room),
             Ok(game_core::items::Given::Taken(moved)) => {
                 // (a window for what the game took: none for a song or a dungeon item, flags the window has no
                 // picture for. Not by what moved: a rupee goes to the wallet, so its pouch count never moves, and a
@@ -1074,7 +1074,7 @@ impl Services {
                     let w = Write::ItemGiven { item: moved.item, count: moved.count.unsigned_abs() };
                     self.journal.get_mut().write_item(main, &owner, w, shown, tag);
                 }
-                false
+                None
             }
             Err(game_core::items::GiveError::Refused) => {
                 host_sys::log::warn(&format!(
@@ -1084,22 +1084,29 @@ impl Services {
                 g.settle(GrantResult::Dropped);
                 it.remove(i);
                 it.dirty = true;
-                false
+                None
             }
         };
-        if took_none {
-            self.took_none(i);
+        if let Some(no_room) = took_none {
+            self.took_none(i, no_room);
         }
     }
 
-    /// The grant `i` the game took nothing of (`Given::Full`): ammunition at the most Link can hold, its action not
-    /// run, or an action that finished with no add of the give's reached, the game's answer for a name it has no pouch
-    /// content of (a fake game's pouch with no room, `setNoRoom`, too). The table tells them apart: one it has (or one
-    /// not told yet: [`Services::pouch_content`]) waits and is tried again; one it has not is dropped, with a line in
-    /// the log.
-    fn took_none(&mut self, i: usize) {
-        let item = self.items.get_mut().grants[i].item.clone();
-        let pouch = self.pouch_content(&item);
+    /// The grant `i` the game took nothing of (`Given::Full`): `no_room`, ammunition at the most Link can hold (the
+    /// grant's own, or a gift's in its place), its action not run, which waits and is tried again with no table asked
+    /// (the game's most of it was read: the game has it); `None`, an action that finished with no add of the give's
+    /// reached, the game's answer for a name it has no pouch content of (a fake game's add never reached, `setNoRoom`,
+    /// too). The table tells those apart: one it has (or one not told yet: [`Services::pouch_content`]) waits and is
+    /// tried again; one it has not is dropped, with a line in the log.
+    fn took_none(&mut self, i: usize, no_room: Option<String>) {
+        let (item, pouch) = match no_room {
+            Some(item) => (item, Pouch::Has),
+            None => {
+                let item = self.items.get_mut().grants[i].item.clone();
+                let pouch = self.pouch_content(&item);
+                (item, pouch)
+            }
+        };
         let it = self.items.get_mut();
         let frames = it.frames;
         let g = &mut it.grants[i];
@@ -1111,9 +1118,15 @@ impl Services {
                 g.retry = frames + FULL_RETRY_FRAMES;
                 if !g.told_full {
                     g.told_full = true;
+                    // (a gift's in its place: its item named, the bag with no room)
+                    let what = if item == g.item.as_str() {
+                        format!("{} {}", g.count, g.item)
+                    } else {
+                        format!("{item} (given for {} {})", g.count, g.item)
+                    };
                     host_sys::log::info(&format!(
-                        "items: no room for {} {} from {}: the grant waits and is tried again",
-                        g.count, g.item, g.owner
+                        "items: no room for {what} from {}: the grant waits and is tried again",
+                        g.owner
                     ));
                 }
             }

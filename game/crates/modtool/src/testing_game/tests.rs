@@ -4431,6 +4431,220 @@ export default {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A grant a gift gives ammunition in place of, with no room for that ammunition, waits for its room: the gift's add
+/// is taken and adds none, as the grant's own would (Willow Woods' report: given, with nothing added).
+#[test]
+fn ammunition_a_gift_gives_waits_for_its_room() {
+    let s = Scratch::new("grant-gift-past-the-bag");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/q", "name": "Q", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { gives: "Item_Bomb" }, give: { item: "Item_Arrow_Normal", count: 5 } });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "arrows for a bomb, the quiver full": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const seen = [];
+    items.granted.on((e) => seen.push(`${e.item} x${e.count}`));
+    game.setHeld("Item_Arrow_Normal", 9).setMost("Item_Arrow_Normal", 9);
+    let got;
+    void items.grant("Item_Bomb").then((r) => { got = r; });
+    const all = () => JSON.stringify({ got, seen, grants: game.grants, logs: game.hostLogs.map((l) => l.text) });
+    // (past two of a full quiver's retries)
+    await game.frames(700);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Bomb", "queued"]], all());
+    assert.equal(got, undefined, all());
+    assert.deepEqual(seen, [], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+    assert.equal(game.hostLogs.filter((l) => l.text.includes("no room for Item_Arrow_Normal (given for 1 Item_Bomb)")).length, 1, all());
+    // (two arrows shot: room for 2 of the gift's 5)
+    game.setHeld("Item_Arrow_Normal", 7);
+    await game.frames(400);
+    assert.equal(got, "given", all());
+    assert.deepEqual(seen, ["Item_Arrow_Normal x2"], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+    assert.equal(items.held("Item_Bomb"), 0, all());
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "arrows for a bomb, the quiver full");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A grant whose gift is of its own item (a count) while another gift names another item, with no room: the gift the
+/// game picks (the later of two with no map) gives the grant's own ammunition, so the grant waits for its room as it
+/// would with no gift (it was given, with nothing added).
+#[test]
+fn a_gift_of_the_same_ammunition_waits_for_its_room() {
+    let s = Scratch::new("grant-same-gift-past-the-bag");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/r", "name": "R", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { gives: "Item_Arrow_Normal" }, give: { item: "Item_DekuSeed", count: 5 } });
+rewards.add({ where: { gives: "Item_Arrow_Normal" }, give: { item: "Item_Arrow_Normal", count: 10 } });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "ten arrows for an arrow, the quiver full": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(2);
+    const seen = [];
+    items.granted.on((e) => seen.push(`${e.item} x${e.count}`));
+    game.setHeld("Item_Arrow_Normal", 9).setMost("Item_Arrow_Normal", 9);
+    let got;
+    void items.grant("Item_Arrow_Normal").then((r) => { got = r; });
+    const all = () => JSON.stringify({ got, seen, grants: game.grants, logs: game.hostLogs.map((l) => l.text) });
+    await game.frames(700);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Arrow_Normal", "queued"]], all());
+    assert.equal(got, undefined, all());
+    assert.deepEqual(seen, [], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+    assert.equal(items.held("Item_DekuSeed"), 0, all());
+    // (three arrows shot: room for 3 of the gift's 10)
+    game.setHeld("Item_Arrow_Normal", 6);
+    await game.frames(400);
+    assert.equal(got, "given", all());
+    assert.deepEqual(seen, ["Item_Arrow_Normal x3"], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "ten arrows for an arrow, the quiver full");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// As above with the map's own gift of the grant's ammunition over a gift for every map of another item (BeanBot F6 on
+/// #4072): the gift site picks the map's, whatever order they were added in, so the grant's own ammunition has no
+/// room and the grant waits for it.
+#[test]
+fn a_maps_gift_of_the_same_ammunition_over_another_waits_for_its_room() {
+    let s = Scratch::new("grant-map-gift-past-the-bag");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/r", "name": "R", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { gives: "Item_Arrow_Normal", map: "KokiriForest_Child" }, give: { item: "Item_Arrow_Normal", count: 10 } });
+rewards.add({ where: { gives: "Item_Arrow_Normal" }, give: { item: "Item_DekuSeed", count: 5 } });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "the map's gift of arrows, the quiver full": async (game, assert) => {
+    game.enterMap("KokiriForest_Child");
+    await game.frames(2);
+    const seen = [];
+    items.granted.on((e) => seen.push(`${e.item} x${e.count}`));
+    game.setHeld("Item_Arrow_Normal", 9).setMost("Item_Arrow_Normal", 9);
+    let got;
+    void items.grant("Item_Arrow_Normal").then((r) => { got = r; });
+    const all = () => JSON.stringify({ got, seen, grants: game.grants, logs: game.hostLogs.map((l) => l.text) });
+    await game.frames(700);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_Arrow_Normal", "queued"]], all());
+    assert.equal(got, undefined, all());
+    assert.deepEqual(seen, [], all());
+    assert.equal(items.held("Item_DekuSeed"), 0, all());
+    // (three arrows shot: room for 3 of the map gift's 10)
+    game.setHeld("Item_Arrow_Normal", 6);
+    await game.frames(400);
+    assert.equal(got, "given", all());
+    assert.deepEqual(seen, ["Item_Arrow_Normal x3"], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "the map's gift of arrows, the quiver full");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A grant of a name the game has no pouch content of, which a gift gives ammunition in place of, with no room for
+/// that ammunition: it waits for its room, as no table is asked of the ammunition that had no room, nor of the grant's
+/// name (which has no row: dropped).
+#[test]
+fn a_gift_of_ammunition_for_a_name_with_no_row_waits_for_its_room() {
+    let s = Scratch::new("grant-gift-no-row-past-the-bag");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "items.read", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { gives: "Item_ApToken" }, give: { item: "Item_Arrow_Normal", count: 5 } });"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import items from "longshot/items";
+export default {
+  "arrows for a token, the quiver full": async (game, assert) => {
+    // (the game's pouch contents: arrows; no token)
+    game.contentData({ tables: { PouchActorInfo: [{ __RowId: "Item_Arrow_Normal" }] } });
+    await game.start();
+    game.enterMap("test-field");
+    await game.frames(2);
+    const seen = [];
+    items.granted.on((e) => seen.push(`${e.item} x${e.count}`));
+    game.setHeld("Item_Arrow_Normal", 9).setMost("Item_Arrow_Normal", 9);
+    let got;
+    void items.grant("Item_ApToken").then((r) => { got = r; });
+    const all = () => JSON.stringify({ got, seen, grants: game.grants, logs: game.hostLogs.map((l) => l.text) });
+    await game.frames(700);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.state]), [["Item_ApToken", "queued"]], all());
+    assert.equal(got, undefined, all());
+    assert.deepEqual(seen, [], all());
+    assert.ok(!game.hostLogs.some((l) => l.text.includes("no pouch content named Item_ApToken")), all());
+    const room = "no room for Item_Arrow_Normal (given for 1 Item_ApToken)";
+    assert.equal(game.hostLogs.filter((l) => l.text.includes(room)).length, 1, all());
+    // (two arrows shot: room for 2 of the gift's 5)
+    game.setHeld("Item_Arrow_Normal", 7);
+    await game.frames(400);
+    assert.equal(got, "given", all());
+    assert.deepEqual(seen, ["Item_Arrow_Normal x2"], all());
+    assert.equal(items.held("Item_Arrow_Normal"), 9, all());
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "arrows for a token, the quiver full");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
 /// The setup API's `game.give` gives its item though the mod lacks `items.grant`: the runner's setup holds it, and its
 /// grant is given while the mod's tests run. (Its setup held `items.grant` only for the call that queued the grant, so
 /// the frame's give never counted the mod: the grant waited for ever, never given, its Promise never settled.)

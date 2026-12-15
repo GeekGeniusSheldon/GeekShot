@@ -629,16 +629,10 @@ impl GiftTable {
         &self.gifts
     }
 
-    /// Whether a gift may give another item in place of `name` given with no giver ([`may_gift`]), on the map `map`
-    /// names (asked only when a gift names one).
-    fn may_give_instead(&self, name: &str, map: impl FnOnce() -> Vec<u8>) -> bool {
-        let map = LazyCell::new(map);
-        self.gifts.iter().any(|g| {
-            g.gives.as_str() == name
-                && g.item.as_str() != name
-                && g.giver == 0
-                && (g.map.is_empty() || map.as_slice() == g.map.bytes())
-        })
+    /// The item the best gift of `name` with no giver gives in place of it ([`gift_instead`]), on the map `map` names
+    /// (asked only when a gift names one): `None` when that gift is of `name`'s own (a count), or there is none.
+    fn instead(&self, name: &str, map: impl FnOnce() -> Vec<u8>) -> Option<ItemName> {
+        self.best(name.as_bytes(), || 0, map).map(|g| g.item).filter(|i| i.as_str() != name)
     }
 
     /// The best gift for an item given by name: one with a giver wins over one with a map only, which wins over one
@@ -731,13 +725,14 @@ pub fn gifts_given() -> u32 {
     GIFTS_GIVEN.load(Ordering::Relaxed)
 }
 
-/// Whether a published gift may give another item in place of `name` for a mod's give (`items.grant`): one that gives
-/// instead of it, of another item, with no giver (a give has none: no event's placement) and no map or the current
-/// one, as [`GiftTable::best`] would match it. A give of `name` can then add what that gift names. Any thread.
+/// The item a mod's give of `name` (`items.grant`) adds in place of it: the best gift ([`GiftTable::best`]) of `name`
+/// with no giver (a give has none: no event's placement) on the current map, the one the gift site picks in the give's
+/// action, when it is of another item. `None`: the action adds `name` (no gift, or one of its own, a count). Any
+/// thread.
 #[must_use]
-pub fn may_gift(name: &str) -> bool {
-    let Ok(id) = table_id("rewards.gift") else { return false };
-    tables::with_live::<GiftTable, _>(id, |t| t.is_some_and(|t| t.may_give_instead(name, current_map)))
+pub fn gift_instead(name: &str) -> Option<ItemName> {
+    let Ok(id) = table_id("rewards.gift") else { return None };
+    tables::with_live::<GiftTable, _>(id, |t| t.and_then(|t| t.instead(name, current_map)))
 }
 
 /// Runs `f` with gifts held off on this thread: an action it calls gives the item it names, at its count (the undo
@@ -1341,7 +1336,7 @@ mod tests {
     }
 
     #[test]
-    fn a_give_with_no_giver_may_be_gifted_only_another_item_with_no_giver_on_its_map() {
+    fn a_give_is_gifted_the_item_of_the_best_gift_with_no_giver_on_its_map() {
         let g = |giver, map: &str, item: &str| Gift {
             giver,
             map: MapName::new(map),
@@ -1349,16 +1344,26 @@ mod tests {
             item: ItemName::new(item),
             count: 1,
         };
-        let may = |gifts: &[Gift], map: &'static str| {
-            GiftTable::new(gifts, &[]).expect("gifts").may_give_instead("Item_Bomb", || map.as_bytes().to_vec())
+        let instead = |gifts: &[Gift], map: &'static str| {
+            GiftTable::new(gifts, &[])
+                .expect("gifts")
+                .instead("Item_Bomb", || map.as_bytes().to_vec())
+                .map(|i| i.as_str().to_owned())
         };
-        assert!(may(&[g(0, "", "Item_Arrow_Normal")], "Field"), "any giver's, any map");
-        assert!(may(&[g(0, "Field", "Item_Arrow_Normal")], "Field"), "this map's");
-        assert!(!may(&[g(0, "Lake", "Item_Arrow_Normal")], "Field"), "another map's");
-        assert!(!may(&[g(7, "", "Item_Arrow_Normal")], "Field"), "an event's giver: never a mod's give");
-        assert!(!may(&[g(0, "", "Item_Bomb")], "Field"), "the same item: no other item in its place");
+        let arrows = Some("Item_Arrow_Normal".to_owned());
+        assert_eq!(instead(&[g(0, "", "Item_Arrow_Normal")], "Field"), arrows, "any giver's, any map");
+        assert_eq!(instead(&[g(0, "Field", "Item_Arrow_Normal")], "Field"), arrows, "this map's");
+        assert_eq!(instead(&[g(0, "Lake", "Item_Arrow_Normal")], "Field"), None, "another map's");
+        assert_eq!(instead(&[g(7, "", "Item_Arrow_Normal")], "Field"), None, "an event's giver: never a mod's give");
+        assert_eq!(instead(&[g(0, "", "Item_Bomb")], "Field"), None, "the same item: no other item in its place");
         let other = Gift { gives: ItemName::new("Item_DekuNut"), ..g(0, "", "Item_Arrow_Normal") };
-        assert!(!may(&[other], "Field"), "another item's gift");
+        assert_eq!(instead(&[other], "Field"), None, "another item's gift");
+        // (BeanBot's F6 on #4072: the map's gift of the item's own wins over another item's for every map, whatever
+        // their order, as the gift site picks)
+        let mine = [g(0, "Field", "Item_Bomb"), g(0, "", "Item_Arrow_Normal")];
+        assert_eq!(instead(&mine, "Field"), None, "the map's own gift picked");
+        assert_eq!(instead(&mine, "Lake"), arrows, "elsewhere, the gift for every map");
+        assert_eq!(instead(&[g(0, "", "Item_DekuSeed"), g(0, "", "Item_Arrow_Normal")], "Field"), arrows, "the later");
     }
 
     #[test]

@@ -157,8 +157,9 @@ granted.on((e) => {
   grant then waits in the queue and is tried again some seconds later (the log says so once), and `granted` fires
   when there is room and it is given. With room for fewer than it asks, it adds what fits and is given, as the game's
   own pickups. Anything else the game takes as it is, as its own pickups: a second Boomerang adds nothing and is given.
-  So is ammunition a gift (`rules.rewards`'s `gift`, with no giver) may give another item in place of: given as the
-  game takes it.
+  A gift (`rules.rewards`'s `gift`) that gives ammunition in place of the grant's item is held to that ammunition's
+  room the same way: with none, the grant waits, and the log names the gift's ammunition (`no room for
+  Item_Arrow_Normal (given for 1 Item_ApToken)`), whether or not the game has the grant's own name.
 - A mod keeps at most 16,384 distinct grant keys across its save slots. A key known in several slots counts once.
   A grant that would add a new key past the limit is `LimitError`, and the log says so.
 

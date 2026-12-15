@@ -126,18 +126,28 @@ bombs at the small bag's most, Deku Nuts or Sticks with no bag). Ammunition (`tr
 Nuts, Deku Seeds, bombs, Bombchus, arrows) is cut to the most Link can hold, which the add asks the game's own function
 for (`items.pouchMax`, asked as the count is: the pouch manager and a name record): his largest bag's, none with no bag.
 So `give_of` asks that most (`pouch_max`) beside the count before the action. At it, the action is not run and the give
-is `Given::Full`: the grant waits and is tried again every `FULL_RETRY_FRAMES`, the log told once, with nothing reported
-and no window. Below it, the give's count is cut to what fits, as the add cuts it, and so is the count its add reports
-(what `granted` says). Four run as before, and ammunition with no room is then given with nothing added: the undo
-journal's give back, a build with no `items.pouchMax`, a count or a most the game does not answer, and an item a
-published gift may give another item in place of (`rewards::may_gift`: a gift of it with no giver, a give has none,
-and no map or the current one). The count read before the action is the one the game shows, which a change in the
-same frame may not show yet: one taken shows no room for a while (tried again later), one added lets the action run
-and add none. Any other item the game takes as it is (a second Boomerang adds nothing). Otherwise `Given::Full` is an
-action that finished with no add of the give's reached.
+is `Given::Full`, naming the ammunition with no room (`no_room`): the grant waits and is tried again every
+`FULL_RETRY_FRAMES`, the log told once, with nothing reported and no window. Below it, the give's count is cut to what
+fits, as the add cuts it, and so is the count its add reports (what `granted` says). The item the action adds is the one
+the gift site will pick: `rewards::gift_instead`, the best gift (`GiftTable::best`) of the item with no giver (a give
+has none) on the current map, when it gives another item; else its own, a gift of its own (a count) too. That item is
+the one held to its most before the action, the grant's own ammunition or a gift's: at it, the give is `Given::Full`
+naming it and the action is not run; below it, a gift's count is cut to what fits, in the journal and in `granted`. A
+`Full` naming an item waits with no table asked (below): its most was read, so the game has it, while the grant's own
+name may have no pouch content (a mod's token a gift turns into arrows); the log line names both. A gift's item other
+than the one foreseen (a gift changed in the action), or the grant's own given where a gift's was foreseen, is given,
+its count cut by its most read after the action (a gift's item's count read then too), which a take not shown yet makes
+too low the same way. Three run as before, and ammunition with no room is then given with nothing added: the undo
+journal's give back, a build with no `items.pouchMax`, and a count or a most the game does not answer. The count read
+before the action is the one the game shows, which a change in the same frame may not show yet: one taken shows no room
+for a while (tried again later), or less room than there is (the cut count, what `granted` and the journal say, is then
+below what was added, and a stop takes back that); one added lets the action run and add none. Any other item the game
+takes as it is (a second Boomerang adds nothing). Otherwise `Given::Full` names no item: an action that finished with no
+add of the give's reached.
 
 A give the action finished having added nothing (no add of its tag reached the pouch's add site) is `Given::Full` too,
-and is the game's answer for a name it has no pouch content of. The service tells no room from such a name by the table:
+naming no item, and is the game's answer for a name it has no pouch content of. The service tells no room from such a
+name by the table (a `Full` naming an item is no room, its table not asked):
 a running mod's content item, or a row of `PouchActorInfo` as the mods' layers serve it (`content.read`'s reader, read
 on a thread of its own, `lsmod-pouch`, at most `POUCH_READS_MAX` names at once), is a full pouch, and the grant is tried
 again after `FULL_RETRY_FRAMES`; a name with no row is dropped (`dropped`, a warning in the log). While the row is read
