@@ -52,7 +52,10 @@ args = ["x0:ptr:query"]
 signature_offset = 0x14
 signature = "9108d908 910023e1"
 builds.e0f3ccfa = { fn = "f_80de6cb0" }
-builds.b2881798 = { fn = "f_82ef0660", signature = "f9400022 90006d68", signature_offset = 0x14 }
+# b2881798: the same 14-instruction thunk, the same vtable slot, the same string of the same length at +0x14 and a
+# callee of the same size; only the string's page and the callee's address moved. (An earlier entry here named a longer
+# query in another table, which shares the prologue and nothing else.)
+builds.b2881798 = { fn = "f_80dc3eb0", signature = "91092108 910023e1", signature_offset = 0x14 }
 
 # Debug > Skip cinematics (game_core::session).
 [[site]]
@@ -2479,7 +2482,10 @@ args = ["x19:ptr:block"]
 signature_offset = 0x520
 signature = "91086268 1ad52069 d5033bbf b8293108"   # (add x8, x19, #0x218; lsl w9, w3, w21; dmb ish; ldset w9, w8, [x8])
 builds.e0f3ccfa = { fn = "f_800738e0", offset = 0x52c }
-builds.b2881798 = { fn = "f_800930a0", offset = 0x52c, signature = "14000053 2a0b03ec", signature_offset = 0x520 }
+# b2881798: the function shrank and its second polling loop moved up to +0x20c. The same block (the add of P+0x218, the
+# shift of the item's bit, the barrier, the ldset) sits there with one shift source changed; the old offset lands in
+# unrelated moves.
+builds.b2881798 = { fn = "f_800930a0", offset = 0x218, signature = "91086268 1ad52329 d5033bbf b8293108", signature_offset = 0x20c }
 
 [[site]]
 name = "barrier.orThird"
@@ -2875,7 +2881,10 @@ args = ["w8:u32:sceneFlags", "w9:u32:performanceFlags"]
 signature_offset = 0x388
 signature = "12137909 721d055f 32100129 1a890108"
 builds.e0f3ccfa = { fn = "f_80587c80", offset = 0x390 }
-builds.b2881798 = { fn = "f_804b4020", offset = 0x390, signature = "3944e72b", signature_offset = 0x388 }
+# b2881798: two instructions were inserted ahead of this block, so the forcing of bit 16 and the select that follows sit
+# at +0x39c and +0x3a0, and the compiler renamed the pair: the scene's flags are w9 and the performance path's w10. The
+# entry records that pair; what reads them by number follows the build (game-core's layout::IMPOSTOR_FLAG_REGS).
+builds.b2881798 = { fn = "f_804b4020", offset = 0x39c, args = ["w9:u32:sceneFlags", "w10:u32:performanceFlags"], signature = "1213792a 721d057f 3210014a 1a8a0129", signature_offset = 0x394 }
 
 # NVN2 pool flags for two unmapped, GPU-only pools (#2902; game/crates/game-core/src/engine.rs on_pool_*_flags): the
 # game makes them CPU-cached; on PC they are CPU_NO_ACCESS. HOS_POOL_FLAGS_SITES=0: the game's flags.
@@ -3528,7 +3537,9 @@ args = ["x24:ptr:drop", "x22:ptr:info"]
 signature_offset = 0x298
 signature = "39413028 910a8274 aa1803e0 390ac268 94000000/fc000000 f9400308"   # (ldrb w8, [x1, #0x4c]; add x20, x19, #0x2a0; mov x0, x24; strb w8, [x19, #0x2b0]; bl *; ldr x8, [x24])
 builds.e0f3ccfa = { fn = "f_82f145e0", offset = 0x2ac }
-builds.b2881798 = { fn = "f_82ee8fe0", offset = 0x2ac, signature = "aa1603e1 340007e8", signature_offset = 0x298 }
+# b2881798: the function grew and the drop read moved to +0x398; x22 is reloaded from its slot at +0x374 and passed to
+# the read as x1, so the pair the callback reads is the same pair. The old offset lands in the placement's random step.
+builds.b2881798 = { fn = "f_82ee8fe0", offset = 0x3b0, signature = "39413028 910a8274 aa1803e0 aa0103f6 390ac268 94000000/fc000000 f9400308", signature_offset = 0x398 }
 
 [[site]]
 name = "rewards.dropOther"

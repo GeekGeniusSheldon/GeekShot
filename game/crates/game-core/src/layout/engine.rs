@@ -32,3 +32,13 @@ pub const JITTER_ROWS: (Option<usize>, Option<usize>) = (Some(19), Some(20));
 pub const JITTER_ROW_X: (Option<usize>, Option<usize>) = (Some(26), None);
 /// `jitter.viewRowY` (after `ldr q6`): row 1 alone, in q6.
 pub const JITTER_ROW_Y: (Option<usize>, Option<usize>) = (None, Some(6));
+
+/// `foliage.impostorFlags` (after the performance path's flags are built): the scene's flags and the performance
+/// path's, in the registers build e0f3ccfa leaves them in (the site row's `args`).
+pub const IMPOSTOR_FLAG_REGS: (usize, usize) = (8, 9);
+/// ... and the registers build b2881798 leaves them in. That build put two more instructions ahead of the block and
+/// renamed the pair, so its entry in the site table names the same two arguments as w9 and w10; a callback that reads
+/// them by number goes by the build it runs on, as these constants say.
+pub const IMPOSTOR_FLAG_REGS_B2881798: (usize, usize) = (9, 10);
+/// The build that pair belongs to, as its site table's `builds` key names it.
+pub const IMPOSTOR_FLAG_BUILD: &str = "b2881798";

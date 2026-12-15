@@ -20,7 +20,9 @@ guards = [
     { offset = 0x34b8, signature = "37000008/fff8001f aa1b03f8" },   # (tbnz w8, #0, *; mov x24, x27)
 ]
 builds.e0f3ccfa = { fn = "f_8009bb80", within = "lod.modelCoefRead2", offset = 0x34a0 }
-builds.b2881798 = { fn = "f_80084840", within = "lod.modelCoefRead2", offset = 0x34a0, guards = [{ offset = 0x34a0, signature = "1f0420a4 1f042463 1f010861 1e202020" }, { offset = 0x34b8, signature = "b940000a/fff8001f 528000a9" }] }
+# b2881798: the coefficient's load and the three reads after it were hoisted eight instructions up, so the read of the
+# scene's coefficient into s4 is at +0x3480; the same four words, then the same test of the model's bit.
+builds.b2881798 = { fn = "f_80084840", within = "lod.modelCoefRead2", offset = 0x3480, guards = [{ offset = 0x3480, signature = "bd4d9284 bd404325 bd4d8e80 39422f28" }, { offset = 0x3498, signature = "37000008/fff8001f aa1b03f8" }] }
 
 [[site]]
 name = "lod.modelCoefRead2"

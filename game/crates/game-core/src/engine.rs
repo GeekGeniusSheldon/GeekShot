@@ -445,14 +445,32 @@ fn on_jitter_view_row_y(cx: &mut SiteCx<'_, '_>) -> i32 {
 }
 
 /// `foliage.impostorFlags` (after the performance path's flags are built, #2736): the performance path forces every
-/// change of impostor view to finish in one update (bit 16); the scene's choice for that bit (w8) is put back in w9, so
-/// the views blend as the scene asks and an explicit request to skip the fade stays.
+/// change of impostor view to finish in one update (bit 16); the scene's choice for that bit is put back in the
+/// performance path's flags, so the views blend as the scene asks and an explicit request to skip the fade stays.
+/// The pair sits in different registers in the two supported builds, exactly as the site row's `args` say in each
+/// build's entry; the callback follows them through [`impostor_flag_regs`].
 fn on_foliage_impostor_flags(cx: &mut SiteCx<'_, '_>) -> i32 {
     const SKIP_FADE: u32 = 1 << 16;
+    let (scene_reg, performance_reg) = impostor_flag_regs();
     let g = cx.guest();
-    let (scene, performance) = (g.w(8), g.w(9));
-    g.set_x(9, u64::from((performance & !SKIP_FADE) | (scene & SKIP_FADE)));
+    let (scene, performance) = (g.w(scene_reg), g.w(performance_reg));
+    g.set_x(performance_reg, u64::from((performance & !SKIP_FADE) | (scene & SKIP_FADE)));
     0
+}
+
+/// The site's two flag registers in a game build, by its id: w8 and w9 in e0f3ccfa, w9 and w10 in b2881798.
+fn impostor_flag_regs_for(build: &str) -> (usize, usize) {
+    if build.starts_with(layout::IMPOSTOR_FLAG_BUILD) {
+        layout::IMPOSTOR_FLAG_REGS_B2881798
+    } else {
+        layout::IMPOSTOR_FLAG_REGS
+    }
+}
+
+/// ... in the build this run is on, looked up once: the site runs on a worker thread.
+fn impostor_flag_regs() -> (usize, usize) {
+    static REGS: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *REGS.get_or_init(|| impostor_flag_regs_for(&host_sys::info::build_id()))
 }
 
 /// Whether the two pools' flags are the PC's (`HOS_POOL_FLAGS_SITES`, on unless 0; read once).
@@ -522,6 +540,18 @@ mod tests {
                 assert_eq!(regs.x[9], (alternate & !SKIP_FADE) | (scene & SKIP_FADE), "bit {bit}, reset {reset}");
             }
         }
+    }
+
+    #[test]
+    fn the_impostor_flags_follow_the_build() {
+        // (the site row's `args` and its entry for the second build: the pair moves when that build renumbers the
+        // block, and the callback has to move with it)
+        assert_eq!(impostor_flag_regs_for("e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"), layout::IMPOSTOR_FLAG_REGS);
+        assert_eq!(
+            impostor_flag_regs_for("b28817987aebb30dd74f48b5868d084771b9fcfa"),
+            layout::IMPOSTOR_FLAG_REGS_B2881798
+        );
+        assert_eq!(impostor_flag_regs_for(""), layout::IMPOSTOR_FLAG_REGS, "a build the layout does not name");
     }
 
     #[test]
