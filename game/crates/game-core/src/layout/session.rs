@@ -1,4 +1,6 @@
-//! What the save trace and the "is this Link" check read: build e0f3ccfa's addresses.
+//! What the save trace and the "is this Link" check read: build e0f3ccfa's code addresses, and offsets both builds
+//! share. The player record's class is not here: it is the named location `rules.lifeVtable`, which carries an entry
+//! per build, because the two builds put that class in different places.
 
 use crate::mem::Field;
 
@@ -14,8 +16,6 @@ pub const TRANSITION_SITES: [(u64, u32); 3] = [(0x80bc_7710, 6), (0x80bc_7864, 2
 
 // ---- Link ----
 
-/// The vtable the player's record has (other actors share it: the resource name tells Link).
-pub const PLAYER_VTABLE: u64 = 0x84b6_c460;
 /// The record's resource record.
 pub const PLAYER_RESOURCE: Field<u64> = Field::new(16);
 /// The resource's name, its first four bytes: "Play".

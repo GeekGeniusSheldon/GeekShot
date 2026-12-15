@@ -28,6 +28,7 @@ use host_sys::log;
 
 use crate::flags::GameData;
 use crate::layout::session as layout;
+use crate::locations::Location;
 use crate::mem;
 
 // ---- the game's settings read here ----
@@ -389,11 +390,15 @@ pub fn player_seen() -> bool {
     player_seen_ns().is_some_and(|t| host_sys::time::now_ns() - t < PLAYER_SEEN_NS)
 }
 
-/// Whether the record at `actor` is Link's (`hos_game_is_player`): the player's vtable, which other actors share, and
-/// a resource named "Player".
+/// Whether the record at `actor` is Link's (`hos_game_is_player`): its class, which the life component shares, read
+/// from the tables for the running build (the named location `rules.lifeVtable`; measured on the Deck on 2026-12-15,
+/// where a player record named "Player" carries 0x84b4d468 on build b2881798 and 0x84b6c460 on e0f3ccfa), and a
+/// resource named "Player". Other actors are of this class too, which is why the name is checked as well; on a build
+/// whose tables were not read there is no class to compare and no player is recognised.
 #[must_use]
 pub fn is_player(actor: u64) -> bool {
-    if mem::read::<u64>(actor, 0) != Some(layout::PLAYER_VTABLE) {
+    let class = Location::rules_lifeVtable.addr();
+    if class == 0 || mem::read::<u64>(actor, 0) != Some(class) {
         return false;
     }
     let Some(resource) = layout::PLAYER_RESOURCE.read_ptr(actor) else { return false };
@@ -444,18 +449,30 @@ mod tests {
 
     #[test]
     fn link_is_the_player_record_named_player() {
+        use crate::locations::fake as locations;
         fake::reset();
         fake::map(MEM, 0x1000);
         let actor = MEM;
         let resource = MEM + 0x100;
-        fake::write_u64(actor, layout::PLAYER_VTABLE);
+        let class = 0x8f00_1000;
+        locations::set(Location::rules_lifeVtable, class);
+        fake::write_u64(actor, class);
         fake::write_u64(actor + layout::PLAYER_RESOURCE.offset(), resource);
         fake::write(resource + layout::RESOURCE_NAME_HEAD.offset(), b"Player\0");
         assert!(is_player(actor));
+        // the class is the running build's: a record of another class reads as no player until that build's entry is the
+        // one set, and a build whose tables were not read recognises no player at all
+        locations::set(Location::rules_lifeVtable, 0x8f00_2000);
+        assert!(!is_player(actor), "the other build's class word");
+        fake::write_u64(actor, 0x8f00_2000);
+        assert!(is_player(actor), "the second build reads with its own class word");
+        locations::set(Location::rules_lifeVtable, 0);
+        assert!(!is_player(actor), "a build whose tables were not read recognises no player");
+        // and the class is shared with other actors, so the name is what picks Link out
+        locations::set(Location::rules_lifeVtable, class);
+        fake::write_u64(actor, class);
         fake::write(resource + layout::RESOURCE_NAME_HEAD.offset(), b"Players");
         assert!(!is_player(actor), "a longer name");
-        fake::write_u64(actor, 0x1234);
-        assert!(!is_player(actor));
     }
 
     #[test]
