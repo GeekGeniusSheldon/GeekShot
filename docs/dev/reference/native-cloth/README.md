@@ -61,6 +61,14 @@ callbacks, `cloth::callbacks()`, installed at start by `game_core::engine`.
 - The sites at the ways out (`cloth.*End`) are check mode's compares. Their callbacks are installed only with
   `HOS_NATIVE_CLOTH=check`; otherwise each costs a flag's load. With `HOS_NATIVE_CLOTH=0` no cloth callback is
   installed at all: every site costs a flag's load, and the game runs as without this.
+- The kernels also read the solver's constants and the image's jump tables **by address** (`layout`'s `TABLE_PTR`,
+  `CAP_MASK_CONST`, `CAP_TABLES` and `SPH_TABLES`), so they are exact only for a build whose tables were read from:
+  `layout::CHECKED_BUILDS` names them. Build b2881798 keeps the solver's constants elsewhere (its bending pass
+  f_81c54980 reads the cell at 0x84c8_57d8, which points at a table at 0x83e9_1bb0) and its jump tables elsewhere
+  still, and reading a cell that is not there gives zeros rather than an error: an empty particle's box came back
+  min 0, max −0 and the bone constants read 0, returned as `Done`, so the game skipped its own loop on a wrong
+  result. On a build not in the list `callbacks()` installs nothing and says why in the log, which is
+  `HOS_NATIVE_CLOTH=0`'s behaviour with a reason attached.
 - The anchor pass and Prepare Matrices each exist a second time, word for word, elsewhere in the game's code, so
   nothing inside them finds them once: their signatures end in the first word of the function that follows. The
   anchor's twin is its caller's other branch. It is not hooked; the same kernel would be exact for it.
