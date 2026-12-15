@@ -510,6 +510,8 @@ class Port:
         self.wrote = {}  # (kind, name) -> what its new entry had to restate for that build
         self.checks_dropped = []  # (kind, name) -> a guard that build's code does not leave
         self.point_faults = []  # (kind, name, why) -> an entry whose point is not the kind its form hooks
+        self.point_hold_faults = []  # (kind, name, why) -> an entry whose point is no longer the old build's
+        # instruction there: its checks are left alone, because a check read off the candidate proves nothing
         self.taken_back = []  # (kind, name) -> an entry removed because its checks could not be restated there
         self.fn_set = set(self.new.functions())
         self._sorted = None
@@ -2004,6 +2006,29 @@ class Port:
                     return d, n
         return 0, 0
 
+    def point_holds(self, old_fn, old_off, new_fn, new_off):
+        """Whether the instruction a build has where a point sits is still the instruction the other build has there.
+
+        A signature or a guard is read off whatever sits at the place it names, so restating one at a candidate and
+        then treating it as proof is circular: the candidate holds there by construction. The point's own instruction
+        is the one thing a port may not change quietly: the row's form hooks a call, a branch or a plain instruction,
+        and the callbacks read the registers around it. So a restatement is only trusted where that instruction still
+        reads as itself: the same word, the same once the fields a recompile moves are cleared, or the same call or
+        branch once its distance is masked. Anywhere else the row waits for a person, who says what the point became.
+        """
+        if not old_fn or not new_fn:
+            return True, ""
+        a = self.old_image.words_at(old_fn + old_off, 1)
+        b = self.new_image.words_at(new_fn + new_off, 1)
+        if not a or not b:
+            return True, ""      # (a place outside a lifted image is not this question; other routes answer it)
+        if a[0] == b[0] or self.shape(a[0]) == self.shape(b[0]):
+            return True, ""
+        if insn_kind(a[0]) == insn_kind(b[0]) and (a[0] & reloc_mask(a[0])) == (b[0] & reloc_mask(b[0])):
+            return True, ""
+        return False, (f"its point reads {b[0]:#010x} where the other build reads {a[0]:#010x}: an "
+                       f"{insn_kind(b[0])} against an {insn_kind(a[0])}")
+
     def point_align(self, old_fn, old_off, new_fn, current, here, row=None):
         """Whether to move an entry's point along inside the other build's function, and to where.
 
@@ -2196,6 +2221,14 @@ class Port:
             bad_off = measured and want_off != off_there
             if not fits and not bad_off and "point" not in e:
                 self.point_faults.append((r["kind"], r["name"], kind_why))
+            # A restated check is read off the code sitting at the place it names, so it is only worth writing where
+            # the point's own instruction is still the instruction the other build has there. Where that changed, the
+            # row keeps the checks it had and is named below: the build will then say the check does not hold there,
+            # which is the truth, rather than pass on a place the tool made up from the candidate's own bytes.
+            holds, hold_why = self.point_holds(old_fn, old_off, fn, want_off if measured else off_there)
+            if not holds and (bad_sig or bad_guards):
+                bad_sig, bad_guards = False, []
+                self.point_hold_faults.append((r["kind"], r["name"], hold_why))
             # A point can be named by the call it sits after, and a fingerprint by who calls a function. Both name
             # that function by the lift's per-build name, which another build does not have: the row then resolves
             # nowhere, entry or no entry, until the entry carries this build's name for the same function.
@@ -2399,6 +2432,12 @@ class Port:
             lines += ["", "entries taken back: their checks cannot be read there, so the row waits for a person"]
             for kind, name in sorted(self.taken_back):
                 lines.append(f"  {kind:8s} {name}")
+        if self.point_hold_faults:
+            lines += ["", "points that are no longer the instruction the other build has there: their checks were left"
+                          " as they are, because a check read off the candidate holds there by construction and names"
+                          " no place"]
+            for kind, name, why in sorted(self.point_hold_faults):
+                lines.append(f"  {kind:8s} {name:44s} {why}")
         stale = []
         for r in self.rows:
             fp = r.get("fingerprint")

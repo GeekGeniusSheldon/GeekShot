@@ -825,6 +825,17 @@ new build's code does not read the same way.
    instruction, a stack offset or an addend, and keeps its opcode and registers: an update that only re-flowed frames
    otherwise reads as unrelated code. What an entry carries stays narrower than that comparison, since it masks only an
    immediate that names a place.
+   A restated check only counts as found if the place was found some other way: the words at a candidate read alike
+   there whatever the candidate happens to be. So the tool writes a restated signature or guard only where the point's
+   own instruction is still the instruction the other build has there, told apart the way the lift tells instructions
+   apart (its opcode and registers, a call's or branch's distance masked). Where that instruction changed, the tool
+   leaves the row's checks as they are and names the row: the build then says the check does not hold there, which is
+   the truth, and a person says what the point became. The same recompile also renumbers registers, and a row whose
+   point moved into a renumbered block says so in its entry: `args` again, the same arguments with the same names and
+   types in that build's registers. That entry records the pair rather than rewires anything: the arguments a [rule](#rules)
+   names are looked up in the row's own list (`game/crates/game-sites/build.rs` reads the row, not the entry), so a
+   renumbered site is read by a callback that takes the registers by number and follows the build, as
+   `game-core`'s `layout::IMPOSTOR_FLAG_REGS` does for `foliage.impostorFlags`.
 6. A row with no place in the build is left out of a mod and stops a core build. `require = false` is for a build that
    genuinely does not have the thing, not for a site that has not been found yet. A [location](#named-locations) with no
    entry is not a stop, but what needs it is off there: each one left out is a feature off, and belongs in the pull

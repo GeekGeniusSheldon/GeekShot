@@ -844,6 +844,39 @@ class PointAlignment(unittest.TestCase):
         self.assertIn("changed", why)
 
 
+class PointHolds(unittest.TestCase):
+    """Whether the instruction a build has at a point is still the instruction the other build has there. A check
+    restated from the bytes at a candidate holds there by construction and names no place, so the point's own
+    instruction is what says whether the candidate is the point at all."""
+
+    def port(self, old_words, new_words):
+        p = sites_port.Port.__new__(sites_port.Port)
+        p.old_image, p.new_image = image(self, old_words), image(self, new_words)
+        return p
+
+    def test_the_same_word_there_holds(self):
+        words = [0xA9BF7BFD, 0xBD4D9284, 0xD65F03C0]
+        self.assertTrue(self.port(words, words).point_holds(0x1000, 4, 0x1000, 4)[0])
+
+    def test_a_word_whose_movable_fields_changed_still_holds(self):
+        # (the same load of the same register pair with a displacement that grew, and the same call to a target that
+        #  moved: both are the instruction the row's form hooks, only further along)
+        self.assertTrue(self.port([0xF9400A68], [0xF9401268]).point_holds(0x1000, 0, 0x1000, 0)[0])
+        self.assertTrue(self.port([0x94000015], [0x940FFFE5]).point_holds(0x1000, 0, 0x1000, 0)[0])
+
+    def test_a_point_whose_instruction_was_renamed_does_not_hold(self):
+        """The two builds' foliage flags: the same block with its pair of registers renamed. A signature written off
+        the new bytes would hold there, and the row's arguments would still name the old registers: a person has to
+        say which registers the pair became."""
+        holds, why = self.port([0x32100129], [0x3210014a]).point_holds(0x1000, 0, 0x1000, 0)
+        self.assertFalse(holds, "an orr of another register is not the same word")
+        self.assertIn("its point reads", why)
+
+    def test_a_point_that_became_another_kind_does_not_hold(self):
+        # (the flags' first site of review: the entry put its point on a load, and the offset there names a branch)
+        self.assertFalse(self.port([0xF9400A68], [0x14000053]).point_holds(0x1000, 0, 0x1000, 0)[0])
+
+
 class PointKind(unittest.TestCase):
     """The kind of instruction a point sits on is part of the row, not an accident of the offset: the builder refuses
     a hook whose point is not the kind its form hooks (builder/crates/sites/src/place.rs, `needs`), and a build stops
