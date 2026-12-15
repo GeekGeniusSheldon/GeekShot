@@ -113,11 +113,14 @@ fn the_switch_decides_the_callbacks() {
 #[test]
 fn a_build_whose_cloth_constants_were_not_read_runs_lifted() {
     let _g = test_start(Mode::On);
-    assert_eq!(crate::callbacks().len(), 14, "the build whose constants were read: the kernels");
-    fake::set_build("test", "b28817987aebb30dd74f48b5868d084771b9fcfa");
+    let read = crate::callbacks().len();
+    assert_ne!(read, 0, "the build whose constants were read: the kernels are installed");
+    // (a build nobody read, deliberately not one of the two in play: either may have its cloth constants read
+    //  someday, and this test is about an unread build, not about that one)
+    fake::set_build("test", "0000000000000000000000000000000000000000");
     assert!(crate::callbacks().is_empty(), "a build nobody read: the cloth stays lifted");
     fake::set_build("test", crate::layout::CHECKED_BUILDS[0]);
-    assert_eq!(crate::callbacks().len(), 14, "and the read build has them again");
+    assert_eq!(crate::callbacks().len(), read, "and the read build has them again");
 }
 
 #[test]

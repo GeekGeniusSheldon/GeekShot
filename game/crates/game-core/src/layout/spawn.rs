@@ -7,7 +7,7 @@
 
 use crate::mem::Field;
 
-/// The one game build whose spawner this is (#68's PLAYERS_BUILD).
+/// The game build these numbers were read from ([`super::BUILDS`] lists the builds they were checked against).
 pub const BUILD: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
 
 // ---- an actor's fields (#68's A_*) ----

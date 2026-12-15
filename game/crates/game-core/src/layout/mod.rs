@@ -51,11 +51,15 @@ pub mod watch;
 /// module was checked constant by constant on the second build gates through [`holds_for`].
 pub const BUILDS: [&str; 2] = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348", "b28817987aebb30dd74f48b5868d084771b9fcfa"];
 
-/// Whether `build` (its id, or its first eight hex digits) is one the checked layouts hold for.
+/// Whether `build` (its id, or exactly its first eight hex digits) is one the checked layouts hold for.
 #[must_use]
 pub fn holds_for(build: &str) -> bool {
+    // (the site table's key shape: a whole id, or exactly eight hex digits; anything else names no build)
+    if build.len() != 8 && build.len() != 40 {
+        return false;
+    }
     let short = build.get(..8).unwrap_or(build);
-    !short.is_empty() && BUILDS.iter().any(|b| b.starts_with(short))
+    BUILDS.iter().any(|b| b.starts_with(short))
 }
 
 #[cfg(test)]
@@ -70,5 +74,8 @@ mod tests {
         assert!(holds_for("b2881798"));
         assert!(!holds_for(""), "no build is none of them");
         assert!(!holds_for("00000000"));
+        assert!(!holds_for("e0f3"), "fewer than eight digits names no build");
+        assert!(!holds_for("e0f3ccfae0f3ccfa"), "half an id names no build");
+        assert!(!holds_for("E0F3CCFA"), "ids are lowercase hex");
     }
 }

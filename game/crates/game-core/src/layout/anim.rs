@@ -2,7 +2,13 @@
 //! playing in each, each slot's speed and cross-fade, and the controller's named variables.
 //!
 //! Read from the lifted code and the running game, build e0f3ccfa (docs/dev/reference/actors.md#animations says how
-//! sure each part is):
+//! sure each part is), and re-read on build b2881798, where the same parts were found: the speed and the cross-fade
+//! are read the same way there (the tick twins `f_83747cc0`/`f_837221b0` advance a slot object's time at +0xcc by its
+//! speed at +0xd4 times the frame's step, word for word on both builds, and its cross-fade at +0xe4 is held the same
+//! way by the stop twins `f_80759160`/`f_8075a2c0`), and the game was run to prove the speed on e0f3ccfa: writing 0
+//! to a slot's +0xd4 stops the skeleton's motion and putting it back starts it again. A static scan that walks the
+//! controller's slot records as if a record were the slot object finds no speed there on either build: the speed is on
+//! the record's first word's target ([`SLOT_STRIDE`]-byte records, the object behind the pointer).
 //!
 //! - from an actor, its components (`actors::COMPONENTS`), their +0x40 an animation sequence component, its +0x18 an
 //!   info object and that one's +0x18 the **controller**. The controller's methods are plain functions of it;
@@ -22,7 +28,7 @@
 
 use crate::mem::Field;
 
-/// The one game build whose animation controller this is.
+/// The game build these numbers were read from ([`super::BUILDS`] lists the builds they were checked against).
 pub const BUILD: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
 
 // ---- from an actor to its controller ----

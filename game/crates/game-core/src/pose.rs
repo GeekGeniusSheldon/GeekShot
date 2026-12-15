@@ -1063,10 +1063,15 @@ mod tests {
         let _ = pose_world();
         for build in crate::layout::BUILDS {
             fake::set_build("test", build);
+            let f = features();
+            assert!(f.pose && f.hold, "{build}: the pose and the hold site");
             let mut p = Poser::new();
             assert!(p.hold(actor(0), true), "{build}: the hold site is ours");
             assert!(p.hold(actor(0), false), "{build}: and let go again");
         }
+        fake::set_build("test", "another build");
+        let f = features();
+        assert!(!(f.pose || f.hold), "a build nobody read: nothing offered");
     }
 
     #[test]
