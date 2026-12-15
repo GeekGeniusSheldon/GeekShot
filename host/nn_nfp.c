@@ -274,25 +274,41 @@ const char *hos_nfc_name(int index) {
     ReleaseSRWLockExclusive(&nfc_lk);
     return name;
 }
-/* The NFC tag of that place in the list held to the reader (-1: taken away). 1: done; 0: its file is not a tag's */
+/* The NFC tag of that place in the list held to the reader (-1: taken away). 1: done; 0: its file is not a tag's (the tag
+   held, if any, left as it was: the file is read into a buffer of its own).
+   A tag the game has found or is reading stays the game's until it is taken off, as on the console, where one figure is
+   lifted off the reader before another goes on: another tag held then takes the first off (the game is told its tag was
+   removed and finds the new one when it looks again), and the same figure's tag (its UID and model) changes nothing: the
+   tag as it was, its area set and not yet flushed kept */
 int hos_nfc_tap(int index) {
     int ok = 1;
+    uint8_t next[TAG_SIZE];
     AcquireSRWLockExclusive(&nfc_lk);
+    const int reading = tag_held && (dev_state == ST_FOUND || dev_state == ST_MOUNTED);
     if (index < 0 || index >= nfc_n) {
         if (tag_held) hos_log("nfp: the NFC tag \"%s\" taken off the reader", tag_name);
         tag_held = 0;
         if (dev_state == ST_FOUND || dev_state == ST_MOUNTED) dev_state = ST_REMOVED;
-    } else if (load_tag(nfc_files[index].path, tag)) {
+    } else if (!load_tag(nfc_files[index].path, next)) {
+        hos_log("nfp: \"%s\" is not an NFC tag's dump (an NTAG215's 540 bytes, or a Flipper NFC file of one)", nfc_files[index].name);
+        ok = 0;
+    } else if (reading && !memcmp(next, tag, 3) && !memcmp(next + 4, tag + 4, 4) && !memcmp(next + 0x54, tag + 0x54, 8)) {
+        hos_log("nfp: the NFC tag \"%s\" is at the reader already: the game goes on reading it", tag_name);
+    } else {
+        if (reading) {
+            hos_log("nfp: the NFC tag \"%s\" taken off the reader for another", tag_name);
+            dev_state = ST_REMOVED;   /* (its area closed by area_load below) */
+        }
+        memcpy(tag, next, TAG_SIZE);
         snprintf(tag_name, sizeof tag_name, "%s", nfc_files[index].name);
         tag_held = 1;
         area_load();
         if (dev_state == ST_SEARCHING) dev_state = ST_FOUND;
         hos_log("nfp: the NFC tag \"%s\" held to the reader (model %02x%02x%02x%02x%02x%02x%02x%02x); the game %s", tag_name,
                 tag[0x54], tag[0x55], tag[0x56], tag[0x57], tag[0x58], tag[0x59], tag[0x5a], tag[0x5b],
-                dev_state == ST_FOUND ? "was waiting for one" : "is not asking for one now: it stays there until it does");
-    } else {
-        hos_log("nfp: \"%s\" is not an NFC tag's dump (an NTAG215's 540 bytes, or a Flipper NFC file of one)", nfc_files[index].name);
-        ok = 0;
+                dev_state == ST_FOUND     ? "was waiting for one"
+                : dev_state == ST_REMOVED ? "finds it when it looks again"
+                                          : "is not asking for one now: it stays there until it does");
     }
     ReleaseSRWLockExclusive(&nfc_lk);
     return ok;
@@ -583,11 +599,14 @@ HLE(_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE) {
     hos_log("nfp: the game waits for an NFC tag%s", held ? ": one is at the reader" : " (the Insert menu's NFC tab holds one to the reader)");
     RET(0);
 }
-/* (the game is done with the reader: the tag is taken off it too, so the next time it asks one is tapped again) */
+/* (the game is done with the reader: the tag it found or read is taken off it too, so the next time it asks one is tapped
+   again. A tag the game has not found stays, however many times it stops: one tapped before it asks, or one held after
+   its own was taken off (hos_nfc_tap): on the reader still, found when the game looks again) */
 HLE(_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE) {
     AcquireSRWLockExclusive(&nfc_lk);
     if (dev_state != ST_INIT) hos_log("nfp: the game stopped waiting for an NFC tag");
-    dev_state = ST_INIT, tag_held = 0, area_open = 0;
+    tag_held = tag_held && dev_state != ST_FOUND && dev_state != ST_MOUNTED;
+    dev_state = ST_INIT, area_open = 0;
     ReleaseSRWLockExclusive(&nfc_lk);
     RET(0);
 }
