@@ -670,16 +670,8 @@ impl RulesRewardsApi for Services {
             if !item_ok(gives) {
                 return Err(arg("a reward's where.gives is an item by its actor's name (as Item_Melody_SariaSong)"));
             }
-            // (an event's action gives by name, and no actor has a dungeon item's Longshot name: given in place of
-            // the game's own item of its kind alone, which the action still gives under its own name)
-            if let Some(kind) = game_core::items::dungeon_kind(item)
-                && gives != kind.actor()
-            {
-                return Err(arg(format!(
-                    "a reward giving {item:?}, a dungeon's item, replaces the game's own {} (where.gives), not {gives:?}",
-                    kind.actor()
-                )));
-            }
+            // (a dungeon's item by Longshot's name, in place of any item: no actor has that name, so the action
+            // gives the game's own item of its kind, and the named dungeon's flags are given, game_core::rewards::gift)
             let mut g = Gift {
                 giver: 0,
                 map: MapName::EMPTY,
@@ -912,7 +904,8 @@ mod tests {
             give: Some(crate::bindings::RewardGive { item: Some("Item_Boomerang".into()), count: None }),
         };
         assert!(RulesRewardsApi::add(&s, &mut cx, &gift).is_ok());
-        // (a gift of a dungeon's item by Longshot's name replaces the game's own item of its kind alone)
+        // (a gift of a dungeon's item by Longshot's name, in place of the game's own item of its kind or of any other:
+        // the event gives the game's item of the kind, #3924)
         let dungeon_gift = |gives: &str| RewardRule {
             r#where: Some(crate::bindings::RewardWhere { gives: Some(gives.into()), ..Default::default() }),
             give: Some(crate::bindings::RewardGive {
@@ -921,8 +914,7 @@ mod tests {
             }),
         };
         assert!(RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Dungeon_SmallKey")).is_ok());
-        let e = RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Bomb")).expect_err("in place of a bomb");
-        assert!(e.message.contains("Item_Dungeon_SmallKey"), "{}", e.message);
+        assert!(RulesRewardsApi::add(&s, &mut cx, &dungeon_gift("Item_Bomb")).is_ok(), "in place of a bomb");
 
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
@@ -931,6 +923,63 @@ mod tests {
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let r = RulesRewardsApi::add(&s, &mut cx, &reward("00a1b2c3d4e5f607", "Item_NoSuchThing"));
         assert!(r.is_ok(), "no actor table to read: nothing refused");
+    }
+
+    /// A gift of a dungeon's item by Longshot's name in place of any item an event gives (#3924: a randomizer's key as
+    /// an NPC's prize): accepted for a dungeon of the player's game, with its count; a dungeon the game has no flags of
+    /// (a typo) is still refused. A fake game with the Forest Temple's small keys' Int flag alone; made-up addresses.
+    #[test]
+    fn a_gift_of_a_dungeons_item_in_place_of_any_item_is_taken_and_a_typo_is_not() {
+        use game_core::locations::{Location, fake as places};
+        use host_sys::fake;
+        const HOLDER: u64 = 0x8000_0000;
+        const MGR: u64 = 0x8001_0000;
+        const ENTRIES: u64 = 0x8002_0000;
+        const TABLE: u64 = 0x8003_0000;
+        fake::reset();
+        places::reset();
+        for at in [HOLDER, MGR, ENTRIES, TABLE] {
+            fake::map(at, 0x1000);
+        }
+        fake::write_u64(HOLDER, HOLDER + 0x100);
+        fake::write_u64(HOLDER + 0x100, MGR);
+        places::set(Location::flags_manager, HOLDER);
+        let keys = game_core::flags::hash(b"DungeonInfo.ForestTemple.SmallKeyNum");
+        let c = game_core::flags::FlagKind::Int.container();
+        fake::write_u32(MGR + c.at + 8, 1);
+        fake::write_u64(MGR + c.at + 16, ENTRIES);
+        fake::write_u64(MGR + c.at + 24, TABLE);
+        fake::write_u32(MGR + c.at + 36, 4);
+        fake::write_u32(TABLE + u64::from(keys % 4) * 8, keys);
+        assert_eq!(game_core::items::dungeon_known("Item_Dungeon_SmallKey_ForestTemple"), Some(true));
+
+        let main = MainThread::for_tests();
+        let s = Services::for_tests(Arc::new(MemDisk::new()));
+        let id = ModId::new("a/rando");
+        let mut h = Host(Arc::default());
+        let mut cx = CallCx::on_main(&main, &id, &mut h);
+        let gift = |gives: &str, item: &str, count: Option<i64>| RewardRule {
+            r#where: Some(crate::bindings::RewardWhere {
+                gives: Some(gives.into()),
+                map: Some("KokiriForest".into()),
+                ..Default::default()
+            }),
+            give: Some(crate::bindings::RewardGive { item: Some(item.into()), count }),
+        };
+        let key = "Item_Dungeon_SmallKey_ForestTemple";
+        for gives in ["Item_Shield_Deku", "Item_Bomb", "Item_Dungeon_Map", "Item_Dungeon_SmallKey"] {
+            let r = RulesRewardsApi::add(&s, &mut cx, &gift(gives, key, None));
+            assert!(r.is_ok(), "in place of {gives}: {:?}", r.err().map(|e| e.message));
+        }
+        assert!(RulesRewardsApi::add(&s, &mut cx, &gift("Item_Bomb", key, Some(3))).is_ok(), "three keys");
+        let e = RulesRewardsApi::add(&s, &mut cx, &gift("Item_Bomb", key, Some(0))).expect_err("a count of 0");
+        assert_eq!(e.class, ErrorClass::Argument);
+        let typo = "Item_Dungeon_SmallKey_ForestTempl";
+        let e = RulesRewardsApi::add(&s, &mut cx, &gift("Item_Bomb", typo, None)).expect_err("a typo");
+        assert_eq!(e.class, ErrorClass::Argument);
+        assert!(e.message.contains(typo), "{}", e.message);
+        fake::reset();
+        places::reset();
     }
 
     /// A dungeon's item by Longshot's name of a dungeon the player's game has no flags of (a typo) is refused, as no

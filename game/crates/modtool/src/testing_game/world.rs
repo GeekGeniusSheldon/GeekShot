@@ -394,7 +394,7 @@ pub(crate) fn pick_up_windows() -> Vec<(String, u64)> {
     PICKUP.with_borrow(|p| p.shown.clone())
 }
 
-fn held(name: &str) -> i32 {
+pub(super) fn held(name: &str) -> i32 {
     POUCH.with_borrow(|p| p.get(name).copied().unwrap_or(0))
 }
 
@@ -415,6 +415,30 @@ fn mem_text(at: u64) -> String {
     let b = host_sys::fake::read(at, game_core::layout::items::POUCH_NAME_MAX);
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     String::from_utf8_lossy(&b[..n]).into_owned()
+}
+
+/// The two gift sites inside the fake action, before the pouch's add. Use the rest of the cell's page for
+/// the action's node, its count and the frame's own name buffer.
+#[cfg(test)]
+fn gift_action(cell: u64, text: u64, delta: i32) -> (u64, i32) {
+    use game_core::{layout::rewards as layout, rewards};
+    use game_sites::rules::{TableId, with_published};
+    use host_sys::fake;
+
+    let Some(id) = TableId::by_name("rewards.gift") else { return (text, delta) };
+    with_published::<rewards::GiftTable, _>(id, |table| {
+        let Some(table) = table else { return (text, delta) };
+        let (node, count, frame) = (cell + 0x100, cell + 0x200, cell + 0x400);
+        let buffer = frame - layout::ITEM_CAP as u64;
+        fake::write_u64(node + layout::NODE_COUNT.offset(), count | 1);
+        fake::write_u32(count, delta as u32);
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, buffer);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, layout::ITEM_CAP as u32);
+        fake::write(buffer, &fake::read(text, layout::ITEM_CAP));
+        rewards::gift(table, frame, node);
+        let n = rewards::gift_count_with(&mut game_core::call::OwnThread, frame, delta as u32);
+        (buffer, n as i32)
+    })
 }
 
 /// The pouch's add (`delta` > 0, its sites hit: x1 the cell holding the name's pointer, w3 the count, w4 the game's
@@ -990,9 +1014,11 @@ impl World {
         host_sys::fake::add_function(change, move |a| {
             use game_core::layout::items as li;
             let event = a[0];
-            let name = mem_text(event + li::EVENT_NAME);
+            let text = event + li::EVENT_NAME;
             let delta = read_u64(event + li::EVENT_DELTA.offset()) as u32 as i32;
-            pouch_add(cell, event + li::EVENT_NAME, &name, delta, game_core::items::Reason::Script);
+            #[cfg(test)]
+            let (text, delta) = gift_action(cell, text, delta);
+            pouch_add(cell, text, &mem_text(text), delta, game_core::items::Reason::Script);
             let s = event + li::EVENT_STATUS.offset();
             host_sys::fake::write_u32(s, (li::STATUS_DONE as u32) << li::EVENT_STATUS_SHIFT);
             host_sys::call::CallResult::default()

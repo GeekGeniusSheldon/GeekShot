@@ -300,8 +300,23 @@ map's chest set the Deku Tree's map and its slingshot's chest added a key to the
 nothing; since, they gave the Forest Temple's map and small key (0 to 1 each), the Deku Tree's staying at 0. The
 compass and the Boss Key inside another dungeon were not run.
 
-A gift of a dungeon's item by Longshot's name a mod adds itself must replace the game's item of its kind; a drop keeps
-its own item. A dungeon's item by Longshot's name of a dungeon the player's game has no `DungeonInfo` flag of (a typo,
+A gift of a dungeon's item by Longshot's name a mod adds itself (`where.gives`) may replace any item an event gives
+(#3924): in place of the game's item of its kind, as above; in place of another item, `rewards.gift`'s rule writes the
+game's item of the kind into the action's name buffer (as any gift's name, within the buffer's capacity) and keeps the
+event's own name, and `rewards.giftCount`'s rule gives the named dungeon's flags, the gift's `count` of small keys or
+one (never the action's count: ten bombs are not ten keys), and hands the action a count of one, whose add of the
+game's item is held inside another dungeon as above. The action reads its name between the two sites, so
+`rewards.gift` writes the game's item only for a give it knows gives: it reads the action's count from the action's
+node first, as the count's site loads it (`[x19 + 0x30]`, the pointer's low two bits a tag, then its first word; x19 is
+the node from the action's entry to both sites, on build e0f3ccfa), and the named dungeon must be one the game has
+flags of. A take (a count below 1), a count it cannot read, or a dungeon the game has no flags of is not written: the
+action reads its own name throughout, and nothing is given or held. If the later count rules out the give, the context is missing
+or the item cannot be given, the original name is restored only while the buffer still holds the replacement.
+The count mismatch is logged once. For `items.grant`, the undo journal keeps the named dungeon item and the
+amount added. The grant queue keeps the original request. A dungeon item has no pickup window.
+Once a dungeon's item was a gift, the gifts' table stays published (empty
+with no rule), so `rewards.giftCount` finishes a give `rewards.gift` wrote even when its rule went between the sites.
+A drop keeps its own item. A dungeon's item by Longshot's name of a dungeon the player's game has no `DungeonInfo` flag of (a typo,
 as `Item_Dungeon_SmallKey_ForestTempl`) is refused when it is added (`items::dungeon_known`), once the game's data is
 there to ask; one added before that is checked again when the chest asks for its item (`rewards::content`), and the
 chest keeps its own item. A reward by place of a dungeon's item is a game chest's alone (`Obj_TBox_...`, as the
@@ -347,5 +362,11 @@ These cases still need in-game verification:
   change. A chest that appears (on a switch or a room cleared) shows and gives its reward by place. A dungeon's
   compass or Boss Key by Longshot's name in a chest inside another dungeon.
 - A shop's price set is the one shown and the one paid.
+- For event rewards (#3924), check a regular shop sale inside another dungeon if one is available. Check undo
+  by disabling the mod by hand before saving. Automated Windows runs covered a business scrub inside another
+  dungeon, a non-shop NPC, and undo after a scripted fault stopped the mod. The scrub sale charged once and
+  the Forest Temple key survived a reload. Scripted grants also covered multiple keys, a map, a compass and
+  a Boss Key. Removing a nut took one nut and gave no key. The Kakariko rooftop event has a separate Heart
+  Piece step that still runs after its other reward is replaced.
 - A cow's milk is replaced by a bottle rule's content.
 - A rupee rule scales gains of its reason, and the wallet's size still holds a scaled gain.

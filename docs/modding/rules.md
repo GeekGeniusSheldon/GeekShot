@@ -167,7 +167,7 @@ follows), while the event's text and the item it shows stay the game's. `give.co
 give gives, in place of the event's own count (**Preview**: not confirmed by a run yet):
 
 ```ts
-rewards.add({ where: { gives: "Item_Bomb", map: "KokiriForest" }, give: { item: "Item_Bomb", count: 5 } });
+rewards.add({ where: { gives: "Item_Bomb", map: "KokiriForest_Child" }, give: { item: "Item_Bomb", count: 5 } });
 ```
 
 A chest's reward that has no item model of its own (a song) is still given (the song learned), with its own get
@@ -190,12 +190,36 @@ out. `items.granted` reports both: the game's item through the pouch (`Item_Dung
 counts for no dungeon) and the named one (reason `event`). The game's own item alone (`Item_Dungeon_SmallKey` as a
 reward) counts for the dungeon the player is in when it is given, and outside one for none. A dungeon's item by
 Longshot's name is a chest's reward: a pot's or an enemy's drop keeps its own item. A chest's reward of one wins over
-any gift naming the chest. An event's gift of one (`where.gives`) must replace the game's own item of its kind
-(`gives: "Item_Dungeon_SmallKey"`), and gives its `count` of small keys (none: the event's own count) when the event
-gives; an event that takes the game's item is left alone. A name of a dungeon the game has no flags of (a typo, as
-`Item_Dungeon_SmallKey_ForestTempl`) is an ArgumentError; added before the game has loaded its data, the chest keeps
-its own item instead. A chest gives what it was made with when its map loaded: a reward removed, replaced or added
-while the chest is there changes it the next time the map loads.
+any gift naming the chest.
+
+An event reward (`where.gives`) can also become a named dungeon item. Automated Windows runs covered shop
+and scrub sales, an NPC gift, and scripted grants of keys, a map, a compass and a Boss Key. A separate step
+in the event can still give another reward. For example, replacing the rooftop gift in Kakariko left its
+separate Heart Piece step intact.
+
+This example replaces the Kokiri shop's shield with a Forest Temple key.
+
+```ts
+// (the Kokiri shop's Deku Shield: a sale gives it as Weapon_Shield_Deku)
+rewards.add({ where: { gives: "Weapon_Shield_Deku", map: "KokiriForest_Child" }, give: { item: "Item_Dungeon_SmallKey_ForestTemple" } });
+```
+
+The event gives the game's own item of the kind (`Item_Dungeon_SmallKey`) in place of its own, and the named
+dungeon's: its `count` of small keys, else one (a map, compass or Boss Key is one, whatever the `count`). In place of the game's own item of the kind
+(`gives: "Item_Dungeon_SmallKey"`), no `count` gives the event's own count; in place of any other item, one, never
+the event's count (ten bombs give one key, not ten), and the event gives one of the game's item. The named dungeon gets the keys.
+Suppressing the current dungeon's credit depends on the next dungeon update following the gift without another
+reward action intervening. An intervening action on another thread can clear that protection in a simulated
+sequence. This has not been observed in play. An event that takes the item keeps its original behavior.
+
+`where.gives` is the item as the event names it, which is not always the
+name a chest or `items.grant` uses: a shop sells its Deku Shield as `Weapon_Shield_Deku` (an `items.granted` listener
+shows the name, `reason: "bought"`).
+
+A name of a dungeon the game has no flags of (a typo, as `Item_Dungeon_SmallKey_ForestTempl`) is an ArgumentError;
+added before the game has loaded its data, the chest keeps its own item instead, and an event gives its own. A chest
+gives what it was made with when its map loaded: a reward removed, replaced or added while the chest is there changes
+it the next time the map loads.
 
 A placement always gives one of its item, so a `count` on a placement's reward is an ArgumentError: give a bundle item
 (one the game counts as several) for more. `map` narrows it to one map, `giver` to one

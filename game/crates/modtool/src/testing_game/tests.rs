@@ -3890,6 +3890,62 @@ save.loaded.on(() => {
     assert_eq!(r.tests.len(), 8, "{r:#?}");
 }
 
+/// The journal must undo the named keys the gift added, not the requested bomb or the generic key the pouch saw.
+#[test]
+fn stopping_before_a_save_takes_back_the_named_keys_a_gift_gave_for_a_grant() {
+    let s = Scratch::new("grant-dungeon-gift");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/g", "name": "G", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["items.grant", "state.write"], "multiplayer": "all",
+  "claims": ["items.rewards"], "settings": [{ "id": "go", "type": "text", "label": "Go" }] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import { rewards } from "longshot/rules";
+import { grant } from "longshot/items";
+import settings, { changed } from "longshot/settings";
+changed.on(() => {
+  if (settings.get("go") === "rule")
+    rewards.add({ where: { gives: "Item_Bomb" }, give: { item: "Item_Dungeon_SmallKey_ForestTemple", count: 2 } });
+  else void grant("Item_Bomb", { key: "gift", show: true });
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"export default {
+  "two keys for one bomb, stopped before saving": async (game, assert) => {
+    const held = "DungeonInfo.ForestTemple.SmallKeyNum", total = "DungeonInfo.ForestTemple.SmallKeyTotalNum";
+    game.enterMap("test-field");
+    game.setFlag(held, 2, { kind: "int" }).setFlag(total, 4, { kind: "int" });
+    game.setHeld("Item_Bomb", 7);
+    game.saveGame(0);
+    await game.frames(2);
+    game.setSetting("go", "rule");
+    await game.frames(2);
+    game.setSetting("go", "grant");
+    await game.frames(5);
+    assert.deepEqual(game.grants.map((g) => [g.item, g.count, g.state]), [["Item_Bomb", 1, "given"]]);
+    assert.deepEqual([game.flag(held), game.flag(total)], [4, 6], "two keys added");
+    await game.frames(195);
+    const windows = game.pickUpWindows.map((w) => w.item);
+    await game.turnOff();
+    await game.frames(5);
+    assert.deepEqual([game.flag(held), game.flag(total)], [2, 4], "only the gift taken back");
+    assert.deepEqual(game.grants.map((g) => g.state), ["queued"], "the journal returned the grant");
+    assert.deepEqual(windows, [], "a dungeon item has no pickup window");
+  }
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.tests.len(), 1, "{r:#?}");
+    assert_eq!(r.tests[0].status, Status::Passed, "{r:#?}");
+    // Read the thread's pouch while the mod is still off. Turning it on can replay the queued grant.
+    assert_eq!(world::held("Item_Bomb"), 7);
+}
+
 /// `items.grant`'s queue per save slot: a grant made while slot 0 is played waits while slot 1 is, and is given once
 /// slot 0 is loaded again; one made on a new game not saved yet takes the slot of the first save.
 #[test]

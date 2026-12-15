@@ -37,6 +37,10 @@ pub const GIFT_CAP_BELOW: u64 = 0x90;
 pub const GIFT_CAP_MAX: i32 = 4096;
 /// A behaviour-tree node's +8, and that record's +8: the way to the node's owner.
 pub const NODE_LINK: Field<u64> = Field::new(8);
+/// The action's parameter on its node (x19): its count is the first word behind it, the pointer's low two bits a tag (the
+/// count's site loads it so: `ldr x9, [x19, #0x30]; and x9, x9, #~3; ldr w3, [x9]`; x19 is the action's node from
+/// its entry to both sites).
+pub const NODE_COUNT: Field<u64> = Field::new(0x30);
 /// The owner actor, behind the node's +8 and its +8.
 pub const NODE_OWNER: Field<u64> = Field::new(0x1f0);
 /// In the event playing (EventMgr's, [`crate::layout::state::EVENTMGR_EVENT`]): an actor link (`{ class, handle, id }`)

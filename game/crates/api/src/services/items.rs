@@ -1025,7 +1025,7 @@ impl Services {
                 // (a window for what the game took: none for a song or a dungeon item, flags the window has no
                 // picture for. Not by what moved: a rupee goes to the wallet, so its pouch count never moves, and a
                 // pouch with no room is `Full`, not here)
-                let window = show && game_core::items::shows(&g.item);
+                let window = show && game_core::items::shows(&moved.item);
                 let owner = ModId::new(g.owner.as_str());
                 it.taken(i, frames, window);
                 it.dirty = true;
