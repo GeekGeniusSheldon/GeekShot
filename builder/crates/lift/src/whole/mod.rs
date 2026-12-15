@@ -618,6 +618,110 @@ pub struct Session {
     fp_nan_mid: Mutex<(sem::NanMidStats, BTreeSet<String>)>,
     /// What [`sem::native`] did in the units made so far, and those units (as `fp_nan_mid`).
     fp_native: Mutex<(sem::NativeStats, BTreeSet<String>)>,
+    /// The program's summaries ([`llvm::summarize`]) when the lift makes them (LONGSHOT_SLIM's `summaries`), and for each
+    /// function the summaries of the functions it calls, as its key holds them.
+    summaries: Option<(Arc<llvm::Summaries>, BTreeMap<u64, String>)>,
+}
+
+/// The summaries of the program's functions ([`llvm::summarize`]), worked out together: each function lifted as a unit
+/// lifts it (its passes, before it is split), its shape kept, then each summary made again from its callees' until none
+/// changes (from nothing read: a call cycle reads what some way through it does). A function the mods' switches change,
+/// one with a wrapper, or one the lift refuses has none: a call of it reads everything. With them, for each function
+/// the text its key holds: the summary of each function its code calls (its body's, its wrapper's and its versions':
+/// a function without a summary of its own still syncs its calls by its callees').
+fn program_summaries(s: &Session, jobs: usize, r: &Reporter) -> (llvm::Summaries, BTreeMap<u64, String>) {
+    let program = s.program();
+    let entries: Vec<u64> = s.plan.functions.keys().copied().collect();
+    let per = entries.len().div_ceil(jobs.max(1)).max(1);
+    // (each function's shape, None for one without a summary, and the functions its code calls)
+    let prepared = |f: &mut mir::Function| {
+        if s.o.fp_native {
+            sem::native(f);
+        }
+        if !s.o.mark_each {
+            passes::share_marks(f);
+        }
+        if !s.o.no_simplify {
+            passes::simplify(f);
+        }
+        llvm::Shape::of(f)
+    };
+    let shape = |e: u64| -> (Option<llvm::Shape>, BTreeSet<u64>) {
+        let Ok(mut l) = program.lift(e) else { return (None, BTreeSet::new()) };
+        let body = prepared(&mut l.body);
+        let mut callees: BTreeSet<u64> = body.callees().collect();
+        if let Some(w) = &mut l.wrapper {
+            callees.extend(prepared(w).callees());
+        }
+        let switched = s.switched.get(&e);
+        for v in switched.into_iter().flat_map(|sw| &sw.versions) {
+            if let Ok(mut lv) = program.version(v).lift(e) {
+                callees.extend(prepared(&mut lv.body).callees());
+            }
+        }
+        ((switched.is_none() && l.wrapper.is_none()).then_some(body), callees)
+    };
+    let all_shapes: Vec<(u64, Option<llvm::Shape>, BTreeSet<u64>)> = std::thread::scope(|sc| {
+        let parts: Vec<_> = entries
+            .chunks(per)
+            .map(|c| {
+                sc.spawn(move || {
+                    c.iter()
+                        .map(|&e| {
+                            let (sh, callees) = shape(e);
+                            (e, sh, callees)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts.into_iter().flat_map(|h| h.join().expect("a summary worker panicked")).collect()
+    });
+    let mut shapes: BTreeMap<u64, llvm::Shape> = BTreeMap::new();
+    let mut called: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+    for (e, sh, callees) in all_shapes {
+        if let Some(sh) = sh {
+            shapes.insert(e, sh);
+        }
+        called.insert(e, callees);
+    }
+    let mut callers: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
+    for (&e, sh) in &shapes {
+        for t in sh.callees() {
+            callers.entry(t).or_default().insert(e);
+        }
+    }
+    let mut sums: llvm::Summaries = shapes.keys().map(|&e| (e, llvm::Summary::default())).collect();
+    let mut work: std::collections::VecDeque<u64> = shapes.keys().copied().collect();
+    let mut queued: BTreeSet<u64> = shapes.keys().copied().collect();
+    while let Some(e) = work.pop_front() {
+        queued.remove(&e);
+        let n = shapes[&e].summary(&sums);
+        if n != sums[&e] {
+            sums.insert(e, n);
+            for &c in callers.get(&e).into_iter().flatten() {
+                if queued.insert(c) {
+                    work.push_back(c);
+                }
+            }
+        }
+    }
+    let all = llvm::sync_every();
+    let partial = sums.values().filter(|x| x.reads != all).count();
+    r.log(format!(
+        "lift: summaries: {} of {} functions, {partial} of them reading less than every location",
+        sums.len(),
+        entries.len()
+    ));
+    let texts = called
+        .iter()
+        .map(|(&e, callees)| {
+            let t: Vec<String> =
+                callees.iter().map(|t| format!("{t:x}:{:x}", sums.get(t).map_or(all, |x| x.reads))).collect();
+            (e, t.join(" "))
+        })
+        .collect();
+    (sums, texts)
 }
 
 impl Session {
@@ -682,7 +786,12 @@ impl Session {
             key,
             fp_nan_mid: Mutex::new(Default::default()),
             fp_native: Mutex::new(Default::default()),
+            summaries: None,
         };
+        if o.codegen.slim.summaries {
+            let (sums, texts) = program_summaries(&s, o.jobs, r);
+            s.summaries = Some((Arc::new(sums), texts));
+        }
         let program = s.program();
         let key_of = |entry: u64| -> String {
             let r = s.runs(entry);
@@ -704,6 +813,11 @@ impl Session {
             }
             if let Some(skip) = s.o.hot_split.as_ref().filter(|_| hot.contains(&entry)) {
                 text.push_str(if skip.contains(&entry) { "\nhot_split left out" } else { "\nhot_split" });
+            }
+            // (with the summaries, a function's code depends on its callees' too)
+            if let Some((_, texts)) = &s.summaries {
+                text.push_str("\nsummaries ");
+                text.push_str(texts.get(&entry).map_or("none", String::as_str));
             }
             build_core::key::sha1_hex(text.as_bytes())
         };
@@ -797,6 +911,9 @@ impl Session {
         };
         // (its file's name inside: an object's file symbol is the same whether clang read the file or the text)
         m.set_source_filename(&format!("{}.ll", unit.name));
+        if let Some((sums, _)) = &self.summaries {
+            m.set_summaries(sums.clone());
+        }
         if let Some(skip) = self.o.hot_split.as_ref().filter(|_| unit.name.starts_with("lifted_hot_")) {
             // (left out: the skip list's functions and those the edits change: hook sites, patches, entry hooks)
             let left =

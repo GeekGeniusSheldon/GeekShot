@@ -1095,7 +1095,7 @@ mod tests {
         }
         let marks = lift::whole::Slim { marks: true, ..lift::whole::Slim::default() };
         assert_eq!(slim(Some("marks")).unwrap(), marks);
-        assert_eq!(slim(Some("marks, slow,sync")).unwrap(), lift::whole::Slim::ON);
+        assert_eq!(slim(Some("marks, slow,sync,summaries")).unwrap(), lift::whole::Slim::ON);
         assert_eq!(
             slim(Some("mark_calls")).unwrap(),
             slim(Some("marks,mark_calls")).unwrap(),

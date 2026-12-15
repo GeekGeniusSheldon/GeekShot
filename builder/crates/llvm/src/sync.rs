@@ -23,9 +23,157 @@
 //! so they are not reloaded; one that is read after the call must hold its value before it instead. An SVC keeps
 //! nothing (the host may write any register), nor does a host call with the context (a hook's callback, an entry
 //! hook). `Options::callee_saved` off syncs every location at a call.
+//!
+//! With the program's [`Summaries`], a direct call of a function that has one spills a dirty slot only when the callee
+//! (or code it runs) may read the location's value from the context ([`Summary::reads`], and [`always`]'s), or when
+//! the caller may read it after the call (a [`Op::Get`], a later point that exposes the state, a way out): a value no
+//! one reads is not stored. The callee's writes are as before: what the caller reads after it is reloaded.
 
-use mir::{BlockId, Function, Loc, Op, Value};
+use mir::{BlockId, Dest, Function, Loc, Op, Term, Value};
 use std::collections::HashMap;
+
+/// What a guest function may read of the state its caller hands it, on any way through it and the code it runs: the
+/// locations it may read from the context before writing them ([`summarize`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// The locations, as [`Loc::bit`]s.
+    pub reads: u128,
+}
+
+/// The program's summaries, by function entry.
+pub type Summaries = HashMap<u64, Summary>;
+
+/// Every location's bit.
+pub fn every() -> u128 {
+    Loc::all().fold(0, |acc, l| acc | l.bit())
+}
+
+/// Spilled at a summarized call when dirty, whatever the callee reads: SP, the link register (a poll's `HOS_CHAIN`
+/// record reads it), the thread and the float control and status registers.
+pub fn always() -> u128 {
+    [Loc::Sp, Loc::X(30), Loc::Tpidr, Loc::TpidrRo, Loc::Fpcr, Loc::Fpsr].iter().fold(0, |acc, l| acc | l.bit())
+}
+
+/// `f`'s summary, given its callees' (`sums`): what it may read from the context before writing it, on any way through
+/// it. A direct call or tail call reads what its callee's summary says (every location without one); any other point
+/// where the state leaves for code not known here (an indirect call or jump, an SVC, a host call with the context, a
+/// setjmp, a trap, a jump to no instruction) reads everything. A return reads nothing: what the caller reads after it,
+/// the caller's own sync takes care of.
+pub fn summarize(f: &Function, sums: &Summaries) -> Summary {
+    Shape::of(f).summary(sums)
+}
+
+/// A function's code as [`summarize`] reads it, small enough to keep for every function of a program while their
+/// summaries are worked out together: each block's reads, writes and calls, backwards, and its ways out.
+#[derive(Clone, Debug, Default)]
+pub struct Shape {
+    blocks: Vec<(Vec<Item>, Vec<Out>)>,
+    starts: Vec<usize>,
+}
+
+/// A stretch of a block, backwards: reads and writes between two calls (what is read before it is `read`, or what is
+/// read after it and not `written`), a direct call, or a point that reads everything.
+#[derive(Clone, Copy, Debug)]
+enum Item {
+    Stretch { read: u128, written: u128 },
+    Call(u64),
+    All,
+}
+
+/// A way out of a block: to a block, a tail call, or one that reads everything.
+#[derive(Clone, Copy, Debug)]
+enum Out {
+    Block(usize),
+    Tail(u64),
+    All,
+}
+
+impl Shape {
+    /// `f`'s shape.
+    pub fn of(f: &Function) -> Shape {
+        let out = |e: &mir::Edge| match e.to {
+            Dest::Block(b) => Out::Block(b.0 as usize),
+            Dest::Tail(t) => Out::Tail(t),
+            _ => Out::All,
+        };
+        let blocks = f
+            .blocks()
+            .map(|(_, b)| {
+                let mut items = Vec::new();
+                let (mut read, mut written, mut open) = (0u128, 0u128, false);
+                for &v in b.insts.iter().rev() {
+                    match f.inst(v).op {
+                        Op::Get(l) => (read, written, open) = (read | l.bit(), written & !l.bit(), true),
+                        Op::Set(l, _) => (read, written, open) = (read & !l.bit(), written | l.bit(), true),
+                        ref op if op.exposes_state() => {
+                            if open {
+                                items.push(Item::Stretch { read, written });
+                                (read, written, open) = (0, 0, false);
+                            }
+                            items.push(match *op {
+                                Op::Call { target } => Item::Call(target),
+                                _ => Item::All,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                if open {
+                    items.push(Item::Stretch { read, written });
+                }
+                let outs = match b.term.as_ref().expect("a verified function") {
+                    Term::Return => Vec::new(),
+                    Term::Jump(e) => vec![out(e)],
+                    Term::Branch { then, otherwise, .. } => vec![out(then), out(otherwise)],
+                    Term::Switch { .. } | Term::IndirectJump(_) | Term::Trap { .. } => vec![Out::All],
+                };
+                (items, outs)
+            })
+            .collect();
+        let starts = std::iter::once(f.start).chain(f.entries.iter().copied()).map(|b| b.0 as usize).collect();
+        Shape { blocks, starts }
+    }
+
+    /// The functions it calls directly or by a tail call.
+    pub fn callees(&self) -> impl Iterator<Item = u64> + '_ {
+        self.blocks.iter().flat_map(|(items, outs)| {
+            let calls = items.iter().filter_map(|i| if let Item::Call(t) = i { Some(*t) } else { None });
+            calls.chain(outs.iter().filter_map(|o| if let Out::Tail(t) = o { Some(*t) } else { None }))
+        })
+    }
+
+    /// Its summary, given its callees' ([`summarize`]).
+    pub fn summary(&self, sums: &Summaries) -> Summary {
+        let all = every();
+        let of = |t: u64| sums.get(&t).map_or(all, |s| s.reads);
+        let mut read_in = vec![0u128; self.blocks.len()];
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (b, (items, outs)) in self.blocks.iter().enumerate().rev() {
+                let mut r = outs.iter().fold(0, |acc, o| {
+                    acc | match *o {
+                        Out::Block(s) => read_in[s],
+                        Out::Tail(t) => of(t),
+                        Out::All => all,
+                    }
+                });
+                for item in items {
+                    r = match *item {
+                        Item::Stretch { read, written } => read | (r & !written),
+                        Item::Call(t) => r | of(t),
+                        Item::All => all,
+                    };
+                }
+                if r != read_in[b] {
+                    read_in[b] = r;
+                    changed = true;
+                }
+            }
+        }
+        Summary { reads: self.starts.iter().fold(0, |acc, &b| acc | read_in[b]) & all }
+    }
+}
 
 /// What is spilled before and reloaded after each call or SVC.
 pub(crate) type Around = HashMap<Value, (Vec<Loc>, Vec<Loc>)>;
@@ -50,16 +198,24 @@ pub(crate) struct Sync {
 ///
 /// Between two points that expose the state the context holds whichever value was stored last, with this and without:
 /// what reads it there (a poll's `HOS_CHAIN` record of the link register) may read a newer one with it.
-fn joins(f: &Function, succs: &[Vec<usize>], preds: &[Vec<usize>]) -> Vec<u128> {
+fn joins(f: &Function, succs: &[Vec<usize>], preds: &[Vec<usize>], live: Option<&Live>) -> Vec<u128> {
     let nb = f.block_count();
     let block = |b: usize| f.block(BlockId(b as u32));
     // (exposed before written, on every way on: backwards, must)
     let exposed_through = |b: usize, mut e: u128| -> u128 {
+        let mut l = live.map_or(u128::MAX, |lv| lv.out(b));
         for &v in block(b).insts.iter().rev() {
             match f.inst(v).op {
                 Op::Set(loc, _) => e &= !loc.bit(),
-                ref op if op.exposes_state() => e = u128::MAX,
+                // (a summarized call exposes what it spills, what its callee reads and what may be read after it
+                // (`sync`'s mask); a location it leaves goes on to the next point)
+                ref op if op.exposes_state() => {
+                    e = live.and_then(|lv| lv.read_by(op)).map_or(u128::MAX, |t| e | t | l);
+                }
                 _ => {}
+            }
+            if let Some(lv) = live {
+                l = lv.step(&f.inst(v).op, l);
             }
         }
         e
@@ -106,7 +262,8 @@ fn joins(f: &Function, succs: &[Vec<usize>], preds: &[Vec<usize>]) -> Vec<u128> 
         for b in 0..nb {
             let any = preds[b].iter().fold(0, |acc, &p| acc | out[p]);
             let all = if entry(b) { 0 } else { preds[b].iter().fold(u128::MAX, |acc, &p| acc & out[p]) };
-            let more = any & !all & exposed[b] & !at[b];
+            // (and only what may still be read there: a way on that never leaves, an endless loop, reads nothing)
+            let more = any & !all & exposed[b] & live.map_or(u128::MAX, |lv| lv.live_in[b]) & !at[b];
             if more != 0 {
                 at[b] |= more;
                 grew = true;
@@ -118,7 +275,7 @@ fn joins(f: &Function, succs: &[Vec<usize>], preds: &[Vec<usize>]) -> Vec<u128> 
     }
 }
 
-pub(crate) fn sync(f: &Function, callee_saved: bool, at_joins: bool) -> Sync {
+pub(crate) fn sync(f: &Function, callee_saved: bool, at_joins: bool, sums: Option<&Summaries>) -> Sync {
     let nb = f.block_count();
     let block = |b: usize| f.block(BlockId(b as u32));
     let term = |b: usize| block(b).term.as_ref().expect("a verified function");
@@ -132,7 +289,10 @@ pub(crate) fn sync(f: &Function, callee_saved: bool, at_joins: bool) -> Sync {
     let exits: Vec<bool> = (0..nb).map(|b| term(b).exposes_state()).collect();
     let start = f.start.0 as usize;
 
-    let joined = if at_joins { joins(f, &succs, &preds) } else { vec![0u128; nb] };
+    // (live, backwards, may: the locations whose value may be read on some way on, from a slot or from the context.
+    // Only with the summaries: without them every call spills every dirty slot, as before)
+    let live = sums.map(|_| Live::new(f, sums, &succs, &exits));
+    let joined = if at_joins { joins(f, &succs, &preds, live.as_ref()) } else { vec![0u128; nb] };
 
     // dirty, forwards
     // (one instruction's effect on the dirty set: after a call none is, the callee wrote the context)
@@ -185,21 +345,27 @@ pub(crate) fn sync(f: &Function, callee_saved: bool, at_joins: bool) -> Sync {
     let kept = if callee_saved { (19..=29).map(|n| Loc::X(n).bit()).fold(Loc::Sp.bit(), |acc, b| acc | b) } else { 0 };
     let read_through = |b: usize, mut r: u128, around: Option<&mut Around>| -> u128 {
         let mut around = around;
+        let mut l = live.as_ref().map_or(u128::MAX, |lv| lv.out(b));
         for (i, &v) in block(b).insts.iter().enumerate().rev() {
             match f.inst(v).op {
                 Op::Get(loc) => r |= loc.bit(),
                 Op::Set(loc, _) => r &= !loc.bit(),
                 ref op if op.exposes_state() => {
                     // (a call reads everything and may write everything but what it keeps: the dirty slots spilled
-                    // before it, the slots read after it reloaded)
+                    // before it, the slots read after it reloaded. A summarized one reads only what its callee may:
+                    // a dirty slot that neither it nor anything after it reads is not stored)
                     let keeps = if op.keeps_callee_saved() { kept } else { 0 };
-                    let spill = dirty_at[b][i];
+                    let spill =
+                        dirty_at[b][i] & live.as_ref().and_then(|lv| lv.read_by(op)).map_or(u128::MAX, |t| t | l);
                     if let Some(a) = around.as_deref_mut() {
                         a.insert(v, (Loc::from_bits(spill), Loc::from_bits(r & !keeps)));
                     }
                     r = spill | (r & keeps);
                 }
                 _ => {}
+            }
+            if let Some(lv) = &live {
+                l = lv.step(&f.inst(v).op, l);
             }
         }
         r
@@ -233,15 +399,71 @@ pub(crate) fn sync(f: &Function, callee_saved: bool, at_joins: bool) -> Sync {
     }
     let exit = (0..nb).map(|b| Loc::from_bits(dirty_out[b])).collect();
     let s = Sync { entry: Loc::from_bits(entry), around, exit, edges };
-    debug_assert_eq!(check(f, &s, callee_saved), Ok(()));
+    // (LONGSHOT_SYNC_CHECK=1: the check in a release build too, on every function the lift writes)
+    static CHECK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if cfg!(debug_assertions) || *CHECK.get_or_init(|| std::env::var("LONGSHOT_SYNC_CHECK").is_ok_and(|v| v == "1")) {
+        assert_eq!(check(f, &s, callee_saved, sums), Ok(()));
+    }
     s
+}
+
+/// Which locations' values may still be read, before each block's end (backwards, may).
+struct Live<'a> {
+    sums: Option<&'a Summaries>,
+    live_in: Vec<u128>,
+    succs: &'a [Vec<usize>],
+    exits: &'a [bool],
+}
+
+impl<'a> Live<'a> {
+    fn new(f: &'a Function, sums: Option<&'a Summaries>, succs: &'a [Vec<usize>], exits: &'a [bool]) -> Live<'a> {
+        let mut l = Live { sums, live_in: vec![0; f.block_count()], succs, exits };
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for b in (0..f.block_count()).rev() {
+                let mut x = l.out(b);
+                for &v in f.block(BlockId(b as u32)).insts.iter().rev() {
+                    x = l.step(&f.inst(v).op, x);
+                }
+                if x != l.live_in[b] {
+                    l.live_in[b] = x;
+                    changed = true;
+                }
+            }
+        }
+        l
+    }
+
+    /// What a summarized call reads: its callee's summary and [`always`] (None: not a summarized call).
+    fn read_by(&self, op: &Op) -> Option<u128> {
+        match op {
+            Op::Call { target } => self.sums?.get(target).map(|s| s.reads | always()),
+            _ => None,
+        }
+    }
+
+    /// Live at block `b`'s end: everything at a way out.
+    fn out(&self, b: usize) -> u128 {
+        if self.exits[b] { u128::MAX } else { self.succs[b].iter().fold(0, |acc, &s| acc | self.live_in[s]) }
+    }
+
+    /// Live before `op`, given what is live after it.
+    fn step(&self, op: &Op, l: u128) -> u128 {
+        match *op {
+            Op::Get(loc) => l | loc.bit(),
+            Op::Set(loc, _) => l & !loc.bit(),
+            ref op if op.exposes_state() => self.read_by(op).map_or(u128::MAX, |t| t | l),
+            _ => l,
+        }
+    }
 }
 
 /// Checks `sync`'s answer against `f` on its own, way by way: at every instruction, whether each location's slot and
 /// its place in the context hold the state's value there on every way to it. Each [`Op::Get`] and each spill must find
 /// its slot holding it, each point that exposes the state all of the context, and each reload the context. It shares
 /// nothing with the passes above but their result.
-pub(crate) fn check(f: &Function, s: &Sync, callee_saved: bool) -> Result<(), String> {
+pub(crate) fn check(f: &Function, s: &Sync, callee_saved: bool, sums: Option<&Summaries>) -> Result<(), String> {
     const ALL: u128 = u128::MAX;
     let bits = |locs: &[Loc]| locs.iter().fold(0u128, |acc, l| acc | l.bit());
     let every = Loc::all().fold(0, |acc, l| acc | l.bit());
@@ -273,8 +495,17 @@ pub(crate) fn check(f: &Function, s: &Sync, callee_saved: bool) -> Result<(), St
                         return fail(format!("%{} stores a stale slot", v.0), bits(spill) & !slot);
                     }
                     ctx |= bits(spill);
-                    if every & !ctx != 0 {
-                        return fail(format!("%{} exposes a stale context", v.0), every & !ctx);
+                    // (a summarized call reads only what its callee's summary says, and [`always`]'s)
+                    let read = match (sums, op) {
+                        (Some(m), Op::Call { target }) => m.get(target).map_or(every, |x| (x.reads | always()) & every),
+                        _ => every,
+                    };
+                    if read & !ctx != 0 {
+                        return fail(format!("%{} exposes a stale context", v.0), read & !ctx);
+                    }
+                    // (what is reloaded after it must have been whole before it: the callee may not write it)
+                    if bits(reload) & !ctx != 0 {
+                        return fail(format!("%{} reloads a stale context", v.0), bits(reload) & !ctx);
                     }
                     slot = bits(reload) | if op.keeps_callee_saved() { slot & kept } else { 0 };
                 }

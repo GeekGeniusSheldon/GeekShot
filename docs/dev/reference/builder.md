@@ -363,7 +363,7 @@ writer: every unit lifted, only the units whose text changed written.
 
 ### Smaller lifted code
 
-`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write three things
+`LONGSHOT_SLIM` ([build](build.md#the-lift-switches); on by default, `0` turns it off) has the IR writer (`llvm::Slim`) write four things
 smaller. What the game sees is the same; the host's diagnostics may see a register stored earlier (below, `sync`):
 
 - `marks`: a page mark tests the bit of its first page alone. A mark spans 4 KB at most, so it ends on that page or the
@@ -381,6 +381,20 @@ smaller. What the game sees is the same; the host's diagnostics may see a regist
   record's registers, or `HOS_CHAIN`'s link register at a poll) shows the stored value where the plain code shows the one
   before: the guest never sees it. `sync::check` follows each function's slots and
   context on their own and finds a stale one; a builder with debug assertions runs it on every function it lifts.
+- `summaries`: before the units are written, the lift works out for every function what it may read from the context
+  before it writes it, on any way through it and the functions it calls directly or by a tail call (`llvm::summarize`,
+  together for the whole program until none changes). An indirect call or jump, an SVC, a host call with the context,
+  a setjmp, a trap or a function without a summary (one the mods' switches change, one with a wrapper) reads
+  everything. A direct call then stores a register the caller wrote only if the callee may read it, if the caller may
+  read it after the call (from its slot or the context), or if it is SP, the link register or a system register; a
+  value no one reads is not stored. The callee's writes are reloaded as before, and no calling-convention rule is
+  assumed beyond the one above (X19 to X29 and SP kept). A crash record may show a register's older value where the
+  guest wrote one it never read again. `sync::check` checks each call against its callee's summary;
+  `LONGSHOT_SYNC_CHECK=1` runs it in a release builder too, on every function the lift writes in that run. The switch
+  is in no key: a lift that is unchanged, taken from the store or keeps units of the last lift checks none of theirs.
+  To check every function, remove `<dir>/gen/units.txt` and run `longshot-builder dev lift ... --force` without
+  `--store`. A function's key holds its callees' summaries. The pass adds about 20 s to a whole lift on this PC; with
+  `summaries` off neither it nor the liveness it gives the writer runs.
 
 ## Units
 
