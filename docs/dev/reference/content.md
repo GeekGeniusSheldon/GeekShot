@@ -28,7 +28,9 @@ given to the runtime's services at the first acquire phase and kept for the sess
 
 **Mod-owned names.** A mod's word is `M` and 8 lower-case hex digits, the FNV-1a 32 of its id (`owner/name`), the same
 at every start and on every PC. A new actor's or item's game name is `<category>_<word>_<id>`, the category being the
-first part of the actor it copies (`Obj`, `Enemy`, `Npc`, `Item`..., `Mod` when it has none), at most 63 bytes. A
+first part of the actor it copies (`Obj`, `Enemy`, `Npc`, `Item`..., `Mod` when it has none), at most 63 bytes.
+An item copied from `Obj_` can opt into `lateName: true` for a `Zed` category. This keeps its row after `Pouch_`
+rows in the sorted actor tables. The stage uses the same name in the pack, rows, texts and runtime lookup. A
 model's name is `<word>_<id>`; a message file's `<folder>/<word>_<name>.msbt`; a flag's `<word>.<id>`; a placement's id
 the FNV-1a 64 of `longshot content place`, the mod's id, the map's file and the id, each followed by a NUL. A
 placement's SRTHash is not known: the FNV-1a 32 of its scale, rotation and position stands in.

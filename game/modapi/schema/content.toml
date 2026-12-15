@@ -106,6 +106,9 @@ export type ContentTree = {
   readonly patch?: readonly ContentTreeChange[];
 };
 export type ContentItem = ContentActor & {
+  /** For a copy of an Obj_ actor, use Zed_ in its game name so its rows sort after Pouch_ rows.
+   *  Require content.item.lateName in the manifest. Migrate stored actor names before changing this option. Defaults to false. */
+  readonly lateName?: boolean;
   readonly name?: ContentLocalized;
   /** The pause menu's and the get box's description (its `_Caption` and `_GetCaption`): its name when left out, else
    * its get message. An item with none of the three has no texts, and a chest giving it may wait for them. */
@@ -395,7 +398,7 @@ export type ContentPatchFlowOp =
 
 [[function]]
 name = "item"
-features = ["content.item.independentSlot"]
+features = ["content.item.independentSlot", "content.item.lateName"]
 since = "0.1"
 permission = "content.add"
 contexts = ["content"]
@@ -406,7 +409,7 @@ slot's actors, and `icon` is its icon there, a PNG made the game's icon texture 
 yet seen in a game run. `slot: { id }` assigns an independent shortcut row and a named + menu pane. The layout supplies the pane \
 (docs/modding/content.md#a-slot-and-an-icon-in-the-pause-menu)."""
 params = [
-  { name = "def", type = "value", doc = """The item: `{ id, from, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` \
+  { name = "def", type = "value", doc = """The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` \
 (docs/modding/content.md#items)""" },
 ]
 ts = "item(def: ContentItem): string"
