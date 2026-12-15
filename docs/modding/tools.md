@@ -745,11 +745,12 @@ fails with the code `no_game` (exit status 1).
 - `settings`: `{"format", "id", "version", "settings", "changed"}`, `changed` the keys `--set` and `--reset` gave. Each
   setting: `{"id", "type", "label", "help", "default", "store", "scope", "restart", "place", "presetExempt",
   "shownIf", "lockedBy", "hints", "defaultText", "secret", "value", "text", "is_default", "editable"}` and its type's own (`options`;
-  `min`, `max`, `step`, `unit`; `maxLength`). `store` is `options` (a line of the player's settings file: the profile's
+  `min`, `max`, `step`, `unit`, `displayScale`; `maxLength`). A slider's or a number's `min`, `max`, `step`, `default` and
+  `value` are unscaled; its `text` is the value times its `displayScale` (`null`: none), with its `unit`, as the menu's row shows it, except at its default when the setting has a `defaultText`, which the row shows instead. `store` is `options` (a line of the player's settings file: the profile's
   `settings/settings.toml`, under the mod's id), `run`, or its scope's (`global`, `profile`, `save`: the mod's settings store in the game's user
   folder); `place` is `{"tab", "section", "after", "before", "order"}` or `null`. A choice setting's `value` is
-  the index of its option (0 for the first), and `text` is that option's label, read-only; every setting's `text` is
-  its value as the menu shows it. A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),
+  the index of its option (0 for the first), and `text` is that option's label, read-only; every other setting's `text`
+  is its value as the menu shows it (a slider's or a number's at its default aside, as above). A `--set` value is JSON (`true`, `3`, `"#ff0000"`, `{"key": "F1", "pad": null}`),
   else text; a choice takes the same form as its `value`, the option's index (`--set mode=1`), never its label. Refused: `bad_args` (not one of its values), `not_found`,
   `refused` (a setting of scope `save` follows the save slot; one of `store` `run` lives for a run alone), and
   `game_running` while the game plays the profile: the game's own Mods tab and Insert menu edit its settings live,

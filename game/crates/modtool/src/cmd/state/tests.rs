@@ -349,6 +349,31 @@ fn pack_settings_keep_overrides_private_and_reset_to_the_current_release() {
     assert!(!s.path().join("user/modstore").exists());
 }
 
+/// A launcher shows a slider's value as the game's row does, so the settings give its `displayScale` beside its
+/// unscaled `min`, `max` and `step`, and its `text` shows the value scaled.
+#[test]
+fn settings_give_a_slider_s_display_scale() {
+    let (s, b) = fixture("state-settings-scaled");
+    s.write(
+        "profile/mods/scaled/mod.toml",
+        crate::testing::toml_of(
+            r#"{"id": "me/scaled", "name": "Scaled", "version": "1.0.0",
+            "settings": [{"id": "rate", "type": "slider", "label": "Rate", "min": 5, "max": 40, "default": 15,
+                          "unit": "x", "displayScale": 0.1}]}"#,
+        ),
+    );
+    let user = s.path().join("user").to_string_lossy().into_owned();
+    let r = result(&b, &["settings", "me/scaled", "--user", &user]);
+    let rate = &r["settings"][0];
+    assert_eq!(rate["displayScale"].as_f64(), Some(0.1));
+    assert_eq!((rate["min"].as_f64(), rate["max"].as_f64(), rate["step"].as_f64()), (Some(5.0), Some(40.0), Some(1.0)));
+    assert_eq!((rate["value"].as_f64(), rate["text"].as_str()), (Some(15.0), Some("1.5x")));
+    let r = result(&b, &["settings", "me/scaled", "--user", &user, "--set", "rate=20"]);
+    assert_eq!((r["settings"][0]["value"].as_f64(), r["settings"][0]["text"].as_str()), (Some(20.0), Some("2.0x")));
+    let r = result(&b, &["settings", "me/good", "--user", &user]);
+    assert_eq!(r["settings"][0].get("displayScale"), Some(&Value::Null), "a slider with none: null");
+}
+
 #[test]
 fn settings_refuse_what_the_game_would_not_take() {
     let (s, b) = fixture("state-settings-refused");
