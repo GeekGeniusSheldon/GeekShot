@@ -774,6 +774,49 @@ address of a build is written in the host's C for these; a build that names none
 `turf.sceneManager` and `turf.resourceVtable` are still in the list, from the grass system mod's per-area turf profiles;
 those are gone (the simulated turf is the renderer's, `gpu/vk/settings/sim_turf.cpp`), and nothing reads the two now.
 
+## A new game build
+
+A game update changes the build id and moves code around; the rows stay. The work is a lookup per row: give each row a
+`builds.<new id>` entry naming its place in the new build, and restate, in that entry, whatever of the row's checks the
+new build's code does not read the same way.
+
+1. `longshot-builder dev sites --image <new image> --tables game` is a gate, not a report: it stops at the first row it
+   cannot place. After every change, `dev sites --image <known image> --tables game` must still place every site, with
+   the count it printed before.
+2. The built-in mods first: `mod sites port <mod folder> --to <new image> --from <known image> --write`.
+3. Each of the core's rows is then placed by something the table already carries: its own signature; the calls into it,
+   replayed at the same instruction of a caller already placed; its [fingerprint](#fingerprints); the table that names
+   its address, aligned by the slots whose functions are already placed, or by matching those slots' functions to the new
+   build one for one; a run of look-alike functions, aligned member by member; its opening words; the strings it reads.
+   `scripts/sites_port.py` does that pass over the two images and their code indexes, writes each row's entry, and says
+   what every entry rests on and what it could not settle.
+4. An entry does not switch a row's checks off. The row's `signature` is still read at the place the entry names, at the
+   row's `signature_offset` unless the entry gives its own, and its `guards` at theirs. Where the new build reads other
+   words there, the entry states that build's own, masked as the row masks them and no longer than finds the place once
+   ([What a table may hold](#what-a-table-may-hold)). A branch's or a page-relative address's immediate is the usual
+   thing that moved, so it is masked: `94000000/fc000000`, `90000008/9f00001f`. Where no words name the place once, the
+   row gets no entry rather than one that cannot be checked: an entry is read against the row's own signature, so a
+   wrong place stops the build on the line the tool wrote, with a message that blames the row.
+   A row found by [fingerprint](#fingerprints) rather than by words has to carry a working fingerprint in its entry:
+   the core reads the row's keys and the entry's as one, and asks that one of `signature`, `within` or `fingerprint`
+   be there. Its `calls` name sites, which every build resolves for itself, so they carry; its `words` are restated
+   from that build at the same part of the function. A fingerprint that names functions by their per-build names
+   (`f_80addb90`) is only good while an entry names the place; for a build with no entry, a person rewrites it.
+5. A point can sit further into a long function in the new build than in the old one, because the update inserted
+   instructions earlier in that function. The entry's `offset` carries the difference; where the row's own signature does
+   not say how far, the point's own words do (the same window, masked, found once in each build, or once in each of the
+   two functions the entry names). Comparing two builds word by word forgives the fields a recompile moves *inside* an
+   instruction, a stack offset or an addend, and keeps its opcode and registers: an update that only re-flowed frames
+   otherwise reads as unrelated code. What an entry carries stays narrower than that comparison, since it masks only an
+   immediate that names a place.
+6. A row with no place in the build is left out of a mod and stops a core build. `require = false` is for a build that
+   genuinely does not have the thing, not for a site that has not been found yet. A [location](#named-locations) with no
+   entry is not a stop, but what needs it is off there: each one left out is a feature off, and belongs in the pull
+   request.
+7. `scripts/port_check.py` reads every entry back and applies the reader's rule to it against the new image, then ranks
+   the pairs whose code at the point reads least alike, with both builds' words beside each other. The builder stops at
+   the first fault; this names them all.
+
 ## Adding a site
 
 1. Find the function and the point, and the instructions there ([reverse engineering](reverse-engineering.md): the code
@@ -865,8 +908,10 @@ A point by an anchor, or a function by a fingerprint alone, is found only in the
 - An operand swapped for one instruction as a form of its own (today a `replace` site whose callback does the
   instruction's work with the host's operand: `anim.loop*`, `steer.rate*`).
 - The core's own entries for a new build by a tool: `Longshot.exe mod sites port` writes a mod's (signatures first,
-  then the last build's code grown into a longer signature); the core's anchored and fingerprinted sites still need a
-  person, and the fingerprints' tests are what such a tool would match.
+  then the last build's code grown into a longer signature); `scripts/sites_port.py`
+  ([A new game build](#a-new-game-build)) writes the core's by those routes and the ones a row's own keys make
+  possible, but the rows it cannot settle are named for a person, and the fingerprints' tests are what a stricter pass
+  would match.
 
 ## What is done another way, and why
 
