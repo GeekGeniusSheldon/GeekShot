@@ -85,8 +85,22 @@ pub enum Test {
     Not(Box<Test>),
     /// "A/B": one thing kept in two fields (seen from two maps), either one is enough.
     Any(Vec<Test>),
+    /// "count N A,B…": at least N of these (the Nth of things alike, done in any order: a Big Poe).
+    Count(u32, Vec<Test>),
     /// A test the catalogue cannot write.
     Never,
+}
+
+impl Test {
+    /// Every test in it, under a `not`, a `/` and a `count` too, is of a kind the catalogue writes (none is `Never`).
+    fn known(&self) -> bool {
+        match self {
+            Test::Never => false,
+            Test::Not(t) => t.known(),
+            Test::Any(v) | Test::Count(_, v) => v.iter().all(Test::known),
+            _ => true,
+        }
+    }
 }
 
 /// One thing to do.
@@ -332,6 +346,20 @@ impl Catalogue {
                         needs.push(all);
                         needs_text.push(all_text);
                     }
+                    // the effects that read a test or a list: read here, so a wrong one fails the catalogue, not a mark
+                    for op in col[8].split(';').map(str::trim) {
+                        match op.split_once(' ').unwrap_or((op, "")) {
+                            ("need", t) => {
+                                if !read_test(t).map_err(at)?.known() {
+                                    return Err(at(Error(format!("{op:?}: a test of no kind it knows"))));
+                                }
+                            }
+                            ("tally", t) => {
+                                read_tally(t).map_err(at)?;
+                            }
+                            _ => {}
+                        }
+                    }
                     let chapter: usize = number(col.get(1)).map_err(at)?;
                     if chapter >= c.chapters {
                         return Err(at(Error(format!("chapter {chapter} is not one of the #chapter lines"))));
@@ -399,17 +427,21 @@ fn reads(t: &Test, hashes: &mut HashSet<u32>, keys: &mut HashSet<u64>) {
             keys.insert(*k);
         }
         Test::Not(t) => reads(t, hashes, keys),
-        Test::Any(v) => v.iter().for_each(|t| reads(t, hashes, keys)),
+        Test::Any(v) | Test::Count(_, v) => v.iter().for_each(|t| reads(t, hashes, keys)),
         Test::Never => {}
     }
 }
 
 /// The placement ids a line's test (its text) reads, where a map has them: `key K`, `gs K` (K and K + 2), a chest's
-/// `IsTreasureBoxOpen.<id>` and a bean soil's `IsPlantedMagicBean_SmallFarm.<id>`; a test under `not` is no place of
-/// the line's.
+/// `IsTreasureBoxOpen.<id>`, a bean soil's `IsPlantedMagicBean_SmallFarm.<id>`, and those of the tests a `count` counts;
+/// a test under `not` is no place of the line's.
 fn placements_of(test: &str) -> Vec<u64> {
     let mut out = vec![];
     for t in test.split('/').filter(|t| !t.starts_with("not ")) {
+        if let Some(counted) = t.strip_prefix("count ") {
+            out.extend(counted.split_once(' ').map_or("", |c| c.1).split(',').map(str::trim).flat_map(placements_of));
+            continue;
+        }
         let w: Vec<&str> = t.split(' ').collect();
         // (0: a reference the player's game did not have, [`resolve`])
         let id = |s: Option<&&str>| s.and_then(|s| s.parse::<u64>().ok()).filter(|&k| k != 0);
@@ -609,8 +641,9 @@ fn number<T: std::str::FromStr>(t: Option<&&str>) -> Result<T> {
     t.and_then(|s| s.parse().ok()).ok_or_else(|| Error(format!("a number was expected: {t:?}")))
 }
 
-/// "bool F D", "enum F D END", "min F D N", "oneof F D V…", "gs ID", "key ID", "not TEST", "TEST/TEST" (either);
-/// anything else is never done. F, D, END and V are names or numbers.
+/// "bool F D", "enum F D END", "min F D N", "oneof F D V…", "gs ID", "key ID", "not TEST", "TEST/TEST" (either),
+/// "count N TEST,TEST…" (at least N of them, N from 1 to their number; its tests of the kinds above, without `/` and
+/// no `count`, else refused); anything else is never done. F, D, END and V are names or numbers.
 fn read_test(text: &str) -> Result<Test> {
     if let Some(rest) = text.strip_prefix("not ") {
         return Ok(Test::Not(Box::new(read_test(rest)?)));
@@ -627,8 +660,45 @@ fn read_test(text: &str) -> Result<Test> {
         "gs" => Test::GoldSkulltula(number(t.get(1))?),
         "key" => Test::Key(number(t.get(1))?),
         "oneof" => Test::OneOf(v(1)?, v(2)?, t.iter().skip(3).map(|x| value(x)).collect::<Result<_>>()?),
+        "count" => {
+            let n: u32 = number(t.get(1))?;
+            let counted: Vec<&str> = text.splitn(3, ' ').nth(2).unwrap_or("").split(',').map(str::trim).collect();
+            if n == 0 || n as usize > counted.len() {
+                return fail(format!("{text:?}: a count is of 1 to as many as its tests ({})", counted.len()));
+            }
+            Test::Count(n, counted.into_iter().map(read_counted).collect::<Result<_>>()?)
+        }
+        // (a "," only lists a count's tests: here, a "/" cut a count's list short)
+        _ if text.contains(',') => return fail(format!("{text:?}: a \",\" outside a count (its tests take no \"/\")")),
         _ => Test::Never,
     })
+}
+
+/// One of a `count`'s tests: a test of a known kind (`not` before it or not), without `/` and not a `count`; any other
+/// is refused, where a line's own test would be never done.
+fn read_counted(item: &str) -> Result<Test> {
+    let mut kind = item;
+    while let Some(rest) = kind.strip_prefix("not ") {
+        kind = rest;
+    }
+    match kind.split(' ').next().unwrap_or("") {
+        _ if item.is_empty() => fail("a count's test is empty"),
+        _ if item.contains('/') => fail(format!("{item:?}: a count's tests take no \"/\"")),
+        "count" => fail(format!("{item:?}: a count within a count")),
+        "bool" | "enum" | "min" | "oneof" | "gs" | "key" => read_test(item),
+        other => fail(format!("{item:?}: {other:?} is no test a count can count")),
+    }
+}
+
+/// A `tally N F1,F2…` effect's N and flags: N from 1 to as many as the flags, each a name or a number.
+fn read_tally(args: &str) -> Result<(usize, Vec<u32>)> {
+    let a: Vec<&str> = args.split(' ').collect();
+    let flags: Vec<u32> = a.get(1).copied().unwrap_or("").split(',').map(value).collect::<Result<_>>()?;
+    let n: usize = number(a.first())?;
+    if a.len() != 2 || n == 0 || n > flags.len() {
+        return fail(format!("\"tally {args}\": tally N F1,F2… (N from 1 to as many as the flags)"));
+    }
+    Ok((n, flags))
 }
 
 /// What a progress.sav holds: the table's values by hash, and the 64-bit keys that are set.
@@ -755,6 +825,7 @@ pub fn check(t: &Test, s: &Save) -> bool {
         Test::Key(k) => s.keys.contains(k),
         Test::Not(t) => !check(t, s),
         Test::Any(v) => v.iter().any(|t| check(t, s)),
+        Test::Count(n, v) => v.iter().filter(|t| check(t, s)).count() >= *n as usize,
         Test::Never => false,
     }
 }
@@ -770,7 +841,10 @@ pub fn check(t: &Test, s: &Save) -> bool {
 /// held); `fill S CAP`; `piece P L M` (a Piece of Heart: four make a heart); `container L M`; `heal L M`;
 /// `bottle OK1:ITEM1,… EMPTY FULL` (the first empty bottle filled); `newbottle OK1:ITEM1,… HELD CONTENT` (a bottle
 /// given: the first slot not held takes it with CONTENT, HELD grows by one); `upgrade F1&G1,F2&G2,…` (the level after
-/// the largest held, by its first flag, gets each of its flags set). Flags and values are names or numbers.
+/// the largest held, by its first flag, gets each of its flags set); `need TEST` (refused unless the save meets TEST
+/// as it was before the mark: an order the catalogue keeps on its marks, where the game keeps none, a line's needs
+/// staying the game's); `tally N F1,F2,…` (the first flags of the list not set yet set to 1, in its order, until N of
+/// them are set: none when N are; the Nth of things alike, done in any order). Flags and values are names or numbers.
 pub fn complete(d: &[u8], item: &Item) -> Result<Vec<u8>> {
     let Some(s) = Save::read(d) else { return fail("the save cannot be read") };
     if item.done(&s) {
@@ -837,6 +911,25 @@ pub fn complete(d: &[u8], item: &Item) -> Result<Vec<u8>> {
                 };
             }
             _ if !active => {}
+            "need" => {
+                if !check(&read_test(op.strip_prefix("need ").unwrap_or(""))?, &s) {
+                    return fail("the line before this one is not done yet: mark it first");
+                }
+            }
+            "tally" => {
+                // the flags first in the list that are not set yet, set to 1 until N of the list are (none when N are)
+                let (n, flags) = read_tally(op.strip_prefix("tally ").unwrap_or(""))?;
+                let mut held = flags.iter().filter(|&&f| get(&out, f) != 0).count();
+                for &f in &flags {
+                    if held >= n {
+                        break;
+                    }
+                    if get(&out, f) == 0 {
+                        set(&mut out, f, 1)?;
+                        held += 1;
+                    }
+                }
+            }
             "set" => set(&mut out, arg(&a, 1)?, arg(&a, 2)?)?,
             "step" => {
                 let (h, v, o) = (arg(&a, 1)?, arg(&a, 2)?, order(&a, 3)?);

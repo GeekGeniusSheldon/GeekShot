@@ -690,3 +690,299 @@ fn the_lab_roofs_scarecrow_way_takes_the_longshot() {
     assert_eq!(state(&[(master, 1), (long, 1)]), State::Locked, "the Longshot without the song");
     assert_eq!(state(&[(master, 1), (planted, 1)]), State::Available, "the bean planted");
 }
+
+#[test]
+fn a_count_test_is_done_by_at_least_that_many_of_its_tests() {
+    let l = line("count 2 bool 1 0,bool 2 0,bool 3 0", "", "");
+    let with = |flags: &[(u32, u32)]| Save::read(&save(flags, &[], &[])).unwrap();
+    assert!(!l.done(&with(&[(1, 0), (2, 1), (3, 0)])), "one of three");
+    assert!(l.done(&with(&[(1, 1), (2, 0), (3, 1)])), "two of three, any two");
+    assert!(l.done(&with(&[(1, 1), (2, 1), (3, 1)])), "all three");
+    assert!(line("min 4 0 5/count 1 bool 1 0,bool 2 0", "", "").done(&with(&[(1, 0), (2, 1), (4, 0)])), "either");
+    assert_eq!(line("count 1 key 7,gs 100", "", "").placements, [7, 100, 102], "the places it counts");
+    assert_eq!(line("count 1 bool 1 0, key 7", "", "").placements, [7], "a place after \", \"");
+    assert_eq!(line("count 1 bool 1 0, not key 7", "", "").placements, [0u64; 0], "no place under a not");
+    let c = Catalogue::read("#chapter\t0\nchest.field.a\t0\tField\tField\tchest\titem\tcount 1 bool 1 0,key 7\t\t\n")
+        .unwrap();
+    assert_eq!((c.hashes.as_slice(), c.keys.as_slice()), (&[1u32][..], &[7u64][..]), "what a live reader reads");
+}
+
+#[test]
+fn a_need_effect_refuses_a_mark_until_its_test_holds() {
+    let (flag, before) = (1, 2);
+    let l = line(&format!("bool {flag} 0"), "", &format!("need bool {before} 0 ; set {flag} 1"));
+    let refused = complete(&save(&[(flag, 0), (before, 0)], &[], &[]), &l);
+    assert!(refused.as_ref().is_err_and(|e| e.to_string().contains("mark it first")), "{:?}", refused.err());
+    let done = complete(&save(&[(flag, 0), (before, 1)], &[], &[]), &l);
+    assert!(done.as_ref().is_ok_and(|d| l.done(&Save::read(d).unwrap())), "{:?}", done.err());
+}
+
+/// The ten Big Poe lines, in order.
+fn big_poes() -> Vec<Item> {
+    let mut items = shipped().items;
+    (1..=10)
+        .map(|n| items.remove(items.iter().position(|i| i.id == format!("poe.hyrule_field.big_poe_{n}")).unwrap()))
+        .collect()
+}
+
+/// A save that meets the Big Poes' needs (an adult with the Fairy Bow, Epona, the Master Sword) with `points` from the
+/// Poe Collector, the `HyruleField_Defeat_BigPoe_*` flags `marked` set (all ten in the save, the others 0), a bottle
+/// held for each of `bottles` (its content: `Empty`, `BigPoe`), and the Poe Collector's quest not begun.
+fn poe_save(points: u32, marked: &[u32], bottles: &[&str]) -> Vec<u8> {
+    let mut flags: Vec<(u32, u32)> = (1..=10)
+        .map(|n| (value(&format!("HyruleField_Defeat_BigPoe_{n:02}")).unwrap(), u32::from(marked.contains(&n))))
+        .collect();
+    for (f, v) in [
+        ("IsGet.Weapon_Range_Bow", 1),
+        ("IsGet.Item_Bottle", 1),
+        ("IsGet.Weapon_Sword_Master", 1),
+        ("IsVisitLocation.HyruleField", 0),
+        ("GhostShop_CouponNum", points),
+        ("HaveTalked_Special.Npc_Hylia_048_BottleShop_Talk_Event5", 0),
+        ("HaveTalked_Special.Npc_Hylia_048_BottleShop_Talk_Event181", 0),
+    ] {
+        flags.push((value(f).unwrap(), v));
+    }
+    for (i, x) in "ABCD".chars().enumerate() {
+        let slot = |m: &str| value(&format!("PlayerStatus.AssignableItem.BottleInfo.Bottle{x}.{m}")).unwrap();
+        let held = bottles.get(i);
+        flags.push((slot("IsValid"), u32::from(held.is_some())));
+        flags.push((slot("BottleItem"), held.map_or(0, |b| hash(b.as_bytes()))));
+    }
+    let quests = [
+        (value("Step_Get_Epona").unwrap(), value("Complete").unwrap()),
+        (value("Step_SubEvent_GhostShop").unwrap(), value("NotReady").unwrap()),
+    ];
+    save(&flags, &quests, &[])
+}
+
+/// The Big Poe lines done in a save, by their number.
+fn poes_done(d: &[u8]) -> Vec<u32> {
+    let s = Save::read(d).unwrap();
+    (1..).zip(big_poes()).filter(|(_, p)| p.done(&s)).map(|(n, _)| n).collect()
+}
+
+/// A save's bottles' contents, A to D.
+fn bottles(d: &[u8]) -> Vec<u32> {
+    let s = Save::read(d).unwrap();
+    "ABCD"
+        .chars()
+        .map(|x| s.values[&value(&format!("PlayerStatus.AssignableItem.BottleInfo.Bottle{x}.BottleItem")).unwrap()])
+        .collect()
+}
+
+/// The save after the game's own sale of a Big Poe to the Poe Collector: 100 points more, its bottle emptied.
+fn sell(d: &[u8]) -> Vec<u8> {
+    let mut v = Save::read(d).unwrap().values;
+    *v.get_mut(&value("GhostShop_CouponNum").unwrap()).unwrap() += 100;
+    let bottle = "ABCD"
+        .chars()
+        .map(|x| value(&format!("PlayerStatus.AssignableItem.BottleInfo.Bottle{x}.BottleItem")).unwrap())
+        .find(|b| v[b] == hash(b"BigPoe"))
+        .expect("a Big Poe to sell");
+    v.insert(bottle, hash(b"Empty"));
+    save(&v.into_iter().collect::<Vec<_>>(), &[], &[])
+}
+
+/// The game records a Big Poe only when it is sold: 100 points with the Poe Collector (`GhostShop_CouponNum`); it never
+/// sets `HyruleField_Defeat_BigPoe_*`, which only a mark sets (#3912: 1000 points on a save with all ten sold, 100 with
+/// one, those flags 0 in both). The ten lines are "the Nth Big Poe": the points don't say which poe was sold, nor a
+/// flag which line marked it, so Big Poe N is done once N are sold or N flags are set, whichever counts more.
+#[test]
+fn a_big_poe_is_done_once_that_many_are_sold_or_marked() {
+    let first = |k: u32| (1..=k.min(10)).collect::<Vec<u32>>();
+    for k in 0..=10u32 {
+        assert_eq!(poes_done(&poe_save(100 * k, &[], &[])), first(k), "{k} sold");
+        assert_eq!(
+            poes_done(&poe_save((100 * k).saturating_sub(1), &[], &[])),
+            first(k.saturating_sub(1)),
+            "{k} sold, a point short"
+        );
+        let marked: Vec<u32> = (1..=k).collect();
+        assert_eq!(poes_done(&poe_save(0, &marked, &[])), first(k), "{k} marked");
+        assert_eq!(poes_done(&poe_save(100 * k, &marked, &[])), first(k), "{k} marked and sold");
+    }
+    for points in [1200, 65535] {
+        assert_eq!(poes_done(&poe_save(points, &[], &[])), first(10), "{points} points");
+    }
+    // older saves, marked out of order by line: their flags count, the points too, never both added
+    assert_eq!(poes_done(&poe_save(100, &[3], &[])), [1], "the third marked, then sold");
+    assert_eq!(poes_done(&poe_save(0, &[3], &[])), [1], "the third marked");
+    assert_eq!(poes_done(&poe_save(300, &[2, 5], &[])), [1, 2, 3], "two marked, three sold");
+}
+
+/// An adult who can catch a Big Poe can catch the next before selling the first: each line is available in the game
+/// (its needs the game's), whatever the Poe Collector has bought. The mark keeps the order the lines count in: Big Poe
+/// N is marked once Big Poe N - 1 is done, and a mark refused changes nothing.
+#[test]
+fn every_big_poe_is_available_and_marked_in_order() {
+    let poes = big_poes();
+    for points in [0, 100] {
+        let s = Save::read(&poe_save(points, &[], &["Empty"])).unwrap();
+        for (n, p) in (1..).zip(&poes).skip(points as usize / 100) {
+            assert_eq!(p.state(&s), State::Available, "Big Poe {n} at {points} points");
+        }
+    }
+    let d = poe_save(0, &[], &["Empty", "Empty", "Empty"]);
+    let refused = complete(&d, &poes[2]);
+    assert!(
+        refused.as_ref().is_err_and(|e| e.to_string().contains("mark it first")),
+        "Big Poe 3 first: {:?}",
+        refused.ok().map(|d| poes_done(&d))
+    );
+    assert_eq!(poes_done(&d), [0u32; 0], "nothing written");
+    // in order: each mark the next, none past it, and one more done each time
+    let mut d = d;
+    for n in 1..=10usize {
+        for (m, p) in (1..).zip(&poes) {
+            assert_eq!(complete(&d, p).is_ok(), m == n, "Big Poe {m} with {} done", n - 1);
+        }
+        d = complete(&d, &poes[n - 1]).unwrap();
+        assert_eq!(poes_done(&d), (1..=n as u32).collect::<Vec<_>>(), "Big Poe {n} marked");
+    }
+}
+
+/// A Big Poe marked after one sold (#3912, the review's F4): the mark bottles it and leaves the points alone, both read
+/// done; the game's sale then empties the bottle for 100 points more, and the two are still two.
+#[test]
+fn a_big_poe_marked_after_one_sold_bottles_it_and_its_sale_counts_once() {
+    let points = |d: &[u8]| Save::read(d).unwrap().values[&value("GhostShop_CouponNum").unwrap()];
+    let d = complete(&poe_save(100, &[], &["Empty"]), &big_poes()[1]).unwrap();
+    assert_eq!(bottles(&d)[0], hash(b"BigPoe"), "the Big Poe bottled");
+    assert_eq!(points(&d), 100, "the points are the sale's");
+    assert_eq!(poes_done(&d), [1, 2]);
+    let sold = sell(&d);
+    assert_eq!((points(&sold), bottles(&sold)[0]), (200, hash(b"Empty")));
+    assert_eq!(poes_done(&sold), [1, 2], "the sale of a poe marked");
+    // two sold, the third marked: the flags of the first three set, three done, and three once it is sold
+    let d = complete(&poe_save(200, &[], &["Empty"]), &big_poes()[2]).unwrap();
+    let s = Save::read(&d).unwrap();
+    let flags: Vec<u32> =
+        (1..=10).map(|n| s.values[&value(&format!("HyruleField_Defeat_BigPoe_{n:02}")).unwrap()]).collect();
+    assert_eq!(flags, [1, 1, 1, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!((points(&d), poes_done(&d)), (200, vec![1, 2, 3]));
+    assert_eq!(poes_done(&sell(&d)), [1, 2, 3]);
+}
+
+/// Marking a Big Poe done bottles one, as catching it does, and reads back done: the sale and what it gives (the points,
+/// rupees, the Poe Collector's steps, his bottle at 500 points) stay the game's, done when the player sells it.
+#[test]
+fn marking_a_big_poe_done_bottles_one_and_leaves_the_sale_to_the_game() {
+    let poes = big_poes();
+    for n in 1..=10u32 {
+        let d = complete(&poe_save(100 * (n - 1), &[], &["Fairy", "Empty"]), &poes[n as usize - 1]).unwrap();
+        assert_eq!(bottles(&d), [hash(b"Fairy"), hash(b"BigPoe"), 0, 0], "Big Poe {n}");
+        assert_eq!(
+            Save::read(&d).unwrap().values[&value("GhostShop_CouponNum").unwrap()],
+            100 * (n - 1),
+            "Big Poe {n}"
+        );
+    }
+}
+
+/// Marking the Poe Collector's quest moves his steps on and gives no points (#3912, the review's F2): the points are
+/// the Big Poes sold, and 100 with none sold would read Big Poe 1 done.
+#[test]
+fn marking_the_poe_collector_gives_no_points() {
+    let item = shipped().items.into_iter().find(|i| i.id == "quest.market.the_poe_collector").unwrap();
+    let d = complete(&poe_save(0, &[], &["Empty"]), &item).unwrap();
+    assert!(item.done(&Save::read(&d).unwrap()));
+    assert_eq!(Save::read(&d).unwrap().values[&value("GhostShop_CouponNum").unwrap()], 0);
+    assert_eq!(poes_done(&d), [0u32; 0], "no Big Poe done");
+}
+
+/// A `tally N F1,F2,…` effect sets the first flags of its list that are not set yet, in its order, until N of them are:
+/// none when N are already, and a flag it must set that the save lacks refuses the mark, as `set` does.
+#[test]
+fn a_tally_effect_sets_the_first_unset_flags_until_that_many_are_set() {
+    let flags = |d: &[u8]| {
+        let s = Save::read(d).unwrap();
+        (1..=4).map(|f| s.values.get(&f).copied()).collect::<Vec<_>>()
+    };
+    let l = line("count 3 bool 1 0,bool 2 0,bool 3 0,bool 4 0", "", "tally 3 1,2,3,4");
+    let d = complete(&save(&[(1, 0), (2, 1), (3, 0), (4, 0)], &[], &[]), &l).map_err(|e| e.to_string());
+    assert_eq!(d.map(|d| flags(&d)), Ok(vec![Some(1), Some(1), Some(1), Some(0)]), "the first two not set, set");
+    let l = line("bool 9 0", "", "tally 2 1,2,3 ; set 9 1");
+    let d = complete(&save(&[(1, 1), (2, 0), (3, 1), (9, 0)], &[], &[]), &l).map_err(|e| e.to_string());
+    assert_eq!(d.map(|d| flags(&d)), Ok(vec![Some(1), Some(0), Some(1), None]), "two set already: none");
+    let l = line("bool 9 0", "", "tally 2 1,2,3 ; set 9 1");
+    let refused = complete(&save(&[(1, 0), (3, 0), (9, 0)], &[], &[]), &l);
+    assert!(refused.as_ref().is_err_and(|e| e.to_string().contains("no value")), "{:?}", refused.map(|d| flags(&d)));
+}
+
+/// A `count` that cannot mean what it says does not read (#3912's review): a wrong N, an empty test, a test of no kind
+/// (a line's own test would be never done), a count within a count, a `/` in one of its tests.
+#[test]
+fn a_count_test_that_cannot_be_read_is_refused() {
+    for bad in [
+        "count 0 bool 1 0,bool 2 0",
+        "count 3 bool 1 0,bool 2 0",
+        "count 1 bool 1 0,,bool 2 0",
+        "count 1 bool 1 0,",
+        "count 1 ",
+        "count 1 bool 1 0,nothing 2 0",
+        "count 1 bool 1 0,count 1 bool 2 0",
+        "count 1 bool 1 0,not count 1 bool 2 0",
+        "count 2 bool 1 0/bool 2 0,bool 3 0",
+        "min 4 0 5/count 2 bool 1 0/bool 2 0,bool 3 0",
+    ] {
+        assert!(read_test(bad).is_err(), "{bad:?} read as {:?}", read_test(bad));
+    }
+    let spaced = line("count 2 bool 1 0 , not bool 2 0,key 7", "", "");
+    assert!(spaced.done(&Save::read(&save(&[(1, 1), (2, 0)], &[], &[])).unwrap()), "its tests trimmed");
+}
+
+/// A `need` or a `tally` effect that cannot be read fails the catalogue as it loads, not the mark: a `need` with a test
+/// of no kind it knows anywhere in it, under a `not` or beside a `/` too.
+#[test]
+fn a_need_or_tally_effect_that_cannot_be_read_fails_the_catalogue() {
+    let read = |effects: &str| {
+        Catalogue::read(&format!("#chapter\t0\nchest.field.l\t0\tField\tField\tchest\titem\tbool 1 0\t\t{effects}\n"))
+    };
+    for bad in [
+        "need count 0 bool 2 0 ; set 1 1",
+        "need nothing 2 0 ; set 1 1",
+        "need ; set 1 1",
+        "need not nothing 2 0 ; set 1 1",
+        "need not not nothing 2 0 ; set 1 1",
+        "need bool 2 0/nothing 3 0 ; set 1 1",
+        "need nothing 2 0/not bool 3 0 ; set 1 1",
+        "tally 0 1,2 ; set 1 1",
+        "tally 3 1,2",
+        "tally 1 1,,2",
+        "tally 1",
+        "tally x 1,2",
+        "tally 1 1,2 3",
+    ] {
+        assert!(read(bad).is_err(), "{bad:?} read");
+    }
+    assert!(read("need bool 2 0 ; tally 2 1,2,3").is_ok());
+    assert!(read("need not bool 2 0/bool 3 0 ; set 1 1").is_ok(), "a known test under not and /");
+}
+
+/// The `HyruleField_Defeat_BigPoe_*` flags of a save, 01 to 10.
+fn poe_flags(d: &[u8]) -> Vec<u32> {
+    let s = Save::read(d).unwrap();
+    (1..=10).map(|n| s.values[&value(&format!("HyruleField_Defeat_BigPoe_{n:02}")).unwrap()]).collect()
+}
+
+/// An older save marked out of order by line (#3912's review): its sparse flags count as many as they are, and the next
+/// mark sets one flag more, the first not set, so it reads one more done, never the flags' line numbers.
+#[test]
+fn a_big_poe_marked_over_sparse_flags_counts_one_more() {
+    let poes = big_poes();
+    let mark = |d: Vec<u8>, n: usize| complete(&d, &poes[n - 1]).map(|d| (poes_done(&d), poe_flags(&d)));
+    let three = poe_save(0, &[5, 7, 9], &["Empty"]);
+    assert_eq!(poes_done(&three), [1, 2, 3], "three flags, out of order");
+    assert_eq!(
+        mark(three, 4).map_err(|e| e.to_string()),
+        Ok((vec![1, 2, 3, 4], vec![1, 0, 0, 0, 1, 0, 1, 0, 1, 0])),
+        "Big Poe 4 marked: flag 01 set, and no more"
+    );
+    // the third marked by an older Longshot, then sold: one done; Big Poe 2 marked makes two
+    assert_eq!(
+        mark(poe_save(100, &[3], &["Empty"]), 2).map_err(|e| e.to_string()),
+        Ok((vec![1, 2], vec![1, 0, 1, 0, 0, 0, 0, 0, 0, 0])),
+        "Big Poe 2 over the third's flag and 100 points"
+    );
+}

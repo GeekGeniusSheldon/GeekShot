@@ -35,13 +35,20 @@ rank in the game only. The tests resolve against made-up ids
   - `place`: where the catalogue lists it (an area key, `Story` or `SideQuests`); `area`: the map it happens in.
   - `kind`: `story`, `quest`, `minigame`, `trade`, `chest`, `heart`, `fairy`, `bean`, `poe` or `skulltula`;
     `reward`: `item`, `heart`, `skulltula`, `fairy`, `rupees`, `dungeon`, `upgrade` or `other`.
-  - `test`: how a save tells the line is done. `bool F D`, `enum F D END`, `min F D N`, `oneof F D V…`, `gs ID` (a
-    Gold Skulltula: its key or the key + 2), `key ID`, `not TEST`, `TEST/TEST` (either). F, D, END, N and V are names,
-    read as their MurmurHash3 (x86, 32 bits, seed 0, as the game hashes its names), or numbers (digits only); a flag
-    the save lacks reads as its default D.
+  - `test`: how a save tells the line is done. `bool F D`, `enum F D END`, `min F D N`, `oneof F D V…`, `gs ID` (a Gold
+    Skulltula: its key or the key + 2), `key ID`, `not TEST`, `TEST/TEST` (either), `count N TEST,TEST…` (at least N of
+    them, N from 1 to their number: the Nth of things alike, done in any order; its tests are of the kinds before it,
+    with no `/` and no `count` in them, else the catalogue does not read). F, D, END, N and V are names, read as
+    their MurmurHash3 (x86, 32 bits, seed 0, as the game hashes its names), or numbers (digits only); a flag the save
+    lacks reads as its default D.
   - `needs`: what it takes: `path|path` (one is enough), a path `requirement;requirement` (all needed), a requirement
     `test/test` (either). Empty: nothing.
-  - `effects`: what the game writes when it is done (`complete`, the launcher's mark).
+  - `effects`: what the game writes when it is done (`complete`, the launcher's mark); `need TEST` among them refuses
+    the mark until the save meets TEST, an order the marks keep where the game keeps none (the Big Poes, the Nth
+    marked after the one before). It goes before any `from` in the line's effects: a `from` gates the ones after it,
+    `need` too. `tally N F1,F2,…` sets to 1 the first flags of the list not set yet, in its order, until N of them are
+    (none when N are already), so the Nth marked never counts more than N. A wrong `need` (a test of no kind it
+    knows anywhere in it, under a `not` or beside a `/` too) or `tally` fails the catalogue, not the mark.
 
 ## `strings/<language>.json`
 

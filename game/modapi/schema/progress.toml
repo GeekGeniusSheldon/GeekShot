@@ -43,12 +43,12 @@ since = "0.1"
 permission = "none"
 contexts = ["mod"]
 doc = """Each line's test and effects, in `catalogue()`'s order, the same for the whole run: `{ id, test, effects }`, \
-apart from `catalogue()` because their text is large (about 400 KB). `test`: how a save tells the line is done, as \
-the catalogue writes it (`bool F D`, `enum F D END`, `min F D N`, `oneof F D V...`, `gs ID`, `key ID`, \
-`not TEST`, `TEST/TEST`: the crate progress' README). `effects`: what the game writes when the line is done, as \
-the catalogue writes it, operations separated by `;` (`set IsGet.Obj_Heart_Piece 1`); empty when not known. For a \
-tool that checks or edits a save line by line. Placements are written as their ids in the player's game (decimal: \
-`key 1234`, `IsTreasureBoxOpen.1234`), resolved as for `catalogue()`, whose promise this settles with."""
+apart from `catalogue()` because their text is large (about 400 KB). `test`: how a save tells the line is done, as the \
+catalogue writes it (`bool F D`, `enum F D END`, `min F D N`, `oneof F D V...`, `gs ID`, `key ID`, `not TEST`, \
+`TEST/TEST`, `count N TEST,TEST...`: the crate progress' README). `effects`: what the game writes when the line is \
+done, as the catalogue writes it, operations separated by `;` (`set IsGet.Obj_Heart_Piece 1`); empty when not known. \
+For a tool that checks or edits a save line by line. Placements are written as their ids in the player's game \
+(decimal: `key 1234`, `IsTreasureBoxOpen.1234`), resolved as for `catalogue()`, whose promise this settles with."""
 returns = { type = "value", async = true, doc = "A record per line." }
 ts = "details(): Promise<{ id: string; test: string; effects: string }[]>"
 
