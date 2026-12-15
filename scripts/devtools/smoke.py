@@ -3,7 +3,7 @@ headless, from a repository save, with the title skipped: it waits until the gam
 Insert menu, takes a screenshot and quits. It says PASS or FAIL with why, and keeps what it saw. The check every change
 the game runs gets before its pull request, in one command instead of a script of your own.
 
-    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--dry-run]
+    dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset] [--dry-run]
 
 What it checks (each a FAIL when it does not hold):
   - the game starts and its bridge answers;
@@ -11,8 +11,18 @@ What it checks (each a FAIL when it does not hold):
   - it presents --frames frames in play (900, 15 s at 60 fps) and is still in play then, not stalled;
   - Insert opens the menu (the status's overlays.menu_open), and the menu system mod hosts its page;
   - its log has no FATAL line, no unhandled exception and no system mod that did not start.
+With --headset (Linux) the run has the VR Headset row on and the fake OpenXR runtime as its headset (dev.py fake-headset,
+docs/dev/reference/fake-headset.md), and it also checks, once in play, that:
+  - the game reached the runtime, its session got to FOCUSED and frames were ended, and the runtime refused no call;
+  - the controllers were bound and the presses the runtime made (the right controller's A and trigger, the left stick
+    up) reached the game as its pad: the run's input recording has them on controller No.1;
+  - a dump of each eye, taken after the frames, was written and is right: the screen in it, the room round it black, the
+    game's picture on it (not black, not one flat colour), and both eyes the same screen.
+The headset's checks print as a report, a line each: ok, or FAIL with what was expected and what was seen.
 The run's folder is the development folder's runs/smoke/<time>/: status.json and status-menu.json (the bridge's replies),
-menu.png, the game's log. Exit status: 0 PASS, 1 FAIL, 2 the game did not start (or no runtime).
+menu.png, the game's log; with --headset also fake_xr.txt (the runtime's log), dump1-left.ppm and dump1-right.ppm (what
+each eye saw: game frames, they stay on your PC) and input.jsonl. Exit status: 0 PASS, 1 FAIL, 2 the game did not start
+(or no runtime).
 """
 import argparse
 import json
@@ -21,7 +31,7 @@ import re
 import shutil
 import time
 
-from . import build, common, gametests
+from . import build, common, fakeheadset, gametests, runset
 
 WHO = "dev.py smoke"
 # (a run's log lines that fail it whatever the bridge said: the host's FATAL, an unhandled exception, a system mod
@@ -34,12 +44,21 @@ def say(text, err=False):
     common.say(WHO, text, err)
 
 
-def plan_of(a):
+def plan_of(a, fake=None):
+    """The run's plan; fake: the fake headset's folder (a.headset: dev.py fake-headset's build)"""
     runtime = os.path.abspath(a.runtime or build.default_runtime())
-    folder = os.path.join(common.dev_path("runs"), "smoke", time.strftime("%Y%m%d-%H%M%S-") + os.path.basename(runtime))
+    # (absolute: the game resolves the paths the run hands it, its input file and dumps, from its own folder)
+    folder = os.path.abspath(os.path.join(common.dev_path("runs"), "smoke", time.strftime("%Y%m%d-%H%M%S-") + os.path.basename(runtime)))
+    headset = bool(getattr(a, "headset", False))
+    desc = a.desc or "smoke%s: %s, save %s" % (" with the fake headset" if headset else "", os.path.basename(runtime), a.save)
+    env = dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE, RX_VK_SHOT_MENU="1")
+    if headset:
+        env.update(fakeheadset.env_of(fake or os.path.join(fakeheadset.folder(), "<build>")))
+        env.update(LONGSHOT_SET=runset.joined(SKIP_TITLE, [fakeheadset.HEADSET_ON]), FAKE_XR_LOG=os.path.join(folder, "fake_xr.txt"),
+                   FAKE_XR_DUMP=folder, FAKE_XR_INPUT=os.path.join(folder, "fake_xr_input.txt"),
+                   HOS_INPUT_RECORD=os.path.join(folder, "input.jsonl"))
     return {"runtime": runtime, "folder": folder, "save": a.save, "frames": a.frames, "timeout": a.timeout,
-            "headless": not a.window, "desc": a.desc or "smoke: %s, save %s" % (os.path.basename(runtime), a.save),
-            "env": dict(gametests.COMMON_ENV, LONGSHOT_SET=SKIP_TITLE, RX_VK_SHOT_MENU="1")}
+            "headless": not a.window, "desc": desc, "env": env, "headset": headset}
 
 
 def bad_lines(log):
@@ -99,8 +118,14 @@ def run(plan):
                 say("%s: %s" % (cmd, e), err=True)
                 return None
         in_play = ask("wait", timeout=plan["timeout"], event="in_play") is not None
+        if in_play and plan["headset"]:   # (the fake's presses, from now: its input file, read at its next frame)
+            fake_input(plan, fakeheadset.INPUT)
+            ask("wait", timeout=30, event="present", frames=180)
         if in_play:
             frames = ask("wait", timeout=plan["frames"] / 10, event="present", frames=plan["frames"]) is not None
+            if plan["headset"]:   # (a dump of each eye, in play: past the fade into it)
+                fake_input(plan, fakeheadset.DUMP)
+                ask("wait", timeout=30, event="present", frames=30)
             play = ask("status")
             ask("menu_key", key="insert")
             ask("wait", timeout=30, event="present", frames=60)
@@ -121,15 +146,45 @@ def run(plan):
     if log and os.path.isfile(log):
         shutil.copyfile(log, os.path.join(plan["folder"], "longshot_log.txt"))
     fails = verdict(in_play, play, menu, bad_lines(log) if log else [], frames=frames, shot=shot)
+    if plan["headset"] and in_play:   # (the headset's checks, a line each, and where the pictures are)
+        failed = 0
+        for ok, what, detail in headset_report(plan["folder"]):
+            say("ok: %s" % what if ok else "FAIL: %s: %s" % (what, detail), err=not ok)
+            failed += not ok
+        say("the pictures: %s (dump1-left.ppm, dump1-right.ppm: game frames, they stay on this PC)" % plan["folder"])
+        if failed:
+            fails.append("%d of the headset's checks above" % failed)
     for f in fails:
         say("FAIL: " + f, err=True)
     if not fails:
-        say("PASS: in play from %s, %d frames, the menu opened (%s)" % (plan["save"], plan["frames"], plan["folder"]))
+        say("PASS: in play from %s, %d frames, the menu opened%s (%s)" % (
+            plan["save"], plan["frames"], "; the headset's session, frames, presses and dumps" if plan["headset"] else "",
+            plan["folder"]))
     return 1 if fails else 0
 
 
+def fake_input(plan, text):
+    """The fake headset's input file replaced whole (it reads a new one at its next frame)"""
+    path = plan["env"]["FAKE_XR_INPUT"]
+    with open(path + ".new", "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(path + ".new", path)
+
+
+def headset_report(folder):
+    """A --headset run's own checks, from what it left in its folder (fakeheadset.report): (passed, what, expected and seen)"""
+    def text(name):
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+    return fakeheadset.report(text("fake_xr.txt"), text("longshot_log.txt"), text("input.jsonl").splitlines(), folder)
+
+
 def cmd_smoke(a):
-    plan = plan_of(a)
+    fake = fakeheadset.build() if a.headset and not a.dry_run else None
+    plan = plan_of(a, fake)
     if a.dry_run:
         print("\n".join("%s: %s" % kv for kv in sorted(plan.items())))
         return 0
@@ -152,5 +207,7 @@ def add_commands(sub):
     p.add_argument("--timeout", type=int, default=300, help="seconds to reach play (default %(default)s)")
     p.add_argument("--desc", help="the queue job's description (default: the runtime and the save)")
     p.add_argument("--window", action="store_true", help="a window to watch (default: none, HOS_HEADLESS=1)")
+    p.add_argument("--headset", action="store_true", help="the VR Headset row on, the fake OpenXR runtime its headset, "
+                                                         "and its session, presses and dumps checked too (Linux)")
     p.add_argument("--dry-run", action="store_true", help="print the plan, run nothing")
     p.set_defaults(func=cmd_smoke)

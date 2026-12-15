@@ -46,7 +46,7 @@ COMMON_ENV = {"HOS_AUDIO_MUTE": "1", "HOS_WINDOW_NOACTIVATE": "1"}
 # HOS_NO_MODS would leave every mod tested out, HOS_HEADLESS defeat --window, an RX_ one change the renderer
 # unsaid. The development folder's and the queue's own (its settings, a job's marks) stay: the queue and this folder
 # need them)
-SWITCHES = ("HOS_", "RX_", "A64_", "GAME_", "LONGSHOT_")
+SWITCHES = ("HOS_", "RX_", "A64_", "GAME_", "LONGSHOT_", "FAKE_XR_")   # (FAKE_XR_: the fake headset's, a run sets its own)
 KEPT = ("LONGSHOT_DEV_", "LONGSHOT_QUEUE_", "LONGSHOT_JOB")
 # (the switches HOS_MOD_TESTS_OUT and the run folder's paths must fit: game/crates/longshot-game/src/mod_tests.rs OUT_MAX)
 OUT_MAX = 999

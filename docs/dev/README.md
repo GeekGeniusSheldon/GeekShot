@@ -31,7 +31,7 @@ How each part is implemented.
 | [The C–Rust line](reference/ffi.md) | `game/game.h` and host-sys's `ffi.rs`, each generated from the other side (`cargo run -p ffi-gen`) |
 
 Features: [crash window](reference/crash-window.md) · [fullscreen monitor](reference/fullscreen.md) ·
-[headset](reference/headset.md) ·
+[headset](reference/headset.md) and [the fake headset](reference/fake-headset.md) ·
 [input](reference/input.md) · [mods](reference/mods.md) · [mods' network engine](reference/net-engine.md) ·
 [the Insert menu's settings](reference/settings-declarations.md) ·
 [NFC tags](reference/nfc.md) · [the process sandbox](reference/sandbox.md) · [profiles](reference/profiles.md) · [mod packs](reference/mod-packs.md) ·

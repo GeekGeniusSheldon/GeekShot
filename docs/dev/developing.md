@@ -127,13 +127,17 @@ python -I scripts/dev.py packs warm ../base-main --run "<command that plays {run
 
 ### A smoke run
 
-`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window]` is the check every change the game runs gets before
+`dev.py smoke [--runtime DIR] [--save NAME] [--frames N] [--window] [--headset]` is the check every change the game runs gets before
 its pull request: one game run as a `shared` job of the queue, headless, from a repository save (`kokiri-start`) with
 the title skipped. It waits until the game is in play, lets it present `--frames` frames (900), opens the Insert menu,
 takes a screenshot and quits, then says PASS, or FAIL with why: no play, not playing or stalled after the frames, no menu
 or a menu without its page, a `FATAL:` line, an unhandled exception or a system mod that did not start in the log. The
 replies, `menu.png` and the log are in the development folder's `runs/smoke/<time>-<runtime>/`. Exit status 0 PASS, 1
 FAIL, 2 the game did not start.
+
+A change to the headset's code (`gpu/vk/vk_headset*`, `host/headset_pad.c`) also runs `dev.py smoke --headset` (Linux):
+the same run with the VR Headset row on and [the fake headset](reference/fake-headset.md), an OpenXR runtime with no
+headset, which also checks the session, its frames, the controllers' presses as the game's pad and a dump of each eye.
 
 ### Disk: what uses it and what goes
 
@@ -896,7 +900,8 @@ The same steps for people and agents. Forge commands are Tooling's `forge.py`
 |---|---|
 | `longshot-builder`, `longshot-builder dev` | The builder, and the lifter's own parts ([the build](reference/build.md)) |
 | `scripts/dev.py base`, `rt`, `builder`, `bases`, `game`, `vk`, `env` | Shared bases, runtimes and builds through the queue; `env` prints a player's build environment |
-| `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)) |
+| `scripts/dev.py smoke` | Does a runtime start and play: one headless run, PASS or FAIL ([a smoke run](#a-smoke-run)); `--headset` with the fake headset |
+| `scripts/dev.py fake-headset build`, `env` | The fake OpenXR runtime: the headset's code run with no headset, Linux ([the fake headset](reference/fake-headset.md)) |
 | `scripts/dev.py disk` | What the development data uses on the disk; `--prune` what is safe to remove ([disk](#disk-what-uses-it-and-what-goes)) |
 | `scripts/dev.py ab` | A switch or this checkout's change against main in the game, written up ([measure a change](#measure-a-change)) |
 | `scripts/dev.py game-tests` | A mod's own tests in the game's test mode, through the queue ([run the game for a test](#run-the-game-for-a-test)) |

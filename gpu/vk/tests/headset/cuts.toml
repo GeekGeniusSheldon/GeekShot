@@ -202,3 +202,348 @@ replace = [["    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n", ""]]
 [[headset_held.mutant]]
 name = "a slow runtime call said under the queue's lock"
 replace = [["        ns = named.ns();\n    }\n    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);", "        ns = named.ns();\n        if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);\n    }"]]
+
+# The fake OpenXR runtime, whole (fake_headset.cpp, fake_headset_vulkan.cpp): a development tool's one file
+[fake_openxr]
+source = "scripts/fake_headset/fake_openxr.cpp"
+whole = true
+
+[[fake_openxr.mutant]]
+name = "a switch it does not know taken"
+replace = [["if (!s) return why = name + \" is no switch", "if (!s) continue;\n        if (!s) return why = name + \" is no switch"]]
+
+[[fake_openxr.mutant]]
+name = "a frame's displayTime of 0 taken"
+replace = [["if (ei->displayTime <= 0) return why", "if (false) return why"]]
+
+[[fake_openxr.mutant]]
+name = "a frame begun with no xrWaitFrame"
+replace = [["if (s.begun == s.waited) return", "if (false) return"]]
+
+[[fake_openxr.mutant]]
+name = "a session begun before the app has READY"
+replace = [["if (s.seen != XR_SESSION_STATE_READY)", "if (s.state != XR_SESSION_STATE_READY)"]]
+
+[[fake_openxr.mutant]]
+name = "a Touch path of the other hand taken"
+replace = [["return hand ? in(kTouchRight) : in(kTouchLeft);", "return in(kTouchRight) || in(kTouchLeft);"]]
+
+[[fake_openxr.mutant]]
+name = "a press on the other hand"
+replace = [["const uint32_t b = p.bits[h];", "const uint32_t b = p.bits[1 - h];"]]
+
+[[fake_openxr.mutant]]
+name = "the actions read while the session is not focused"
+replace = [["const bool focused = s.state == XR_SESSION_STATE_FOCUSED;", "const bool focused = true;"]]
+
+[[fake_openxr.mutant]]
+name = "a layer's rect not held inside its swapchain"
+replace = [["(int64_t)r.offset.x + r.extent.width > c.w", "false"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's eyes not apart"
+replace = [["const XrPosef eye = compose(head_pose(s, c, ei->displayTime), eye_in_head(c, e));", "const XrPosef eye = head_pose(s, c, ei->displayTime);"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's eye given the other eye's view"
+replace = [["const auto& pv = ((const XrCompositionLayerProjection*)l)->views[e];", "const auto& pv = ((const XrCompositionLayerProjection*)l)->views[1 - e];"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's layer alpha ignored"
+replace = [["if (!(flags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT)) return", "if (true) return"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's quad drawn behind the eye too"
+replace = [["                    if (k <= 0) continue;\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "a dump's quad drawn from behind"
+replace = [["        if (l->type == XR_TYPE_COMPOSITION_LAYER_QUAD && from.z <= 0) continue;", ""]]
+
+[[fake_openxr.mutant]]
+name = "a binding drives an action it cannot"
+replace = [["h == hand && fits(act->second.type, kind_of(part, act->second.type)))", "h == hand)"]]
+
+[[fake_openxr.mutant]]
+name = "a release taken with no wait"
+replace = [["if (c.acquired.empty() || !c.waited) return", "if (c.acquired.empty()) return"]]
+
+[[fake_openxr.mutant]]
+name = "an acquire past the swapchain's images"
+replace = [["if (c.acquired.size() == c.images.size()) return", "if (false) return"]]
+
+[[fake_openxr.mutant]]
+name = "a recenter that does not move LOCAL"
+replace = [["s.local.push_back({at, {yaw_pitch(h.yaw, 0), h.at}});", "s.local.push_back({at, kIdentity});"]]
+
+[[fake_openxr.mutant]]
+name = "an inactive action told its last change"
+replace = [["st->lastChangeTime = a->active ? a->last : 0;\n    st->isActive = a->active;\n    return XR_SUCCESS;\n}\nXrResult XRAPI_CALL x_GetActionStateVector2f", "st->lastChangeTime = a->last;\n    st->isActive = a->active;\n    return XR_SUCCESS;\n}\nXrResult XRAPI_CALL x_GetActionStateVector2f"]]
+
+[[fake_openxr.mutant]]
+name = "a second xrWaitFrame not waiting for the frame before to be begun"
+replace = [["for (int waited_s = 1; s.waited > s.begun; waited_s++)", "for (int waited_s = 1; false; waited_s++)"]]
+
+[[fake_openxr.mutant]]
+name = "a dump reads the swapchain's first image, not the one released last"
+replace = [["VkImage shown_image(const Swapchain& c) { return c.images[(size_t)c.released].image; }", "VkImage shown_image(const Swapchain& c) { return c.images[0].image; }"]]
+
+[[fake_openxr.mutant]]
+name = "a hand takes its first keyframe before that keyframe's time"
+replace = [["if (!k.empty() && (double)(t - s.input.read_at) * 1e-9 >= k[0].t) {", "if (!k.empty()) {"]]
+
+[[fake_openxr.mutant]]
+name = "a session reads bindings suggested after its attach"
+replace = [["    auto it = s.bindings.find(s.profile);\n    if (it == s.bindings.end()) return out;", "    auto it = inst->suggested.find(s.profile);\n    if (it == inst->suggested.end()) return out;"]]
+
+[[fake_openxr.mutant]]
+name = "what pending GPU work names goes at once"
+replace = [["    const int i = newest_pending();\n    if (i < 0) {\n        for (const Image& im : it->second.images)", "    const int i = -1;\n    if (i < 0) {\n        for (const Image& im : it->second.images)"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's size not held to its budget"
+replace = [["const double k = std::sqrt(std::min(1.0, kDumpPixels / (dw * dh)));", "const double k = 1.0;"]]
+
+[[fake_openxr.mutant]]
+name = "an sRGB image taken as light, as a UNORM one"
+replace = [["return !srgb ? f : f <= 0.04045f", "return true ? f : f <= 0.04045f"]]
+
+[[fake_openxr.mutant]]
+name = "a waiting xrWaitFrame not told of the loss"
+replace = [["            if (e.state == XR_SESSION_STATE_LOSS_PENDING) wake_waiters();\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "a destroyed session's events left to the next"
+replace = [["        std::erase_if(inst->events, [&](const Event& e) { return e.session == h; });   // (its events go with it)\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "a static swapchain acquired again"
+replace = [["if (c.fixed && c.acquired_once) return", "if (false) return"]]
+
+[[fake_openxr.mutant]]
+name = "action set priority ignored"
+replace = [["if (inst->sets.at(a.set).priority < top[{x, input_source(part)}]) {", "if (false) {"]]
+
+[[fake_openxr.mutant]]
+name = "an action space with no subaction path takes the left hand"
+replace = [["const int hand = sp.sub ? hand_of(sp.sub) : per[0].active ? 0 : per[1].active ? 1 : -1;", "const int hand = sp.sub ? hand_of(sp.sub) : 0;"]]
+
+[[fake_openxr.mutant]]
+name = "xrWaitFrame not pacing"
+replace = [["    if (sleep_to > t) std::this_thread::sleep_for(std::chrono::nanoseconds(sleep_to - t));\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "an eye size with a sign taken"
+replace = [["return !n.empty() && n.size() <= 4 && n.find_first_not_of(\"0123456789\") == std::string::npos;", "return !n.empty() && n.size() <= 5;"]]
+
+[[fake_openxr.mutant]]
+name = "action set priority keyed by the whole binding path, not its input source"
+replace = [["    return second == std::string::npos ? part : part.substr(0, second);", "    return second == std::string::npos ? part : part;"]]
+
+[[fake_openxr.mutant]]
+name = "an _SRGB swapchain read as light"
+replace = [["bool srgb_format(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_SRGB || f == VK_FORMAT_B8G8R8A8_SRGB; }", "bool srgb_format(VkFormat f) { return f == VK_FORMAT_UNDEFINED; }"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySwapchain destroying its images under pending work"
+replace = [["    gpu.after[i].push_back(std::move(go));\n    return XR_SUCCESS;", "    go();\n    return XR_SUCCESS;"]]
+
+[[fake_openxr.mutant]]
+name = "the frame period not FAKE_XR_HZ's"
+replace = [["int64_t period_of(const Config& c) { return (int64_t)(1e9 / c.hz); }", "int64_t period_of(const Config& c) { return (int64_t)(1e9 / 90 + 0 * c.hz); }"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession giving up after one round of waits, its work not drained"
+replace = [["== VK_TIMEOUT && round < kDrainRounds; round++)", "== VK_TIMEOUT && round < 1; round++)"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession destroying images before the drain"
+replace = [["    gpu.kept.merge(s->chains);", "    for (auto& [handle, chain] : s->chains)\n        for (Image& im : chain.images) vk.vkDestroyImage(s->device, im.image, nullptr);\n    gpu.kept.merge(s->chains);"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession waiting again after a failed wait"
+replace = [["== VK_TIMEOUT && round < kDrainRounds; round++)", "!= VK_SUCCESS && round < kDrainRounds; round++)"]]
+
+[[fake_openxr.mutant]]
+name = "a new session taking the ring while the one before is ending"
+replace = [["    if (ending) return REFUSE(XR_ERROR_LIMIT_REACHED,", "    if (false) return REFUSE(XR_ERROR_LIMIT_REACHED,"]]
+
+[[fake_openxr.mutant]]
+name = "a stall counted as let go before its signal took"
+replace = [["    if (r == VK_SUCCESS) gpu.stall_signalled = value;", "    gpu.stall_signalled = value;"]]
+
+[[fake_openxr.mutant]]
+name = "the stall thread dropping a stall whose signal failed"
+replace = [["stall_signal(device, value); r != VK_SUCCESS) {", "stall_signal(device, value); r != VK_SUCCESS && false) {"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession leaving a stall still held to its thread"
+replace = [["for (int t = 1; gpu.stall_signalled < gpu.stall_value; t++) {", "for (int t = 1; false && gpu.stall_signalled < gpu.stall_value; t++) {"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession draining after the stall's release failed"
+replace = [["            if (t >= tries) return r;", "            if (t >= tries) break;"]]
+
+[[fake_openxr.mutant]]
+name = "a command buffer used though it failed to begin"
+replace = [["    if (r != VK_SUCCESS) return say(\"the runtime's command buffer could not be begun", "    if (r != VK_SUCCESS && false) return say(\"the runtime's command buffer could not be begun"]]
+
+[[fake_openxr.mutant]]
+name = "a command buffer submitted though it failed to end"
+replace = [["    if (vk.vkEndCommandBuffer(gpu.cmd[i]) != VK_SUCCESS) return Sent::kFailed;", "    (void)vk.vkEndCommandBuffer(gpu.cmd[i]);"]]
+
+[[fake_openxr.mutant]]
+name = "a submit whose fence failed to reset"
+replace = [["    if (vk.vkResetFences(device, 1, &gpu.fence[i]) != VK_SUCCESS) return Sent::kFailed;", "    (void)vk.vkResetFences(device, 1, &gpu.fence[i]);"]]
+
+[[fake_openxr.mutant]]
+name = "the ring moved on by a submit that failed"
+replace = [["    const int i = gpu.next;\n    // (each counted only once it took:", "    const int i = gpu.next;\n    gpu.next = (i + 1) % kRing;\n    // (each counted only once it took:"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession giving up on a stall at its first failed signal"
+replace = [["(r = let_go(kWaitNs, round == 1 ? kStallTries : 1))", "(r = let_go(kWaitNs, 1))"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession taking a lost device as a held queue"
+replace = [["            if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) break;", "            if (r == VK_SUCCESS) break;"]]
+
+[[fake_openxr.mutant]]
+name = "a new session made behind a queue held for good"
+replace = [["        if (const VkResult r = let_go(0, 1); r != VK_SUCCESS)\n", "        if (const VkResult r = let_go(0, 1); r != VK_SUCCESS && false)\n"]]
+
+[[fake_openxr.mutant]]
+name = "a stall counted though its submit failed"
+replace = [["        return say(\"%.1f s: FAKE_XR_STALL_S: the stall could not be submitted: none this time\", secs);", "        (void)0;"]]
+
+[[fake_openxr.mutant]]
+name = "a command buffer begun though its reset failed"
+replace = [["    VkResult r = vk.vkResetCommandBuffer(gpu.cmd[i], 0);", "    VkResult r = (vk.vkResetCommandBuffer(gpu.cmd[i], 0), VK_SUCCESS);"]]
+
+[[fake_openxr.mutant]]
+name = "a submit that failed counted as pending"
+replace = [["    if (vk.vkQueueSubmit(queue, 1, &si, gpu.fence[i]) != VK_SUCCESS) return Sent::kFailed;", "    (void)vk.vkQueueSubmit(queue, 1, &si, gpu.fence[i]);"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession forgetting what a failed wait leaves"
+replace = [["            \"until it is; no new session is made till then\", (int)r);\n        return XR_ERROR_RUNTIME_FAILURE;", "            \"until it is; no new session is made till then\", (int)r);\n        gpu.pool = VK_NULL_HANDLE, gpu.kept.clear();\n        for (int i = 0; i < kRing; i++) gpu.pending[i] = false, gpu.after[i].clear();\n        return XR_ERROR_RUNTIME_FAILURE;"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession waiting past its rounds"
+replace = [["== VK_TIMEOUT && round < kDrainRounds; round++)", "== VK_TIMEOUT && round < kDrainRounds * 2; round++)"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroyInstance letting go of what is kept and claiming success"
+replace = [["            \"with them; call it again once the work is done\", (int)r);\n        return XR_ERROR_RUNTIME_FAILURE;", "            \"with them; call it again once the work is done\", (int)r);\n        gpu.pool = VK_NULL_HANDLE, gpu.kept.clear();\n        for (int i = 0; i < kRing; i++) gpu.pending[i] = false, gpu.after[i].clear();\n        back.armed = false, inst.reset(), the_instance = XR_NULL_HANDLE;\n        return XR_SUCCESS;"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroyInstance not trying a last time"
+replace = [["        r = let_go(kWaitNs, kStallTries);", "        r = VK_TIMEOUT;"]]
+
+[[fake_openxr.mutant]]
+name = "a GPU list of none asked again"
+replace = [["    if (!n) return REFUSE(XR_ERROR_RUNTIME_FAILURE, \"no GPU: Vulkan lists none\");", "    (void)0;"]]
+
+[[fake_openxr.mutant]]
+name = "a queue family list of none asked again"
+replace = [["    if (!families) return REFUSE(XR_ERROR_GRAPHICS_DEVICE_INVALID, \"the GPU lists no queue family\");", "    (void)0;"]]
+
+[[fake_openxr.mutant]]
+name = "an app's null array written through"
+replace = [["    if (!(p)) return REFUSE(XR_ERROR_VALIDATION_FAILURE, \"%s is null with a capacity of %u\", #p, cap)", "    if (false) return REFUSE(XR_ERROR_VALIDATION_FAILURE, \"%s is null with a capacity of %u\", #p, cap)"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession dropping what the kept work names"
+replace = [["            \"until it is; no new session is made till then\", (int)r);\n        return XR_ERROR_RUNTIME_FAILURE;", "            \"until it is; no new session is made till then\", (int)r);\n        for (int i = 0; i < kRing; i++) gpu.after[i].clear();\n        return XR_ERROR_RUNTIME_FAILURE;"]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateSession waiting for the kept work instead of looking"
+replace = [["        if (const VkResult r = let_go(0, 1); r != VK_SUCCESS)", "        if (const VkResult r = let_go(kWaitNs, 1); r != VK_SUCCESS)"]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateInstance reading a null extension list"
+replace = [["    if (ci->enabledExtensionCount && !ci->enabledExtensionNames)\n", "    if (false)\n"]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateAction reading a null subaction list"
+replace = [["    if (ci->countSubactionPaths && !ci->subactionPaths)\n", "    if (false)\n"]]
+
+[[fake_openxr.mutant]]
+name = "a command buffer given with no ring"
+replace = [["    if (!gpu.pool) return say(\"the runtime's command buffers are gone: the session has ended\"), VK_NULL_HANDLE;", "    (void)0;"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroyInstance refusing a second try"
+replace = [["        if (inst) inst->going = false;\n    }};", "        (void)0;\n    }};"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySession allocating as it hands its swapchains over"
+replace = [["    gpu.kept.merge(s->chains);", "    for (auto& [handle, chain] : s->chains) gpu.kept[handle].images = chain.images;"]]
+
+[[fake_openxr.mutant]]
+name = "xrDestroySwapchain allocating after it gave the swapchain up"
+replace = [["    gpu.after[i].reserve(gpu.after[i].size() + 1);\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "an exception let out into the app"
+replace = [["#define F(f) {\"xr\" #f, (PFN_xrVoidFunction)Guard<\"xr\" #f, x_##f>::call, false}", "#define F(f) {\"xr\" #f, (PFN_xrVoidFunction)x_##f, false}"]]
+
+[[fake_openxr.mutant]]
+name = "the table's Vulkan calls unguarded"
+replace = [["#define K(f) {\"xr\" #f, (PFN_xrVoidFunction)Guard<\"xr\" #f, x_##f>::call, true}", "#define K(f) {\"xr\" #f, (PFN_xrVoidFunction)x_##f, true}"]]
+
+[[fake_openxr.mutant]]
+name = "an instance not lost after an exception"
+replace = [["        lose_instance();\n        return XR_ERROR_RUNTIME_FAILURE;", "        return XR_ERROR_RUNTIME_FAILURE;"]]
+
+[[fake_openxr.mutant]]
+name = "a lost instance taking every call"
+replace = [["        if (lost && !after_loss(name.text)) return XR_ERROR_INSTANCE_LOST;\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateSwapchain making images with no room for them"
+replace = [["    sc.images.reserve(3);", "    (void)0;"]]
+
+[[fake_openxr.mutant]]
+name = "a dump's readback buffer given back only on the way it expects"
+replace = [["    OnExit gone{[&] {\n        vk.vkDestroyBuffer(device, buf, nullptr);\n        if (m) vk.vkFreeMemory(device, m, nullptr);\n    }};", "    OnExit gone{[] {}};"], ["    if (!ok) out.rgba.clear();   // (no picture", "    vk.vkDestroyBuffer(device, buf, nullptr);\n    if (m) vk.vkFreeMemory(device, m, nullptr);\n    if (!ok) out.rgba.clear();   // (no picture"]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateSession allocating after it made its ring"
+replace = [["    s->local.push_back({0, kIdentity});\n", ""], ["    unqueue.armed = false;", "    s->local.push_back({0, kIdentity});\n    unqueue.armed = false;"]]
+
+[[fake_openxr.mutant]]
+name = "xrCreateSession taking its events back on success"
+replace = [["    unqueue.armed = false;   // (from here nothing allocates: the session is the app's)\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "a stall thread's out-of-memory let out"
+replace = [["        } catch (const std::exception& e) {   // (std::system_error, or an out-of-memory for its state)", "        } catch (const std::system_error& e) {"]]
+
+[[fake_openxr.mutant]]
+name = "an instance made after a failed one born lost"
+replace = [["    lost = false;   // (a new instance starts whole, whatever a call before it threw: one failed xrCreateInstance too)\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "xrWaitFrame's wait not ended by the instance lost"
+replace = [["                return lost || !sess || sess->handle != h", "                return !sess || sess->handle != h"]]
+
+[[fake_openxr.mutant]]
+name = "the instance lost with no waiter woken"
+replace = [["    { std::lock_guard sl(gpu.stall_mu); }\n    wake_waiters();", "    { std::lock_guard sl(gpu.stall_mu); }"]]
+
+[[fake_openxr.mutant]]
+name = "an xrWaitFrame woken by the loss going on as if its frame was begun"
+replace = [["        if (lost) return XR_ERROR_INSTANCE_LOST;   // (another call threw while it waited: Guard)\n", ""]]
+
+[[fake_openxr.mutant]]
+name = "a frame begun with no waiter woken"
+replace = [["    s.begun++;\n    wake_waiters();", "    s.begun++;"]]
+
+[[fake_openxr.mutant]]
+name = "a session destroyed with no waiter woken"
+replace = [["        ending = true;   // (no new session takes the ring until this one's objects are gone)\n        wake_waiters();", "        ending = true;   // (no new session takes the ring until this one's objects are gone)"]]
+
+[[fake_openxr.mutant]]
+name = "a session ended with no waiter woken"
+replace = [["    wake_waiters();   // (a wait of another thread's: the session is not running)\n", ""]]

@@ -155,3 +155,8 @@ The thread records into a command buffer of its own, outside the recorder (`gpu/
 | The game closes | The session is asked to stop, the thread joined; 2 s at most. A close while the start makes the session lets it go, and no thread starts after a close. A copy the GPU has not finished by then is left with the session, its swapchain and the copy's pool for the process's exit, never destroyed under it (`gpu/vk/tests/headset/headset_close_gpu.cpp`) |
 | The GPU lost | As without a headset |
 | The runtime stalls in a call that may use the queue | On the session's own queue, its screen in the headset stops and the replay's submits go on (the line above names a call made through `held()`). The controllers are read at each frame, so after 200 ms they are gone as a pad (`hid: VR controllers gone`, their buttons let go) until the frames come again |
+
+## Without a headset
+
+[The fake headset](fake-headset.md) is an OpenXR runtime for tests: `dev.py smoke --headset` runs the game headless with it
+and checks the session, its frames, the controllers' presses as the game's pad and what each eye sees (Linux).
