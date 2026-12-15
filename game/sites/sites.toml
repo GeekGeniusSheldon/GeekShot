@@ -4330,6 +4330,10 @@ builds.b2881798 = { fn = "f_80ac7560" }
 [[location]]
 name = "items.shortcutWheelSort"
 builds.e0f3ccfa = { fn = "f_8330a730" }
+# no words to find it by and nothing calls it: it is reached from a class table.  The table that
+# answers the node's own name holds its execute at the same slot in both builds, its callees
+# moved with it, and it has the same 32 instructions
+builds.b2881798 = { fn = "f_832db390" }
 [[location]]
 name = "items.readEquipment"
 builds.e0f3ccfa = { fn = "f_80a9a860" }
@@ -4462,6 +4466,10 @@ builds.b2881798 = { fn = "f_82ad6250" }
 [[location]]
 name = "actors.bsaVerbName"       # (the query that names a BSA action's verb: ActorInfo.behaviour's names)
 builds.e0f3ccfa = { fn = "f_829d9470" }
+# no words to find it by and nothing calls it: it is reached from a class table.  The table that
+# answers the query's own name holds it at the same slot in both builds, its one callee moved
+# with it, and it has the same 16 instructions
+builds.b2881798 = { fn = "f_829aade0" }
 # attaching (game_core::attach)
 [[location]]
 name = "attach.modelBindVtable"   # (the ModelBind component's class)
@@ -4599,6 +4607,10 @@ builds.b2881798 = { data = 0x84e97e78 }
 [[location]]
 name = "pause.layerSetVisible"    # (the event action that shows or hides a layer)
 builds.e0f3ccfa = { fn = "f_82959180" }
+# no words to find it by and nothing calls it: it is reached from a class table.  The table that
+# answers the action's own name holds it at the same slot in both builds, its two callees moved
+# with it, and it has the same 112 instructions
+builds.b2881798 = { fn = "f_8292aa60" }
 [[location]]
 name = "pause.layerNames"         # (the layers' names' slot)
 builds.e0f3ccfa = { data = 0x84eb50a8 }
