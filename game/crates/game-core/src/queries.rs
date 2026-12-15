@@ -88,11 +88,11 @@ impl Query {
     }
 }
 
-/// The queries this build has (`game_queries_features`): bit [`Query::bit`] each. None but on the build the queries
-/// were read from.
+/// The queries this build has (`game_queries_features`): bit [`Query::bit`] each. None on a build the layout was
+/// not checked against (both builds were).
 #[must_use]
 pub fn features() -> u32 {
-    if host_sys::info::build_id() != layout::BUILD {
+    if !crate::layout::holds_for(&host_sys::info::build_id()) {
         return 0;
     }
     Query::ALL.iter().filter(|q| q.location().func().is_some()).fold(0, |f, q| f | q.bit())

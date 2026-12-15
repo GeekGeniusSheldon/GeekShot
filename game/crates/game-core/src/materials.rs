@@ -52,10 +52,11 @@ pub const NAME_MAX: usize = 64;
 pub const AWAY_FRAMES: u32 = 60;
 const TABLE: &str = "actors.materials";
 
-/// Whether this build hides materials (`game_materials_features`): its layout, the site, and the setter. Any thread.
+/// Whether this build hides materials (`game_materials_features`): its layout (checked on both builds), the site, and
+/// the setter. Any thread.
 #[must_use]
 pub fn features() -> bool {
-    host_sys::info::build_id() == layout::BUILD
+    crate::layout::holds_for(&host_sys::info::build_id())
         && game_sites::placed("actors.material")
         && Location::actors_materialSetVisible.func().is_some()
 }

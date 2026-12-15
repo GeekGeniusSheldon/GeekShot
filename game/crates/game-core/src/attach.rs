@@ -49,11 +49,11 @@ pub const ASK_FRAMES: u32 = 30;
 /// The data rule's table.
 const TABLE: &str = "actors.binds";
 
-/// Whether this build offers attaching (`game_attach_features`' one bit): it is the build of the model bind's layout,
-/// and has GameActor's update, the bind's set and clear and the link setter.
+/// Whether this build offers attaching (`game_attach_features`' one bit): it is a build of the model bind's layout
+/// (checked on both), and has GameActor's update, the bind's set and clear and the link setter.
 #[must_use]
 pub fn features() -> bool {
-    host_sys::info::build_id() == layout::BUILD
+    crate::layout::holds_for(&host_sys::info::build_id())
         && [
             Location::actors_update,
             Location::attach_modelBindSet,
