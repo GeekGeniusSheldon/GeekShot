@@ -21,6 +21,7 @@ args = ["x8:u64:size"]
 signature_offset = 0x204
 signature = "f2c0b408 f80142a8"   # (movk x8, #0x5a0, lsl #32; stur x8, [x21, #0x14])
 builds.e0f3ccfa = { fn = "f_81222ce0", offset = 0x204 }
+builds.b2881798 = { fn = "f_811fa720", offset = 0x204 }
 
 [[site]]
 name = "wide.outSizeOther"
@@ -33,6 +34,7 @@ args = ["x8:u64:size"]
 signature_offset = 0x168
 signature = "f2c0b408 f905b668"   # (movk x8, #0x5a0, lsl #32; str x8, [x19, #0xb68])
 builds.e0f3ccfa = { fn = "f_83213890", offset = 0x168 }
+builds.b2881798 = { fn = "f_831e7800", offset = 0x168 }
 
 [[site]]
 name = "wide.sceneSize"
@@ -45,6 +47,7 @@ args = ["x8:u64:size"]
 signature_offset = 0x174
 signature = "f2c08708 f905ba68"   # (movk x8, #0x438, lsl #32; str x8, [x19, #0xb70])
 builds.e0f3ccfa = { fn = "f_83213890", offset = 0x174 }
+builds.b2881798 = { fn = "f_831e7800", offset = 0x174 }
 
 [[site]]
 name = "wide.cameraRatio"
@@ -57,6 +60,7 @@ args = ["s0:f32:ratio"]
 signature_offset = 0xa74
 signature = "bd414260 39002295"   # (ldr s0, [x19, #0x140]; strb w21, [x20, #8])
 builds.e0f3ccfa = { fn = "f_804e48c0", offset = 0xa74 }
+builds.b2881798 = { fn = "f_8028a2c0", offset = 0xa28 }
 
 [[site]]
 name = "wide.projectionRatio"
@@ -69,6 +73,7 @@ args = ["x0:ptr:projection", "s1:f32:ratio"]
 signature_offset = 0x0
 signature = "2d558400 1e2e1002"   # (ldp s0, s1, [x0, #0xac]; fmov s2, #1.00000000)
 builds.e0f3ccfa = { fn = "f_834a5cc0", offset = 0x0 }
+builds.b2881798 = { fn = "f_8347ec20", offset = 0x0 }
 
 [[site]]
 name = "wide.projectionRatioCopy"
@@ -81,6 +86,7 @@ args = ["x21:ptr:projection", "s3:f32:ratio"]
 signature_offset = 0x588
 signature = "2d558ea0 1e2e1004"   # (ldp s0, s3, [x21, #0xac]; fmov s4, #1.00000000)
 builds.e0f3ccfa = { fn = "f_8006ec60", offset = 0x588 }
+builds.b2881798 = { fn = "f_800b7eb0", offset = 0x588 }
 
 [[site]]
 name = "wide.projectionRatioCopy2"
@@ -93,6 +99,7 @@ args = ["x0:ptr:projection", "s3:f32:ratio"]
 signature_offset = 0x98
 signature = "2d558c00 1e2e1004"   # (ldp s0, s3, [x0, #0xac]; fmov s4, #1.00000000)
 builds.e0f3ccfa = { fn = "f_8025b910", offset = 0x98 }
+builds.b2881798 = { fn = "f_802bf0d0", offset = 0x98 }
 
 [[site]]
 name = "wide.projectionRatioCopy3"
@@ -105,6 +112,7 @@ args = ["x2:ptr:projection", "s1:f32:ratio"]
 signature_offset = 0xf6c
 signature = "2d558440 1e2e1002"   # (ldp s0, s1, [x2, #0xac]; fmov s2, #1.00000000)
 builds.e0f3ccfa = { fn = "f_8035a8c0", offset = 0xf6c }
+builds.b2881798 = { fn = "f_8039d6e0", offset = 0xf6c }
 
 [[site]]
 name = "wide.clearance"
@@ -117,6 +125,7 @@ args = ["s10:f32:ratio"]
 signature_offset = 0x3a4
 signature = "bd451e6a 1e2c1000"   # (ldr s10, [x19, #0x51c]; fmov s0, #0.50000000)
 builds.e0f3ccfa = { fn = "f_8073a4a0", offset = 0x3a4 }
+builds.b2881798 = { fn = "f_8070a8d0", offset = 0x3a4 }
 
 [[site]]
 name = "wide.clearanceFollow"
@@ -129,6 +138,7 @@ args = ["s14:f32:ratio"]
 signature_offset = 0x1184
 signature = "bd451e6e f90073ff"   # (ldr s14, [x19, #0x51c]; str xzr, [sp, #0xe0])
 builds.e0f3ccfa = { fn = "f_8073a4a0", offset = 0x1184 }
+builds.b2881798 = { fn = "f_8070a8d0", offset = 0x1188 }
 
 [[site]]
 name = "wide.hud"
@@ -141,6 +151,7 @@ args = ["x0:ptr:canvas"]
 signature_offset = 0x38
 signature = "ad401041 4f819070"   # (ldp q1, q4, [x2]; fmul v16.4s, v3.4s, v1.s[0])
 builds.e0f3ccfa = { fn = "f_80794330", offset = 0x38 }
+builds.b2881798 = { fn = "f_80861a40", offset = 0x38 }
 
 [[site]]
 name = "wide.bubble"
@@ -153,6 +164,7 @@ args = ["s0:f32:x", "s1:f32:y"]
 signature_offset = 0x9c8
 signature = "1e210841 2d040500"   # (fmul s1, s2, s1; stp s0, s1, [x8, #0x20])
 builds.e0f3ccfa = { fn = "f_8022b900", offset = 0x9c8 }
+builds.b2881798 = { fn = "f_8024d140", offset = 0xac8 }
 
 [[site]]
 name = "wide.movie"
@@ -165,6 +177,7 @@ args = ["x29:ptr:frame"]
 signature_offset = 0x48
 signature = "a941a269 f9402e61 d100a3a2"   # (ldp x9, x8, [x19, #0x18]; ldr x1, [x19, #0x58]; sub x2, x29, #0x28)
 builds.e0f3ccfa = { fn = "f_83b7c710", offset = 0x48 }
+builds.b2881798 = { fn = "f_83b5e050", offset = 0x48 }
 
 [[site]]
 name = "wide.savePicture"
@@ -177,6 +190,7 @@ args = ["w1:u32:x", "w2:u32:y", "w3:u32:w", "w4:u32:h"]
 signature_offset = 0x144
 signature = "f9400108 d63f0100 90000008/9f00001f 2d438660"   # (ldr x8, [x8]; blr x8; adrp x8, *; ldp s0, s1, [x19, #0x1c])
 builds.e0f3ccfa = { fn = "f_802a46e0", offset = 0x144 }
+builds.b2881798 = { fn = "f_80308e20", offset = 0x144 }
 
 [[site]]
 name = "ui.calcDirty"
@@ -190,6 +204,7 @@ args = ["x0:ptr:pane", "w8:u32:dirty"]
 signature_offset = 0x0
 signature = "b9400008 34000008/ff00001f d503237f d100c3ff a9017bfd a9024ff4 910043fd b940a809"   # (ldr w8, [x0]; cbz w8, *; pacibsp ; sub sp, sp, #0x30; stp x29, x30, [sp, #0x10]; stp x20, x19, [sp, #0x20]; add x29, sp, #0x10; ldr w9, [x0, #0xa8])
 builds.e0f3ccfa = { fn = "f_8154a730", offset = 0x0 }
+builds.b2881798 = { fn = "f_8151e1d0", offset = 0x0 }
 
 [[site]]
 name = "ui.paneNoParent"
@@ -203,6 +218,7 @@ args = []
 signature_offset = 0x2f8
 signature = "ad4207e0 ad430fe2"   # (ldp q0, q1, [sp, #0x40]; ldp q2, q3, [sp, #0x60])
 builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x2f8 }
+builds.b2881798 = { fn = "f_81520540", offset = 0x2f8 }
 
 [[site]]
 name = "ui.paneParent"
@@ -216,6 +232,7 @@ args = ["x0:ptr:parent"]
 signature_offset = 0x334
 signature = "b9403008 fd401403"   # (ldr w8, [x0, #0x30]; ldr d3, [x0, #0x28])
 builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x334 }
+builds.b2881798 = { fn = "f_81520540", offset = 0x334 }
 
 [[site]]
 name = "ui.panePlaced"
@@ -229,6 +246,7 @@ args = ["x19:ptr:pane"]
 signature_offset = 0x3c4
 signature = "fc04c263 a94347f0"   # (stur d3, [x19, #0x4c]; ldp x16, x17, [sp, #0x30])
 builds.e0f3ccfa = { fn = "f_8154caa0", offset = 0x3c4 }
+builds.b2881798 = { fn = "f_81520540", offset = 0x3c4 }
 
 [[site]]
 name = "ui.paneSize"
@@ -242,6 +260,7 @@ args = ["x0:ptr:pane", "s0:f32:width", "s1:f32:height"]
 signature_offset = 0xc
 signature = "910003fd 2d4b0400"   # (mov x29, sp; ldp s0, s1, [x0, #0x58])
 builds.e0f3ccfa = { fn = "f_8154ac30", offset = 0x10 }
+builds.b2881798 = { fn = "f_8151e6d0", offset = 0x10 }
 
 [[site]]
 name = "ui.pictureConstants"
@@ -254,6 +273,7 @@ args = ["x8:u64:low", "x9:u64:high"]
 signature_offset = 0x12c
 signature = "910153e1 94000000/fc000000 a9418ae1 910023e8 910153e0 94000000/fc000000 a940a7e8"   # (add x1, sp, #0x54; bl *; ldp x1, x2, [x23, #0x18]; add x8, sp, #8; add x0, sp, #0x54; bl *; ldp x8, x9, [sp, #8])
 builds.e0f3ccfa = { fn = "f_815505b0", offset = 0x144 }
+builds.b2881798 = { fn = "f_81524050", offset = 0x144 }
 
 [[site]]
 name = "ui.pictureDraw"
@@ -266,6 +286,7 @@ args = ["x0:ptr:drawer", "x1:ptr:what"]
 signature_offset = 0x8
 signature = "a90167fa a9025ff8 a90357f6 a9044ff4 910003fd f9400039 aa0003f6"   # (stp x26, x25, [sp, #0x10]; stp x24, x23, [sp, #0x20]; stp x22, x21, [sp, #0x30]; stp x20, x19, [sp, #0x40]; mov x29, sp; ldr x25, [x1]; mov x22, x0)
 builds.e0f3ccfa = { fn = "f_81550720", offset = 0x20 }
+builds.b2881798 = { fn = "f_815241c0", offset = 0x20 }
 
 [[site]]
 name = "ui.layoutBuilt"
@@ -278,6 +299,7 @@ args = ["x19:ptr:layout"]
 signature_offset = 0x13c
 signature = "94000000/fc000000 91004260 910003e1"   # (bl *; add x0, x19, #0x10; mov x1, sp)
 builds.e0f3ccfa = { fn = "f_81545b60", offset = 0x140 }
+builds.b2881798 = { fn = "f_81519600", offset = 0x140 }
 
 [[site]]
 name = "ui.listSetup"
@@ -290,3 +312,4 @@ args = ["x19:ptr:engine"]
 signature_offset = 0x40
 signature = "d10223a1 d10243a2 52800044 aa0003f3"   # (sub x1, x29, #0x88; sub x2, x29, #0x90; mov w4, #2; mov x19, x0)
 builds.e0f3ccfa = { fn = "f_8151eb00", offset = 0x4c }
+builds.b2881798 = { fn = "f_814f25a0", offset = 0x4c }

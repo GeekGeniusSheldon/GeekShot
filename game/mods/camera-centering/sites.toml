@@ -26,3 +26,4 @@ args = ["x25:ptr:params", "x26:ptr:base"]
 signature_offset = 0x258c
 signature = "54000001/ff00001f aa1703e0 94000000/fc000000 39400008 aa1a03f9"   # (b.ne *; mov x0, x23; bl *; ldrb w8, [x0]; mov x25, x26)
 builds.e0f3ccfa = { fn = "f_80644c80", offset = 0x2590, to = 0xe58 }
+builds.b2881798 = { fn = "f_80602350", offset = 0x2590, to = 0xe58 }

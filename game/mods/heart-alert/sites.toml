@@ -12,3 +12,4 @@ thread = "worker"
 signature_offset = 0x7a38
 signature = "52b7f008 bd186668 bd186a68 90000001/9f00001f"
 builds.e0f3ccfa = { fn = "f_804caa80", offset = 0x7a38, to = 0x26a0 }
+builds.b2881798 = { fn = "f_804d7ca0", offset = 0x7aa4, to = 0x270c }

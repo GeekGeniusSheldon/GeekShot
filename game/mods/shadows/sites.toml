@@ -20,6 +20,7 @@ args = ["x19:ptr:shadow", "w23:u32:size"]
 signature_offset = 0x680
 signature = "121d7117 d343fee8 aa1703e9 b35d7109 f9007269"   # (and w23, w8, #~7; lsr x8, x23, #3; mov x9, x23; bfi x9, x8, #35, #29; str x9, [x19, #0xe0])
 builds.e0f3ccfa = { fn = "f_80492370", offset = 0x680 }
+builds.b2881798 = { fn = "f_8047e020", offset = 0x680 }
 
 # The sun's cascade splits moved (mods/shadows, issue 2274).
 [[site]]
@@ -37,6 +38,7 @@ args = ["x19:ptr:view"]
 signature_offset = 0x20
 signature = "b9425008 b9438809 aa0003f3 7100051f"   # (ldr w8, [x0, #0x250]; ldr w9, [x0, #0x388]; mov x19, x0; cmp w8, #1)
 builds.e0f3ccfa = { fn = "f_80732f40", offset = 0x28 }
+builds.b2881798 = { fn = "f_806ffe60", offset = 0x28 }
 
 # Steady sun shadows near Link (mods/shadows).
 [[site]]
@@ -47,6 +49,7 @@ at = "after"
 shape = "data"
 thread = "worker"
 args = ["x19:ptr:cascade"]
+builds.b2881798 = { fn = "f_80700040", point = { call = "f_80733620", shift = 1 }, signature_offset = 0x68, signature = "94000000/fc000000 1e204120 1e204101 91020260 bd01326a" }
 # e0f3ccfa: Steady sun shadows near Link (mods/shadows): the game refits its sun cascades each frame (f_80733120, once per
 # cascade): it builds a light basis that follows the camera (the call at +0x68), then the tightest box around the
 # cascade's slice in it (f_80733be0). After the basis is built (x19 the cascade) the host gives cascade 0 a world-fixed

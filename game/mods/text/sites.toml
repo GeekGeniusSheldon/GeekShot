@@ -19,3 +19,4 @@ args = ["x19:ptr:anim", "w9:u32:letters", "s0:f32:time"]
 signature_offset = 0x74
 signature = "7940de69 34000009/ff00001f 37200008/fff8001f"   # (ldrh w9, [x19, #0x6e]; cbz w9, *; tbnz w8, #4, *)
 builds.e0f3ccfa = { fn = "f_80b1e140", offset = 0x74 }     # (ldrh w9, [x19, #0x6e]; then cbz w9 to the return)
+builds.b2881798 = { fn = "f_80a1bb10", offset = 0x74 }

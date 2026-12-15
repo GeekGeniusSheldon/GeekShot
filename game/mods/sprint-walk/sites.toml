@@ -21,6 +21,7 @@ args = ["x19:ptr:link", "x10:u64:flags"]
 signature_offset = 0x3d10
 signature = "f9402a6a b9402e69 f940014a 37a00009/fff8001f"   # (ldr x10, [x19, #0x50]; ldr w9, [x19, #0x2c]; ldr x10, [x10]; tbnz w9, #20, *)
 builds.e0f3ccfa = { fn = "f_804caa80", offset = 0x3d18 }
+builds.b2881798 = { fn = "f_804d7ca0", offset = 0x3d18 }
 
 [[site]]
 name = "sprint.stance"
@@ -33,3 +34,4 @@ args = ["x19:ptr:link", "w8:u8:flags"]
 signature_offset = 0x5968
 signature = "f9402a68 39400108 37200008/fff8001f"   # (ldr x8, [x19, #0x50]; ldrb w8, [x8]; tbnz w8, #4, *)
 builds.e0f3ccfa = { fn = "f_80c225d0", offset = 0x596c }
+builds.b2881798 = { fn = "f_80c03c00", offset = 0x597c }

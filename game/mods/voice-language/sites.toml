@@ -26,3 +26,4 @@ args = ["x0:ptr:manager", "w1:u32:hash"]
 signature_offset = 0x60
 signature = "72b45b96 f9400280 94000000/fc000000 37000000/fff8001f"   # (movk w22, #0xa2dc, lsl #16; ldr x0, [x20]; bl *; tbnz w0, #0, *)
 builds.e0f3ccfa = { fn = "f_80a9ca30", offset = 0x68 }
+builds.b2881798 = { fn = "f_8094a470", offset = 0x68 }
