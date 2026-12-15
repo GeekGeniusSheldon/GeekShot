@@ -27,7 +27,65 @@ any PC is [getting started](getting-started.md).
    The launcher finishes by itself, and says what it did, or what went wrong, when it's done.
 
 Build on the Deck itself: the game is compiled for the CPU of the PC that builds it, so a game built on a newer PC may
-not start on the Deck. Saves you have elsewhere can come across with [the saves guide](updates-and-saves.md#moving-saves).
+not start on the Deck, and a finished game folder can't be copied over. If you have a faster Linux PC, it can do the
+slow part for the Deck instead: [below](#build-faster-with-a-linux-pc-advanced). Saves you have elsewhere can come
+across with [the saves guide](updates-and-saves.md#moving-saves).
+
+## Build faster with a Linux PC (advanced)
+
+A faster PC can do the compiling, the longest part of building the game itself. You copy its compiled files to the Deck,
+and the Deck puts the game together from them. It takes a few terminal commands, and works without the launcher.
+
+You need a Linux PC that can run Longshot itself: x86-64 (an ARM PC can't), glibc 2.35 or newer, and the rest of
+[the requirements](requirements.md) (Windows can't do this). You also need your copy of the game on both the PC and the
+Deck, room for a build on each, and a way to move about 1.5 GB between them: a USB drive or the network. **The
+compiled files are made from your game: copy them only between your own machines, and never share or upload them.**
+
+**On the PC:**
+
+1. From [the releases page](https://git.magicbean.dev/MagicBeanDev/Longshot/releases), download
+   `longshot-builder-<version>-linux-x64` (the file with no ending after `x64`).
+2. Make a folder named `longshot-deck` in your home folder, put the file in it and rename it `Longshot`.
+3. Open a terminal and run this, with the path of your own game file:
+
+   ```sh
+   cd ~/longshot-deck
+   chmod +x Longshot
+   LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "/path/to/your game.nup" --prepare-shaders off --output text
+   ```
+
+   If it says `fast check: up to date` and compiles nothing, this folder already has a build and `store` stays empty:
+   delete the `builds` folder and run it again.
+4. When it's done, copy `Longshot` and the `store` folder to the Deck, into a folder also named `longshot-deck` in its
+   home folder. Leave the rest: `builds` and `profile` are the PC's own.
+
+**On the Deck**, in Desktop mode, plugged in:
+
+1. Open **Konsole** and run this, with the path of the game file on the Deck:
+
+   ```sh
+   cd ~/longshot-deck
+   chmod +x Longshot
+   LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "/path/to/your game.nup" --output text
+   ```
+
+2. Look for `0 of ... units compiled now` near the end: the PC's files were all used. A large number instead means the
+   two builds differed; the game still works, the Deck just compiled it itself. Check that both used the same
+   `Longshot` file and the same command. To try again, delete the Deck's `builds` folder first (keep `profile`, which
+   holds your saves): while the game is built, the command checks nothing else and says `fast check: up to date`.
+3. Add `Longshot` to Steam [by hand](#put-the-game-in-steam-and-play-from-game-mode). The `store` folder can be deleted
+   once the build has finished, though that gives back little space: the build's own copies of the files share it.
+
+The Deck still prepares the shaders itself, as they depend on its graphics chip and driver, so leave it running until it
+says it's done. On one Deck it took about 20 minutes, nearly all of it the shaders; the same Deck building the game
+alone, with a slightly newer version, had taken about 25. Keep Konsole open until then; a build started over SSH stops
+when the connection closes.
+
+This game is apart from the launcher's: its saves and settings are in `longshot-deck/profile`, and the launcher doesn't
+list or update it. For a new version, do the same again with the new file, keeping the Deck's `profile` folder. The PC
+builds with its own `profile`, with no upscaler and no mods: once you add an upscaler or a mod with code on the Deck,
+the PC's files no longer match, and the Deck builds the whole game itself, at every new version too. How it works:
+[the developer docs](../dev/reference/build.md#build-on-one-pc-for-another).
 
 ## Put the game in Steam and play from Game Mode
 

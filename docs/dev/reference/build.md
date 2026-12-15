@@ -957,6 +957,66 @@ place), and a library is tens of MB a target a head, so the server keeps the las
   `vk_shader.cpp`, `vk_bank.cpp` or `vk_state.h` makes every player translate every program again
   ([switches](switches.md#adding-or-removing-a-switch)).
 
+## Build on one PC for another
+
+A fast Linux PC can do the compile for a slower one, such as a Steam Deck. What moves is the **object store**, not the
+game folder: the second PC runs its own build, finds every object in the store it was given, and only reads the game,
+links and puts the folder together. No key holds a path or names the PC ([the builder](builder.md#the-compile)), so
+the store works in any folder.
+
+On both PCs, with the same release's `longshot-builder` saved as `Longshot` in a folder of its own, from that folder:
+
+```sh
+# the fast PC
+LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "$HOME/Games/game.nup" --prepare-shaders off --output text
+rsync -a Longshot store deck@steamdeck:longshot-deck/
+# the other PC, in that folder
+LONGSHOT_STORE="$PWD/store" RX_MARCH=x86-64-v3 ./Longshot build --profile "$PWD/profile" --game "$HOME/Games/game.nup" --output text
+```
+
+with each PC's own path to its .nup, and the other PC's user, host and folder in the `rsync` line.
+
+The second build's log says how it went: `compile: 0 of 892 units compiled now`. `store/` can be deleted after it,
+which frees little: the work folder's objects are hard links to the store's
+([the stores](builder.md#the-stores-and-the-work-folder)).
+
+The [fast check](#play) reads neither `RX_MARCH` nor `LONGSHOT_STORE`: a folder whose game folder is current builds
+nothing. On the first PC that leaves the store empty, and on the second a retry with a better store compiles nothing.
+Delete the folder's `builds/` first (its `profile/` keeps the saves).
+
+- **The same on both:** the release, `RX_MARCH`, the upscalers (`--upscaler`), the profile's code mods, the other build
+  switches and the game's version. One that differs is never a wrong build: the objects it changes are compiled there.
+- **`RX_MARCH` must be given on both.** Without it the game is built at `-march=native`, whose flags name the PC's CPU:
+  no object of the game's is found on another model. `x86-64-v3` is what every supported CPU has, the Deck's
+  Zen 2 included, and the level of a release's prebuilt third-party objects, so those are still taken. What it costs in
+  play against `native` has not been measured.
+- **Play needs no `RX_MARCH`.** It is not in the stamp [the fast check](#play) compares, so the build stays current. Any
+  later build without it (a new release, a code mod, an upscaler) compiles the whole game again for that PC's CPU.
+- **The launcher** does not pass `RX_MARCH` to the builder, and lists only the versions it built, so this is for a
+  folder without it.
+- **The game folder itself does not move.** Its romfs index holds the .nup's absolute path, and its stamp that path and
+  the file's time: the other PC would build it again.
+- **The shaders are prepared on the PC that plays.** The pipeline cache is the GPU's and its driver's, and the
+  translated programs' stamp holds what the translator is told of the GPU (`translator_stamp`, `gpu/vk/vk_shader.cpp`).
+  Hence `--prepare-shaders off` on the first PC.
+- **Over SSH, start it as a service.** SteamOS ends a session's processes when its SSH connection closes, `nohup` and
+  `setsid` too: `systemd-run --user --working-directory="$PWD" bash -c '<the command>'` keeps the build going, as long
+  as the user's systemd stays up: a Desktop session logged in on the Deck, or lingering on (`loginctl enable-linger`).
+  The Deck run below had its Desktop session open.
+- **Linux to Linux.** A Windows builder makes no Linux game.
+- **Your own PCs only.** The store holds the game's code, compiled: it never goes to anyone else, nor to the forge, the
+  chat or a file host ([the rule with no exceptions](../../../CONTRIBUTING.md#the-rule-with-no-exceptions)). Give
+  nobody else write access to it: the second PC runs what is in it ([what the builder
+  trusts](#what-the-builder-trusts)).
+
+Measured with nightly-1528, no upscaler and no mods, shaders not prepared: an i7-9700K compiled 575 of the 892 units (the
+rest were prebuilt) in a build of 9 min 1 s. Its store, 948 MB, given to a Ryzen 9 7900X with an empty cache and
+another path to the .nup: 0 units compiled, 1 min 29 s, most of it the romfs's index, and `longshot-game` and
+`longshot_vk.so` the same bytes as the first PC's. The same store on a Steam Deck (LCD, SteamOS 3.9): 0 units compiled,
+the game linked 20 s in, and the build took 18 min 49 s, nearly all of it the shaders (1050 s), where the Deck's own
+build, of nightly-1542 through the launcher, had compiled for 582 s before its shaders (930 s) could start. The game then started with no rebuild and ran the
+benchmark through.
+
 ## Build switches
 
 Read by the builder, not the game, so they are not in `switches.def`. An on/off switch follows the game's rule: unset,
@@ -996,7 +1056,7 @@ winning over its variable. Every other variable here is a developer's or a test'
 | `LONGSHOT_FP_NATIVE=0` | Every float add, subtract, multiply, divide, fused multiply-add and square root keeps its check for a NaN or a subnormal, as before the switch ([the lift](#the-lift-switches), below). On by default (unset, `1` or any word but an off one) |
 | `LONGSHOT_SLIM=0\|<parts>` | The lifted code not written smaller, as before ([the lift](#the-lift-switches), below); a list names the parts that are (`marks`, `mark_calls`, `slow`, `sync`, with commas between; any other word stops the lift). On by default (unset, `1` or any on word): `marks,slow,sync` |
 | `LONGSHOT_WATCH_STORES=1` | (development) Every guest store the lift writes tests the write-watch's range, for the control bridge's `watch` ([reverse engineering](reverse-engineering.md#the-write-watch); `dev.py rt --re` sets it). Off (unset, or anything but `1`), the IR and every key are as without it. Never measured |
-| `RX_MARCH=<level>` | The game's CPU level. Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
+| `RX_MARCH=<level>` | The game's CPU level ([building for another PC](#build-on-one-pc-for-another)). Default: this PC's CPU (`-march=native`); `cpu_unknown` when clang cannot say what that is. A release's build (its tools' `BUILD_ORIGIN` `release`) on a CPU without x86-64-v3 (as LLVM defines it: AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE and v2's) fails with `cpu_too_old`; a build from source (a checkout, `from-source`) on such a CPU is built at native, its third-party code too, without the prebuilt set. A build from source's carried game Rust (`from-source`) compiles the cloth's kernels at `RX_MARCH`'s level, else this PC's x86-64 level (`LONGSHOT_CLOTH_CPU`), fixed when the version folder is made: a later game build at a lower level, or the folder moved to an older PC, keeps them. `RX_MARCH` is not checked |
 | `RX_VK_PGO=gen\|<file>` | The renderer counts branches for a profile, or builds with this one. Default: `assets/profiles/longshot_vk.profdata.xz` ([recording one](../developing.md#record-the-renderers-play-profile)) |
 | `RX_VK_LTO=0` | The renderer's own files built each on its own, not as ThinLTO bitcode optimised together at its link. Default: ThinLTO on Linux (Market, RTX 3090: +0.7 % fps at 720p, +1.2 % at 4K, the link ~5 s longer on 24 threads); Windows builds file by file |
 | `RX_RELEASE=1` | A release build: no console window, shaders prepared before the title. `build`, play's builds and `dev build` always are; `dev compile` only with it |
