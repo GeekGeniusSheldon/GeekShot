@@ -58,3 +58,4 @@ int main(void) {
     CHECK(SAME(hd[1], right) && SAME(rh[1], right) && motors[0] > 0 && motors[1] > 0);
     return LS_DONE();
 }
+void hos_headset_rumble_side(int side, float amp) { (void)side, (void)amp; }   /* (host/headset_pad.c: no headset) */

@@ -299,6 +299,14 @@ impl Services {
         names.get(&owner)?.get(id).cloned()
     }
 
+    /// Whether a mod's content declared an item (content.item) of this game name: its pouch content is in the game this
+    /// session.
+    #[must_use]
+    pub(crate) fn content_item(&self, name: &str) -> bool {
+        let s = self.content.borrow();
+        s.added.values().any(|c| c.entries().any(|e| e.kind == content::plan::Kind::Item && e.name == name))
+    }
+
     /// Whether a mod's content declared an item or actor of this game name (`Obj_M37444242_Rupee7`): its content is in
     /// the game this session.
     #[must_use]

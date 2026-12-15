@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0x5e61a249c95068e3ull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0xd0e7cb82e5077e0bull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -64,6 +64,7 @@ typedef struct LsSettings {
     int32_t invert_motion_x;                 /* invert_motion_x (controls: host) */
     int32_t invert_motion_y;                 /* invert_motion_y (controls: host) */
     int32_t motion_deadzone;                 /* motion_deadzone (controls: host) */
+    int32_t headset_aim_hand;                /* headset_aim_hand (controls: host) */
     int32_t bind_a;                          /* bind_a (controls: host) */
     int32_t bind_b;                          /* bind_b (controls: host) */
     int32_t bind_x;                          /* bind_x (controls: host) */
@@ -138,7 +139,7 @@ typedef struct LsSettings {
     int32_t amd_anti_lag_2;                  /* amd_anti-lag_2 (graphics: renderer) */
     int32_t gpu_device;                      /* gpu_device (graphics: renderer, at the next start) */
     char gpu_device_id[LS_SETTINGS_ID_BYTES]; /* gpu_device (graphics: renderer, at the next start) */
-    int32_t headset;                         /* headset (graphics: renderer, at the next start) */
+    int32_t headset;                         /* headset (graphics: renderer, host, at the next start) */
     int32_t ultrawide;                       /* ultrawide (graphics: renderer, host, at the next start) */
     int32_t output_res_w;                    /* output_res (graphics: renderer, host, at the next start) */
     int32_t output_res_h;                    /* output_res (graphics: renderer, host, at the next start) */
@@ -384,6 +385,7 @@ typedef struct LsSettings {
     X(invert_motion_x, "invert_motion_x") \
     X(invert_motion_y, "invert_motion_y") \
     X(motion_deadzone, "motion_deadzone") \
+    X(headset_aim_hand, "headset_aim_hand") \
     X(minimap_button, "minimap_button") \
     X(minimap, "minimap") \
     X(autosave, "autosave:") \

@@ -552,3 +552,24 @@ block = "void event_signal_queued(uint64_t gpu, uint32_t value) {"
 [[wo_fill.mutant]]
 name = "small clear missing from timeline"
 replace = [["if (in_stream) u8_writes_note_gpu(at, k);", "if (in_stream) {}"]]
+
+# (test_queue_hold_watch: a long hold of the replay's queue's lock said, with its thread and its longest named call)
+[qhw_queue_mutex]
+source = "gpu/vk/vk_internal.h"
+between = ["/// (longshot) A call that may wait, made with a queue's lock held", "\nstruct Device {"]
+
+[qhw_watch]
+source = "gpu/vk/vk_replay.cpp"
+between = ["constexpr int64_t kQueueHoldLongMs = 100;", "const bool rec_queue_hook ="]
+
+[[qhw_watch.mutant]]
+name = "the recorder no longer told of the lock"
+replace = [["    ::mkwvk::rec::queue_lock_event(phase, settles);\n    if (settles && phase == 1", "    if (settles && phase == 1"]]
+
+[[qhw_watch.mutant]]
+name = "a named call of an earlier hold kept"
+replace = [["        t_queue_call = nullptr, t_queue_call_ns = 0, t_hold_said_ns = 0;\n", "        t_hold_said_ns = 0;\n"]]
+
+[[qhw_watch.mutant]]
+name = "a long hold said before the lock is let go"
+replace = [["if (ns >= kQueueHoldLongMs * 1000000) t_hold_said_ns = ns;", "if (ns >= kQueueHoldLongMs * 1000000) queue_hold_said(ns, t_queue_call, t_queue_call_ns);"]]

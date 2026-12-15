@@ -1330,6 +1330,14 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             }
             Ok(J::Null)
         }
+        "setNoRoom" => {
+            let item = str_of(&a["item"], "setNoRoom(item): the item's name")?;
+            if !game_core::items::name_ok(item) {
+                return Err(format!("setNoRoom(item): \"{item}\" is no item name (1 to 63 of A-Z, a-z, 0-9, _)"));
+            }
+            World::set_no_room(item, a["none"].as_bool().unwrap_or(true));
+            Ok(J::Null)
+        }
         "takeItem" | "setHeld" => {
             let item = str_of(&a["item"], "takeItem(item): the item's name")?;
             if !game_core::items::name_ok(item) {

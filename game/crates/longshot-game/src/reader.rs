@@ -32,7 +32,8 @@
 //! does it, which the content stage's ordered reads share (`read.*Sync`).
 //!
 //! The cache keeps every file read, [`CACHE_BYTES`] at most (the least recently used let go past it); a file that
-//! cannot be read is told once and read as null for the session, as the C did.
+//! cannot be read is told once and read as null until another table of the mods' files is live (a dev mode's
+//! reload), as the C did for the session.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -74,20 +75,23 @@ struct Cache {
     /// `RSDB/` as served and `Mals/` of the RomFS, listed the first time.
     tables: Option<Vec<String>>,
     archives: Option<Vec<String>>,
-    /// The mods' layers' fingerprint the files were read under (`content::layers::Layers::fingerprint`).
+    /// The count of tables the mods' layers had made live when the files were read (`Layers::published`: never
+    /// back to an earlier value, as their fingerprint comes back when a table comes and goes).
     layers: Option<u64>,
 }
 
 impl Cache {
-    /// What is kept, read under the layers `now` serve: all of it let go when they changed (a dev mode's reload
-    /// replaced a mod's file), the files and the reads that failed alike, so a read answers what is served now, as
-    /// `content.read.version` says.
+    /// What is kept, read under the table the layers made live `now`: all of it let go when another is live (a dev
+    /// mode's reload made another table live), the files and the reads that failed alike, so a
+    /// read answers what is served now, as `content.read.version` says.
     fn follow(&mut self, now: u64) {
         if self.layers == Some(now) {
             return;
         }
         if self.layers.is_some() && !self.files.is_empty() {
-            host_sys::log::info("mods: content.read: the mods' files changed: the files read are read again");
+            host_sys::log::info(
+                "mods: content.read: another table of the mods' files is live: the files read are read again",
+            );
         }
         self.files.clear();
         self.tables = None;
@@ -205,7 +209,7 @@ fn json_text(text: Option<String>) -> Option<String> {
 impl RomfsReader {
     /// The cache, as the layers serve now ([`Cache::follow`]).
     fn lock(&self) -> std::sync::MutexGuard<'_, Cache> {
-        let now = content::layers::LAYERS.fingerprint();
+        let now = content::layers::LAYERS.published();
         let mut c = self.cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         c.follow(now);
         c
@@ -257,10 +261,16 @@ impl RomfsReader {
                     (k, bytes)
                 }
                 Err(why) => {
-                    warn(&format!("{rel}: {why} (its reads are null this session)"));
+                    warn(&format!("{rel}: {why} (its reads are null until the mods' files are made live again)"));
                     (Kept::Failed, 0)
                 }
             };
+            // (a table made live while it read: what it read may be of either, so it answers this read and is not
+            // kept, never served later as the table's it began under)
+            if c.layers != Some(content::layers::LAYERS.published()) {
+                let mut kept = kept;
+                return (!matches!(kept, Kept::Failed)).then(|| f(&mut kept));
+            }
             c.files.insert(rel.to_owned(), Entry { kept, bytes, used: tick });
             // (past the cache's bytes: the least recently used let go, read again when asked)
             loop {
@@ -500,6 +510,20 @@ impl RomfsReader {
 }
 
 impl ContentReader for RomfsReader {
+    fn has_row(&self, table: &str, key: &str) -> Option<bool> {
+        let rel = {
+            let mut c = self.lock();
+            let tables = c.tables.get_or_insert_with(|| served::table_files(&Layered));
+            served::table_file(tables, table).ok()?
+        };
+        // (a file that could not be read is null for its reads: not known here)
+        self.with(&rel, As::Table, |k| match k {
+            Kept::Table(t) => Some(t.has(key.as_bytes())),
+            _ => None,
+        })
+        .flatten()
+    }
+
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (ErrorClass, String)> {
         match job {
             ReadJob::Row { table, key } => self.row(table, key),
@@ -589,6 +613,26 @@ mod tests {
         assert!(row("ModTable", "Mod_Row").is_some(), "a table only the layer has");
         assert!(row("ActorInfo", "Enemy_Keese").is_some(), "the layer's newer version");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `has_row` answers "none" only from a table it read: a table whose file cannot be read reads as null for
+    /// `content.read`, but is not known here, so the item service never drops a grant for it.
+    #[test]
+    fn a_row_is_none_only_in_a_table_that_was_read() {
+        use content::byml::{Dict, Document, Node};
+        let mut d = Dict::new();
+        d.insert("__RowId", Node::string("Item_Bomb"));
+        let good = Document { big_endian: false, version: 7, root: Some(Node::Array(vec![Node::Dict(d)])) };
+        host_sys::fake::reset();
+        host_sys::fake::put_romfs("RSDB/PouchActorInfo.Product.100.rstbl.byml.zs", &good.write().unwrap());
+        host_sys::fake::put_romfs("RSDB/BrokenInfo.Product.100.rstbl.byml.zs", b"no table");
+        let r = RomfsReader::default();
+        assert_eq!(r.has_row("PouchActorInfo", "Item_Bomb"), Some(true));
+        assert_eq!(r.has_row("PouchActorInfo", "Item_NoSuchThing"), Some(false));
+        let row = r.read(&ReadJob::Row { table: "BrokenInfo".into(), key: "Item_Bomb".into() });
+        assert_eq!(row, Ok(None), "content.read: null for a table it cannot read");
+        assert_eq!(r.has_row("BrokenInfo", "Item_Bomb"), None, "not known: never none");
+        assert_eq!(r.has_row("NoSuchInfo", "Item_Bomb"), None, "no such table");
     }
 
     #[test]

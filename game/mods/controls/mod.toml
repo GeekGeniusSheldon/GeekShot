@@ -583,6 +583,23 @@ abi = ["host"]
 place = { tab = "motion", order = 60 }
 
 [[settings]]
+id = "headset_aim_hand"
+type = "choice"
+options = [
+  { label = "Off", hint = "The VR controllers do not aim." },
+  { label = "Left", hint = "The left VR controller aims, as a pad's gyroscope does." },
+  { label = "Right", hint = "The right VR controller aims, as a pad's gyroscope does." },
+]
+default = 2
+label = "Aim hand"
+help = "With the VR Headset on: the VR controller that aims where the game uses motion, as a pad's gyroscope does, with Motion controls on. The motion rows above apply to it."
+store = "options"
+presetExempt = true
+hideWhen = "headset == 0"
+abi = ["host"]
+place = { tab = "motion", order = 70 }
+
+[[settings]]
 id = "bind_a"
 type = "binding"
 label = "A"

@@ -408,13 +408,13 @@ inline void (*g_test_producer_waits)() = nullptr;   // (tests: called in wait_id
 /// (THREAD) the recorder thread itself: the calls a part's packet makes (its ends, the queue's lock, its submit) are the ring's
 /// own, made in its order, and wait for nothing (boundary())
 inline constinit thread_local bool t_recorder = false;
-/// (THREAD) the queue locks this thread holds (QueueMutex, vk_internal.h: dev.present_mu and the presents' queues' locks). With
-/// RX_VK_RECORDER_PARTS the recorder takes dev.present_mu for a part's submit: a thread holding one of them never waits for a
-/// recorder stopped at that lock (queue_escaped)
+/// (THREAD) the queue locks this thread holds (QueueMutex, vk_internal.h: dev.present_mu, the presents' and the headset's
+/// queues' locks). With RX_VK_RECORDER_PARTS the recorder takes dev.present_mu for a part's submit: a thread holding one of them
+/// never waits for a recorder stopped at that lock (queue_escaped)
 inline constinit thread_local int t_queue_held = 0;
 /// (THREAD, parts) of those, dev.present_mu (the one the recorder takes); and whether this thread, holding it, is blocked on
-/// another queue lock (device_wait_idle_locked's present_queue_mu, presenter_queue_mu): a holder of that one may then not wait
-/// for the recorder either (Recorder::chain_waiters)
+/// another queue lock (device_wait_idle_locked's present_queue_mu, presenter_queue_mu): a holder of that one
+/// may then not wait for the recorder either (Recorder::chain_waiters)
 inline constinit thread_local int t_present_held = 0;
 inline constinit thread_local bool t_chain_wait = false;
 /// (THREAD, parts) Settled scopes: this thread has waited for what it needs of the recorder itself (a slot's own part, a
@@ -1320,14 +1320,15 @@ inline bool flush_owed() { return g_rec.flush_owed_upto.load(std::memory_order_a
 /// parts are told
 inline void part_made_here() { g_rec.notify_parts(); }
 /// QueueMutex's events (vk_internal.h: dev.present_mu and the presents' queues' locks; vk_replay.cpp installs this as
-/// queue_lock_hook). 0: about to lock (not try_lock); 3: the lock is held by another, about to block for it; 1: locked; 2: about
-/// to unlock. settles: the replay's queue's lock (dev.present_mu), the one the recorder takes for a part's submit: a thread
-/// about to take it first waits for the parts handed over to be submitted (the queue's order: its submit, present or idle wait
-/// after them), unless it holds a queue lock already or is Settled. The recorder says it is blocked on the lock (at_queue), and
-/// a holder of present_mu blocked on another queue lock says so (chain_waiters), so that a thread the recorder waits for, through
-/// either, does not wait for it in turn (queue_escaped)
+/// queue_lock_hook). 0: about to lock (not try_lock); 3: the lock is held by another, about to block for it; 1: locked; 2:
+/// about to unlock; 4: unlocked (nothing for the recorder). settles: the replay's queue's lock (dev.present_mu), the one the
+/// recorder takes for a part's submit: a thread about to take it first waits for the parts handed over to be submitted (the
+/// queue's order: its submit, present or idle wait after them), unless it holds a queue lock already or is Settled. The
+/// recorder says it is blocked on the lock (at_queue), and a holder of present_mu blocked on another queue lock says so
+/// (chain_waiters), so that a thread the recorder waits for, through either, does not wait for it in turn (queue_escaped)
 // doc: docs/dev/reference/threads.md#the-hand-off-by-part
 inline void queue_lock_event(int phase, bool settles) {
+    if (phase == 4) return;
     if (phase == 2) {
         t_queue_held--;
         if (settles) t_present_held--;

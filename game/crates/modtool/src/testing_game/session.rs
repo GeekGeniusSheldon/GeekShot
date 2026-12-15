@@ -298,6 +298,8 @@ impl Session {
         let programs = Arc::new(super::gfx::FakePrograms::default());
         let memory = Arc::new(super::memory::FakeMemory::default());
         let reader = Arc::new(super::reader::FakeReader::default());
+        // (the pouch's add takes none of a name the test's PouchActorInfo has no row of, as the game's)
+        World::set_pouch_rows(Some(Arc::clone(&reader) as Arc<dyn api::services::host::ContentReader>));
         let map = Arc::new(super::map::FakeMap::default());
         services.set_hosts(api::services::host::Hosts {
             ui: Some(Arc::clone(&ui) as Arc<dyn api::services::ui::UiSink>),

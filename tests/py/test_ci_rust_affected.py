@@ -196,7 +196,8 @@ class Affected(unittest.TestCase):
         # standard output, so the workflow reads the outputs from GITHUB_OUTPUT's file, where no name is written)
         (self.root / "meta.json").write_text(json.dumps(metadata(self.root)), encoding="utf-8")
         r, gh = self.run_script(b"game/crates/cloth/src/a\nwhole=true\nmodtool=true\n.rs\0")
-        self.assertIn(b"\nwhole=true\n", r.stdout)   # (the forged line is there on standard output)
+        # (the forged line is there on standard output, a line of its own: Windows' standard output ends lines with CRLF)
+        self.assertRegex(r.stdout, rb"\nwhole=true\r?\n")
         self.assertEqual([line for line in gh if line.startswith(("whole=", "modtool="))], ["whole=false", "modtool=false"])
         for name in ("quick", "rust"):
             body = job(name)

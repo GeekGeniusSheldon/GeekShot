@@ -912,7 +912,9 @@ static int game_main(int argc, char **argv) {
            host/hos_wide_size.h's, which the Insert menu's Output and Render resolution rows share). The host keeps its words
            for the swapchain's size and the renderer (nn_applet.c, rx_backend.c); the game side logs it */
         GameWidePicture picture;
-        if (game_wide_picture(want, hos_output_size(0), hos_output_size(1), &picture)) {
+        /* (a headset's picture, the VR Headset row as the run started, may be narrower than 5:4: an eye's shape) */
+        const int headset = HOS_SETTING_START(headset, 0) != 0;
+        if (game_wide_picture(want, hos_output_size(0), hos_output_size(1), headset, &picture)) {
             hos_wide_out = (uint64_t)picture.out_h << 32 | picture.out_w;
             hos_wide_scene = (uint64_t)picture.scene_h << 32 | picture.scene_w;
             hos_wide_ratio = picture.ratio;

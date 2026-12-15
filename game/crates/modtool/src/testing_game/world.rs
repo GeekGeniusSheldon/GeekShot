@@ -303,6 +303,24 @@ thread_local! {
     static PICKUP: std::cell::RefCell<PickUp> = std::cell::RefCell::new(PickUp::default());
     /// Rupees added since the last frame, put into the wallet at the next (the pouch's add has no world at hand).
     static WALLET_ADDS: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// The items the pouch has no room for (`game.setNoRoom`): its add of one finishes and takes none.
+    static NO_ROOM: std::cell::RefCell<std::collections::HashSet<String>> =
+        std::cell::RefCell::new(std::collections::HashSet::new());
+    /// What the pouch's add reads the game's pouch contents from: the test's PouchActorInfo, as content.read reads it
+    /// (`game.contentData`, the mods' content items with it), the session's reader ([`World::set_pouch_rows`]).
+    static POUCH_ROWS: std::cell::RefCell<Option<std::sync::Arc<dyn api::services::host::ContentReader>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Whether the pouch's add takes the item, as the game's: none of an item it has no room for (`game.setNoRoom`), nor of
+/// a name its PouchActorInfo has no row of, when the test gave the table (`game.contentData`; without it every name is
+/// pouch content, as the fake game's pouch always took). Either way the game's action finishes, its add never reached.
+fn pouch_takes(name: &str) -> bool {
+    if NO_ROOM.with_borrow(|r| r.contains(name)) {
+        return false;
+    }
+    let reader = POUCH_ROWS.with_borrow(Clone::clone);
+    reader.and_then(|r| r.has_row("PouchActorInfo", name)) != Some(false)
 }
 
 /// A rupee's worth, for the fake wallet (a test's choice of values: green 1, blue 5, red 20, any other 50).
@@ -394,7 +412,7 @@ pub(crate) fn pick_up_windows() -> Vec<(String, u64)> {
     PICKUP.with_borrow(|p| p.shown.clone())
 }
 
-fn held(name: &str) -> i32 {
+pub(super) fn held(name: &str) -> i32 {
     POUCH.with_borrow(|p| p.get(name).copied().unwrap_or(0))
 }
 
@@ -415,6 +433,30 @@ fn mem_text(at: u64) -> String {
     let b = host_sys::fake::read(at, game_core::layout::items::POUCH_NAME_MAX);
     let n = b.iter().position(|&c| c == 0).unwrap_or(b.len());
     String::from_utf8_lossy(&b[..n]).into_owned()
+}
+
+/// The two gift sites inside the fake action, before the pouch's add. Use the rest of the cell's page for
+/// the action's node, its count and the frame's own name buffer.
+#[cfg(test)]
+fn gift_action(cell: u64, text: u64, delta: i32) -> (u64, i32) {
+    use game_core::{layout::rewards as layout, rewards};
+    use game_sites::rules::{TableId, with_published};
+    use host_sys::fake;
+
+    let Some(id) = TableId::by_name("rewards.gift") else { return (text, delta) };
+    with_published::<rewards::GiftTable, _>(id, |table| {
+        let Some(table) = table else { return (text, delta) };
+        let (node, count, frame) = (cell + 0x100, cell + 0x200, cell + 0x400);
+        let buffer = frame - layout::ITEM_CAP as u64;
+        fake::write_u64(node + layout::NODE_COUNT.offset(), count | 1);
+        fake::write_u32(count, delta as u32);
+        fake::write_u64(frame - layout::GIFT_NAME_BELOW, buffer);
+        fake::write_u32(frame - layout::GIFT_CAP_BELOW, layout::ITEM_CAP as u32);
+        fake::write(buffer, &fake::read(text, layout::ITEM_CAP));
+        rewards::gift(table, frame, node);
+        let n = rewards::gift_count_with(&mut game_core::call::OwnThread, frame, delta as u32);
+        (buffer, n as i32)
+    })
 }
 
 /// The pouch's add (`delta` > 0, its sites hit: x1 the cell holding the name's pointer, w3 the count, w4 the game's
@@ -960,6 +1002,7 @@ impl World {
     /// game-core's game-call boundary: its counts by name, not the game's pouch in memory.)
     fn make_items(&mut self) {
         POUCH.with_borrow_mut(HashMap::clear);
+        NO_ROOM.with_borrow_mut(std::collections::HashSet::clear);
         // (a test that ended before its rupees reached the wallet leaves none for the next world)
         WALLET_ADDS.set(0);
         let pouch = self.alloc(0x4000);
@@ -990,9 +1033,15 @@ impl World {
         host_sys::fake::add_function(change, move |a| {
             use game_core::layout::items as li;
             let event = a[0];
-            let name = mem_text(event + li::EVENT_NAME);
+            let text = event + li::EVENT_NAME;
             let delta = read_u64(event + li::EVENT_DELTA.offset()) as u32 as i32;
-            pouch_add(cell, event + li::EVENT_NAME, &name, delta, game_core::items::Reason::Script);
+            #[cfg(test)]
+            let (text, delta) = gift_action(cell, text, delta);
+            let name = mem_text(text);
+            // (an add the pouch has no room for, or of no pouch content, finishes having added nothing, as the game's)
+            if delta <= 0 || pouch_takes(&name) {
+                pouch_add(cell, text, &name, delta, game_core::items::Reason::Script);
+            }
             let s = event + li::EVENT_STATUS.offset();
             host_sys::fake::write_u32(s, (li::STATUS_DONE as u32) << li::EVENT_STATUS_SHIFT);
             host_sys::call::CallResult::default()
@@ -1563,6 +1612,17 @@ impl World {
     /// How many of an item Link holds, set without an event (`game.setHeld`).
     pub fn set_held(name: &str, count: i32) {
         POUCH.with_borrow_mut(|p| p.insert(name.to_owned(), count));
+    }
+
+    /// Whether the pouch has no room for an item (`game.setNoRoom`): its add takes none of it, as the game's for a full
+    /// pouch.
+    pub fn set_no_room(name: &str, none: bool) {
+        NO_ROOM.with_borrow_mut(|r| if none { r.insert(name.to_owned()) } else { r.remove(name) });
+    }
+
+    /// What the pouch's add reads the game's pouch contents from (this thread's fake game): the session's reader.
+    pub fn set_pouch_rows(reader: Option<std::sync::Arc<dyn api::services::host::ContentReader>>) {
+        POUCH_ROWS.with_borrow_mut(|r| *r = reader);
     }
 
     fn container(&mut self, kind: FlagKind) -> Option<&mut Container> {

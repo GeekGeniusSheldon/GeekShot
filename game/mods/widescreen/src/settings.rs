@@ -1,5 +1,5 @@
 //! The widescreen rows (`gpu/vk/settings/widescreen.cpp`) as the mod's settings: Ultrawide menus, HUD
-//! layout, the nine rows of the Custom placement and its reset. Keys, labels, help, choices and ranges are the rows'
+//! layout, the nine rows of the Custom placement and its reset; and the HUD area's two hidden rows. Keys, labels, help, choices and ranges are the rows'
 //! own; the two that had an `HOS_OPT_*` number keep it for input movies recorded before.
 //!
 //! The placement rows had no number of their own: the host read the three groups packed
@@ -25,6 +25,9 @@ pub const HEALTH: [&str; 3] = ["hud_health_x", "hud_health_y", "hud_health_scale
 pub const BUTTONS: [&str; 3] = ["hud_buttons_x", "hud_buttons_y", "hud_buttons_scale"];
 /// Minimap: across, up, size.
 pub const MINIMAP: [&str; 3] = ["hud_minimap_x", "hud_minimap_y", "hud_minimap_scale"];
+/// The HUD area (hidden): its share of the picture's width and height, percent, that the HUD's sides and corners stay
+/// inside ([`crate::picture::HudArea`]).
+pub const HUD_AREA: [&str; 2] = ["hud_area_width", "hud_area_height"];
 
 /// The old option numbers (`gpu/vk/vk_api.h`'s `HOS_OPT_*`).
 pub mod legacy {
@@ -45,6 +48,15 @@ pub const HUD_LAYOUT_CUSTOM: i64 = 2;
 pub const MOVE_RANGE: (i64, i64) = (-15, 15);
 /// A placement row's size range, percent.
 pub const SIZE_RANGE: (i64, i64) = (75, 125);
+/// The HUD area's rows' range, percent.
+pub const AREA_RANGE: (i64, i64) = (20, 100);
+
+/// The HUD area the two rows give, in percent of the picture's width and height.
+#[must_use]
+#[allow(clippy::cast_precision_loss, reason = "a percent, 20 to 100")]
+pub fn hud_area(width: i64, height: i64) -> crate::picture::HudArea {
+    crate::picture::HudArea::new(width as f32 / 100.0, height as f32 / 100.0)
+}
 
 /// The placement rows' values to set for Reset HUD placement: no move, 100%.
 #[must_use]
@@ -103,8 +115,28 @@ mod tests {
                 "hud_minimap_scale",
                 "reset_hud_placement",
                 "fill_title_screen",
+                "hud_area_width",
+                "hud_area_height",
             ]
         );
+    }
+
+    #[test]
+    fn the_hud_areas_rows_are_hidden_shares_of_the_whole_picture_by_default() {
+        let s = settings();
+        let rows: Vec<&SettingDecl> = s.iter().filter(|d| HUD_AREA.contains(&d.key.as_ref())).collect();
+        assert_eq!(rows.len(), 2);
+        for d in rows {
+            assert!(d.native.hidden, "{}", d.key);
+            assert_eq!(d.kind, SettingKind::Slider { lo: AREA_RANGE.0, hi: AREA_RANGE.1, step: 1 }, "{}", d.key);
+            assert_eq!(d.default, SettingValue::Int(100), "{}: the whole picture", d.key);
+        }
+        assert!(hud_area(100, 100).whole());
+        assert_eq!(hud_area(60, 50), crate::picture::HudArea { w: 0.6, h: 0.5 });
+        #[allow(clippy::cast_possible_truncation, reason = "a fifth")]
+        let smallest = (crate::picture::HudArea::SMALLEST * 100.0).round() as i64;
+        assert_eq!(AREA_RANGE.0, smallest, "the rows stop where the area does");
+        assert_eq!(hud_area(5, 500), crate::picture::HudArea { w: crate::picture::HudArea::SMALLEST, h: 1.0 }, "held");
     }
 
     #[test]

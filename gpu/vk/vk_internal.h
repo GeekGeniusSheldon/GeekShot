@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -45,8 +46,9 @@ bool replay_flush_upload(VkCommandBuffer& cur);   // (vk_replay.cpp: submits the
 void replay_upload_begin();                       // (vk_replay.cpp: lazily begins the recording's upload command buffer before its first command)
 int part_adaptive_mode();                         // (vk_main.cpp, RX_VK_PART_ADAPTIVE: 0 off, 1 on, 2 check, 5 feedback; HOS_AB-wired)
 void part_adaptive_close();                       // (vk_replay.cpp: logs RX_VK_PART_ADAPTIVE=check summary at window close)
-// (longshot) held submits out, then vkDeviceWaitIdle with the present queue's lock taken too (dev.present_mu held): the device's
-// every queue is synchronized by the host around it
+// (longshot) held submits out, then the renderer's queues idle with the present queue's lock taken too (dev.present_mu held):
+// the whole device, or with the headset session on a queue of its own each of the renderer's queues, the session's left to the
+// OpenXR runtime (vk_replay.cpp renderer_queues_wait_idle)
 void device_wait_idle_locked();
 bool device_idle_for_probe_locked();
 // (longshot) why the swapchain is SDR though the Insert menu's HDR is on (Device::hdr_sdr_why): no VK_EXT_swapchain_colorspace;
@@ -56,9 +58,26 @@ bool device_idle_for_probe_locked();
 // hdr_sdr_count: how many, for the log's and the menu's line for each
 enum HdrSdrWhy : int { hdr_sdr_none, hdr_sdr_no_extension, hdr_sdr_os_off, hdr_sdr_driver, hdr_sdr_unknown, hdr_sdr_headset, hdr_sdr_count };
 
+/// (longshot) A call that may wait, made with a queue's lock held: an idle wait, a present, an OpenXR runtime's call. Named, so a
+/// long hold of dev.present_mu says what it spent its time in (vk_replay.cpp queue_hold_watch), and the headset's calls are
+/// timed (vk_headset.cpp held). Two clock reads a call; the longest of the thread's current hold is kept
+inline constinit thread_local const char* t_queue_call = nullptr;   // (the longest named call since this thread took dev.present_mu)
+inline constinit thread_local int64_t t_queue_call_ns = 0;
+struct QueueCall {
+    const char* const name;
+    const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    explicit QueueCall(const char* n) : name(n) {}
+    int64_t ns() const { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); }
+    ~QueueCall() {
+        const int64_t d = ns();
+        if (d > t_queue_call_ns) t_queue_call_ns = d, t_queue_call = name;
+    }
+    QueueCall(const QueueCall&) = delete;
+    QueueCall& operator=(const QueueCall&) = delete;
+};
 /// (longshot) What a queue's lock tells the recorder thread (vk_recorder.h queue_lock_event, installed by vk_replay.cpp; null:
 /// nothing, as in the checks): 0 before the lock is taken (lock(), not try_lock()), 3 when it is held by another and the thread
-/// blocks for it, 1 once it is taken, 2 before it is let go
+/// blocks for it, 1 once it is taken, 2 before it is let go, 4 once it is let go
 inline void (*queue_lock_hook)(int phase, bool settles) = nullptr;
 /// (longshot) A queue's lock: a std::mutex that says when it is taken and let go (queue_lock_hook). With RX_VK_RECORDER_PARTS the
 /// recorder thread makes a part's submit under dev.present_mu itself: a thread about to take that lock first waits until the parts
@@ -87,6 +106,7 @@ struct QueueMutex {
     void unlock() {
         if (queue_lock_hook) queue_lock_hook(2, settles);
         m.unlock();
+        if (queue_lock_hook) queue_lock_hook(4, settles);
     }
 };
 
@@ -187,6 +207,15 @@ struct Device {
     // (longshot) the presenter thread's use of the swapchain (vk_replay.cpp presenter_loop): held over its present call, which it
     // makes on the presents' own queue under that queue's lock (present_mu or present_queue_mu), so taken after both, never before
     QueueMutex presenter_queue_mu{false};
+    // (longshot) the headset session's own queue (vk_headset.cpp): the replay family's next one, made only with the Headset row on
+    // and a queue to spare in the family. The OpenXR runtime's calls that may use it, and the headset's copy, are made under its
+    // own lock: a runtime that stalls in one holds the headset's screen, never the replay's submits. VK_NULL_HANDLE: the session
+    // is on `queue` under present_mu (vk_headset_picture.cpp queue_hold). Its lock is the headset's alone (its thread's, and the
+    // start's before that thread is made): no other lock is taken under it, and it is taken under one only there, under the
+    // headset's `life` when a close comes before the thread (let_go)
+    VkQueue headset_queue = VK_NULL_HANDLE;
+    uint32_t headset_queue_index = 0;
+    QueueMutex headset_queue_mu{false};
     bool present_wait = false;   // (VK_KHR_present_id + VK_KHR_present_wait enabled: the presenter waits for each present to be shown)
     VkPresentModeKHR swap_mode = VK_PRESENT_MODE_FIFO_KHR;   // (the swapchain's present mode, as made)
 };
@@ -518,6 +547,8 @@ bool memory_u8_written(uint64_t guest, uint64_t size);
 bool uniform_snapshot_on();
 /// (vk_replay.cpp) The GPU's progress on the recordings' timeline, and a wait for it to reach v
 uint64_t vk_timeline_completed();
+/// The recordings' timeline itself: a submit on another queue that reads what a recording made waits on it (vk_headset.cpp)
+VkSemaphore vk_timeline();
 /// The highest timeline value a submission already sent signals (what the GPU is, at most, to finish)
 uint64_t vk_timeline_sent();
 /// A future submission completion covering images retired during replay; zero: no safe value.

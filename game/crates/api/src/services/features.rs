@@ -623,6 +623,13 @@ mod tests {
     }
 
     #[test]
+    fn late_name_is_a_manifest_requirement() {
+        let name = "content.item.lateName";
+        assert!(present(false, Drawn::default()).iter().any(|n| n == name), "missing content.item.lateName");
+        assert!(is_stage_declaration(name));
+    }
+
+    #[test]
     fn a_content_declaration_is_absent_until_a_stage_begins() {
         assert!(is_stage_declaration("content.item") && is_stage_declaration("content.patch"));
         assert!(!is_stage_declaration("content.read") && !is_stage_declaration("content.read.row"));

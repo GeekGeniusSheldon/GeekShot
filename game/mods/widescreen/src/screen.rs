@@ -11,15 +11,14 @@
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
-use crate::layout::{CANVAS_HALF, CANVAS_HALF_Y};
 use crate::wide::{
     collapse_projection, is_conversation_hidden_screen, is_gameplay_hud_screen, is_map_screen, is_minimap,
     is_mod_hidden_screen, restore_projection,
 };
 
-use crate::hud::{DEFAULT_PLACEMENT, IDENTITY, hud_transform};
+use crate::hud::{DEFAULT_PLACEMENT, IDENTITY};
 use crate::panes::Scope;
-use crate::state::{RUNNING, ui_scales, with_ui};
+use crate::state::{RUNNING, with_ui};
 use crate::ui::MapMode;
 
 /// An object's vtable: its first word.
@@ -27,7 +26,7 @@ const VTABLE: u64 = 0;
 
 /// The minimap's frame at 16:9, across (left, right) and up (bottom, top), its labels and direction marker just
 /// outside it: what its custom placement moves.
-const MINIMAP_FRAME: [f32; 4] = [1200.0, 1860.0, -1040.0, -360.0];
+pub(crate) const MINIMAP_FRAME: [f32; 4] = [1200.0, 1860.0, -1040.0, -360.0];
 
 thread_local! {
     /// The PlayerStatus screen owns its item text calculations on this thread.
@@ -155,25 +154,11 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     // (UIMapMenuScreen runs both maps: IsMiniMap scopes the minimap's clip, contents and small-key counter to their
     // shared transform; the full map's badges stay in its equipment strip)
     let mini = is_minimap(screen);
-    let (packed, ex, ey) = with_ui(|ui| (ui.minimap_placement, ui.shape.ex, ui.shape.ey));
+    let (packed, placed) = with_ui(|ui| (ui.minimap_placement, ui.minimap_transform()));
     let mode = if mini { MapMode::Minimap } else { MapMode::Page };
     let previous = scope();
     refresh_map_mode(screen, mode);
-    let minimap = if mini && packed != DEFAULT_PLACEMENT {
-        let (qx, qy) = ui_scales();
-        let [x0, x1, y0, y1] = MINIMAP_FRAME;
-        hud_transform(
-            packed,
-            x0 + ex,
-            x1 + ex,
-            y0 - ey,
-            y1 - ey,
-            CANVAS_HALF / if qx > 0.0 { qx } else { 1.0 },
-            CANVAS_HALF_Y / if qy > 0.0 { qy } else { 1.0 },
-        )
-    } else {
-        IDENTITY
-    };
+    let minimap = if mini && packed != DEFAULT_PLACEMENT { placed } else { IDENTITY };
     SCOPE.with(|c| c.set(Scope { map: mode, minimap, pause_fit: None }));
     u.previous = Some(previous);
     if mini && (hidden || by_a_mod) {
@@ -455,6 +440,7 @@ mod tests {
                     keep_mask: 0,
                     keep_forced: false,
                     placements: [DEFAULT_PLACEMENT; 3],
+                    hud_area: crate::picture::HudArea::WHOLE,
                 };
                 for (before, after) in [(0, 1), (1, 0), (1, 2)] {
                     // The screen retains its original projection when the planner rebuilds the menu.

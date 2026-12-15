@@ -4,8 +4,11 @@
 // each time the runtime asks for one, whatever the game's own rate.
 //
 // The loader (Khronos' openxr_loader, third_party/openxr) is opened by name at run time, so a PC without one runs as before.
-// The session is on the replay's own queue: the runtime may use it inside the calls held() makes (XR_KHR_vulkan_enable), each
-// under dev.present_mu as the replay's submits are and none of them with a wait inside (vk_headset_picture.h queue_hold).
+// The session is on a queue of its own in the replay's family (dev.headset_queue): the runtime may use it inside the calls held()
+// makes (XR_KHR_vulkan_enable), each under that queue's own lock, so a runtime that waits in one (an out-of-process runtime's
+// frame calls may wait for its server, and the server for the session's GPU work) holds the headset's screen alone, never the
+// replay's submits. Where the family has no queue to spare, the session is on the replay's queue under dev.present_mu, as the replay's
+// submits are (vk_headset_picture.h queue_hold).
 #include "vk_headset.h"
 #include "settings/settings.h"   // (settings_start: the Headset row as the run started)
 
@@ -23,6 +26,7 @@
 
 #include "headset_rules.h"
 #include "longshot_env.h"
+#include "vk_headset_controls.h"
 #include "vk_headset_picture.h"
 #include "vk_internal.h"
 #include "vk_paths.h"
@@ -81,6 +85,7 @@ struct State {
     XrSession session = XR_NULL_HANDLE;
     XrSpace room = XR_NULL_HANDLE, head = XR_NULL_HANDLE;
     XrEnvironmentBlendMode blend = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    PFN_xrGetInstanceProcAddr proc = nullptr;   // (the runtime's: the controllers ask it for their own calls)
     VkFormat format = VK_FORMAT_UNDEFINED;
     std::vector<std::string> instance_exts, device_exts;   // (kept: the renderer's lists hold their pointers)
     std::promise<void> ended;
@@ -95,6 +100,7 @@ struct State {
     uint64_t shown = 0;          // (the picture in the screen's swapchain: Picture::value)
     bool placing = true;         // (the screen is set in front of the head at the next frame shown)
     XrTime place_at = 0;         // (and again from then on: the runtime's recenter; 0 none)
+    XrTime aims_jump_at = 0;     // (the same recenter, for the controllers: their poses jump from then on; 0 none)
     rules::Pose place{{}, {0, 0, -rules::kScreenMetres}};
 };
 State& st() {
@@ -102,12 +108,33 @@ State& st() {
     return s;
 }
 
-/// A runtime call that may use the queue
-template <class F, class... A>
-XrResult held(F call, A... args) {
-    const auto queue = queue_hold();
-    return call(args...);
+/// A runtime call that may use the session's queue, named: one that took kSlowCallMs or more is said (the call, its time), at most
+/// once a second (the rest counted in the next line), once the queue's lock is let go
+constexpr int64_t kSlowCallMs = 100;
+void slow_call(const char* name, int64_t ns) {
+    static std::chrono::steady_clock::time_point said_at{};
+    static int unsaid = 0;
+    const auto now = std::chrono::steady_clock::now();
+    if (said_at != std::chrono::steady_clock::time_point{} && now - said_at < std::chrono::seconds(1)) return (void)unsaid++;
+    said_at = now;
+    logf("vk: headset: the OpenXR runtime's %s took %.0f ms, on %s (%d more over %lld ms since the last line)", name, ns / 1e6,
+         dev.headset_queue ? "the session's own queue" : "the replay's queue, under its lock", unsaid, (long long)kSlowCallMs);
+    unsaid = 0;
 }
+template <class F, class... A>
+XrResult held(const char* name, F call, A... args) {
+    XrResult r;
+    int64_t ns;
+    {
+        const auto queue = queue_hold();
+        const QueueCall named(name);
+        r = call(args...);
+        ns = named.ns();
+    }
+    if (ns >= kSlowCallMs * 1000000) slow_call(name, ns);
+    return r;
+}
+#define HELD(call, ...) held(#call, call, __VA_ARGS__)
 
 /// Whether a call of the headset's thread succeeded; one that did not ends the headset for this run
 bool ok(XrResult r, const char* call) {
@@ -123,7 +150,7 @@ bool ok(VkResult r, const char* call) {
 
 void let_go() {
     State& s = st();
-    if (s.session) held(xrDestroySession, s.session);
+    if (s.session) HELD(xrDestroySession, s.session);
     if (s.instance) xrDestroyInstance(s.instance);
     s.session = XR_NULL_HANDLE, s.instance = XR_NULL_HANDLE;
     wanted = false;
@@ -171,14 +198,22 @@ bool connect() {
 #else
         return give_up("the OpenXR loader (libopenxr_loader.so.1) is not installed, or cannot be opened");
 #endif
-    const char* const ext = XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
+    std::vector<const char*> exts{XR_KHR_VULKAN_ENABLE_EXTENSION_NAME};
+    controls::instance_extensions(proc, exts);   // (the controllers' profiles that come from an extension)
     XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
     std::strcpy(ci.applicationInfo.applicationName, "Longshot");
     std::strcpy(ci.applicationInfo.engineName, "Longshot");
     ci.applicationInfo.apiVersion = XR_MAKE_VERSION(1, 0, 0);
-    ci.enabledExtensionCount = 1;
-    ci.enabledExtensionNames = &ext;
-    if (const XrResult r = create(&ci, &s.instance); XR_FAILED(r)) {
+    ci.enabledExtensionCount = (uint32_t)exts.size();
+    ci.enabledExtensionNames = exts.data();
+    XrResult made = create(&ci, &s.instance);
+    if (made == XR_ERROR_EXTENSION_NOT_PRESENT && exts.size() > 1) {   // (a runtime that lists a controller's extension and refuses it: without them)
+        logf_at(log_warn, "vk: headset: the runtime refused its controllers' extensions (%d): those controllers fall to its others", (int)made);
+        controls::no_extensions();
+        ci.enabledExtensionCount = 1;
+        made = create(&ci, &s.instance);
+    }
+    if (const XrResult r = made; XR_FAILED(r)) {
         s.instance = XR_NULL_HANDLE;
         say_no_process();
 #ifdef _WIN32
@@ -195,6 +230,7 @@ bool connect() {
         if (!xrDestroyInstance) s.instance = XR_NULL_HANDLE;
         return give_up("the OpenXR runtime lacks a function");
     }
+    s.proc = proc;
     XrSystemGetInfo sg{XR_TYPE_SYSTEM_GET_INFO};
     sg.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
     if (const XrResult r = xrGetSystem(s.instance, &sg, &s.system); XR_FAILED(r))
@@ -235,10 +271,11 @@ bool make_session() {
     gb.physicalDevice = dev.physical;
     gb.device = dev.device;
     gb.queueFamilyIndex = dev.queue_family;
+    gb.queueIndex = session_queue_index();
     XrSessionCreateInfo ci{XR_TYPE_SESSION_CREATE_INFO};
     ci.next = &gb;
     ci.systemId = s.system;
-    if (const XrResult r = held(xrCreateSession, s.instance, (const XrSessionCreateInfo*)&ci, &s.session); XR_FAILED(r))
+    if (const XrResult r = HELD(xrCreateSession, s.instance, (const XrSessionCreateInfo*)&ci, &s.session); XR_FAILED(r))
         return s.session = XR_NULL_HANDLE, give_up("no session", (int)r);
     XrReferenceSpaceCreateInfo rs{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
     rs.poseInReferenceSpace.orientation.w = 1;
@@ -247,6 +284,7 @@ bool make_session() {
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     if (XR_SUCCEEDED(r)) r = xrCreateReferenceSpace(s.session, &rs, &s.head);
     if (XR_FAILED(r)) return give_up("no reference spaces", (int)r);
+    controls::make(s.proc, s.instance, s.session);   // (without them the headset goes on)
 
     uint32_t n = 0;
     xrEnumerateSwapchainFormats(s.session, 0, &n, nullptr);
@@ -271,9 +309,9 @@ bool make_session() {
     const uint32_t wide = std::max(views[0].recommendedImageRectWidth, views[1].recommendedImageRectWidth);
     picture_setup(unorm_of(s.format), std::min(wide, sp.graphicsProperties.maxSwapchainImageWidth),
                   sp.graphicsProperties.maxSwapchainImageHeight);
-    logf("vk: headset: %s: %ux%u an eye, FOV %s, swapchain format %d of %zu, on the replay's queue", sp.systemName,
+    logf("vk: headset: %s: %ux%u an eye, FOV %s, swapchain format %d of %zu, %s", sp.systemName,
          views[0].recommendedImageRectWidth, views[0].recommendedImageRectHeight, vp.fovMutable ? "mutable" : "fixed", (int)s.format,
-         formats.size());
+         formats.size(), dev.headset_queue ? "on a queue of its own" : "on the replay's queue");
     return true;
 }
 
@@ -301,7 +339,7 @@ bool make_screen(Screen& c, uint32_t w, uint32_t h) {
     ci.sampleCount = 1;
     ci.width = w, ci.height = h;
     ci.faceCount = ci.arraySize = ci.mipCount = 1;
-    if (!ok(held(xrCreateSwapchain, s.session, (const XrSwapchainCreateInfo*)&ci, &c.chain), "xrCreateSwapchain")) return false;
+    if (!ok(HELD(xrCreateSwapchain, s.session, (const XrSwapchainCreateInfo*)&ci, &c.chain), "xrCreateSwapchain")) return false;
     uint32_t n = 0;
     xrEnumerateSwapchainImages(c.chain, 0, &n, nullptr);
     std::vector<XrSwapchainImageVulkanKHR> images(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
@@ -319,18 +357,26 @@ void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkImageLayo
     vkCmdPipelineBarrier2(cmd, &d);
 }
 
-/// The command buffer submitted and done. A GPU that is slow is waited for as long as it takes, but not past the game's close
-bool submit_and_wait() {
+/// The command buffer submitted and done, after the picture p it reads (none: nothing to wait for). A GPU that is slow is waited
+/// for as long as it takes, but not past the game's close
+bool submit_and_wait(const Picture* p) {
     State& s = st();
     VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
     cb.commandBuffer = s.cmd;
     VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = 1;
     si.pCommandBufferInfos = &cb;
+    // (the picture was made on the replay's queue. On the session's own queue a wait on the replay's timeline is what makes its
+    // writes seen there; the timeline is past the value already (picture_take), so the wait itself costs nothing)
+    VkSemaphoreSubmitInfo after{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    if (p && p->done) {
+        after.semaphore = p->done, after.value = p->value, after.stageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        si.waitSemaphoreInfoCount = 1, si.pWaitSemaphoreInfos = &after;
+    }
     VkResult r = vkResetFences(dev.device, 1, &s.fence);
     if (r == VK_SUCCESS) {
         const auto queue = queue_hold();
-        r = vkQueueSubmit2(dev.queue, 1, &si, s.fence);
+        r = vkQueueSubmit2(session_queue(), 1, &si, s.fence);
     }
     if (!ok(r, "vkQueueSubmit2")) return false;
     s.in_flight = true;
@@ -346,7 +392,7 @@ bool fill(Screen& c, const Picture* p) {
     State& s = st();
     uint32_t index = 0;
     const XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (!ok(held(xrAcquireSwapchainImage, c.chain, &ai, &index), "xrAcquireSwapchainImage")) return false;
+    if (!ok(HELD(xrAcquireSwapchainImage, c.chain, &ai, &index), "xrAcquireSwapchainImage")) return false;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wi.timeout = XR_INFINITE_DURATION;
     if (!ok(xrWaitSwapchainImage(c.chain, &wi), "xrWaitSwapchainImage")) return false;
@@ -367,9 +413,9 @@ bool fill(Screen& c, const Picture* p) {
         vkCmdClearColorImage(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     }
     barrier(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-    if (!ok(vkEndCommandBuffer(s.cmd), "vkEndCommandBuffer") || !submit_and_wait()) return false;
+    if (!ok(vkEndCommandBuffer(s.cmd), "vkEndCommandBuffer") || !submit_and_wait(p)) return false;
     const XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-    return ok(held(xrReleaseSwapchainImage, c.chain, &ri), "xrReleaseSwapchainImage");
+    return ok(HELD(xrReleaseSwapchainImage, c.chain, &ri), "xrReleaseSwapchainImage");
 }
 
 /// The screen with another picture in it (black before the first), in a swapchain of that picture's size
@@ -379,7 +425,7 @@ bool show(const Picture* p) {
     if (s.screen.chain && s.screen.w == w && s.screen.h == h) return fill(s.screen, p);
     Screen c;
     if (!make_screen(c, w, h) || !fill(c, p)) return false;
-    if (s.screen.chain) held(xrDestroySwapchain, s.screen.chain);
+    if (s.screen.chain) HELD(xrDestroySwapchain, s.screen.chain);
     s.screen = std::move(c);
     return true;
 }
@@ -434,8 +480,10 @@ bool frame() {
     XrFrameState fs{XR_TYPE_FRAME_STATE};
     if (!ok(xrWaitFrame(s.session, &wi, &fs), "xrWaitFrame")) return false;
     const XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
-    if (!ok(held(xrBeginFrame, s.session, &bi), "xrBeginFrame")) return false;
+    if (!ok(HELD(xrBeginFrame, s.session, &bi), "xrBeginFrame")) return false;
     if (fs.shouldRender) place(fs.predictedDisplayTime), say_eyes(fs.predictedDisplayTime);
+    if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
+    controls::frame(s.room, fs.predictedDisplayTime);
     if ((fs.shouldRender || !s.screen.chain) && !show_newest()) return false;
     XrCompositionLayerQuad q{XR_TYPE_COMPOSITION_LAYER_QUAD};
     q.space = s.room;
@@ -451,7 +499,7 @@ bool frame() {
     ei.environmentBlendMode = s.blend;
     ei.layerCount = 1;
     ei.layers = layers;
-    return ok(held(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
+    return ok(HELD(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
 }
 
 void session_state(XrSessionState state) {
@@ -462,12 +510,13 @@ void session_state(XrSessionState state) {
     case rules::Act::Begin: {
         XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
         bi.primaryViewConfigurationType = kViews;
-        s.running = ok(held(xrBeginSession, s.session, (const XrSessionBeginInfo*)&bi), "xrBeginSession");
+        s.running = ok(HELD(xrBeginSession, s.session, (const XrSessionBeginInfo*)&bi), "xrBeginSession");
         break;
     }
     case rules::Act::End:
-        ok(held(xrEndSession, s.session), "xrEndSession");
+        ok(HELD(xrEndSession, s.session), "xrEndSession");
         s.running = false;
+        controls::stopped();
         break;
     case rules::Act::Quit:
         s.over = true;
@@ -486,7 +535,9 @@ void events() {
             session_state(((const XrEventDataSessionStateChanged*)&ev)->state);
         } else if (ev.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             const auto* e = (const XrEventDataReferenceSpaceChangePending*)&ev;
-            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) s.place_at = std::max<XrTime>(e->changeTime, 1);
+            if (e->referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) s.place_at = s.aims_jump_at = std::max<XrTime>(e->changeTime, 1);
+        } else if (ev.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            controls::profile_changed();
         } else if (ev.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             s.over = true;
             logf_at(log_warn, "vk: headset: the OpenXR runtime is going: the game goes on in its window, a restart brings the headset back");
@@ -506,6 +557,7 @@ bool close_wait_over() {
 }
 
 void run() {
+    SetThreadDescription(GetCurrentThread(), L"mkw_vk headset");   // (the long-hold and slow-call lines name it)
     State& s = st();
     if (make_commands())
         for (;;) {
@@ -544,6 +596,18 @@ void device_extensions(std::vector<const char*>& want, const std::vector<VkExten
     const XrResult r = xrGetVulkanGraphicsDeviceKHR(s.instance, s.system, dev.instance, &theirs);
     if (XR_FAILED(r) || theirs != dev.physical) return (void)give_up("the runtime drives another GPU than the game's (choose it in GPU device)", (int)r);
     add_names(xrGetVulkanDeviceExtensionsKHR, s.device_exts, want, have);
+}
+
+int own_queue(uint32_t family_queues, uint32_t taken) {
+    if (!wanted) return -1;
+    if (const char* e = getenv("RX_VK_HEADSET_QUEUE"); e && env_value_off(e)) {   // (the kill switch, for an A/B)
+        logf("vk: headset: RX_VK_HEADSET_QUEUE=%s: the session on the replay's queue", e);
+        return -1;
+    }
+    const int q = rules::session_queue(family_queues, taken);
+    if (q < 0)
+        logf("vk: headset: the replay's queue family has %u queues, all taken: the session on the replay's queue", family_queues);
+    return q;
 }
 
 void start() {

@@ -269,8 +269,9 @@ pub enum Given {
     /// The game took it: what it moved (a count of 0 when he had it already: a song known, a dungeon item held, a
     /// small key count at its most). What the undo journal keeps, so that a stop takes back only what the grant added.
     Taken(Moved),
-    /// The action ran and nothing was added: the pouch has no room for it (seen only while the service watches, its
-    /// add site on).
+    /// The action ran and nothing was added: the pouch has no room for it, or the game has no pouch content of the
+    /// name (the items service tells them apart by `PouchActorInfo`). Seen only while the service watches, its add site
+    /// on.
     Full,
 }
 
@@ -428,6 +429,18 @@ pub fn give_dungeon(caller: &mut impl Caller, name: &str, count: i32) -> Result<
     dungeon_change(caller, d, name, count, 0, Reason::Event, false)
 }
 
+/// A dungeon's item by Longshot's name a gift (rewards.giftCount) gave on this thread: when [`give`]'s action is running
+/// here, the give is that item's (`moved`: what moved, and its count shown before), not the game's own item of its
+/// kind the action adds, which counts for no dungeon outside one. So the grant reports it, and the undo journal keeps
+/// it to take back.
+pub(crate) fn gift_dungeon_given(moved: Moved) {
+    ADDS.with_borrow_mut(|a| {
+        if a.giving {
+            a.dungeon = Some(moved);
+        }
+    });
+}
+
 // ---- what the sites record (on the game's threads) ----
 
 /// The adds since the last poll, in their order: the sites push under the lock (no call), the poll takes them all.
@@ -482,6 +495,9 @@ struct Adds {
     /// from its next update.
     added_item: Option<String>,
     added_count: i32,
+    /// A dungeon's item by Longshot's name a gift gave inside the give's action (rewards.giftCount,
+    /// [`gift_dungeon_given`]): what the give gave, in place of the game's own item its add added.
+    dungeon: Option<Moved>,
 }
 
 thread_local! {
@@ -1545,20 +1561,28 @@ fn give_of(
         a.added = false;
         a.added_item = None;
         a.added_count = 0;
+        a.dungeon = None;
     });
     let status = if undo {
         crate::rewards::without_gifts(|| pouch_change(&mut own, name, count))
     } else {
         pouch_change(&mut own, name, count)
     };
-    let (added, added_item, added_count) = ADDS.with_borrow_mut(|a| {
+    let (added, added_item, added_count, dungeon) = ADDS.with_borrow_mut(|a| {
         a.tag = 0;
         a.giving = false;
-        (core::mem::take(&mut a.added), a.added_item.take(), core::mem::take(&mut a.added_count))
+        (core::mem::take(&mut a.added), a.added_item.take(), core::mem::take(&mut a.added_count), a.dungeon.take())
     });
+    // (a gift gave a dungeon's item by Longshot's name in the action: the give is that, whatever the game's add did)
+    if status == Some(layout::STATUS_DONE)
+        && let Some(moved) = dungeon
+    {
+        return Ok(Given::Taken(moved));
+    }
     // status 2: the action finished, whether or not the pouch had room (a full pouch takes nothing, as for the game's
-    // own events: only the add that happened is reported); 3: it refused (the name is no pouch content); none: not
-    // ready. With the add site on (the service watched) a finish with no add of the give's is a full pouch
+    // own events: only the add that happened is reported; a name with no pouch content finishes so too); 3: it
+    // refused; none: not ready. With the add site on (the service watched) a finish with no add of the give's is
+    // `Full`: a full pouch, or a name with no pouch content
     match status {
         None => Err(GiveError::NotNow),
         Some(layout::STATUS_DONE) if added || !watched => {
@@ -1646,7 +1670,7 @@ pub fn undoable(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::locations::fake as locations;
     use host_sys::call::CallResult;
@@ -2565,6 +2589,11 @@ mod tests {
     fn fake_pouch_of(held: impl Fn(&str) -> i32 + 'static, change: impl Fn(u64) + 'static) {
         fake::reset();
         locations::reset();
+        fake_pouch_here(held, change);
+    }
+
+    /// [`fake_pouch_of`] beside what a test made already (another module's fake game: no reset).
+    pub(crate) fn fake_pouch_here(held: impl Fn(&str) -> i32 + 'static, change: impl Fn(u64) + 'static) {
         fake::map(STACK, 0x2000);
         let (pouch_slot, pouch, state_slot, state, db, info, manager) = (
             STACK + 0x1000,
@@ -2656,7 +2685,7 @@ mod tests {
 
     /// The game's add of `item` inside a fake action: the add site's entry with its name and count, then its return
     /// with whether it `added`.
-    fn game_add(item: &str, count: u32, added: bool) {
+    pub(crate) fn game_add(item: &str, count: u32, added: bool) {
         const TEXT: u64 = STACK + 0x1500;
         fake::write(TEXT, format!("{item}\0").as_bytes());
         fake::write_u64(TEXT + 0x40, TEXT);
@@ -2668,6 +2697,13 @@ mod tests {
         site_add(&mut g, epoch);
         g.set_x(0, u64::from(added));
         site_added(&mut g, epoch);
+    }
+
+    /// [`give`] with the add sites watched (no songs): another module's test of a give.
+    pub(crate) fn give_watched(name: &str, count: i32, tag: u32) -> Result<Given, GiveError> {
+        let r = give_of(&MainThread::for_tests(), &Songs::default(), name, count, tag, true, false);
+        ADDS.with_borrow_mut(|a| *a = Adds::default());
+        r
     }
 
     /// L1: a gift (rewards.gift) changes the name inside the action, so the add adds another item than the one asked:

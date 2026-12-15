@@ -639,6 +639,36 @@ typedef const MkwVkRenderer *(*mkwvk_init_fn)(const MkwVkHost *host);
    mkwvk_init needed */
 typedef int (*mkwvk_texture_decode_fn)(uint32_t format, uint32_t width, uint32_t height, uint32_t block_height_log2,
                                        const void *data, uint64_t size, uint8_t *rgba);
+
+/* (longshot) The headset's controllers (gpu/vk/vk_headset_controls.cpp, docs/dev/reference/headset.md#the-controllers), looked up
+   by name as mkwvk_texture_decode is: mkwvk_headset_pad and mkwvk_headset_rumble. A hand's buttons: MKWVK_HAND_* bits, each the
+   button a controller has in that place (headset_controls.h's profiles) */
+enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8 };
+typedef struct MkwVkHeadsetHand {
+    uint32_t active;     /* a controller in this hand, its buttons read */
+    uint32_t aimed;      /* its aim pose located (aim valid) */
+    uint32_t buttons;    /* MKWVK_HAND_* */
+    float trigger, squeeze;   /* 0 to 1 */
+    float stick[2];      /* -1 to 1, y up */
+    float aim[4];        /* the aim pose's turn in the room (x y z w): x right, y up, -z the way it points */
+} MkwVkHeadsetHand;
+typedef struct MkwVkHeadsetPad {
+    uint32_t seq;        /* counts the headset's frames that read them: the same seq, the same reading */
+    uint32_t recentres;  /* counts the runtime's recentres: the poses jumped */
+    int64_t time_ns;     /* when the poses are, on the runtime's clock (ns): two readings' difference is the time between them */
+    MkwVkHeadsetHand hand[2];   /* left, right */
+} MkwVkHeadsetPad;
+/* (a host and a renderer of different builds share it, and MKWVK_API_VERSION does not cover the exports looked up by name:
+   a change of the struct is a new export name, mkwvk_headset_pad2) */
+#ifdef __cplusplus
+static_assert(sizeof(MkwVkHeadsetPad) == 104, "MkwVkHeadsetPad's layout is the export's");
+#else
+_Static_assert(sizeof(MkwVkHeadsetPad) == 104, "MkwVkHeadsetPad's layout is the export's");
+#endif
+/* the controllers now: 1 filled, 0 none (the headset is off this run, or its session not running). Any thread */
+typedef int (*mkwvk_headset_pad_fn)(MkwVkHeadsetPad *out);
+/* each hand's vibration, 0 to 1 (0 stops it), until asked again; it lapses by itself 100 ms after the last ask. Any thread */
+typedef void (*mkwvk_headset_rumble_fn)(float left, float right);
 #ifdef MKWVK_BUILDING
 #ifdef _WIN32
 __declspec(dllexport) const MkwVkRenderer *mkwvk_init(const MkwVkHost *host);

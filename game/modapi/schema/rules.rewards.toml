@@ -27,8 +27,10 @@ A placement's item must be an actor of the game (its actor table) or one a mod's
 or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own \
 item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. \
 Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's \
-item of a dungeon the game has no flags of. An event's give of a dungeon's item by Longshot's name (`where.gives`) \
-must replace the game's own item of its kind, and gives its `count` of small keys."""
+item of a dungeon the game has no flags of. An event's give (`where.gives`) of a dungeon's item by Longshot's name, \
+in place of any item, gives the game's own item of the kind and the named dungeon's: its `give.count` of small keys \
+when given; with no `give.count`, one, or the event's own count when it replaces the game's own item of the kind. A \
+map, compass or Boss Key is one whatever the count."""
 params = [{ name = "rule", type = "RewardRule", doc = "The reward: which place, and what it gives." }]
 returns = { type = "Rule", doc = "The reward, to remove later (`remove()` of `longshot/rules`, or `using`)." }
 throws = ["ArgumentError", "LimitError", "ClaimError"]

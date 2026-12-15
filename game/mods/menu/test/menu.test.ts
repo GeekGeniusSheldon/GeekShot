@@ -140,9 +140,10 @@ function wantKeys(page: string): string[] {
       continue;
     }
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
-      || e === "custom_output_size")) {
+      || e === "custom_output_size" || e === "headset_aim_hand")) {
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
-      //  the Output resolution's row while it is Custom: their own tests)
+      //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake:
+      //  their own tests)
       continue;
     } else if (typeof e !== "string" && "own" in e && e.own === "no_recordings") {
       out.push(e.own);
@@ -170,7 +171,7 @@ function wantSections(page: string): string[] {
       && (e === "bindings_reset" || declOf(e)?.kind === "binding");   // (on the Keyboard and Controller pages)
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
     const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "drs_min_scale"
-      : "link" in e && !!e.shownWith && !e.whateverValue;
+      || e === "headset_aim_hand" : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !bindRow && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
       pending = null;
@@ -522,7 +523,7 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   motion: [
     "motion_controls", "motion_sensitivity_x", "motion_sensitivity_y", "invert_motion_x", "invert_motion_y",
-    "motion_deadzone",
+    "motion_deadzone", "headset_aim_hand",
   ],
   controller_speaker: [
     "pad_speaker_enabled",
@@ -625,8 +626,10 @@ export default {
       for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through"
-          || d.key === "custom_output_size" || d.key === "save" || d.key === "restart" || d.key === "quit")
-          continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom)
+          || d.key === "custom_output_size" || d.key === "headset_aim_hand" || d.key === "save" || d.key === "restart"
+          || d.key === "quit")
+          continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
+                      //  hand only with the VR Headset on)
         const n = input(game, d.key);
         // (a slider with named values (presets) is a Choice of them and Custom)
         assert.equal(n.kind, d.presets ? "Choice" : INPUT[d.kind], `${d.key}'s input`);
@@ -1173,6 +1176,22 @@ export default {
         await press(game, "@back");   // (Back goes to the page that linked it, then to the tab)
       assert.equal(game.ui.findAll({ kind: "Tabs" }).length, 1, `Back from ${p.key}: the tabs again`);
     }
+  },
+
+  "Aim hand: on the Motion page while the VR Headset is on, gone while it is off": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    // (the page that opens Motion, as the layout test reaches a linked page: its tab, then its link)
+    const l = links().find((x) => x.opens === "motion")!;
+    assert.ok(l, "a link opens the Motion page");
+    const via = links().find((x) => x.opens === l.from);
+    await showTab(game, TABS.findIndex((t) => t.key === (via ? via.from : l.from)));
+    if (via)
+      await press(game, via.link);
+    await press(game, l.link);
+    assert.ok(!drawnKeys(game).includes("headset_aim_hand"), `VR Headset off: no Aim hand: ${drawnKeys(game)}`);
+    game.menu.setRow("headset", { value: 1 });
+    await reread(game);
+    assert.ok(drawnKeys(game).includes("headset_aim_hand"), `VR Headset on: Aim hand: ${drawnKeys(game)}`);
   },
 
   "DLSS 5: its settings link shows while DLSS 5 is shown and On, and opens its page, the preset at the top": async (

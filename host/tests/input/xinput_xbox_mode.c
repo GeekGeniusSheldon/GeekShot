@@ -45,7 +45,9 @@ int setting_value(const char *field, int otherwise) {
          : otherwise;
 }
 static int sdl_count = 1;      /* (the controllers SDL has open: one, read at rest, as the builder's in Xbox mode) */
-int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
+int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses) {
+    if (r2_pull) *r2_pull = 0;
+    if (touch_presses) *touch_presses = 0;
     (void)buttons;
     if (deck_builtin_input) *deck_builtin_input = 0;
     memset(stick, 0, 4 * sizeof *stick);
@@ -153,3 +155,4 @@ static int no_api_case(void) {
     return LS_DONE();
 }
 int main(int argc, char **argv) { (void)argv; return argc > 1 ? no_api_case() : xbox_mode_case(); }
+int hos_headset_pads(uint64_t *raw, int32_t stick[4]) { (void)raw; (void)stick; return 0; }   /* (host/headset_pad.c: no headset) */

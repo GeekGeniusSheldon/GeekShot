@@ -470,6 +470,7 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
         "name",
         "description",
         "getMessage",
+        "lateName",
         "pouch",
         "icon",
         "slot",
@@ -485,6 +486,13 @@ fn actor_ok(c: &Content, d: &Json, item: bool) -> R<String> {
     let cat = match from.find('_') {
         Some(at) if at > 0 => &from[..at],
         _ => "Mod",
+    };
+    // A pickup can sort after Pouch_ rows without changing the actor its pack and rows copy.
+    let cat = match d.get("lateName") {
+        None | Some(Json::Bool(false)) => cat,
+        Some(Json::Bool(true)) if cat == "Obj" => "Zed",
+        Some(Json::Bool(true)) => bail!("an item's lateName requires an Obj_ actor"),
+        Some(_) => bail!("an item's lateName is a boolean"),
     };
     if cat.len() + 1 + 9 + 1 + id.len() >= NAME {
         bail!("{what}'s name would be over 63 bytes: a shorter id (the actor it copies starts \"{cat}_\")");

@@ -67,7 +67,9 @@ int setting_value(const char *field, int otherwise) {
          : !strcmp(field, "invert_camera_x") || !strcmp(field, "invert_camera_y") ? 0
          : otherwise;
 }
-int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {   /* (SDL has no pads) */
+int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses) {
+    if (r2_pull) *r2_pull = 0;
+    if (touch_presses) *touch_presses = 0;   /* (SDL has no pads) */
     (void)buttons; (void)stick; (void)deck_builtin_input;
     return 0;
 }
@@ -118,3 +120,4 @@ int main(void) {
     CHECK(__atomic_load_n(&pad_count_now, __ATOMIC_RELAXED) == 0);
     return LS_DONE();
 }
+int hos_headset_pads(uint64_t *raw, int32_t stick[4]) { (void)raw; (void)stick; return 0; }   /* (host/headset_pad.c: no headset) */

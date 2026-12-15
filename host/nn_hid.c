@@ -39,6 +39,7 @@
 #include <windows.h>
 #include <xinput.h>
 #include "../gpu/vk/vk_api.h"   /* (the controls' names: HOS_SW_*, HOS_PAD_*) */
+#include "headset_pad.h"   /* (HS_SOURCE_*: read_input's record of where the input came from) */
 #include "hos_motion.h"
 #include "hold_toggle.h"
 #include "stick_filter.h"   /* (stick_max, hos_filter_stick) */
@@ -471,10 +472,10 @@ static int parse_presses(const char *s, int64_t base_ms, int live);   /* (live: 
 
 static void parse_script(void) {
     {   /* start SDL's controller thread now: pads are open by the time the game window comes to the front */
-        int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);
+        int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses);
         uint64_t b = 0;
         int32_t st[4] = {0};
-        hos_sdl_pads(&b, st, NULL);
+        hos_sdl_pads(&b, st, NULL, NULL, NULL);
     }
     npresses = 0;
     script_t0 = hos_now_ns();
@@ -681,7 +682,8 @@ _Static_assert(sizeof((GameBinds *)0)->pad / sizeof(((GameBinds *)0)->pad[0]) ==
 static volatile LONG toggle_reset, hud_bind_generation;
 static HoldToggle toggles;
 void hos_input_clear_toggles(void) { InterlockedExchange(&toggle_reset, 1); }
-static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front;
+/* (input_source, longshot: where this read_input took the game's input from, headset_pad.h HS_SOURCE_*: the Hookshot's) */
+static _Thread_local int sprint_frame, sprint_toggle_frame, sprint_excluded, input_in_front, input_source;
 static _Thread_local GameBinds binds;   /* (each reading thread's copy) */
 static _Thread_local uint32_t binds_taken;
 static _Thread_local int input_snapshot_active;
@@ -713,6 +715,7 @@ static int sampled_pad(int i, int k) {
 
 /* ---- (longshot) the ocarina's five note controls, driven by the wait the hook sites ocarina.wait* set (game/game.h game_note_wait) ---- */
 volatile uint64_t hos_oc_note_bits;
+volatile uint64_t hos_oc_note_pad_bits;   /* (the notes the pads alone play: behind other windows, oc_pad_word) */
 static LONG oc_consumed_keys[256];
 static uint64_t oc_consumed_pads;
 
@@ -973,6 +976,11 @@ static uint64_t pad_left_stick_way(int32_t x, int32_t y, uint64_t held) {
 }
 
 static void ff_pad_poll(uint64_t raw);   /* (Fast-forward toggle's pad presses, below hos_fast_forward_held's latch) */
+/* (longshot) the pads open (SDL's or XInput's, the VR controllers apart) at pads_read's reading, as it gave their buttons:
+   what could hold ZR, for the Hookshot's assist (a pad gone, or the builder's stalled, drops its ZR with it) */
+static int pads_open_seen;
+static int pads_r2_seen;   /* (and their R2's pull, 0 to 1000, read with their buttons: the Hookshot's) */
+static int pads_touch_seen;   /* (and a touchpad's Map and Pause press, 1 Minus, 2 Plus, read with them: read_input's) */
 
 static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input) {
     static int64_t next_read;
@@ -996,9 +1004,11 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     int deck_builtin = 0;   /* (the Deck's built-in controls give gameplay input: its mouse must not) */
     int controlled = 0;   /* connected controllers, including idle ones */
     {   /* every controller SDL knows (DualSense, DualShock 4, Switch Pro, ...: hos/pad_sdl.c) */
-        int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input);
+        int hos_sdl_pads(uint64_t *buttons, int32_t stick[4], int *deck_builtin_input, int *r2_pull, int *touch_presses);
         static int was;
-        const int n = hos_sdl_pads(&raw, s, &deck_builtin);
+        int r2 = 0, touch = 0;
+        const int n = hos_sdl_pads(&raw, s, &deck_builtin, &r2, &touch);
+        pads_r2_seen = r2, pads_touch_seen = touch;
         if (n != was) hos_log("hid: %d controller%s through SDL", n, n == 1 ? "" : "s");
         was = n;
         sdl_pads = n;
@@ -1013,6 +1023,11 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     int xinput_pads = 0;
     if (!sdl_pads || poll_xinput_env || xbox_mode_on(now)) xinput_read(now, &raw, s, &xinput_pads);
     if (!sdl_pads && xinput_pads > 0) controlled = xinput_pads;   /* (XInput-only: no SDL pad to count it) */
+    pads_open_seen = sdl_pads | xinput_pads << 16;   /* (each reader's apart: headset_pad.h HsZrSeen) */
+    {   /* (longshot) the headset's controllers, one more pad (host/headset_pad.c; the Headset row off: one test) */
+        int hos_headset_pads(uint64_t *raw, int32_t stick[4]);
+        controlled += hos_headset_pads(&raw, s);
+    }
     raw |= pad_right_stick_way(s);
     raw |= pad_left_stick_way(s[0], s[1], (uint64_t)(uint32_t)pad_raw_now & HOS_PAD_LS_MASK);
     /* (while the ocarina waits for a note and the stick plays them: the stick is the notes', not the camera's) */
@@ -1034,10 +1049,20 @@ static void pads_read(uint64_t *buttons, int32_t stick[4], int *deck_builtin_inp
     stick_max(stick, s);
 }
 
+/* (longshot) a DualSense's or DualShock 4's touchpad as Map and Pause (pad_sdl.c; the Controls page's row): held as Minus
+   and Plus while the click is, from pads_read's reading (with the buttons it was read with), where the pads were read for
+   the game and not over the Insert menu (read_input) */
+static uint64_t pads_touch_buttons(void) {
+    if (!pads_touch_seen || hos_input_held()) return 0;
+    return (pads_touch_seen & 1 ? 1ULL << B_MINUS : 0) | (pads_touch_seen & 2 ? 1ULL << B_PLUS : 0);
+}
+
 /* Whether the controllers count while another window is in front: HOS_INPUT_BACKGROUND=1 or 0 decides when it is set,
-   otherwise the Insert menu's "Controller in background" row */
+   otherwise the Insert menu's "Controller in background" row, or (longshot) the headset's controllers being there: the
+   player is in the headset, not at the desktop, so they count, with the pads (host/headset_pad.c) */
 static int pads_in_background(const char *env, int menu) {
-    return env ? !env_value_off(env) : menu != 0;
+    int hos_headset_live(void);
+    return env ? !env_value_off(env) : menu != 0 || hos_headset_live();
 }
 
 /* Fast-forward toggle's latch (gameplay's Fast-forward toggle row, on with any trigger): a press of the trigger turns
@@ -1377,9 +1402,9 @@ static void oc_notes(void) {
     const int wait = game_note_wait_poll();
     memset(oc_consumed_keys, 0, sizeof oc_consumed_keys);
     oc_consumed_pads = 0;
-    uint64_t bits = 0;
+    uint64_t bits = 0, pad_bits = 0;
     if (wait != 1) {
-        hos_oc_note_bits = 0;
+        hos_oc_note_bits = hos_oc_note_pad_bits = 0;
         return;
     }
     const uint64_t raw = pad_raw_now & ~(pad_after_menu | hud_pad_mask());
@@ -1391,11 +1416,12 @@ static void oc_notes(void) {
     const int stick = HOS_SETTING(ocarina_controls, 0) == 1;
     for (int i = 0; i < 5; i++) {
         const int row = HOS_KEY_OC_NOTE_L + i;
-        int held = bound_down(row, 0);
-        for (int k = 0; k < 2 && !held; k++)
-            if (sampled_pad(row, k) >= 0 && (raw >> sampled_pad(row, k) & 1)) held = 1;
-        if (!held && stick && oc_stick_note[i] >= 0 && (raw >> oc_stick_note[i] & 1)) held = 1;
-        if (held) bits |= 1ULL << i;
+        int pad = 0;
+        for (int k = 0; k < 2 && !pad; k++)
+            if (sampled_pad(row, k) >= 0 && (raw >> sampled_pad(row, k) & 1)) pad = 1;
+        if (!pad && stick && oc_stick_note[i] >= 0 && (raw >> oc_stick_note[i] & 1)) pad = 1;
+        if (pad || bound_down(row, 0)) bits |= 1ULL << i;
+        if (pad) pad_bits |= 1ULL << i;
     }
     if (stick) oc_consumed_pads |= HOS_PAD_RS_MASK;   /* (the stick is the notes' while the ocarina waits: pads_read) */
     for (int i = 0; i < 5; i++) {
@@ -1406,7 +1432,7 @@ static void oc_notes(void) {
             if (vk > 0 && mouse_vk_slot(vk) < 0) oc_consumed_keys[vk] = 1;
         }
     }
-    hos_oc_note_bits = bits;
+    hos_oc_note_bits = bits, hos_oc_note_pad_bits = pad_bits;
 }
 
 /* (longshot) How the ocarina's songs are played (game/game.h game_ocarina_notes): the five note buttons of the word the game
@@ -1421,9 +1447,16 @@ static void oc_track(uint64_t word) {
 /* (npad_states writes the game's one merged word: during a button wait its five note buttons are the note controls) */
 static uint64_t oc_pad_word(uint64_t buttons) {
     if (game_note_wait() != 1) return buttons;
-    /* (no notes where read_input gives the game no player input either: menu open, background; the pads' inputs
-       still held after the menu are left out in oc_notes) */
-    if (hos_input_held() || !game_in_front()) return buttons;
+    /* (no notes where read_input gives the game no player input either: menu open, background unless the pads count
+       there, and then the pads' notes alone, not the keyboard's; the pads' inputs still held after the menu are left
+       out in oc_notes) */
+    if (hos_input_held()) return buttons;
+    /* (an exclusive source's word as it gave it: the control bridge's or HOS_INPUT_EXCLUSIVE's script, read_input keeping
+       the player's devices out; the bridge's read skips oc_notes, so its note bits would be the last read's) */
+    if (sprint_excluded) return buttons;
+    const int front = game_in_front();
+    if (!front && !pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING)) return buttons;
+    const uint64_t notes = front ? hos_oc_note_bits : hos_oc_note_pad_bits;
     static const uint64_t note_to[5] = {1ULL << HOS_SW_L, 1ULL << HOS_SW_R, 1ULL << HOS_SW_A,
                                         1ULL << HOS_SW_Y, 1ULL << HOS_SW_X};
     /* (longshot) the Ocarina controls row's N64 / GameCube (kingo's, #1303): only the N64's layout plays, in every wait,
@@ -1434,7 +1467,7 @@ static uint64_t oc_pad_word(uint64_t buttons) {
         uint64_t n64 = buttons & ~(note_to[0] | note_to[1] | note_to[2] | note_to[3] | note_to[4]);
         if (buttons & note_to[2]) n64 |= note_to[0];
         for (int i = 0; i < 5; i++)
-            if (hos_oc_note_bits & (1ULL << i)) n64 |= note_to[i];
+            if (notes & (1ULL << i)) n64 |= note_to[i];
         return n64;
     }
     uint64_t w = buttons;
@@ -1444,7 +1477,7 @@ static uint64_t oc_pad_word(uint64_t buttons) {
             continue;   /* (unset: that button plays on) */
         /* (kind 2, the song lesson, teaches the game's own note buttons: the remap adds to them, never replaces) */
         if (game_note_kind() != 2) w &= ~note_to[i];
-        if (hos_oc_note_bits & (1ULL << i)) w |= note_to[i];
+        if (notes & (1ULL << i)) w |= note_to[i];
     }
     return w;
 }
@@ -1491,6 +1524,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     sprint_now = 0;
     sprint_excluded = 0;
     input_in_front = 0;
+    input_source = HS_SOURCE_NONE;
     pad_aim[0] = pad_aim[1] = 0;
     scripted_input(buttons, taps, stick);
     input_snapshot_active = 0;
@@ -1504,6 +1538,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     const int control_exclusive = hos_control_input(buttons, stick);
     if (control_exclusive) {
         sprint_excluded = 1;
+        input_source = HS_SOURCE_BRIDGE;
         hud_shortcut(0, 0);
         memset(mouse_counts, 0, sizeof mouse_counts);   /* (the player's mouse is not read in this one: no press counts, and the click that brings it back is nobody's) */
         memset(mouse_armed, 0, sizeof mouse_armed);
@@ -1521,6 +1556,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     if (exclusive < 0) exclusive = env_on("HOS_INPUT_EXCLUSIVE");
     if (exclusive && npresses > 0 && script_elapsed_ms(hos_now_ns()) < script_end_ms + 5000) {
         sprint_excluded = 1;
+        input_source = HS_SOURCE_SCRIPT;
         hud_shortcut(0, 0);
         memset(mouse_counts, 0, sizeof mouse_counts);
         memset(mouse_armed, 0, sizeof mouse_armed);
@@ -1541,13 +1577,6 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
                     "the game's window behind another one, and the player's keyboard and mouse stay out");
     }
     input_in_front = game_in_front();
-    {   /* (longshot) a DualSense's or DualShock 4's touchpad as Map and Pause (pad_sdl.c; the Controls page's row): held as
-           Minus and Plus while the click is, where the pads count and not over the Insert menu */
-        int hos_pad_touch_presses(void);
-        const int touched = hos_pad_touch_presses();
-        if (touched && !hos_input_held() && (input_in_front || pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING)))
-            *buttons |= (touched & 1 ? 1ULL << B_MINUS : 0) | (touched & 2 ? 1ULL << B_PLUS : 0);
-    }
     if (!input_in_front) {   /* (the pads alone, when the player asked for them behind other windows) */
         static const char *env;
         static int looked;
@@ -1556,7 +1585,8 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             uint64_t pb = 0;
             int32_t ps[4] = {0};
             pads_read(&pb, ps, NULL);
-            *buttons |= pb;
+            input_source = HS_SOURCE_BEHIND;
+            *buttons |= pb | pads_touch_buttons();
             pads_stick_in(stick, ps);   /* (as in front: a scripted or bridge tilt already in stick stays as it is) */
             sprint_now = pad_sprint_down();
         }
@@ -1578,6 +1608,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
     }
     int deck_builtin_input = 0;   /* (longshot) the Deck's built-in controls give gameplay input: its mouse must not */
     uint64_t down = 0;   /* (the pads' buttons and the bound keys down at this read) */
+    input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */
     {   /* (longshot) while the Insert menu is open the pads are its own, as the keyboard is (key()), and after it
            closed each input it had waits until it is let go (the press that closed it never reaches the game); the
            others and the sticks count again at once, so one input that stays down (a worn trigger, a second pad)
@@ -1605,6 +1636,7 @@ static void read_input(uint64_t *buttons, uint64_t *taps, int32_t stick[4], int 
             ps[3] > 12000 || ps[3] < -12000)
             player_used();
     }
+    *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */
     for (int i = 0; i < HOS_SW_N; i++)
         if (bound_down(i, 0)) *buttons |= 1ULL << i, down |= 1ULL << i;
     /* (a button or a key counts as the player's input when it goes down, not at every read while it stays down: held, as
@@ -1769,6 +1801,15 @@ static void npad_states(Ctx *c) {
             int32_t menu_stick[4] = {0, 0, 0, 0};
             pads_read(&menu_buttons, menu_stick, NULL);
         }
+        /* (longshot) the Hookshot's assist sees none of a replay's frames: what it had under way is forgotten at each
+           frame given, and the first live read after them starts it again rather than read a held ZR's end as a let-go.
+           Not at a frame's later reads (MOVIE_REPEAT_PAD), which a recording's are too: the assist goes on there */
+        if (played == MOVIE_PLAY_PAD) {
+            int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell);   /* (headset_pad.c) */
+            int fell;
+            (void)hos_headset_hookshot(0, 0, HS_SOURCE_NONE, 0, &fell);
+            (void)game_hookshot_input(0, -1, 0, 0, 1);
+        }
     }
     if (connected && !played) {
         read_input(&buttons, &taps, stick, &chord);
@@ -1782,13 +1823,16 @@ static void npad_states(Ctx *c) {
         /* The shortcut owns Down before the latch. A tap must never become a latched hold. */
         const uint64_t enabled = hos_hold_toggles(game_settings()) &
                                  ~((1ULL << B_PLUS) | (1ULL << B_MINUS) | (minimap ? 1ULL << B_DOWN : 0));
-        const int pads_behind = pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING);
+        /* (the pads behind other windows as this read took them: read_input's record, not the row asked again; an
+           exclusive source's read has none, so there the row as it is) */
+        const int pads_behind = sprint_excluded ? pads_in_background(getenv("HOS_INPUT_BACKGROUND"), PADS_IN_BACKGROUND_SETTING)
+                                                : input_source == HS_SOURCE_BEHIND;
         const int reset = InterlockedExchange(&toggle_reset, 0) || menu_open || (enabled && !(sprint_excluded ? game_in_front() : input_in_front) &&
                           !pads_behind);
         /* Pause/map must release shield/aim before the game's menu reads input. */
         const uint64_t pause = buttons & ~toggles.previous & ((1ULL << B_PLUS) | (1ULL << B_MINUS));
         /* A change of source cancels a pending Down even when background pads are enabled and the keyboard drops. */
-        const int source = menu_open ? 0 : sprint_excluded ? 3 : input_in_front ? 1 : pads_behind ? 2 : 0;
+        const int source = menu_open ? HS_SOURCE_NONE : input_source;   /* (read_input's record: each source its own) */
         buttons = game_minimap_input(buttons, minimap, HOS_SETTING(minimap, 0), source);
         buttons = hold_toggle_apply(&toggles, buttons, enabled, reset || pause) | taps;
         /* (the item carousel's presses, by the L and R the game is given: a Toggle's second press closes the row in this
@@ -1839,10 +1883,15 @@ static void npad_states(Ctx *c) {
         __atomic_store_n(&free_camera_height, height, __ATOMIC_RELAXED);
         /* (longshot) the Hookshot's squeeze to fire and let go to cancel (game-core's triggers; both off by default) */
         _Static_assert(B_ZR == 9 && B_B == 1, "longshot-game's triggers.rs ZR and B");
-        int hos_pad_r2_pull(void);   /* (pad_sdl.c; -1 while its last poll is old: ZR gone then is no let-go to cancel on) */
-        const int r2 = hos_pad_r2_pull();
+        int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell);   /* (headset_pad.c) */
+        /* (longshot) the pull: the deeper of a pad's R2 and the right VR controller's, where the player's pads reach the
+           game (read_input read them: none of theirs with an exclusive source's word, or behind with them not counting);
+           ZR falling as what could hold it changed (the input's source, a VR hand gone) is no let-go. The source as this
+           read took it: read_input's own record (input_source), not the background rows asked again */
+        int fell;
+        const int r2 = hos_headset_hookshot(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &fell);
         buttons = game_hookshot_input(buttons, r2, HOS_SETTING(hookshot_deep_fire, 0),
-                                      HOS_SETTING(hookshot_cancel, 0), menu_open || r2 < 0);
+                                      HOS_SETTING(hookshot_cancel, 0), menu_open || fell);
     }
     uint64_t hos_title_input(uint64_t buttons);   /* totk_title.c: the title menu's credits entries */
     if (connected && !played) buttons = hos_title_input(buttons);
@@ -2089,6 +2138,8 @@ static void vibration_send(uint64_t handle, uint64_t value) {
     memcpy(v, GP(value), sizeof v);
     const int dev = (G32(handle) >> 16) & 1;
     rumble_map(v, vibration_amp[dev]);
+    void hos_headset_rumble_side(int side, float amp);   /* (longshot) the headset's controller in that hand: host/headset_pad.c */
+    hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));
     {   /* (longshot) what the game asks for: the first values, then a count now and then */
         static long long n, strong;
         static float peak;
@@ -2122,6 +2173,8 @@ HLE(_ZN2nn3hid6detail15PermitVibrationEb) {
         void rh_push(int side, const float value[4]);
         memset(vibration_amp, 0, sizeof vibration_amp);
         hos_sdl_rumble(0, 0);
+        void hos_headset_rumble_side(int side, float amp);
+        hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);
         for (int side = 0; side < 2; side++) {
             hos_sdl_rumble_hd(side, idle);
             rh_push(side, idle);

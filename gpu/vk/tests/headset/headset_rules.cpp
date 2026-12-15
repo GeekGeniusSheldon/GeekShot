@@ -91,4 +91,10 @@ TEST_CASE("the headset's rules") {
     const auto w = words(std::string("VK_KHR_a VK_KHR_b  VK_KHR_c\0", 28));
     RULE("extension names", w.size() == 3 && w[0] == "VK_KHR_a" && w[1] == "VK_KHR_b" && w[2] == "VK_KHR_c");
     RULE("no names", words("").empty() && words(std::string("\0", 1)).empty() && words(" ").empty());
+    // the session's queue: the replay family's next after the replay's and the present gate's, none where the family is full
+    RULE("NVIDIA's 16 queues, the gate's taken: the third", session_queue(16, 2) == 2);
+    RULE("no gate: the second", session_queue(16, 1) == 1);
+    RULE("two queues, the gate's taken: the replay's", session_queue(2, 2) == -1);
+    RULE("one queue: the replay's", session_queue(1, 1) == -1);
+    RULE("three queues, the gate's taken: the third", session_queue(3, 2) == 2);
 }

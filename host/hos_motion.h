@@ -179,17 +179,21 @@ static inline void hos_motion_turn_tilt(const float d[9], float turn, float tilt
 }
 
 /* One reading: SDL's accelerometer (m/s^2) and gyroscope (rad/s), dt seconds after the last one. sens_h and sens_v
-   scale the turn and the tilt (1: as the pad turns); inv_h and inv_v turn them the other way. Returns 0 for a repeat
-   of the last reading (no new reading: its time goes into the next), 1 otherwise. */
-static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
-                                    float sens_h, float sens_v, int inv_h, int inv_v) {
+   scale the turn and the tilt (1: as the pad turns); inv_h and inv_v turn them the other way. new_sample: the caller
+   knows it is a new reading (a VR controller's pose: one held still reads the same values each frame, and dt is the
+   time since the pose before, all of it), so the same values are still one; 0: a reading with the very same values as
+   the last is a repeat of it (a pad's sensors read again before they had a new one). Returns 0 for a repeat (no new
+   reading: its time goes into the next), 1 otherwise. */
+static inline int hos_motion_update_at(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
+                                       float sens_h, float sens_v, int inv_h, int inv_v, int new_sample) {
     if (!(dt >= 0)) dt = 0;
-    if (m->stats_ready && !memcmp(accel_sdl, m->last_accel, sizeof m->last_accel) &&
+    if (!new_sample && m->stats_ready && !memcmp(accel_sdl, m->last_accel, sizeof m->last_accel) &&
         !memcmp(gyro_sdl, m->last_gyro, sizeof m->last_gyro)) {
         m->pending_dt += dt;
         return 0;
     }
     memcpy(m->last_accel, accel_sdl, sizeof m->last_accel), memcpy(m->last_gyro, gyro_sdl, sizeof m->last_gyro);
+    if (new_sample) m->pending_dt = 0;   /* (its dt is the whole time since the sample before) */
     dt += m->pending_dt, m->pending_dt = 0;
     /* the Switch's frame and units (Eden's sdl_driver.cpp), clamped as Eden clamps them */
     float a[3] = {-accel_sdl[0] / HOS_MOTION_G, accel_sdl[2] / HOS_MOTION_G, -accel_sdl[1] / HOS_MOTION_G};
@@ -295,4 +299,19 @@ static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], cons
     memcpy(m->out.gyro, gs, sizeof gs);
     hos_motion_turn_tilt(d, m->turn_out, m->tilt_out, m->out.direction);
     return 1;
+}
+
+/* A pad's reading, a repeat of the last one when its values are the very same (hos_motion_update_at) */
+static inline int hos_motion_update(HosMotion *m, const float accel_sdl[3], const float gyro_sdl[3], float dt,
+                                    float sens_h, float sens_v, int inv_h, int inv_v) {
+    return hos_motion_update_at(m, accel_sdl, gyro_sdl, dt, sens_h, sens_v, inv_h, inv_v, 0);
+}
+
+/* The time a published reading covers (nn_hid.c GetSixAxisSensorStates' delta time, the input recorder's), in ns:
+   sample_dt, the time the filter took the reading's turn over (s: a VR controller's poses' own; 0: none), else poll_ns,
+   the poll's since the reading before; a source's first reading 5 ms; capped as the filter caps a stall */
+static inline int64_t hos_motion_sample_ns(int fresh, int64_t poll_ns, float sample_dt) {
+    int64_t ns = fresh ? 5000000 : sample_dt > 0 ? (int64_t)(sample_dt * 1e9 + 0.5) : poll_ns;
+    if (ns > (int64_t)(HOS_MOTION_DT_MAX * 1e9)) ns = (int64_t)(HOS_MOTION_DT_MAX * 1e9);
+    return ns;
 }

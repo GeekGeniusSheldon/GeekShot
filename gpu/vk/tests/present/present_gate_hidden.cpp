@@ -1,6 +1,8 @@
 // A present that does not come back (NVIDIA's FIFO on Wayland with the window hidden) holds the next frame's work 100 ms at
 // most: the present gate (#3298) and its watch, with presenter_loop (vk_replay.cpp), on a stand-in driver: shown, hidden 1.5 s
-// (the gate let go within 500 ms, signalled once), shown again. Its own main(): the presenter thread is detached.
+// (the gate let go within 500 ms, signalled once; the held call said with its stages' times once it is back), shown again;
+// and a held call under immediate, as headset mode's window is, let go the same way.
+// Its own main(): the presenter thread is detached.
 
 #include <vulkan/vulkan.h>
 #include "std_all.h"
@@ -59,14 +61,28 @@ static HANDLE GetCurrentThread() { return nullptr; }
 static void SetThreadDescription(HANDLE, const wchar_t*) {}
 
 namespace mkwvk {
-static char last_log[512];
-static void logf(const char* f, ...) {
+static std::mutex stage_mu;
+static std::string stage_said;   // (the presenter's line for a slow stage, the last one)
+static bool stage_said_locked = false;   // (and whether presenter.mu was held while it was written)
+static std::condition_variable stage_cv;   // (told once a stage line is said: it comes after the presenter lets go)
+static bool presenter_mu_free();
+static void logf(const char* f, ...) {   // (the watch's thread and the presenter's: each its own buffer)
+  char line[512];
   va_list a;
   va_start(a, f);
-  std::vsnprintf(last_log, sizeof last_log, f, a);
+  std::vsnprintf(line, sizeof line, f, a);
   va_end(a);
-  std::printf("log: %s\n", last_log);
+  std::printf("log: %s\n", line);
+  if (std::strstr(line, "presenter thread: a present's stage took")) {
+    const bool locked = !presenter_mu_free();
+    {
+      std::lock_guard g(stage_mu);
+      stage_said = line, stage_said_locked = locked;
+    }
+    stage_cv.notify_all();
+  }
 }
+struct QueueCall { explicit QueueCall(const char*) {} };   // (vk_internal.h: names the call for a long hold's line)
 [[noreturn]] void device_lost(const char* = nullptr) { std::puts("FAIL: device lost"); std::exit(1); }
 namespace cxx_escape {
 template <class F> void spawn_needed(const char*, F&& f) { std::thread(f).detach(); }
@@ -101,6 +117,7 @@ static void present_finish(VkResult, bool) {}
 static void acquire_ahead(VkSwapchainKHR, uint64_t) {}
 static bool presenter_wait_copy(VkFence) { return true; }
 constexpr double kShownBlockedMs = 0.2;
+constexpr double kPresenterStageLongMs = 100;   // (vk_replay.cpp's, beside struct Presenter)
 static std::atomic<bool> perf_measure{false};
 static std::atomic<int64_t> shown_wait_us{0}, shown_at_ns{0}, shown_sum_us{0}, shown_count{0};
 struct Host { int64_t (*now_ns)() = nullptr; } host_obj, *host = &host_obj;
@@ -113,6 +130,16 @@ struct Pace {
 #include "cut/gate_hidden_presenter.inc"
 ;
 Presenter presenter;
+// (tried from another thread for 50 ms: the logging one may hold it, and main's takes it briefly)
+static bool presenter_mu_free() {
+  bool free = false;
+  std::thread([&] {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
+    while (!free && std::chrono::steady_clock::now() < until)
+      if (presenter.mu.try_lock()) presenter.mu.unlock(), free = true;
+  }).join();
+  return free;
+}
 #include "cut/gate_hidden_loop.inc"
 
 // ---- the presents ----
@@ -185,6 +212,17 @@ int main() {
   drv_cv.notify_all();
   check(idle_within(1000), "hidden: once the window shows, the present comes back and the presenter is idle", true);
   std::this_thread::sleep_for(std::chrono::milliseconds(200));   // (the watch's next look: nothing more from it)
+  {
+    // (the line is written after presenter.mu is let go, so it may come after the presenter is idle: wait for it)
+    std::unique_lock lk(stage_mu);
+    stage_cv.wait_for(lk, std::chrono::milliseconds(2000),
+                      [] { return std::strstr(stage_said.c_str(), "vkQueuePresentKHR ") != nullptr; });
+    double call_ms = 0;
+    const char* at = std::strstr(stage_said.c_str(), "vkQueuePresentKHR ");
+    if (at) call_ms = std::atof(at + std::strlen("vkQueuePresentKHR "));
+    check(call_ms >= 1000, "hidden: the held present call is said with its time once it is back (vkQueuePresentKHR, over 1 s)");
+    check(!stage_said_locked, "hidden: the stage line is written with presenter.mu let go");
+  }
   const Snap b = snap();
   check(b.gate == 2 && b.cpu == 1 && b.bad == 0, "hidden: the value is signalled once (from the CPU), never a value that does not go up");
 
@@ -193,5 +231,33 @@ int main() {
   std::this_thread::sleep_for(std::chrono::milliseconds(300));
   const Snap c = snap();
   check(c.gate == 3 && c.cpu == b.cpu && c.bad == 0, "shown again: its value on the presents' queue, none from the CPU");
+
+  // (immediate, as in headset mode, where V-Sync Auto is Off: a present call that does not come back holds the next frame's
+  // work no longer than under FIFO. PRF-39: the watch covered FIFO alone, and the game froze for 5 s at a time)
+  dev.swap_mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
+  {
+    std::lock_guard g(drv_mu);
+    window_hidden = true;
+  }
+  hand(4);
+  const auto t4 = std::chrono::steady_clock::now();
+  bool let_go4 = false;
+  while (std::chrono::steady_clock::now() - t4 < std::chrono::milliseconds(500)) {
+    if (gate_now() >= 4) {
+      let_go4 = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  check(let_go4, "immediate, held: the next frame's work is let go within 500 ms while the present has not come back");
+  {
+    std::lock_guard g(drv_mu);
+    window_hidden = false;
+  }
+  drv_cv.notify_all();
+  check(idle_within(1000), "immediate, held: once the call comes back the presenter is idle", true);
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  const Snap d = snap();
+  check(d.gate == 4 && d.cpu == c.cpu + 1 && d.bad == 0, "immediate, held: the value signalled once, from the CPU");
   finish();
 }

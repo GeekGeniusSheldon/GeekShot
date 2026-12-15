@@ -162,6 +162,9 @@ const FROZEN: &[(&str, &str)] = &[
     ("hdr_peak_brightness", "&opts.hdr_peak"),
     ("hdr_tone_mapper", "&opts.hdr_tonemap"),
     ("headset", "&opts.headset"),
+    ("headset_aim_hand", "&opts.headset_aim_hand"), // (new with the VR controllers' Aim hand, 2026-12-14)
+    ("hud_area_height", "game:WIDESCREEN"), // (new with the widescreen system mod's hidden HUD area)
+    ("hud_area_width", "game:WIDESCREEN"),
     ("hud_buttons_scale", "&opts.hud_buttons_scale"),
     ("hud_buttons_x", "&opts.hud_buttons_x"),
     ("hud_buttons_y", "&opts.hud_buttons_y"),

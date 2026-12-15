@@ -99,6 +99,7 @@ pub fn present(forced: Option<u32>, world: Option<bool>) -> Sides {
         keep_mask: picture::present_mask(sides::keep_mask(wide_menus), forced, ratio),
         keep_forced: forced.is_some(),
         placements: [0, 1, 2].map(|g| PLACEMENTS[g].load(Ordering::Relaxed)),
+        hud_area: picture::hud_area(),
     };
     let out = with_ui(|ui| ui.tick(&inp, &GameMem));
     if out.changed {

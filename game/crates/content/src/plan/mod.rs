@@ -10,7 +10,7 @@
 //! **Mod-owned names.** A mod's word is "M" and 8 lower-case hex digits, the FNV-1a 32 of its id (`owner/name`): the
 //! same at every start and on every PC ([`word`]). A new actor's (or item's) game name is `<category>_<word>_<id>`:
 //! the category is the first part of the actor it copies, up to its first '_' (Obj, Enemy, Npc, Item...; "Mod" when it
-//! has none), as the game names its own, so code that tells actors apart by that part treats it as what it copies. At
+//! has none). An item copied from Obj_ can use `lateName` to take the category Zed and sort after Pouch_ rows. At
 //! most 63 bytes in all, as the game's longest names. A model's name is `<word>_<id>`; a message file's
 //! `<folder>/<word>_<name>.msbt`. A placement's id is the FNV-1a 64 of "longshot content place", the mod's id, the map's
 //! file and the id, each with a NUL after it ([`place_hash`]). A flag's name is `<word>.<id>`; a saved bool64 flag's is

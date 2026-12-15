@@ -316,7 +316,8 @@ mod tests {
     fn a_picture_of_any_shape_shows_the_whole_16_9_frame() {
         let w = wide_world();
         let (h, across) = shown(0.8, SIXTEEN_NINE);
-        for ratio in [5.0 / 4.0, 4.0 / 3.0, 1.5, 1.6] {
+        // (3:4 and 1:1: a headset's eye, the narrowest the picture takes)
+        for ratio in [3.0 / 4.0, 1.0, 5.0 / 4.0, 4.0 / 3.0, 1.5, 1.6] {
             let (tall, wide) = shown(drawn_at(w.camera, 1.0, 0.8, ratio), ratio);
             assert!((wide - across).abs() < 1e-5, "{ratio}: the frame's width, {wide} for {across}");
             assert!((tall - h * SIXTEEN_NINE / ratio).abs() < 1e-5 && tall > h, "{ratio}: more above and below");

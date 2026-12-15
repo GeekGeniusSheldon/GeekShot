@@ -18,12 +18,18 @@ struct Picture {
     VkImage image = VK_NULL_HANDLE;   // (in TRANSFER_SRC_OPTIMAL)
     uint32_t w = 0, h = 0;            // (square pixels)
     uint64_t value = 0;               // (the replay's timeline when it was done: one more for each picture)
+    VkSemaphore done = VK_NULL_HANDLE;   // (that timeline: a copy on the session's own queue waits for value on it)
 };
 /// The newest picture the GPU has done, when it is newer than after: not written again until picture_give()
 bool picture_take(uint64_t after, Picture& out);
 void picture_give();
 
-/// The replay's queue held: for a submit of the headset's, and for each of the runtime's calls that may use the queue
+/// The session's queue: its own (dev.headset_queue), or the replay's where the family has none to spare
+VkQueue session_queue();
+/// That queue's index in the replay's family, for the session's graphics binding: the runtime submits there
+uint32_t session_queue_index();
+/// The session's queue held: for a submit of the headset's, and for each of the runtime's calls that may use the queue. Its own
+/// queue's lock (dev.headset_queue_mu), which no submit of the replay's waits for; dev.present_mu on the replay's queue
 std::unique_lock<QueueMutex> queue_hold();
 
 inline VkImageMemoryBarrier2 layout_change(VkImage image, VkImageLayout from, VkImageLayout to) {

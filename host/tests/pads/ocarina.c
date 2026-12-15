@@ -77,6 +77,9 @@ static int setting_value(const char *field, int otherwise) {
 #define HOS_SETTING(field, otherwise) ((void)sizeof(((const LsSettings *)0)->field), setting_value(#field, (otherwise)))
 static int hos_input_held(void) { return oc_menu; }   /* (host/game_settings.h: the Insert menu holds the input) */
 static int game_in_front(void) { return oc_front; }
+static int oc_behind;   /* (the pads count behind other windows: the Controller in background row, or the VR controllers) */
+#define PADS_IN_BACKGROUND_SETTING 0
+static int pads_in_background(const char *env, int menu) { (void)env, (void)menu; return oc_behind; }
 /* (game/game.h's note wait, as the game side answers it: hos_oc_wait set by the cases as the ocarina sites set it, a
    button wait with no new beat for 500 ms over at the poll) */
 static int hos_oc_wait, hos_oc_last_kind;
@@ -219,6 +222,24 @@ int main(int argc, char **argv) {
     oc_notes();
     oc_front = 0;
     CHECK(oc_pad_word(raw2) == raw2);
+    /* (j2) behind other windows with the pads counting there: the pads' notes play, the keyboard's do not (it is the
+       window in front's) */
+    oc_behind = 1;
+    CHECK(!(oc_pad_word(0) & (1ULL << HOS_SW_R)));   /* (the r row's key, held) */
+    pad_raw_now = 1 << HOS_PAD_LSHOULDER;            /* (the l row's pad input) */
+    oc_notes();
+    CHECK(oc_pad_word(0) == 1ULL << HOS_SW_L);
+    oc_front = 1;   /* (in front: both) */
+    CHECK(oc_pad_word(0) == ((1ULL << HOS_SW_L) | (1ULL << HOS_SW_R)));
+    /* (j3) an exclusive source (the control bridge's, HOS_INPUT_EXCLUSIVE's script: read_input keeps the player's devices
+       out) gives the game its word as it is, in front or behind: no note of the player's pads or keys is put in */
+    sprint_excluded = 1;
+    CHECK(oc_pad_word(0) == 0 && oc_pad_word(raw2) == raw2);
+    oc_front = 0, oc_behind = 1;
+    CHECK(oc_pad_word(0) == 0 && oc_pad_word(raw2) == raw2);
+    sprint_excluded = 0;
+    oc_front = 0, oc_behind = 0, pad_raw_now = 0;
+    oc_notes();
     oc_front = 1;
     CHECK((oc_pad_word(raw2) & (1ULL << HOS_SW_R)) && !(oc_pad_word(raw2) & (1ULL << HOS_SW_L)));
     /* (k) a wait that goes off at the poll (the game side's NotePoll ends a button wait nobody ticked for half a second:

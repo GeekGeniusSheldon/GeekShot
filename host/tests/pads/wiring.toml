@@ -27,3 +27,54 @@ why = "the host reads the speaker's rows from the game's snapshot (#2434 f)"
 file = "host/hos_sdl.c"
 has = ["pad_headphones_forget(pad);"]
 why = "closing a pad forgets its jack reader (host/tests/pads/headphones)"
+
+# (the VR controllers, host/headset_pad.c: a pad read before Button mapping, the game's vibration on each side, the poll that
+# plays it, and the Aim hand's turn over the poses' own time)
+[[rule]]
+file = "host/nn_hid.c"
+has = ["controlled += hos_headset_pads(&raw, s);", "return env ? !env_value_off(env) : menu != 0 || hos_headset_live();",
+       "hos_headset_rumble_side(dev, fmaxf(vibration_amp[dev][0], vibration_amp[dev][1]));",
+       "hos_headset_rumble_side(0, 0), hos_headset_rumble_side(1, 0);",
+       "const int r2 = hos_headset_hookshot(pads_r2_seen, pads_open_seen, input_source, (int)(buttons >> B_ZR & 1), &fell);",
+       "        const int n = hos_sdl_pads(&raw, s, &deck_builtin, &r2, &touch);\n        pads_r2_seen = r2, pads_touch_seen = touch;",
+       "            *buttons |= pb | pads_touch_buttons();",
+       "    *buttons |= pads_touch_buttons();   /* (longshot) the touchpad's Map and Pause, from the pads' reading just above */",
+       "                                                : input_source == HS_SOURCE_BEHIND;",
+       "HOS_SETTING(hookshot_cancel, 0), menu_open || fell);",
+       "    pads_open_seen = sdl_pads | xinput_pads << 16;",
+       "        if (played == MOVIE_PLAY_PAD) {",
+       "    input_in_front = 0;\n    input_source = HS_SOURCE_NONE;",
+       "const int source = menu_open ? HS_SOURCE_NONE : input_source;",
+       "(void)hos_headset_hookshot(0, 0, HS_SOURCE_NONE, 0, &fell);",
+       "        sprint_excluded = 1;\n        input_source = HS_SOURCE_BRIDGE;",
+       "        sprint_excluded = 1;\n        input_source = HS_SOURCE_SCRIPT;",
+       "pads_read(&pb, ps, NULL);\n            input_source = HS_SOURCE_BEHIND;",
+       "input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */"]
+why = "the controllers are one more pad before the player's mapping, play the game's vibration and its stop, and their right trigger's pull is the Hookshot's squeeze where their ZR reaches the game"
+
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["headset_rumble(now, &vn);",
+       "if (pads[i].gc && pads[i].motion_on && pads[i].used_ns > other_used) other_used = pads[i].used_ns;",
+       "const int vr_read = vr_state >= 0 && vr_used >= other_used;",
+       "const float motion_dt = vr_read && vr_dt > 0 ? vr_dt : (float)(dt_ns / 1e9);",
+       "if (!hos_motion_update_at(&motion, ma, mg, motion_dt, ",
+       "HOS_SETTING(invert_motion_y, 0), vr_read && vr_state == 1) && !fresh)",
+       "r.dt_ns = hos_motion_sample_ns(fresh, now - motion_reading_ns, vr_read ? vr_dt : 0);"]
+why = "the controllers vibrate as the pads do, aim while they were used last among the sources with motion, each pose a reading of its own over its own time, published with that time"
+
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["        headset_rumble(now, &v);\n        motion_poll(now, 0);",
+       "if (!state && (state = pads_start() ? 1 : -1) < 0) headset_without_sdl();",
+       "        if (env_on(\"HOS_NO_SDL\")) {\n            headset_without_sdl();",
+       "only XInput controllers (Xbox pads) work\");\n            headset_without_sdl();"]
+why = "with no SDL controllers (HOS_NO_SDL, none found, or not starting) the VR controllers' Aim hand and vibration are still polled"
+
+[[rule]]
+file = "host/pad_sdl.c"
+has = ["    motion_headset = vr_read ? vr_hand + 1 : 0, motion_pose_ns = vr_pose_ns;",
+       "        state_buttons = b;\n        state_r2 = pulled, state_touch = presses;",
+       "    return pads_state_take(buttons, stick, deck_builtin_input, r2_pull, touch_presses);"]
+lacks = ["hos_pad_touch_presses", "hos_pad_r2_pull", "sample_stale"]
+why = "the pads' pull and touchpad press are published and read with their buttons, one poll's under one lock; the motion history knows whose readings it holds, a VR controller's expiring by the headset's own word on their hand and pose"

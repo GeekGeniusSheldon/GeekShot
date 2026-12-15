@@ -170,11 +170,13 @@ void submit_give_back(int tried, VkResult res) {
 // frame's work is submitted as before and only starts on the GPU once the present is made, ~0.15 ms after the copy. The copy
 // itself is before the gate (it is submitted before the hand-over), and every hand-over's value is signalled whatever its
 // present did, so a submit never waits for a value nothing will signal.
-// A FIFO present call the gate waits for is timed (present_gate_watch): NVIDIA's driver on Wayland does not come back
-// from vkQueuePresentKHR while the window is not shown (another workspace, a locked screen), and a gate that waited for the
-// call held every later submit on the GPU until the hang watch ended the game ("the GPU hung", 30 s after the window was
-// hidden). Once a call has been held kPresentGateHoldMs, the watch attempts to release its value from the CPU. It waits for the
-// values queued on the presents' queue before it (a CPU signal may not overtake a queued one), so the gate is held that long
+// Every present call the gate waits for is timed (present_gate_watch): NVIDIA's driver on Wayland does not come back
+// from vkQueuePresentKHR under FIFO while the window is not shown (another workspace, a locked screen), and a gate that waited
+// for the call held every later submit on the GPU until the hang watch ended the game ("the GPU hung", 30 s after the window
+// was hidden). The watch once covered FIFO calls alone; in headset mode the window is immediate (V-Sync Auto is Off there),
+// and a call that does not come back there would hold the next frame's work with nothing to release it (PRF-39: freezes of
+// 5 s, each with a present not made). Once a call has been held kPresentGateHoldMs, the watch attempts to release its value
+// from the CPU. It waits for the values queued on the presents' queue before it (a CPU signal may not overtake a queued one), so the gate is held that long
 // plus the time those take: they have no present of their own to wait for. The next frame's work then goes on without its
 // present's order; the presenter, still in its call, waits for the window as every present did before the gate. Every other
 // signal of the gate goes on the presents' queue, as above.
@@ -236,7 +238,7 @@ int present_gate_release_from_cpu(uint64_t v, VkResult* err) {
         wi.semaphoreCount = 1, wi.pSemaphores = &present_gate, wi.pValues = &before;
         const VkResult r = (::vkx::vkWaitSemaphores)(dev.device, &wi, 100000000ull);   // (the name in brackets: vk_work.h's macro left out)
         if (r == VK_ERROR_DEVICE_LOST) {
-            logf("vk: the present gate: CPU release of FIFO value %llu lost the device waiting for earlier signals",
+            logf("vk: the present gate: CPU release of value %llu lost the device waiting for earlier signals",
                  (unsigned long long)v);
             device_lost();
         }
@@ -250,7 +252,7 @@ int present_gate_release_from_cpu(uint64_t v, VkResult* err) {
     ci.semaphore = present_gate, ci.value = v;
     const VkResult r = vkSignalSemaphore(dev.device, &ci);
     if (r == VK_ERROR_DEVICE_LOST) {
-        logf("vk: the present gate: CPU release of FIFO value %llu lost the device signalling the value",
+        logf("vk: the present gate: CPU release of value %llu lost the device signalling the value",
              (unsigned long long)v);
         device_lost();
     }
@@ -258,7 +260,7 @@ int present_gate_release_from_cpu(uint64_t v, VkResult* err) {
     present_gate_upto = v;
     return 1;
 }
-/// (longshot) The present gate's watch attempts a CPU release after a FIFO present call has been held this long.
+/// (longshot) The present gate's watch attempts a CPU release after a present call has been held this long.
 /// The release waits for the values queued before it.
 constexpr int kPresentGateHoldMs = 100;
 /// The present call in progress, as the presenter publishes it: a sequence lock (seq odd while it writes), so the presenter
@@ -272,7 +274,7 @@ PresentGateWatch present_gate_watch_state;
 int64_t present_gate_now_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-/// (a thread of its own, started at the first FIFO present call with a gate value) Reads the call in progress every 50 ms, or
+/// (a thread of its own, started at the first present call with a gate value) Reads the call in progress every 50 ms, or
 /// at its deadline, and attempts a CPU release after kPresentGateHoldMs. Logs the first attempt and the eventual release.
 void present_gate_watch() {
     SetThreadDescription(GetCurrentThread(), L"mkw_vk present gate watch");
@@ -302,7 +304,7 @@ void present_gate_watch() {
             if (tell) logged_calls++;
         }
         if (tell && first_attempt)
-            logf("vk: the present gate: a present call held %.0f ms (FIFO; the window not shown?): attempting a CPU release "
+            logf("vk: the present gate: a present call held %.0f ms (the window not shown?): attempting a CPU release "
                  "of value %llu", (now - since) / 1e6, (unsigned long long)v);
         VkResult err = VK_SUCCESS;
         const int r = present_gate_release_from_cpu(v, &err);
@@ -315,17 +317,17 @@ void present_gate_watch() {
         } else if (r == -2) {
             if (refused < 4 || (tell && first_attempt)) {
                 if (refused < 4) refused++;
-                logf("vk: the present gate: CPU release of FIFO value %llu refused (VkResult %d): tried again in 100 ms",
+                logf("vk: the present gate: CPU release of value %llu refused (VkResult %d): tried again in 100 ms",
                      (unsigned long long)v, (int)err);
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         } else if (tell && first_attempt) {
-            logf("vk: the present gate: CPU release of FIFO value %llu deferred for earlier queued signals",
+            logf("vk: the present gate: CPU release of value %llu deferred for earlier queued signals",
                  (unsigned long long)v);
         }
     }
 }
-/// (the presenter thread) A FIFO present call with the gate's value v unsignalled starts (v 0: the call ended)
+/// (the presenter thread) A present call with the gate's value v unsignalled starts (v 0: the call ended)
 void present_gate_call(uint64_t v) {
     if (v) {
         static std::once_flag started;
@@ -353,7 +355,7 @@ uint64_t present_gate_arm() {
             return 0;
         }
         logf("vk: the present gate: on, each game frame presented on a queue of its own and the next frame's work held on the GPU "
-             "until it is made. For a FIFO present call held %d ms, the watch attempts a CPU release, waiting for earlier "
+             "until it is made. For a present call held %d ms, the watch attempts a CPU release, waiting for earlier "
              "queued signals first (RX_VK_PRESENT_GATE=0: off)", kPresentGateHoldMs);
     }
     const uint64_t v = present_gate_handed.fetch_add(1) + 1;
@@ -466,8 +468,64 @@ const bool rec_thread_hook = (::mkwvk::rec::g_thread_start_hook = [] {
     ::mkwvk::logf("vk: RX_VK_RECORDER_PIN=%s: the recorder %s %#llx (reserved %#llx)", pin, ok ? "pinned to" : "NOT pinned, mask",
                   (unsigned long long)m, (unsigned long long)reserved);
 }, true);
+// (longshot) A hold of the replay's queue's lock (dev.present_mu) longer than this is said, with the thread that held it and the
+// longest named call it made in it (QueueCall): every submit, the recorder's parts' included, waits for that lock, so a hold this
+// long stops the game. One line a second at most; the holds not said in between are counted in the next one
+constexpr int64_t kQueueHoldLongMs = 100;
+/// The calling thread's name (SetThreadDescription's), "" when it has none
+std::string queue_holder_name() {
+    PWSTR w = nullptr;
+    std::string name;
+    if (SUCCEEDED(GetThreadDescription(GetCurrentThread(), &w)) && w) {
+        char buf[128];
+        if (WideCharToMultiByte(CP_UTF8, 0, w, -1, buf, sizeof buf, nullptr, nullptr) > 0) name = buf;
+        LocalFree(w);
+    }
+    return name;
+}
+/// (the holder's own thread, once it has let dev.present_mu go) A hold of ns: said when it is long
+void queue_hold_said(int64_t ns, const char* call, int64_t call_ns) {
+    if (ns < kQueueHoldLongMs * 1000000) return;
+    static std::atomic<int64_t> said_at{0};
+    static std::atomic<int> unsaid{0};
+    const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t was = said_at.load(std::memory_order_relaxed);
+    if ((was && now - was < 1000000000) || !said_at.compare_exchange_strong(was, now, std::memory_order_relaxed)) {
+        unsaid.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    const std::string who = queue_holder_name();
+    char what[160] = "";
+    if (call) std::snprintf(what, sizeof what, ", %.0f ms of it in %s", call_ns / 1e6, call);
+    char more[96] = "";
+    if (const int n = unsaid.exchange(0, std::memory_order_relaxed))
+        std::snprintf(more, sizeof more, " (%d more over %lld ms since the last line)", n, (long long)kQueueHoldLongMs);
+    logf("vk: the replay's queue's lock (dev.present_mu) held %.0f ms by %s%s%s", ns / 1e6,
+         who.empty() ? "this thread" : who.c_str(), what, more);
+}
+/// QueueMutex's events (queue_lock_hook): the recorder's (rec::queue_lock_event), and the replay's queue's lock's holds timed on the
+/// thread that holds it (settles: dev.present_mu, the one lock that does). The named calls (QueueCall) count from the lock's
+/// taking. A long hold is said once the lock is let go (4): the log's own wait, should it flush, holds no submit
+thread_local int64_t t_present_since = 0, t_hold_said_ns = 0;
+thread_local int t_present_depth = 0;
+void queue_hold_watch(int phase, bool settles) {
+    if (phase == 4) {
+        if (settles && t_hold_said_ns) queue_hold_said(std::exchange(t_hold_said_ns, 0), t_queue_call, t_queue_call_ns);
+        return;
+    }
+    ::mkwvk::rec::queue_lock_event(phase, settles);
+    if (settles && phase == 1 && t_present_depth++ == 0) {
+        t_present_since = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        t_queue_call = nullptr, t_queue_call_ns = 0, t_hold_said_ns = 0;
+    } else if (settles && phase == 2 && t_present_depth > 0 && --t_present_depth == 0) {   // (before it is let go: a long one kept)
+        const int64_t ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() -
+            t_present_since;
+        if (ns >= kQueueHoldLongMs * 1000000) t_hold_said_ns = ns;
+    }
+}
 // (RX_VK_RECORDER_PARTS: the queue locks tell the recorder when they are taken and let go, vk_internal.h QueueMutex)
-const bool rec_queue_hook = (::mkwvk::queue_lock_hook = ::mkwvk::rec::queue_lock_event, true);
+const bool rec_queue_hook = (::mkwvk::queue_lock_hook = queue_hold_watch, true);
 // (RX_VK_RECORDER_IDLE=wait: the recorder's idle waits on its ring counter. Windows: from kernelbase.dll, without linking
 // Synchronization.lib; Linux: host/posix's, a futex)
 const bool rec_wait_hooks = [] {
@@ -697,19 +755,33 @@ void queue_flush() {
     std::lock_guard lk(dev.present_mu);
     queue_flush_locked();
 }
+/// (an idle-wait, the renderer's queues' locks held) The renderer's queues idle. With the headset session on a queue of its own
+/// (vk_headset.cpp), each of the renderer's queues is waited for, not the device: that queue is the OpenXR runtime's, used under
+/// its own lock, so it is neither touched here nor waited for (a runtime stalled on it, or the headset's copy left behind by a
+/// close that gave up on it, holds neither the game nor its close). Without it, the whole device
+static VkResult renderer_queues_wait_idle() {
+    if (!dev.headset_queue) {
+        const QueueCall named("vkDeviceWaitIdle");
+        return vkDeviceWaitIdle(dev.device);
+    }
+    const QueueCall named("vkQueueWaitIdle");
+    VkResult r = vkQueueWaitIdle(dev.queue);
+    if (r == VK_SUCCESS && dev.present_queue) r = vkQueueWaitIdle(dev.present_queue);
+    return r;
+}
 void device_wait_idle_locked() {   // (dev.present_mu held)
     queue_flush_locked();
     std::lock_guard pq(dev.present_queue_mu);
     present_gate_release_locked();   // (the present gate's held submits let go: the presenter cannot signal while this lock is held)
-    std::lock_guard pr(dev.presenter_queue_mu);   // (the presenter thread's queue too: every queue is idle-waited)
-    vkDeviceWaitIdle(dev.device);
+    std::lock_guard pr(dev.presenter_queue_mu);   // (the presenter thread's queue too: every renderer queue is idle-waited)
+    renderer_queues_wait_idle();
 }
 bool device_idle_for_probe_locked() {   // (same locks, but retirement needs to know the wait succeeded)
     queue_flush_locked();
     std::lock_guard pq(dev.present_queue_mu);
     present_gate_release_locked();
     std::lock_guard pr(dev.presenter_queue_mu);
-    return vkDeviceWaitIdle(dev.device) == VK_SUCCESS;
+    return renderer_queues_wait_idle() == VK_SUCCESS;
 }
 namespace {
 /// (RX_VK_RECORDER_PARTS: the parts handed over submitted first, at most settle_ns, before the look at what is held: a part
@@ -775,6 +847,7 @@ void wait_lost(const char* what, uint64_t v) {
 }
 } // namespace
 uint64_t vk_timeline_completed() { return timeline ? completed() : 0; }
+VkSemaphore vk_timeline() { return timeline; }
 uint64_t vk_timeline_sent() { return timeline_sent.load(std::memory_order_relaxed); }
 void vk_timeline_wait(uint64_t v) {   // (at most 250 ms: a submission held back behind the caller's thread goes on without it)
     if (!timeline || completed() >= v) return;
@@ -3403,16 +3476,20 @@ void bench_frame(int64_t presents) {
     prof_full++;   // (every phase timed, not one draw in eight: the A/B differences are small)
     std::memcpy(prof0, prof_ns, sizeof prof0);
     const size_t ub_before = ub_updates.size();
-    queue_flush();
+    // (the idle waits the renderer's, under the queues' locks: a headset session's queue is the OpenXR runtime's)
+    const auto idle = [] {
+        std::lock_guard qk(dev.present_mu);
+        device_wait_idle_locked();
+    };
     for (int i = 0; i < times; i++) {
-        vkDeviceWaitIdle(dev.device);
+        idle();
         ub_updates.resize(ub_before);   // (the last time's uniform updates are written: as if pruned)
         ub_active_recompute();
         const auto t0 = std::chrono::steady_clock::now();
         for (const auto& h : frame_submits) bench_replay(h);
         ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
-    vkDeviceWaitIdle(dev.device);
+    idle();
     prof_full--;
     int64_t draws1 = 0;
     draw_stats(&draws1, &sk, &di, &pl);
@@ -8839,6 +8916,7 @@ static bool present_out(uint32_t index, std::unique_lock<decltype(dev.present_mu
         std::lock_guard pq(dev.present_queue_mu);
         res = probed ? probe_present(dev.present_queue, pi, index, reflex_present_frame) : vkQueuePresentKHR(dev.present_queue, &pi);
     } else {
+        const QueueCall named("vkQueuePresentKHR");
         res = probed ? probe_present(dev.queue, pi, index, reflex_present_frame) : vkQueuePresentKHR(dev.queue, &pi);
     }
     res = exclusive_lost_as_out_of_date(res, "present");
@@ -8924,6 +9002,9 @@ struct Presenter {
     bool started = false;
 };
 Presenter presenter;
+/// (longshot) A stage of the presenter's present (its copy's fence, its pacing, its queue's lock, its call, its wait until shown, what
+/// follows it) this long is said with each stage's time: the drain gives up on a present after 5 s, and what held it is in the line
+constexpr double kPresenterStageLongMs = 100;
 /// The copy's fence, in 100 ms steps: false after 4 s (a GPU that stopped: the present is not made) or a device lost. Less
 /// than present_thread_drain's 5 s: a drain that gave up at the moment the presenter did went on to remake the swapchain while
 /// the presenter still held it
@@ -9059,6 +9140,7 @@ void presenter_loop() {
         }
         if (copied) pace_present(game_at, game_wait, pace_period);   // (the FPS counter's Breakdown: the pacing's, after the copy's end)
         const auto t1p = std::chrono::steady_clock::now();
+        auto tq = t1p, tp = t1p;   // (its queue's lock taken, and its present call back: the stages' log below)
         VkResult res = VK_NOT_READY;
         double shown_ms = -1, waited_ms = 0;   // (a present's time to the screen; this present's wait for it)
         if (copied) {
@@ -9086,8 +9168,9 @@ void presenter_loop() {
                 antilag_present();
                 antilag_present_frame = kAntiLagThisFrame;
             }
-            // (the gate's watch times FIFO calls, including their locks' waits, for the hidden-window recovery)
-            const bool watch_gate = !gate_signalled && dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR;
+            // (the gate's watch times every call, its locks' waits included: a call that does not come back, under FIFO with
+            // the window hidden or in any mode, holds the next frame's work on the GPU only kPresentGateHoldMs)
+            const bool watch_gate = !gate_signalled;
             if (watch_gate) present_gate_call(gate_value);
             {   // (on the queue the presents use (the replay's, or the Present queue row's), its lock held for the call only:
                 // the copy is done by now, so the call does not wait for the GPU (NVIDIA's driver on Linux would, ~4.5 ms, with
@@ -9095,7 +9178,10 @@ void presenter_loop() {
                 const bool own = dev.present_queue && dev.present_queue_supported;
                 std::unique_lock q(own ? dev.present_queue_mu : dev.present_mu);
                 std::lock_guard pq(dev.presenter_queue_mu);
+                tq = std::chrono::steady_clock::now();
+                const QueueCall named("vkQueuePresentKHR");
                 res = vkQueuePresentKHR(own ? dev.present_queue : dev.queue, &pi);
+                tp = std::chrono::steady_clock::now();
             }
             if (watch_gate) present_gate_call(0);
             if (!gate_signalled) gate_signal();
@@ -9168,6 +9254,37 @@ void presenter_loop() {
         presenter.ahead = false;
         presenter.busy = false;
         presenter.cv.notify_all();
+        // (a stage of this present that took kPresenterStageLongMs or more: said, with each stage's time, at most once a second;
+        // the line made under presenter.mu and written once it is let go, so a drain or hand-over is not held by the log)
+        char stage_line[400] = "";
+        {
+            const auto ms = [](auto a, auto b) { return std::chrono::duration<double, std::milli>(b - a).count(); };
+            const double fence = ms(t0, t1), paced = ms(t1, t1p), lock = ms(t1p, tq), call = ms(tq, tp);
+            const double after = ms(tp, std::chrono::steady_clock::now()) - waited_ms;
+            if (std::max({fence, paced, lock, call, waited_ms, after}) >= kPresenterStageLongMs) {
+                static std::chrono::steady_clock::time_point said_at{};
+                static int unsaid = 0;
+                const auto now = std::chrono::steady_clock::now();
+                if (said_at != std::chrono::steady_clock::time_point{} && now - said_at < std::chrono::seconds(1)) {
+                    unsaid++;
+                } else {
+                    said_at = now;
+                    const char* mode = dev.swap_mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO"
+                        : dev.swap_mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate" : "mailbox";
+                    std::snprintf(stage_line, sizeof stage_line,
+                        "vk: presenter thread: a present's stage took %.0f ms or more: the copy's fence %.1f ms, its pacing %.1f, "
+                        "the queue's lock %.1f, vkQueuePresentKHR %.1f (%s, VkResult %d), the wait until shown %.1f, after it %.1f "
+                        "(%d more since the last line)", kPresenterStageLongMs, fence, paced, lock, call, mode, (int)res, waited_ms,
+                        after, unsaid);
+                    unsaid = 0;
+                }
+            }
+        }
+        if (stage_line[0]) {
+            lk.unlock();
+            logf("%s", stage_line);
+            lk.lock();
+        }
     }
 }
 bool present_thread_on() {

@@ -19,3 +19,13 @@ foreach(mode off modes menu ride ride_other wrap reject bluetooth play legacy)
 endforeach()
 ls_test(pads_ocarina SOURCES ocarina.c NO_DOCTEST CUTS pads_ocarina INCLUDES "${REPO}/gpu/vk" "${REPO}/host" "${REPO}/gpu" "${REPO}/host/tests"
         FLAGS -std=gnu11 -Wall -Wno-unused-function)
+# (the motion readings handed out, each source's by its own freshness, host/pad_sdl.c hos_sdl_motion_history)
+ls_test(pads_motion_history SOURCES motion_history.c NO_DOCTEST CUTS motion_history INCLUDES "${REPO}/host" LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m>
+        FLAGS -std=gnu11 -Wall -Wextra -Wno-unused-function)
+# (the last poll's state read as one: buttons, count and R2's pull, host/pad_sdl.c pads_state_take)
+ls_test(pads_state SOURCES pad_state.c NO_DOCTEST CUTS pad_state FLAGS -std=c11 -Wall -Wextra -Wno-unused-function)
+# (the headset's controllers as a pad, host/headset_pad.h)
+ls_test(pads_headset SOURCES headset_pad.c NO_DOCTEST CUTS headset_pad INCLUDES "${REPO}/host" LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m>
+        FLAGS -std=c11 -Wall -Wextra -Wno-unused-function)
+ls_test(pads_headset_glue SOURCES headset_pad_glue.c NO_DOCTEST CUTS headset_pad pad_trigger headset_pad_glue INCLUDES "${REPO}/host"
+        LIBS $<$<NOT:$<PLATFORM_ID:Windows>>:m> FLAGS -std=gnu11 -Wall -Wextra -Wno-unused-function)

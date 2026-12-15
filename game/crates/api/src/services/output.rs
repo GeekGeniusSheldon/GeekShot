@@ -165,10 +165,11 @@ fn own_shape(size: Size) -> bool {
     size.0 != 0 && size.1 != 0 && !(WIDE * 0.99..=WIDE * 1.01).contains(&r)
 }
 
-/// A ratio as the picture takes it: 5:4 to 48:9.
-fn clamp_ratio(want: f64) -> f64 {
+/// A ratio as the picture takes it: 5:4 to 48:9; a headset's from 3:4, an eye's shape (`host/hos_wide_size.h`
+/// `hos_wide_clamp`, its twin).
+fn clamp_ratio(want: f64, headset: bool) -> f64 {
     let surround = 48.0 / 9.0;
-    if want >= surround - 0.0001 { surround } else { want.max(1.25) }
+    if want >= surround - 0.0001 { surround } else { want.max(if headset { 0.75 } else { 1.25 }) }
 }
 
 /// A side rounded to a whole multiple of 8 pixels, `add` 0.5 for the nearest.
@@ -232,6 +233,8 @@ pub struct Screens {
 pub struct Start {
     /// The Profile is Handheld: the game's own picture.
     pub handheld: bool,
+    /// The VR Headset row is on: the picture may be narrower than 5:4.
+    pub headset: bool,
     /// The saved Aspect ratio follows the monitor (`ultrawide=1`).
     pub ultrawide: bool,
     /// The Output resolution it started with (`(0, 0)` the game's own).
@@ -262,7 +265,7 @@ pub struct Output {
 fn add_screen(modes: &mut Vec<Size>, screen: Size, max: f64) {
     modes.push(screen);
     if screen.1 != 0 && !valid(rounded(screen)) {
-        let scaled = wide_size(screen.1, clamp_ratio(ratio(screen)), max);
+        let scaled = wide_size(screen.1, clamp_ratio(ratio(screen), false), max);
         if shape(scaled) == shape(screen) {
             modes.push(scaled);
         }
@@ -457,9 +460,11 @@ impl Output {
         let own = own_shape(out);
         if !self.start.handheld && (own || follows) {
             let want = if own { ratio(out) } else { self.main().map_or(0.0, ratio) };
-            if want > WIDE * 1.01 || (want > 1.0 && want < WIDE * 0.99) {
+            // (narrowed from wider than square; for a headset, from any shape: host/hos_wide_size.h hos_wide_shown)
+            let narrowest = if self.start.headset { 0.0 } else { 1.0 };
+            if want > WIDE * 1.01 || (want > narrowest && want < WIDE * 0.99) {
                 let chosen = self.start.max_pixels.is_some();
-                out = wide_picture(out, clamp_ratio(want), self.max_pixels(), chosen);
+                out = wide_picture(out, clamp_ratio(want, self.start.headset), self.max_pixels(), chosen);
             }
         }
         let native =
