@@ -1147,6 +1147,10 @@ declare module "longshot/testing" {
     checkPlace(id: string, options?: { map?: string; resets?: boolean }): this;
     takeItem(item: string, count?: number, reason?: ItemReason): this;
     setHeld(item: string, count: number): this;
+    /** The pouch has no room for the item (`none` false: room again): its add, a grant's, takes none of it, as the
+     *  game's for a full pouch. (The pouch also takes none of a name the PouchActorInfo `contentData` gives has no row
+     *  of, as the game's has no content of it; without that table it takes every name.) */
+    setNoRoom(item: string, none?: boolean): this;
     /** Before start(): what `version` says for the session. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;

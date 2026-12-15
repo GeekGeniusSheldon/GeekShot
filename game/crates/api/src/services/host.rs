@@ -709,6 +709,22 @@ pub trait ContentReader: Send + Sync {
     /// that language) or a `HostError` for a file that cannot be read.
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (crate::error::ErrorClass, String)>;
 
+    /// Whether `table` (`RSDB/<table>`, as the layers serve it) has a row of `key`, its value not read: `Some(false)`
+    /// only when the table was read and has none; `None` when that cannot be told (no such table, its file cannot be
+    /// read, a reader that does not say). The item service's grants ask it (`items.rs`, `pouch_content`), where a
+    /// "none" drops a grant: a table that could not be read must never answer it.
+    fn has_row(&self, table: &str, key: &str) -> Option<bool> {
+        let _ = (table, key);
+        None
+    }
+
+    /// The revision of what it serves beyond the mods' layers (`content::layers::LAYERS`, whose publish count tells
+    /// of theirs): a fake game's data that a test replaced. It only grows. An answer kept of an earlier revision (the
+    /// item service's of [`ContentReader::has_row`]) is asked again. 0: it serves nothing of its own.
+    fn revision(&self) -> u64 {
+        0
+    }
+
     /// The language a read with none reads in (the game's own): one of `content.read.version`'s parts.
     fn language(&self) -> String {
         host_sys::info::game_language()

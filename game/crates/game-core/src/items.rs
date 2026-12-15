@@ -269,8 +269,9 @@ pub enum Given {
     /// The game took it: what it moved (a count of 0 when he had it already: a song known, a dungeon item held, a
     /// small key count at its most). What the undo journal keeps, so that a stop takes back only what the grant added.
     Taken(Moved),
-    /// The action ran and nothing was added: the pouch has no room for it (seen only while the service watches, its
-    /// add site on).
+    /// The action ran and nothing was added: the pouch has no room for it, or the game has no pouch content of the
+    /// name (the items service tells them apart by `PouchActorInfo`). Seen only while the service watches, its add site
+    /// on.
     Full,
 }
 
@@ -1579,8 +1580,9 @@ fn give_of(
         return Ok(Given::Taken(moved));
     }
     // status 2: the action finished, whether or not the pouch had room (a full pouch takes nothing, as for the game's
-    // own events: only the add that happened is reported); 3: it refused (the name is no pouch content); none: not
-    // ready. With the add site on (the service watched) a finish with no add of the give's is a full pouch
+    // own events: only the add that happened is reported; a name with no pouch content finishes so too); 3: it
+    // refused; none: not ready. With the add site on (the service watched) a finish with no add of the give's is
+    // `Full`: a full pouch, or a name with no pouch content
     match status {
         None => Err(GiveError::NotNow),
         Some(layout::STATUS_DONE) if added || !watched => {

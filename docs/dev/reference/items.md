@@ -120,6 +120,20 @@ after a newer request does not hold what that request marked. A full journal
 forgets no write whose count it still waits for.
 A dungeon's small keys taken back are taken from its count ever got too, and given back add none to it.
 
+A give the action finished having added nothing (no add of its tag reached the pouch's add site) is the game's answer
+both for a pouch with no room and for a name it has no pouch content of. The service tells them apart by the table:
+a running mod's content item, or a row of `PouchActorInfo` as the mods' layers serve it (`content.read`'s reader, read
+on a thread of its own, `lsmod-pouch`, at most `POUCH_READS_MAX` names at once), is a full pouch, and the grant is tried
+again after `FULL_RETRY_FRAMES`; a name with no row is dropped (`dropped`, a warning in the log). While the row is read
+the grant waits `POUCH_ASK_FRAMES`. An answer is used only while the reader serves what it served when the name was
+asked (the tables the layers made live, `Layers::published`, and `ContentReader::revision`, which a fake game's test
+data counts): an answer is kept only when both were the same before and after its read. The reader keeps the files it
+read by the same count, and keeps none read while another table was made live, so a table that came and went (the
+same files again, the same fingerprint) is never taken for the one before. After a dev mode's reload or new test
+data, the name is asked again, and a drop is decided only on the answer of what is served still.
+Past `POUCH_ASKED_MAX` answers the answers read are let go. A name that cannot be told (no reader, the table not read,
+no thread) waits as for a full pouch.
+
 A grant is queued, then given (the game took it since its last save: a save loaded or the game's next start puts it
 back to queued), then saved (the game saved after it: one with a key is kept so for ever, so the key stays known; one
 without is dropped). Each grant belongs to the save slot whose playthrough was loaded when it was made. The queue is one

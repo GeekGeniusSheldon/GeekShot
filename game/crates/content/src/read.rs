@@ -619,6 +619,12 @@ impl Table {
         }
     }
 
+    /// Whether the table has a row of `key` (its value not read).
+    #[must_use]
+    pub fn has(&self, key: &[u8]) -> bool {
+        self.rows.binary_search_by(|r| self.key_of(r).cmp(key)).is_ok()
+    }
+
     /// How many rows the index holds.
     #[must_use]
     pub fn rows(&self) -> usize {

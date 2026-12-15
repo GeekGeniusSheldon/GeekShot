@@ -7,6 +7,7 @@
 //! fake game's own pictures too (`ItemIcons`): the map pictures and map icons the test's data names, made up.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use api::error::ErrorClass;
@@ -78,6 +79,8 @@ impl Data {
 #[derive(Default)]
 pub struct FakeReader {
     data: Mutex<Data>,
+    /// Counts the changes of its data (`contentData`, the content stage's outputs): `ContentReader::revision`.
+    revision: AtomicU64,
 }
 
 fn obj_map<T>(v: &J, f: impl Fn(&J) -> Option<T>) -> BTreeMap<String, T> {
@@ -97,6 +100,7 @@ impl FakeReader {
     pub fn set(&self, a: &J) {
         let mut d = self.lock();
         d.layered = None;
+        self.revision.fetch_add(1, Ordering::Relaxed);
         if let Some(t) = a.get("tables") {
             d.tables = obj_map(t, |rows| rows.as_array().cloned());
         }
@@ -153,6 +157,7 @@ impl FakeReader {
         d.staged = staged;
         d.outputs = outputs.clone();
         d.layered = None;
+        self.revision.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The archive's code of a language (`None`: the game's own), or the game's error.
@@ -200,6 +205,23 @@ fn json_text(t: Option<String>) -> Option<String> {
 impl ContentReader for FakeReader {
     fn language(&self) -> String {
         FakeReader::language(self)
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Relaxed)
+    }
+
+    fn has_row(&self, table: &str, key: &str) -> Option<bool> {
+        let mut d = self.lock();
+        // (a table the test did not give is not known: as one the game could not read)
+        if !d.tables.contains_key(table) {
+            return None;
+        }
+        d.layered();
+        let d = &*d;
+        let changed = d.layered.as_ref().and_then(|l| l.tables.get(table));
+        let rows = changed.or_else(|| d.tables.get(table)).into_iter().flatten();
+        Some(rows.into_iter().any(|r| r.get("__RowId").and_then(J::as_str) == Some(key)))
     }
 
     fn read(&self, job: &ReadJob) -> Result<Option<String>, (ErrorClass, String)> {

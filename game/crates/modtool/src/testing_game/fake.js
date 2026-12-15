@@ -1395,6 +1395,10 @@
         call("setHeld", { item, count });
         return self();
       },
+      setNoRoom(item, none = true) {
+        call("setNoRoom", { item, none });
+        return self();
+      },
       removeActor(key) {
         call("removeActor", key);
         return self();
