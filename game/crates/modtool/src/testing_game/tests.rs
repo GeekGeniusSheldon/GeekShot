@@ -78,6 +78,150 @@ fn a_passing_and_a_failing_test_each_in_a_game_of_its_own() {
     assert_eq!(r.counts(), (2, 1, 0));
 }
 
+/// `longshot/testing`'s assert is node:assert/strict's: an Error expected by `throws` or `rejects` is matched by its
+/// name and message (a thrown null or undefined is a mismatch, not a TypeError), two Errors are deep-equal only with
+/// the same name and message, and a typed array or DataView compares its own bytes, read past any getter a subclass
+/// shadows, not the whole buffer under it.
+#[test]
+fn assert_compares_errors_and_views_as_node_does() {
+    let s = a_mod(
+        "assert-node",
+        "",
+        r#"const b = new Uint8Array([1, 2, 3, 4]);
+const renamed = (message) => Object.defineProperty(new Error(message), "name", { value: "Other" });
+class Shadowed extends Uint8Array {
+  get byteOffset() { return 100; }
+  get byteLength() { return 100; }
+  get buffer() { return new ArrayBuffer(1); }
+}
+export default {
+  "throws: another error": async (game, assert) => {
+    assert.throws(() => { throw new RangeError("other"); }, new TypeError("want"));
+  },
+  "throws: the same name, another message": async (game, assert) => {
+    assert.throws(() => { throw new TypeError("other"); }, new TypeError("want"));
+  },
+  "throws: the same message, another name": async (game, assert) => {
+    assert.throws(() => { throw renamed("want"); }, new Error("want"));
+  },
+  "throws: the error": async (game, assert) => {
+    assert.throws(() => { throw new TypeError("want"); }, new TypeError("want"));
+    const want = new Error("x");
+    Object.defineProperty(want, "message", { value: /want/g, enumerable: true });
+    assert.throws(() => { throw new Error("want"); }, want, "an own enumerable message is matched once");
+  },
+  "throws: null": async (game, assert) => {
+    assert.throws(() => { throw null; }, new Error("want"));
+  },
+  "throws: a function": async (game, assert) => {
+    const fn = () => {};
+    fn.message = "want";
+    assert.throws(() => { throw fn; }, { message: "want" });
+  },
+  "rejects: undefined": async (game, assert) => {
+    await assert.rejects(Promise.reject(undefined), new Error("want"));
+  },
+  "deepStrictEqual: two errors": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a"), new Error("b"));
+  },
+  "notDeepStrictEqual: two errors": async (game, assert) => {
+    assert.notDeepStrictEqual(new Error("a"), new Error("b"));
+    assert.notDeepStrictEqual(renamed("a"), new Error("a"));
+    assert.deepStrictEqual(new Error("a"), new Error("a"));
+  },
+  "deepStrictEqual: views": async (game, assert) => {
+    assert.notDeepStrictEqual(b.subarray(0, 2), b.subarray(2, 4));
+    assert.deepStrictEqual(b.subarray(0, 2), new Uint8Array([1, 2]));
+    assert.deepStrictEqual(new Uint8Array(b.buffer, 2, 2), new Uint8Array([3, 4]));
+    assert.notDeepStrictEqual(new DataView(b.buffer, 0, 2), new DataView(b.buffer, 2, 2));
+    assert.deepStrictEqual(new Shadowed([1, 2]), new Shadowed([1, 2]));
+    assert.notDeepStrictEqual(new Shadowed([1, 2]), new Shadowed([1, 3]));
+    // a view whose prototype was changed is still a view
+    const bare = (o, n) => Object.setPrototypeOf(new DataView(new Uint8Array([1, 2, 3]).buffer, o, n), null);
+    assert.deepStrictEqual(bare(0, 2), bare(0, 2));
+    assert.notDeepStrictEqual(bare(0, 2), bare(1, 2));
+    const bytes3 = (v) => Object.setPrototypeOf(v, null);
+    assert.notDeepStrictEqual(bytes3(new DataView(new Uint8Array([1, 2]).buffer)), bytes3(new Uint8Array([1, 2])));
+  },
+  "deepStrictEqual: views with other properties": async (game, assert) => {
+    const unit = (u) => Object.assign(new Uint8Array([1, 2]), { unit: u });
+    assert.deepStrictEqual(unit("px"), unit("em"));
+  },
+  "deepStrictEqual: views with the same properties": async (game, assert) => {
+    const tag = Symbol("tag");
+    const unit = (u, t) => Object.assign(new Uint8Array([1, 2]), { unit: u, [tag]: t });
+    assert.deepStrictEqual(unit("px", 1), unit("px", 1));
+    assert.notDeepStrictEqual(unit("px", 1), unit("px", 2));
+    assert.notDeepStrictEqual(unit("px", 1), new Uint8Array([1, 2]));
+  },
+  "deepStrictEqual: buffers with other properties": async (game, assert) => {
+    const buf = (u) => Object.assign(new Uint8Array([1, 2]).buffer, { unit: u });
+    assert.deepStrictEqual(buf("px"), buf("em"));
+  },
+  "deepStrictEqual: buffers with the same properties": async (game, assert) => {
+    const buf = (u) => Object.assign(new Uint8Array([1, 2]).buffer, { unit: u });
+    assert.notDeepStrictEqual(buf("px"), buf("em"));
+    assert.deepStrictEqual(buf("px"), buf("px"));
+  },
+  "deepStrictEqual: DataViews with other numeric properties": async (game, assert) => {
+    const dv = (n) => Object.assign(new DataView(new Uint8Array([1, 2]).buffer), { 0: n });
+    assert.deepStrictEqual(dv(1), dv(2));
+  },
+  "deepStrictEqual: DataViews with the same numeric properties": async (game, assert) => {
+    const dv = (n) => Object.assign(new DataView(new Uint8Array([1, 2]).buffer), { 0: n });
+    assert.deepStrictEqual(dv(1), dv(1));
+    assert.notDeepStrictEqual(dv(1), dv(2));
+  },
+  "deepStrictEqual: a view's enumerable property against a hidden one": async (game, assert) => {
+    const hide = (v, k) => Object.defineProperty(v, k, { value: 1, enumerable: false });
+    const a = Object.assign(new Uint8Array([1]), { x: 1 });
+    const b = Object.assign(hide(new Uint8Array([1]), "x"), { y: 1 });
+    assert.deepStrictEqual(a, b);
+  },
+  "deepStrictEqual: errors with other causes": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a", { cause: 1 }), new Error("a", { cause: 2 }));
+  },
+  "deepStrictEqual: aggregate errors with other errors": async (game, assert) => {
+    assert.deepStrictEqual(new AggregateError([new Error("x")], "a"), new AggregateError([new Error("y")], "a"));
+  },
+  "deepStrictEqual: errors with the same causes": async (game, assert) => {
+    assert.deepStrictEqual(new Error("a", { cause: new Error("c") }), new Error("a", { cause: new Error("c") }));
+    assert.deepStrictEqual(new AggregateError([new Error("x")], "a"), new AggregateError([new Error("x")], "a"));
+    assert.notDeepStrictEqual(new Error("a", { cause: 1 }), new Error("a"));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for (name, want) in [
+        ("throws: another error", Status::Failed),
+        ("throws: the same name, another message", Status::Failed),
+        ("throws: the same message, another name", Status::Failed),
+        ("throws: the error", Status::Passed),
+        ("throws: null", Status::Failed),
+        ("throws: a function", Status::Failed),
+        ("rejects: undefined", Status::Failed),
+        ("deepStrictEqual: two errors", Status::Failed),
+        ("notDeepStrictEqual: two errors", Status::Passed),
+        ("deepStrictEqual: views", Status::Passed),
+        ("deepStrictEqual: views with other properties", Status::Failed),
+        ("deepStrictEqual: views with the same properties", Status::Passed),
+        ("deepStrictEqual: buffers with other properties", Status::Failed),
+        ("deepStrictEqual: buffers with the same properties", Status::Passed),
+        ("deepStrictEqual: DataViews with other numeric properties", Status::Failed),
+        ("deepStrictEqual: DataViews with the same numeric properties", Status::Passed),
+        ("deepStrictEqual: a view's enumerable property against a hidden one", Status::Failed),
+        ("deepStrictEqual: errors with other causes", Status::Failed),
+        ("deepStrictEqual: aggregate errors with other errors", Status::Failed),
+        ("deepStrictEqual: errors with the same causes", Status::Passed),
+    ] {
+        let t = status_of(&r, name);
+        assert_eq!(t.status, want, "{name}: {r:#?}");
+        if want == Status::Failed {
+            assert!(t.message.starts_with("AssertionError"), "{name}: an assertion's failure, not a throw: {t:?}");
+        }
+    }
+}
+
 /// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
 /// the last save's flags (as `map` and `age`).
 #[test]
