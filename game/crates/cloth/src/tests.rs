@@ -111,6 +111,16 @@ fn the_switch_decides_the_callbacks() {
 }
 
 #[test]
+fn a_build_whose_cloth_constants_were_not_read_runs_lifted() {
+    let _g = test_start(Mode::On);
+    assert_eq!(crate::callbacks().len(), 14, "the build whose constants were read: the kernels");
+    fake::set_build("test", "b28817987aebb30dd74f48b5868d084771b9fcfa");
+    assert!(crate::callbacks().is_empty(), "a build nobody read: the cloth stays lifted");
+    fake::set_build("test", crate::layout::CHECKED_BUILDS[0]);
+    assert_eq!(crate::callbacks().len(), 14, "and the read build has them again");
+}
+
+#[test]
 fn the_mode_is_read_by_the_switches_rule() {
     let _g = test_start(Mode::On);
     for (v, m) in [("0", Mode::Off), ("off", Mode::Off), ("No", Mode::Off), ("", Mode::Off), ("1", Mode::On)] {

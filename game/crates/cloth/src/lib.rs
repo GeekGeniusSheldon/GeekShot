@@ -169,6 +169,15 @@ fn mode_at_call() -> Mode {
     mode_of(m)
 }
 
+/// Whether this game build's cloth constants (`layout`'s tables and the pointer cell) were read from the lifted code.
+/// The kernels read those by address, so on a build nobody read the cloth runs lifted rather than solve cloth from
+/// another build's tables.
+#[must_use]
+fn constants_read() -> bool {
+    let build = host_sys::info::build_id();
+    crate::layout::CHECKED_BUILDS.iter().any(|b| build.starts_with(b))
+}
+
 /// The cloth's engine callbacks, by site: none with `HOS_NATIVE_CLOTH=0`; the ways out's (check mode's compares) only
 /// in check mode. Called once at start (`game_core::engine::install`).
 #[must_use]
@@ -176,6 +185,13 @@ pub fn callbacks() -> Vec<(&'static str, SiteFn)> {
     let m = mode();
     let mut v = Vec::new();
     if m == Mode::Off {
+        return v;
+    }
+    if !constants_read() {
+        host_sys::log::info(&format!(
+            "cloth: this build's cloth constants were not read ({}): every pass runs lifted",
+            host_sys::info::build_id()
+        ));
         return v;
     }
     // (the CPU level build.rs compiled the kernels for: a build's log says which, #3439)
@@ -299,6 +315,7 @@ static TEST_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) fn test_start(m: Mode) -> std::sync::MutexGuard<'static, ()> {
     let g = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     host_sys::fake::reset();
+    host_sys::fake::set_build("test", crate::layout::CHECKED_BUILDS[0]);
     host_sys::fake::set_switch("HOS_CLOTH_DECLINES", "1");
     MODE.store(m as u8, Relaxed);
     stats::reset();

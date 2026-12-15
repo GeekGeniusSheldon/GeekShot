@@ -1,6 +1,13 @@
 //! Build e0f3ccfa's addresses the callbacks read (docs/dev/reference/hooks.md: a callback naming an address belongs to
 //! the build whose table names its site; a second build's table brings its own values for these).
 
+/// The game builds whose constants below were read from the lifted code. The kernels read the solver's constants and
+/// the image's jump tables by address, so a build nobody read runs the whole cloth lifted (lib.rs's `constants_read`).
+/// Build b2881798 keeps these elsewhere: its bending pass f_81c54980 reads the constants cell at 0x84c8_57d8, which
+/// points at a table at 0x83e9_1bb0, and its jump tables are not where 1.1.1's are. Read them through, check the
+/// kernels against that build, and add its id here.
+pub(crate) const CHECKED_BUILDS: [&str; 1] = ["e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348"];
+
 /// The bending pass: `cloth.bend`'s function, run whole from its callback (check mode, and the rest of a call done in
 /// part).
 pub(crate) const BEND_FN: u64 = 0x81c7_f880;
