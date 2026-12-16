@@ -245,8 +245,15 @@ retranslate evicted ones as needed. Normal launches don't perform the compaction
   ([threads.md](threads.md)).
 - `gpu/vk` is the only renderer. Without a usable Vulkan nothing is drawn, and the log says "no renderer".
 - The interface between the host and the renderer is `MkwVkHost` / `MkwVkRenderer` in
-  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Any change to it bumps `MKWVK_API_VERSION`, and both binaries are rebuilt
-  together: the renderer takes a host of its own version only, so its code never checks a host's version.
+  [`gpu/vk/vk_api.h`](../../../gpu/vk/vk_api.h). Its version, `MKWVK_API_VERSION`, is a hash of that header and every
+  header of the tree it includes (`game/game.h` with the settings snapshot and `game/settings_caps.h`,
+  `gpu/render/rx_nvn.h`), which the builder computes and gives to the two files that compare it (`host/rx_backend.c`,
+  `gpu/vk/vk_main.cpp`). Any change to those headers is a new version with no number to bump, and two changes to the
+  interface never conflict on one. Both binaries are rebuilt together: the renderer takes a host of its own version
+  only, so neither side checks the other's version for a member: a member of the table is used when it is set. A
+  change of meaning with no change of a header (a protocol, an order of calls) says so in a comment in `vk_api.h`,
+  which makes it a new version. `scripts/replay_bench.py` builds each side's bench from that side's source tree
+  (`--src-a`, `--src-b`).
 - The overlays over the window's image (the mods' UI, the Insert menu's frame and page, the FPS counter) are drawn by the renderer's own painter (`gpu/vk/vk_paint.h`): a pipeline (`shaders/paint.vert`,
   `paint.frag`; another with `paint_gradient.frag` once a radial gradient is drawn) a target format, anti-aliased convex
   shapes and stb_truetype glyphs on its lists, its textures copied in on the present's own command buffer as only the

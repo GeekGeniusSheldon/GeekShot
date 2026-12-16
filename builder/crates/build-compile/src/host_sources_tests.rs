@@ -64,7 +64,15 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
         std::fs::create_dir_all(d.join(sub)).unwrap();
     }
     let root = d.join("root");
-    for f in ["host/hos_main.c", "host/x.cpp", "game/phases.c", "game/x.cpp", "game/x.hpp", "game/menu/x.cpp"] {
+    for f in [
+        "host/hos_main.c",
+        "host/rx_backend.c",
+        "host/x.cpp",
+        "game/phases.c",
+        "game/x.cpp",
+        "game/x.hpp",
+        "game/menu/x.cpp",
+    ] {
         let p = root.join(f);
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, "").unwrap();
@@ -78,7 +86,11 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
             .collect()
     };
     for linux in [false, true] {
-        assert_eq!(names(linux), ["host/hos_main.c", "game/phases.c", "game/x.cpp"], "linux: {linux}");
+        assert_eq!(
+            names(linux),
+            ["host/hos_main.c", "host/rx_backend.c", "game/phases.c", "game/x.cpp"],
+            "linux: {linux}"
+        );
     }
 
     // (its unit: the C++ compiler, the host's flags with the three, an object named as a C file's would be)
@@ -114,8 +126,15 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
             native_cpu: None,
             nm: None,
         };
-        let i =
-            Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off };
+        let i = Inputs {
+            options: &o,
+            tc: &tc,
+            layout: &l,
+            version: "-DV".into(),
+            api_version: "-DA".into(),
+            shader_stamp: None,
+            vk_pgo: Pgo::Off,
+        };
         let mut p = Plan::default();
         plan_host(&i, &mut p, &host, &posix, &[], &[]).unwrap();
         let unit = |rel: &str| p.units.iter().find(|u| u.source == root.join(rel)).unwrap_or_else(|| panic!("{rel}"));
@@ -129,6 +148,9 @@ fn the_game_s_cpp_is_compiled_as_cpp_and_only_from_game() {
         assert_eq!((c.compiler.as_path(), c.object.clone()), (Path::new("cc"), l.obj.join("game_phases.o")));
         assert!(!c.flags.iter().any(|f| GAME_CXX.contains(&f.as_str())), "C stays C (windows: {windows})");
         assert_eq!(unit("host/hos_main.c").object, l.obj.join("host_hos_main.o"));
+        // (the renderer interface's version: given to the file that compares it, and no other)
+        let has_api = |rel: &str| unit(rel).flags.iter().any(|f| f == "-DA");
+        assert!(has_api("host/rx_backend.c") && !has_api("host/hos_main.c") && !has_api("game/phases.c"));
     }
     let _ = std::fs::remove_dir_all(&d);
 }

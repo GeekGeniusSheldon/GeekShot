@@ -20,9 +20,6 @@ TEST_CASE("the in-process engine's address rule") {
 
 TEST_CASE("MkwVkHost's builder op, then version 54-56's members, together and in order") {
     const std::string api = read_repo_file("gpu/vk/vk_api.h");
-    std::smatch v;
-    REQUIRE(std::regex_search(api, v, std::regex(R"(#define MKWVK_API_VERSION (\d+))")));
-    CHECK(std::stoi(v[1]) >= 51);
     const std::string host = api.substr(src_at(api, "typedef struct MkwVkHost"));
     std::vector<std::string> members;
     const std::string table = host.substr(0, host.find("} MkwVkHost;"));

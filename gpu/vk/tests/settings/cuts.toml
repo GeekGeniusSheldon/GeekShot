@@ -21,4 +21,4 @@ replace = [["(void)apply_settings_snapshot(host->game_settings(), host->game_set
 
 [[init_body_head.mutant]]
 name = "a pre-pause host is accepted with incompatible UI frames"
-replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != 104"]]
+replace = [["h->version != MKWVK_API_VERSION", "h->version != MKWVK_API_VERSION && h->version != MKWVK_API_VERSION + 1"]]

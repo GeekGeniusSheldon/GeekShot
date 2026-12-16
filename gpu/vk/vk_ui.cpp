@@ -610,7 +610,7 @@ static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool wai
     static std::vector<float> told;
     static uint32_t told_w, told_h;
     static bool told_once, told_waiting;
-    if (host->version < 100 || !host->ui_hits) return;
+    if (!host->ui_hits) return;
     const uint32_t n = out.hits ? out.nhits : 0;
     const bool same = told_once && tw == told_w && th == told_h && waiting == told_waiting && told.size() == (size_t)n * 4 &&
                       (n == 0 || memcmp(told.data(), out.hits, (size_t)n * 4 * sizeof(float)) == 0);
@@ -805,7 +805,7 @@ void ui_tick() {
     last_tick = now;
     // (the pop-out windows, input updated in version 99: those the last present asked opened, closed or sized by the
     //  host, and what the shown ones did since; their pictures read back since shown. Not headless: no desktop)
-    const bool pop_host = !dev.offscreen && host->version >= 99 && host->popouts && host->popout_show && host->popouts_able;
+    const bool pop_host = !dev.offscreen && host->popouts && host->popout_show && host->popouts_able;
     const MkwVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
     MkwUiPopoutIn pop_in[8];
     uint32_t npop_in = 0;
@@ -987,7 +987,7 @@ void ui_tick() {
         if ((out.flags & MKW_UI_OUT_COPY) && out.copy && out.ncopy) host->clipboard_put((const char*)out.copy, out.ncopy);
     }
     // (the cursor's shape for what is under the pointer (version 88), when it changed: the window's thread sets it)
-    if (out.cursor != cursor_told && host->version >= 88 && host->cursor) host->cursor(cursor_told = out.cursor);
+    if (out.cursor != cursor_told && host->cursor) host->cursor(cursor_told = out.cursor);
     // (where a click in the picture is the UI's, when it changed: the host tests each click at its own point)
     tell_hits(out, tw, th, press_serial > out.seen);
     // (the windows popped out, as UI asks them: handed to the host at the next tick; a shown one's pixels, its size times

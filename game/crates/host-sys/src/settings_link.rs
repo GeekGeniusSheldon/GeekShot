@@ -1202,6 +1202,22 @@ mod tests {
 
     const CAPS_H: &str = include_str!("../../../settings_caps.h");
 
+    #[test]
+    fn the_settings_layout_is_the_hash_of_the_headers_text() {
+        // (the C side computes LS_SETTINGS_LAYOUT from LS_SETTINGS_LAYOUT_TEXT: the same lines, the same FNV-1a)
+        let h = include_str!("../../../settings_abi.h");
+        let text: String = h
+            .lines()
+            .skip_while(|l| !l.starts_with("#define LS_SETTINGS_LAYOUT_TEXT"))
+            .skip(1)
+            .take_while(|l| !l.contains("(end)"))
+            .map(|l| l.trim().trim_end_matches(" \\").trim_matches('"').replace("\\n", "\n"))
+            .collect();
+        assert_eq!(text, crate::settings_abi::LAYOUT_TEXT);
+        let fnv = text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |a, b| (a ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        assert_eq!(crate::settings_abi::LAYOUT, fnv);
+    }
+
     /// The struct's fields in `settings_caps.h`, in order, as `(type, name)`.
     fn c_fields(name: &str) -> Vec<(String, String)> {
         let start = CAPS_H.find(&format!("typedef struct {name} {{")).unwrap();

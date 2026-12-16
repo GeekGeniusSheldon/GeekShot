@@ -4,8 +4,10 @@
 //! no setting crosses by a number or a string of its key.
 //!
 //! Two outputs: the C header the renderer and the host include ([`paths::OUT_SETTINGS_ABI_H`]) and its Rust mirror in
-//! `host-sys` ([`paths::OUT_SETTINGS_ABI_RS`]), each with the layout's hash, so a renderer built against another
-//! layout is refused, not misread. `schema-gen --check` finds either stale.
+//! `host-sys` ([`paths::OUT_SETTINGS_ABI_RS`]), each with the layout's text and its hash, so a renderer built against
+//! another layout is refused, not misread. `schema-gen --check` finds either stale. The hash is no number written into
+//! the files: each language computes it at compile time from the text, a line for each part, so two changes that add
+//! settings in different places do not conflict on one shared line.
 //!
 //! A field is named by its setting's key, each byte that is not a letter or a digit made `_` and a `_` at the end
 //! dropped (`amd_anti-lag_2` is `amd_anti_lag_2`, `autosave:` is `autosave`). Its type by the setting's `"codec"`:
@@ -120,16 +122,19 @@ pub fn fields(root: &std::path::Path) -> Result<Vec<Field>, SchemaError> {
     Ok(out)
 }
 
-/// The layout's hash: every part's name and type, in order (16 hex digits of SHA-256, as a number).
+/// Each part's line of the layout's text, in order: its name, its C type and its array bytes (0 for none).
+fn layout_lines(fields: &[Field]) -> Vec<String> {
+    fields.iter().flat_map(Field::parts).map(|(name, ty, n)| format!("{name} {ty} {n}\n")).collect()
+}
+
+/// The layout's hash: FNV-1a (64 bits) of the layout's text, as `ls_settings_layout_hash` (C) and `layout_hash`
+/// (Rust) compute it from the generated text.
 #[must_use]
 pub fn layout_hash(fields: &[Field]) -> u64 {
-    let mut text = String::new();
-    for f in fields {
-        for (name, ty, n) in f.parts() {
-            let _ = writeln!(text, "{name} {ty} {n}");
-        }
-    }
-    u64::from_str_radix(&crate::sha256::hex(text.as_bytes())[..16], 16).unwrap_or(0)
+    layout_lines(fields)
+        .concat()
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3))
 }
 
 /// The C header.
@@ -141,11 +146,6 @@ pub fn header(fields: &[Field]) -> String {
          #pragma once\n#include <stdint.h>\n\n",
         paths::GENERATOR,
         paths::RUN
-    );
-    let _ = writeln!(
-        o,
-        "#define LS_SETTINGS_LAYOUT 0x{:016x}ull   /* the fields' hash: a snapshot of another is refused */",
-        layout_hash(fields)
     );
     let _ = writeln!(o, "#define LS_SETTINGS_ID_BYTES {ID_BYTES}\n");
     o.push_str(
@@ -166,6 +166,30 @@ pub fn header(fields: &[Field]) -> String {
         }
     }
     o.push_str("} LsSettings;\n\n");
+    o.push_str(
+        "/* The layout's text: each part's name, C type and array bytes, a line each. Its hash is LS_SETTINGS_LAYOUT, computed\n   \
+         here, not written as a number, so two changes adding settings in different places do not conflict on it. */\n\
+         #define LS_SETTINGS_LAYOUT_TEXT \\\n",
+    );
+    for line in layout_lines(fields) {
+        let _ = writeln!(o, "    \"{}\\n\" \\", line.trim_end());
+    }
+    o.push_str(
+        "    \"\"   /* (end) */\n\n\
+         /* FNV-1a, 64 bits: a constant in C++, a call in C */\n\
+         #ifdef __cplusplus\n#define LS_SETTINGS_CONSTEXPR constexpr\n#else\n#define LS_SETTINGS_CONSTEXPR\n#endif\n\
+         static inline LS_SETTINGS_CONSTEXPR uint64_t ls_settings_layout_hash(const char *text) {\n    \
+         uint64_t h = 0xcbf29ce484222325ull;\n    \
+         for (; *text; ++text) h = (h ^ (unsigned char)*text) * 0x100000001b3ull;\n    \
+         return h;\n}\n\
+         #ifdef __cplusplus\n\
+         /* (a template's value: computed in a file that uses it, not in every file that includes this one) */\n\
+         extern \"C++\" { template <uint64_t V> struct LsSettingsLayout { static constexpr uint64_t value = V; }; }\n\
+         #define LS_SETTINGS_LAYOUT (LsSettingsLayout<ls_settings_layout_hash(LS_SETTINGS_LAYOUT_TEXT)>::value)   /* the fields' hash: a snapshot of another is refused */\n\
+         #else\n\
+         #define LS_SETTINGS_LAYOUT ls_settings_layout_hash(LS_SETTINGS_LAYOUT_TEXT)\n\
+         #endif\n\n",
+    );
     let list = |o: &mut String, what: &str, macro_name: &str, codecs: &[&str]| {
         let _ = writeln!(o, "/* {what}, as X(name, key) */\n#define {macro_name}(X) \\");
         for f in fields.iter().filter(|f| codecs.contains(&f.codec.as_str())) {
@@ -210,8 +234,25 @@ pub fn rust(fields: &[Field]) -> String {
         paths::GENERATOR,
         paths::RUN
     );
-    let _ = writeln!(o, "/// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.");
-    let _ = writeln!(o, "pub const LAYOUT: u64 = 0x{:016x};", layout_hash(fields));
+    o.push_str(
+        "/// The layout's text (`LS_SETTINGS_LAYOUT_TEXT`): each part's name, C type and array bytes, a line each.\n\
+         pub const LAYOUT_TEXT: &str = concat!(\n",
+    );
+    for line in layout_lines(fields) {
+        let _ = writeln!(o, "    \"{}\\n\",", line.trim_end());
+    }
+    o.push_str(
+        ");\n\
+         /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused. Computed here from\n\
+         /// [`LAYOUT_TEXT`], not written as a number, so two changes adding settings do not conflict on it.\n\
+         pub const LAYOUT: u64 = layout_hash(LAYOUT_TEXT);\n\n\
+         /// FNV-1a, 64 bits, of `text`.\n\
+         const fn layout_hash(text: &str) -> u64 {\n    \
+         let (b, mut h, mut i) = (text.as_bytes(), 0xcbf2_9ce4_8422_2325_u64, 0);\n    \
+         while i < b.len() {\n        \
+         h = (h ^ b[i] as u64).wrapping_mul(0x100_0000_01b3);\n        \
+         i += 1;\n    }\n    h\n}\n\n",
+    );
     let _ = writeln!(o, "/// The bytes of a device's id field, its NUL included.");
     let _ = writeln!(o, "pub const ID_BYTES: usize = {ID_BYTES};\n");
     o.push_str(
@@ -323,6 +364,39 @@ mod tests {
             readers: vec!["renderer".into()],
             restart: false,
         }
+    }
+
+    #[test]
+    fn the_c_and_the_rust_text_are_one_and_hash_to_the_layout() {
+        let fields = [field("output_res", "size"), field("gpu_device", "gpu"), field("vsync", "int")];
+        let (h, r) = (header(&fields), rust(&fields));
+        let c_text: String = h
+            .lines()
+            .skip_while(|l| !l.starts_with("#define LS_SETTINGS_LAYOUT_TEXT"))
+            .skip(1)
+            .take_while(|l| !l.contains("(end)"))
+            .map(|l| l.trim().trim_end_matches(" \\").trim_matches('"').replace("\\n", "\n"))
+            .collect();
+        let rust_text: String = r
+            .lines()
+            .skip_while(|l| !l.starts_with("pub const LAYOUT_TEXT"))
+            .skip(1)
+            .take_while(|l| *l != ");")
+            .map(|l| l.trim().trim_end_matches(',').trim_matches('"').replace("\\n", "\n"))
+            .collect();
+        assert_eq!(
+            c_text,
+            "output_res_w int32_t 0\noutput_res_h int32_t 0\ngpu_device int32_t 0\ngpu_device_id char 512\nvsync int32_t 0\n"
+        );
+        assert_eq!(c_text, rust_text);
+        // (FNV-1a of the text, the C and the Rust functions' own, and no number of it in either file)
+        let fnv =
+            c_text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+        assert_eq!(layout_hash(&fields), fnv);
+        let hex = format!("{fnv:016x}");
+        assert!(!h.contains(&hex) && !r.contains(&hex));
+        assert!(h.contains("for (; *text; ++text) h = (h ^ (unsigned char)*text) * 0x100000001b3ull;"));
+        assert!(r.contains("h = (h ^ b[i] as u64).wrapping_mul(0x100_0000_01b3);"));
     }
 
     #[test]

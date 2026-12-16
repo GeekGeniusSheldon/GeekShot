@@ -550,7 +550,8 @@ fn prepare(o: &Options, r: &Reporter) -> Result<Prepared> {
     } else {
         o.settings.vk_pgo.clone()
     };
-    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, shader_stamp, vk_pgo };
+    let api_version = generated::version::api_define(&o.root).at(o.root.join("gpu/vk/vk_api.h"))?;
+    let inputs = plan::Inputs { options: o, tc: &tc, layout: &l, version, api_version, shader_stamp, vk_pgo };
     let p = plan::plan(&inputs)?;
     for n in &p.notes {
         r.log(n.as_str());

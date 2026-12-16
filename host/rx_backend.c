@@ -1071,25 +1071,25 @@ static void control_picture_note(const nvn_tex *t, const int crop[4]) {
     __atomic_store_n(&control_picture, value, __ATOMIC_RELAXED);
 }
 
-/* (version 71, #2434) the game's settings as a typed snapshot; what only the renderer knows. A renderer before 71 has none
-   of the three (vk->version, and the members read as null past its table) */
+/* (#2434) the game's settings as a typed snapshot; what only the renderer knows. The renderer is of this host's version
+   (mkwvk_init refuses another), so no member here checks a version: MKWVK_API_VERSION is a hash, never ordered */
 int rx_settings_apply(const LsSettings *now, const LsSettings *at_start) {
-    return vk && vk->version >= 71 && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
+    return vk && vk->settings_apply ? vk->settings_apply(now, at_start) : 0;
 }
 int rx_capabilities(LsCapabilities *out) {
-    return vk && vk->version >= 71 && vk->capabilities ? vk->capabilities(out) : 0;
+    return vk && vk->capabilities ? vk->capabilities(out) : 0;
 }
 int rx_renderer_status(LsRendererStatus *out) {
-    return vk && vk->version >= 71 && vk->renderer_status ? vk->renderer_status(out) : 0;
+    return vk && vk->renderer_status ? vk->renderer_status(out) : 0;
 }
 int rx_renderer_action(const LsRendererAction *action) {
-    return vk && vk->version >= 74 && vk->renderer_action ? vk->renderer_action(action) : 0;
+    return vk && vk->renderer_action ? vk->renderer_action(action) : 0;
 }
 int rx_renderer_effects(const char *mod_id, LsEffectStatus *out, int cap) {
-    return vk && vk->version >= 74 && vk->renderer_effects ? vk->renderer_effects(mod_id, out, cap) : 0;
+    return vk && vk->renderer_effects ? vk->renderer_effects(mod_id, out, cap) : 0;
 }
 int rx_output_preview(int op, uint32_t width, uint32_t height) {
-    return vk && vk->version >= 76 && vk->output_preview ? vk->output_preview(op, width, height) : 0;
+    return vk && vk->output_preview ? vk->output_preview(op, width, height) : 0;
 }
 int rx_pipeline_list(LsPipelineList *out) {
     return vk && vk->pipeline_list ? vk->pipeline_list(out) : 0;
@@ -1099,16 +1099,16 @@ void rx_clipboard_put(const char *utf8, size_t len) {
 }
 int rx_startup_view(LsStartupView *out) {
     const MkwVkRenderer *const r = (const MkwVkRenderer *)InterlockedCompareExchangePointer(&startup_renderer, NULL, NULL);
-    return r && r->version >= 78 && r->startup_view ? r->startup_view(out) : 0;
+    return r && r->startup_view ? r->startup_view(out) : 0;
 }
 int rx_frame_stats(LsFrameStats *out, int detail) {
-    return vk && vk->version >= 79 && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
+    return vk && vk->frame_stats ? vk->frame_stats(out, detail) : 0;
 }
 int rx_display_refresh_mhz(void) {
-    return vk && vk->version >= 98 && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
+    return vk && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
 }
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
-    return vk && vk->version >= 87 && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
+    return vk && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;
 }
 
 /* The renderer's status as the host's reads take it per use (the menu holding input, HDR, dynamic resolution,
@@ -1342,7 +1342,7 @@ int rx_control_shot(const char *path, int64_t after, void (*done)(void *ctx, int
 }
 int rx_control_shot_pair(const char *path, int64_t after,
                          int (*done)(void*, int64_t, int, const char*), void *ctx) {
-    return vk && vk->version >= 102 && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
+    return vk && vk->shot_pair ? vk->shot_pair(path, after, done, ctx) : 0;
 }
 /* The mods' screenshots (gfx.screenshot): each asked for is a ticket, its state in a ring of MOD_SHOTS words, the ticket
    times 4 plus its state (0 waiting, 1 written, 2 not written), which the renderer's writing thread sets when it is done.
@@ -1358,7 +1358,7 @@ static void mod_shot_done(void *ctx, int64_t present, int ok) {
                                 __ATOMIC_ACQUIRE);
 }
 int64_t hos_mod_screenshot(const char *path) {
-    if (!path || !*path || !vk || vk->version < 86 || !vk->shot_full) return 0;
+    if (!path || !*path || !vk || !vk->shot_full) return 0;
     const int64_t ticket = __atomic_add_fetch(&mod_shot_next, 1, __ATOMIC_ACQ_REL);
     __atomic_store_n(&mod_shots[ticket % MOD_SHOTS], ticket * 4, __ATOMIC_RELEASE);
     if (!vk->shot_full(path, mod_shot_done, (void *)(intptr_t)ticket)) {
@@ -1413,7 +1413,7 @@ int rx_control_game_setting_set(const char *key, int value, HosControlSetting *o
     return 0;
 }
 int rx_control_turf_stats(MkwVkTurfStats *out) {
-    return vk && vk->version >= 81 && vk->turf_stats && vk->turf_stats(out);
+    return vk && vk->turf_stats && vk->turf_stats(out);
 }
 void rx_nvn_event_signal(uint64_t gpu, uint32_t value) {
     if (vk && vk->nvn_event_signal) vk->nvn_event_signal(gpu, value);

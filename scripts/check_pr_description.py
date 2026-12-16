@@ -311,7 +311,6 @@ def is_code(path):
 HINTS = (
     ("a switch added or", "it adds %s", lambda files, switches, read: ", ".join(switches)),
     ("a check under tests", "tests read %s", lambda files, switches, read: ", ".join(sorted(read))),
-    ("mkwvk api version bumped", "it changes gpu/vk/vk_api.h", lambda files, switches, read: "gpu/vk/vk_api.h" in files),
     ("the spir v headers", "it changes the shader %s",
      lambda files, switches, read: ", ".join(sorted(f for f in files if SHADER.search(f)))),
     ("host code builds on", "it changes host code (%s)",

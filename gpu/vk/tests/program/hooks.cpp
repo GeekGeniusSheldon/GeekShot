@@ -335,9 +335,6 @@ TEST_CASE("the world hook names the composite") {
 TEST_CASE("the ABI and the draw path ask the table") {
     const std::string api = read_repo_file("gpu/vk/vk_api.h"), game = read_repo_file("game/game.h");
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
-    std::smatch m;
-    REQUIRE(std::regex_search(api, m, std::regex(R"(#define MKWVK_API_VERSION (\d+))")));
-    CHECK(std::stoi(m[1]) >= 107);   // (the renderer must know the draw-skip kind)
     const std::string host = src_block(api, "typedef struct MkwVkHost {");
     size_t at = 0;   // (the four members together, in order: nothing between them)
     for (const char* n : {"(*clipboard_put)", "(*game_program_hooks)", "(*game_programs_seen)", "(*scene_rgba16f)"}) {

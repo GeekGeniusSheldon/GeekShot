@@ -68,7 +68,6 @@ Setup: <OS, GPU, driver; the scene and settings; what was measured, how>
 - [ ] A fix: a game-free test that fails on `main` and passes here.
 - [ ] A switch added or changed: it ships at the default the measurements chose, with its row in `gpu/vk/switches.def`.
 - [ ] A check under `tests/` that reads changed source is updated, not weakened.
-- [ ] `MKWVK_API_VERSION` bumped (`MkwVkHost` or `MkwVkRenderer` in `gpu/vk/vk_api.h` changed).
 - [ ] The SPIR-V headers regenerated (a shader changed).
 - [ ] Host code builds on Windows (llvm-mingw) and Linux, with UTF-8 paths.
 - [ ] Screenshots of the same spot on `main` and here, for a change that shows on screen.

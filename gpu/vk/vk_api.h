@@ -32,41 +32,17 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
-#define MKWVK_API_VERSION 109   /* (109, macOS: the Apple callbacks last on MkwVkHost, inside #if __APPLE__)
-                                   (108, size and size_gen last on MkwVkPopout: a pop-out's system window as the player resized it, and that resize's number)
-                                   (107, no member: the program hook list can omit draws with GAME_HOOK_SKIP_DRAWS)
-                                   (106, ui_begin's pause flags, UI frame 17 and the NVN draws marking the pause visit)
-                                   (105, moves last on MkwVkPointer: a still mouse in a window that moved or was resized) (104, nvn_program_bound and nvn_gpu_snapshot last on MkwVkHost: whether a live recording binds a program the game releases, whose code the renderer then keeps, read by a copy that holds the mapping and commits nothing; no 103: #3496 landed as 104) (102, shot_pair last on MkwVkRenderer: paired control bridge captures) (101, no member: game_program_hooks' list tells the world's lighting composite, GAME_HOOK_WORLD, which the ray tracing no longer names) (100, ui_hits last on MkwVkHost: a click or the wheel over a mod's UI window is the UI's, not the game's; released on MkwVkPointer: a button's release latched as its press) (99, MkwVkHost.popouts gives repeats in a separate queue, and ui_present takes separate navigation repeats) (98, display_refresh_mhz last on MkwVkRenderer: the host runs menus at the display's refresh) (97, page_written last on MkwVkHost: the soft write watch's mark of one page, read and left set) (96: the renderer knows no menu: the Insert menu, its devices, the Output resolution's sizes and Save my pipeline list are the game's: ui_begin and output_picture last on MkwVkHost, pipeline_list last on MkwVkRenderer; no mic_*, audio_output_*, monitor_*, nfc_*, input_*, rumble_test, screen_size, mod_keys, mods_state, keyboard_counts, builder_save_download or builder_open on MkwVkHost, no MkwVkInputStatus, no control_state on MkwVkRenderer) (95, game_fog_palette_next last on MkwVkHost: fog palette load notifications) (94, popouts_able, popouts and popout_show last on MkwVkHost: a mod window popped out into a system window of its own, drawn by the renderer, shown by the host) (93, game_texture_replacements_generation last on MkwVkHost, an id on GameTextureReplacement and game_texture_replacement_image takes it: texture packs change while the game runs) (92, nvn_skip_tail_wait last on MkwVkRenderer: the frame limiter's wait up to the frame before's upscale, Skip Upscaler Wait) (91, no bind on MkwVkHost: the game owns the controls' bindings) (90, game_reshade_presets, _release and _generation last on MkwVkHost: the ReShade presets installed, every mod's) (89, game_settings and game_settings_at_start last on MkwVkHost: the settings before mkwvk_init reads any) (88, cursor last on MkwVkHost: UI's cursor shapes, the system cursor over what is under the pointer) (87, frame_samples last on MkwVkRenderer: longshot/stats history's raw frames, on the host's clock) (86, shot_full last on MkwVkRenderer: a mod's gfx.screenshot at the picture's own size) (85, builder_bug_report last on MkwVkHost: the Bug report is the builder's) (84, #2434: main_thread_times' [3], the acquire phase's CPU time) (83, #2434 area 2: no game_options_load, _key, _value or _has: the renderer reads the settings from the snapshots settings_apply hands it, valid for the run, and writes none back; game_language last on MkwVkHost: the language the game plays in, as the host chose it) (82: the old menu's members gone from MkwVkHost: tex_layout, guest_alloc, gyro_status, nfc_dir, reset_binding, rebind_control, binding_is_default, game_settings_generation, game_setting_text, game_setting_hint) (81, #2434: main's keyboard_counts (#152) and turf_actor_position (#2772) last on MkwVkHost, turf_stats last on MkwVkRenderer) (80, #2434: builder_perf_send, builder_save_download, builder_open, once broker_*: the names alone) (79, #2434: frame_stats, last: the FPS counter is the system mod fps-counter, on longshot/stats) (78, #2434: startup_view: the game side draws the start-up screen) (77, #2434: no setting, setting_set or renderer_setting_*: the game's settings own every row) (45: Windows Vulkan loader resolver; 46: romfs_read; 47: no romfs_dir; 48: game_menu_rows; 49: the game side's
-                                  settings, options lines, Debug actions and post-process passes in its place; 50: the Mods
-                                  tab's snapshot; 51: the sandbox broker's members; 52: the mods' UI, ui_snapshot and ui_post,
-                                  after the mods_* and cheat_* members; 53: GameSettingRow's default_value; 54: texture packs,
-                                  the game side's game_texture_replacement*; 55: the mods' screen effects' reports and the
-                                  world layer, game_post_report and game_world_draws; 56: the world layer's models,
-                                  game_world_models; 57: the Insert menu's settings as declarations, MkwVkRenderer's
-                                  renderer_setting_*; 58: output effects,
-                                  GamePass's step/steps/hdr/out and GAME_PASS_OUTPUT_FX at GAME_PASS_PRESENT; 59: the world
-                                  drawn for them, GamePass.when and GAME_FILL_WORLD_DRAWN; 60: no CRT or colour-vision
-                                  pass kinds (output effects of their mods'), GamePass without params; 61: an output
-                                  effect's before/after line, GamePass.split; 62: GAME_OUT_RGBA32F and GamePass.hdr 2,
-                                  nits in full floats; 63: the Insert menu's own drawing gone: mod_keys and mods_state
-                                  in the Mods tab's seven members' place, no game_cheat_action; 64: the UI's draw list, ui_present,
-                                  ui_theme and ui_font; 65: engine_text; 66: UI's input method and clipboard,
-                                  text_compose, text_area and clipboard_put; 67: renderer_setting_states, a page's
-                                  rows in one call, last; 68: the old mods' UI gone, no ui_snapshot or ui_post; 69: control_state, what
-                                  is up for the control bridge's status, last; 70: the settings declarations' texts as
-                                  keys and values, MKWVK_TEXT_SEP; 71: the game's settings as a typed snapshot,
-                                  settings_apply, and what the renderer alone knows, capabilities and renderer_status,
-                                  last: game/settings_abi.h, game/settings_caps.h; 72: the mods' program hooks,
-                                  game_program_hooks and game_programs_seen, last, GamePass.program and
-                                  GAME_PASS_AFTER_DRAW: game/game.h; 73: scene_rgba16f, last, the scene buffer as
-                                  the host picks it, the program hooks' CURVE in FRAGMENT's place, GAME_HOOK_HISTORY
-                                  with GameProgramHook's history_* fields after the CONSTANT ones, and wide_sides in
-                                  wide_menus' place, the menu sides and worldDrawn told by the game side; 74: the game's
-                                  actions typed, renderer_action, and a mod's screen effects listed, renderer_effects, last:
-                                  game/settings_caps.h's LsRendererAction and LsEffectStatus; 75: no option: the host
-                                  reads its settings from the game's snapshot and the renderer's state from its status; 76: output_preview,
-                                  last, the Output resolution's preview driven by the game, and the menu's close held
-                                  for the game's question: LS_ACTION_HOLD_CLOSE, LS_ACTION_CLOSE, close_asked) */
+/* The interface's version: the first 32 bits of the SHA-256 of this file and every header of the tree it includes
+   (game/game.h and its settings_abi.h and settings_caps.h, gpu/render/rx_nvn.h, ...), line ends aside, which the
+   builder gives to the two files that compare it, host/rx_backend.c and gpu/vk/vk_main.cpp
+   (builder/crates/build-compile/src/generated/version.rs, api_define). Any change to those headers is a new version,
+   and a host and a renderer of different versions refuse each other. No number is written here, so two changes to
+   the interface never conflict on one. A change of meaning with no change of a header (a protocol, an order of calls)
+   says so in a comment here, which makes it a new version too. It is a hash: compare it with == and != only, never in
+   order (tests/repo/tests/mkwvk_api_version.rs). Without the builder (the game-free checks) it is 0 on both sides. */
+#ifndef MKWVK_API_VERSION
+#define MKWVK_API_VERSION 0u
+#endif
 
 enum { OUTPUT_TRIAL_EXPIRED, OUTPUT_TRIAL_PREPARING, OUTPUT_TRIAL_READY, OUTPUT_TRIAL_ACTIVE, OUTPUT_TRIAL_SHOWN };
 enum { HOS_MONITOR_CURRENT = 1, HOS_MONITOR_PRIMARY = 2 };

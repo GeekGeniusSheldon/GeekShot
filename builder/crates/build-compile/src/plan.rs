@@ -207,6 +207,8 @@ pub struct Inputs<'a> {
     pub layout: &'a Layout,
     /// The version line's define.
     pub version: String,
+    /// The renderer interface's version's define (`MKWVK_API_VERSION`), for the two files that compare it.
+    pub api_version: String,
     /// The shader translator's stamp (when the renderer is built).
     pub shader_stamp: Option<String>,
     /// The renderer's profile: `RX_VK_PGO`'s, else the committed one this compiler reads (vk_profile.rs).
@@ -621,6 +623,9 @@ fn plan_host(
             f.push(inc(&ff.join("include")));
         }
         f.extend(ffmpeg_cflags.iter().cloned());
+        if name == "rx_backend.c" {
+            f.push(i.api_version.clone());
+        }
         if name == "version.c" {
             f.push(i.version.clone());
             if let Some(stamp) = &i.options.settings.build_stamp {
@@ -829,6 +834,7 @@ fn plan_renderer(i: &Inputs, p: &mut Plan, tracy_flags: &[String]) -> Result<()>
         match base.as_str() {
             "vk_shader.cpp" => f.push(shader_stamp.clone()),
             "vk_version.cpp" => f.push(i.version.clone()),
+            "vk_main.cpp" => f.push(i.api_version.clone()),
             "vk_dlss.cpp" => f.extend(ngx_flags.iter().cloned()),
             "vk_fsr4.cpp" => f.extend(fsr_flags.iter().cloned()),
             "vk_xess.cpp" => f.extend(xess_flags.iter().cloned()),
@@ -1203,7 +1209,15 @@ mod tests {
             nm: None,
         };
         let l = Layout::of(&o);
-        plan(&Inputs { options: &o, tc: &tc, layout: &l, version: "-DV".into(), shader_stamp: None, vk_pgo: Pgo::Off })
+        plan(&Inputs {
+            options: &o,
+            tc: &tc,
+            layout: &l,
+            version: "-DV".into(),
+            api_version: "-DA".into(),
+            shader_stamp: None,
+            vk_pgo: Pgo::Off,
+        })
     }
 
     #[test]

@@ -88,6 +88,61 @@ pub fn describe(root: &Path, env: Option<&str>) -> String {
     text.chars().map(|c| if c.is_ascii_alphanumeric() || " ._+()/-".contains(c) { c } else { '_' }).take(80).collect()
 }
 
+/// The renderer interface's version, `MKWVK_API_VERSION` (`gpu/vk/vk_api.h`): the first 32 bits of the SHA-256 of
+/// [`api_headers`]' paths and texts, line ends aside (0, the value without the builder, made 1). Given only to the two
+/// files that compare it, `host/rx_backend.c` and `gpu/vk/vk_main.cpp`, which include those headers and so compile
+/// again when one changes anyway. A hash, not a number written in the header: two changes to the interface never
+/// conflict on it. `scripts/replay_bench.py`'s `api_define` is the same.
+pub fn api_define(root: &Path) -> std::io::Result<String> {
+    use sha2::Digest as _;
+    let mut h = sha2::Sha256::new();
+    for rel in api_headers(root)? {
+        h.update(rel.as_bytes());
+        h.update(b"\0");
+        h.update(crlf_to_lf(&std::fs::read(root.join(&rel))?));
+        h.update(b"\0");
+    }
+    let d = h.finalize();
+    let v = u32::from_be_bytes([d[0], d[1], d[2], d[3]]).max(1);
+    Ok(format!("-DMKWVK_API_VERSION=0x{v:08x}u"))
+}
+
+/// The interface's headers: `gpu/vk/vk_api.h` and every header of the tree it reaches by `#include "..."` (each beside
+/// the file that names it), as paths from the root with `/`, sorted. A change to a type the interface shares
+/// (`game/settings_caps.h`'s `LsRendererStatus`) is a new version too.
+pub fn api_headers(root: &Path) -> std::io::Result<Vec<String>> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut todo = vec!["gpu/vk/vk_api.h".to_owned()];
+    while let Some(rel) = todo.pop() {
+        if !seen.insert(rel.clone()) {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&std::fs::read(root.join(&rel))?).into_owned();
+        let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+        for line in text.lines() {
+            let Some(name) = line.trim_start().strip_prefix("#include \"").and_then(|r| r.split_once('"')).map(|r| r.0)
+            else {
+                continue;
+            };
+            let mut parts: Vec<&str> = if dir.is_empty() { vec![] } else { dir.split('/').collect() };
+            for part in name.split('/') {
+                match part {
+                    ".." => {
+                        parts.pop();
+                    }
+                    "." | "" => {}
+                    p => parts.push(p),
+                }
+            }
+            let next = parts.join("/");
+            if root.join(&next).is_file() {
+                todo.push(next);
+            }
+        }
+    }
+    Ok(seen.into_iter().collect())
+}
+
 /// The define the two version files are compiled with.
 pub fn define(description: &str) -> String {
     format!("-DLONGSHOT_VERSION=\"{description}\"")
@@ -115,5 +170,31 @@ mod tests {
         let text = describe(&d, Some("v1.2 \"x\""));
         assert_eq!(text, format!("v1.2 _x_ (source {one})"));
         assert_eq!(define("v"), "-DLONGSHOT_VERSION=\"v\"");
+    }
+
+    #[test]
+    fn the_api_version_is_the_headers_hash_line_ends_aside() {
+        let d = crate::testdir("api_version");
+        std::fs::create_dir_all(d.join("gpu/vk")).unwrap();
+        std::fs::create_dir_all(d.join("game")).unwrap();
+        // (the header's own form: the builder's define, else 0u)
+        std::fs::write(
+            d.join("gpu/vk/vk_api.h"),
+            "#include \"../../game/caps.h\"\r\n#include <stdint.h>\r\n#ifndef MKWVK_API_VERSION\r\n#define MKWVK_API_VERSION 0u\r\n#endif\r\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("game/caps.h"), "typedef struct Caps { int a; } Caps;\n").unwrap();
+        assert_eq!(api_headers(&d).unwrap(), ["game/caps.h", "gpu/vk/vk_api.h"]);
+        let one = api_define(&d).unwrap();
+        // (scripts/replay_bench.py's api_define makes the same: tests/py/test_replay_bench.py has these files')
+        assert_eq!(one, "-DMKWVK_API_VERSION=0xc8d7ce39u");
+        std::fs::write(
+            d.join("gpu/vk/vk_api.h"),
+            "#include \"../../game/caps.h\"\n#include <stdint.h>\n#ifndef MKWVK_API_VERSION\n#define MKWVK_API_VERSION 0u\n#endif\n",
+        )
+        .unwrap();
+        assert_eq!(api_define(&d).unwrap(), one, "line ends aside");
+        std::fs::write(d.join("game/caps.h"), "typedef struct Caps { int a, b; } Caps;\n").unwrap();
+        assert_ne!(api_define(&d).unwrap(), one, "a change to an included header is a new version");
     }
 }
