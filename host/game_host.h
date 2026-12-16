@@ -424,9 +424,9 @@ int hos_window_menu_mouse(int free, int esc_opened);
 int hos_vk_take_key_press(int key);
 /* The pads' and the controls' buttons now, by position (HOS_PAD_*). */
 uint32_t hos_pad_raw(void);
-/* What the mods' chords read, as the game's input took it at the last read: *kind 1, the pads' inputs (HOS_PAD_*) while
-   they were the game's input; 2, a replay's word given to the game (HOS_SW_* buttons); 0, none (an exclusive source,
-   or the pads not counting): the mods' controller read has the buttons then. */
+/* What the mods' chords read, as the game's input took it at the last read: `*kind` 1, the pads' inputs (`HOS_PAD_*`)
+   while they were the game's input; 2, a replay's word given to the game (`HOS_SW_*` buttons); 0, none (an exclusive
+   source, or the pads not counting): the mods' controller read has the buttons then. */
 uint32_t hos_pad_raw_player(int *kind);
 /* 1 when the Keyboard row (Auto, On, Off) lets this key count. */
 int hos_keyboard_counts(int vk);

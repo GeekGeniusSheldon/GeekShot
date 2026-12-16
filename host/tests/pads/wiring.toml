@@ -48,7 +48,7 @@ has = ["controlled += hos_headset_pads(&raw, s);", "return env ? !env_value_off(
        "(void)hos_headset_hookshot(0, 0, HS_SOURCE_NONE, 0, &fell);",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_BRIDGE;",
        "        sprint_excluded = 1;\n        input_source = HS_SOURCE_SCRIPT;",
-       "pads_read(&pb, ps, NULL);\n            input_source = HS_SOURCE_BEHIND;",
+       "pads_read(&pb, ps, NULL);\n            pad_raw_player_set((uint32_t)pad_raw_now, PAD_PLAYER_PADS);\n            input_source = HS_SOURCE_BEHIND;",
        "input_source = HS_SOURCE_FRONT;   /* (longshot) in front: the pads read for the game just below, and the keys */"]
 why = "the controllers are one more pad before the player's mapping, play the game's vibration and its stop, and their right trigger's pull is the Hookshot's squeeze where their ZR reaches the game"
 
