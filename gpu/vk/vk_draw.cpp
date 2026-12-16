@@ -15744,9 +15744,30 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     {
         FINE_SCOPE(FT_HAZARD);
         // (MeshBatch: a fallback draw's pass may open a batch, unless its program may write memory: nothing could join it)
-        mesh_batch_opens = p.fallback && d.mesh && !joined && !batched && mesh_batch_on() && !writes_memory(p);
-        begin_pass(cmd, at);
-        mesh_batch_opens = false;
+        // (RX_VK_DRAW_OVERHEAD_LEAN: the open pass kept here, begin_pass called only for other targets: the targets' serial
+        // first, as begin_pass's own test does under RX_VK_CMD_FAST, then the attachments. 0 compares nothing here; check
+        // compares the attachments' test and the serial's with pass_keeps)
+        bool pass_hit = false;
+        if (lean_mode != 0) {
+            const bool layout_ok = ps.open && (!at.depth || ps.depth_layout == at.depth_layout);
+            const bool serial_hit = layout_ok && cmd_fast_on() && ps.rt_serial != ~0ull && ps.rt_serial == at.rt_serial;
+            const auto targets_hit = [&] {
+                return layout_ok && draw_overhead_lean::pass_targets_eq(ps.color, ps.n, ps.depth, ps.width, ps.height,
+                                                                        at.color_view, at.n, at.depth_view, at.width,
+                                                                        at.height);
+            };
+            pass_hit = serial_hit || targets_hit();
+            if (lean_mode == 2) [[unlikely]] {
+                const bool eq_hit = targets_hit(), leg_hit = pass_keeps(ps, at);
+                draw_lean_note_check("begin_pass pass_targets_eq", eq_hit == leg_hit && (!serial_hit || leg_hit), pass_hit,
+                                     (uint64_t)eq_hit | (uint64_t)serial_hit << 1, leg_hit);
+            }
+        }
+        if (lean_mode != 1 || !pass_hit) {
+            mesh_batch_opens = p.fallback && d.mesh && !joined && !batched && mesh_batch_on() && !writes_memory(p);
+            begin_pass(cmd, at);
+            mesh_batch_opens = false;
+        }
     }
     // (after begin_pass: a pass-start barrier may advance barrier_last_epoch() before this draw's shader writes run)
     if (fallback_narrow_barriers_on() && writes_memory(p)) shader_write_barrier_epoch = barrier_last_epoch();   // (read only there)
@@ -16066,7 +16087,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             cb.vb_valid = true;
         }
         vertex_complete = complete;
-        if (complete && !seg_vertex && gpu_bind_stamp() == vstamp) {
+        if (complete && !seg_vertex && lean_bind_stamp() == vstamp) {
             cb.vertex_set.stamp = vstamp;
             for (int i = 0; i < 16; i++) {
                 const bool used = i != 15 && vaddr[i];
