@@ -43,6 +43,7 @@
 #include "mirror_budget.h"
 #include "pcache_load.h"
 #include "retired_give_back.h"
+#include "rt_fetch_rule.h"
 #include "target_pool.h"
 #include "texture_budget.h"
 #include "threaded_rendering.h"
@@ -431,6 +432,11 @@ struct DevicePolicy {
     // Players of the game ports on those cards saw black and white blocks where a NaN test did not hold. The colour outputs'
     // NaN guard is such a test too. nan_bits. Read (coopmat_init)
     bool nan_bits = false;
+    // AMD's Windows driver with the proprietary shader compiler: ray tracing position fetch is not used by
+    // default, as rayQueryGetIntersectionTriangleVertexPositionsEXT in the GI and reflection shaders reads invalid memory and
+    // loses the device (#3625; seen on 0x800161 / 26.11.2). RX_VK_RT_FETCH=1 forces it on. rt_fetch_default_off. Read
+    // (vk_rt_scene.cpp scene_device_made)
+    bool rt_fetch_default_off = false;
     // Every compiler but Mesa's (policy_rule::mesh_strict_fmul_wanted): in compute-fallback mesh stages, where gl_Position
     // cannot be decorated Invariant, AMD's older Windows compiler (RDNA 1 and 2) ignores NoContraction (even with
     // DISABLE_OPTIMIZATION_BIT) and reassociates fma(t, v * rsq, add) into fma(rsq * t, v, add) in depth-only passes where
@@ -885,6 +891,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     // one driver's bug
     p.fetch_bounds = !f.nvidia();
     p.nan_bits = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
+    p.rt_fetch_default_off = !rt_fetch_rule::default_on(f.windows, (uint32_t)f.driver_id, f.driver_info);
     p.set_for_tables = f.driver_id == VK_DRIVER_ID_MOLTENVK;
     p.set_for_lengths = f.driver_id == VK_DRIVER_ID_MOLTENVK;
     p.index8_size = f.driver_id == VK_DRIVER_ID_MOLTENVK;
@@ -1209,6 +1216,7 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.add(" on driver version %#x:", (unsigned)f.driver_version);
         l.flag("fetch_bounds", p.fetch_bounds, p.set(Sw::fetch_bounds));
         l.flag("nan_bits", p.nan_bits, p.set(Sw::nan_bits));
+        l.flag("rt_fetch_default_off", p.rt_fetch_default_off);
         l.flag("mesh_fallback_strict_fmul", p.mesh_fallback_strict_fmul, p.set(Sw::mesh_fallback_strict_fmul));
         l.flag("bc_copy_per_layer", p.bc_copy_per_layer, p.set(Sw::bc_copy_per_layer), "0x800161");
         l.flag("a2c_in_pipeline", p.a2c_in_pipeline, p.set(Sw::a2c_in_pipeline), "0x800117");

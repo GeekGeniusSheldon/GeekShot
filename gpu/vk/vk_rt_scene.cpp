@@ -65,6 +65,7 @@
 #include "vk_program_hooks.h"   // (program_is_world_composite: the game side tells which program)
 #include "settings/settings.h"   // (settings_start().rt_*: the Graphics tab's Ray tracing rows, rt::mode)
 
+#include <climits>
 #include <algorithm>
 #include <atomic>
 #include <deque>
@@ -88,6 +89,7 @@
 #include "vk_jobs.h"
 #include "settings/options.h"   // (scene_rgba16f: the scene buffer's format, rt::scene_format)
 #include "rt_budget.h"
+#include "rt_fetch_rule.h"
 #include "rt_refit.h"
 #include "rt_remember.h"
 #include "vk_rt_emitters.h"
@@ -2912,7 +2914,19 @@ void scene_device_made() {
         RT_LOAD(mm_sizes, vkGetMicromapBuildSizesEXT);
         omm_ok = mm_create && mm_destroy && mm_build && mm_sizes;
     }
-    fetch_ok = fetch_asked && f_fetch.rayTracingPositionFetch;
+    {
+        // (#3625: AMD's Windows driver with the proprietary shader compiler loses the device in the fetch shaders: off by
+        // default there, in the device policy; RX_VK_RT_FETCH=1 forces it)
+        // (read through env_int, as the extension request is: one parse, so a value is on or off the same in both)
+        const int env = env_int("RX_VK_RT_FETCH", INT_MIN);
+        const bool env_set = env != INT_MIN;
+        fetch_ok = rt_fetch_rule::wanted(fetch_asked && f_fetch.rayTracingPositionFetch, env_set, env_set ? env : 0,
+                                         dev.policy.rt_fetch_default_off);
+        if (fetch_asked && f_fetch.rayTracingPositionFetch && !env_set && !fetch_ok)
+            logf("vk: rt: position fetch off by default on this driver (%s). RX_VK_RT_FETCH=1 forces it", dev.facts.driver_info);
+        else if (fetch_asked && f_fetch.rayTracingPositionFetch && env_set && fetch_ok && dev.policy.rt_fetch_default_off)
+            logf("vk: rt: position fetch forced on by RX_VK_RT_FETCH=%d over the default for this driver (%s)", env, dev.facts.driver_info);
+    }
 #undef RT_LOAD
     VkPhysicalDeviceAccelerationStructurePropertiesKHR ap{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR};
     VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};

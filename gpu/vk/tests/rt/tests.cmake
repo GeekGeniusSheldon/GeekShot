@@ -30,3 +30,4 @@ ls_test(rt_pin_noclock SOURCES rt_pin.cpp CUTS rt_pin_h_plain rt_pin_guard_plain
 ls_test(rt_pin_other SOURCES rt_pin.cpp CUTS rt_pin_h_plain rt_pin_guard_plain rt_pin_bh_plain rt_pin_queue_plain
         DEFINES RT_PIN_PLAIN INCLUDES "${REPO}/gpu/vk/compat" "${REPO}/gpu/vk" TIMEOUT 300)
 ls_test(rt_pin_wait SOURCES rt_pin_wait.cpp CUTS fps_rt_wait_decl fps_rt_wait)
+ls_test(rt_fetch_rule SOURCES rt_fetch_rule.cpp NEEDS vulkan_headers INCLUDES "${REPO}/gpu/vk" FLAGS -O1 WARN)
