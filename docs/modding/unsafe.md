@@ -215,12 +215,16 @@ type's range), the rest as numbers and booleans.
 - A **filter** (serial only) gets a sealed draft: change its fields and they are written back into the registers when it
   returns (a value of the wrong type is a fault, and nothing is written). Its answer, `true` or `false`, is the site's
   for the forms that ask one: `can_return` returns from the function, `branch` takes the branch, `allow` lets it be taken.
-- A serial site reached while a script is running (a host call of yours that reached the game's code) is not told: the
-  site answers 0 and changes nothing.
+- A serial site reached while a script is running (a host call of yours that reached the game's code) is not told to
+  its listeners, which change nothing there. Its rules still run, and may change its arguments; the site's answer is
+  theirs when one answers, else 0 (an `allow` site with no listener: 1, its branch left to the game's own test).
 - Several listeners a site (at most 8), called in the order they listened; `off()` stops one. A filter's listener gets
   the answer so far as its second argument (`false` when none has answered yet), and returns `true` or `false`, or
   nothing to pass that answer on: the last answer given is the site's. A **data rule** has no listener:
   `hooks.setValue(site, factor)` sets what the game applies from then on (0 is off), and your mod's stop sets it back to 0.
+- **Rules** (`rules.toml`, or `hooks.setRules`) may name your site by its name here: they run in the game's code on the
+  thread that reached it, at once, after its listeners, so a worker site's value can be changed before the game reads
+  it ([rules at hook sites](rules.md#rules-at-hook-sites-rulestoml)). A worker site's rules never answer.
 
 **Several mods at one place.** Where two mods' sites are found at the same point (the same function, form and offset,
 one thread, neither a data rule, their arguments' registers read the same way), the build gives them one slot and one

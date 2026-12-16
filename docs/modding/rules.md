@@ -356,6 +356,26 @@ A rule needs the tier of what it reaches: `hooks.observe` to capture a site's ar
 string, or a site of your own. `Longshot.exe mod check` checks each rule against its site and your snapshot. The format
 in full: [hooks.md](../dev/reference/hooks.md#rules).
 
+A site of your own (a `[[site]]` of your `sites.toml`, [unsafe.md](unsafe.md#your-own-hook-sites-sitestoml-and-longshothooks))
+is named as `sites.toml` names it, and its arguments as its `args` do:
+
+```toml
+format = 1
+
+[[rule]]
+site = "linkModel"                     # your sites.toml's [[site]] name = "linkModel", args = ["w1:u32:model"]
+when = { arg = "model", eq = 3 }
+set  = "model"
+by   = 7
+```
+
+The rule runs in the game's code on whatever thread reaches the site, at once: on a worker site, where a listener hears
+the hit only at the next frame, a rule changes the value before the game reads it. It runs after your site's listeners
+(they hear the game's values), and has the last word. A worker site's rules change registers and fields, never the
+site's answer; `answer` is for a serial site that can return. A rule at a site the build left out ("Waits for a build",
+"Not available for your game version") stops your mod's start with why, as does one at a data rule or a `[[function]]`.
+A name your `sites.toml` has is your site's, as for `hooks.listen`, even when one of the game's sites has it too.
+
 ## Not yet
 
 - The time of day's speed, Link's speed and the magic a use costs: their places are not found yet.

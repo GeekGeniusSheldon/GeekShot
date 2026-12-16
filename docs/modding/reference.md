@@ -4210,7 +4210,7 @@ Publishes the mod's snapshot: the values its `mod.toml` declares (`snapshot = { 
 setRules(text: string) -> void
 ```
 
-Sets the mod's rules: the text of a `rules.toml` (`format = 1` and its `[[rule]]`s; empty for none), in place of the ones before, its folder's `rules.toml`'s at the start included. Each rule is checked against its site's arguments and the mod's snapshot, and needs the tier of what it reaches: `hooks.observe` to capture a core site's arguments, `hooks.change` to change them or answer, `hooks.unsafe` for a field through a pointer, a string or a site of the mod's own. A rule that fails a check refuses the whole text, and the rules before stay.
+Sets the mod's rules: the text of a `rules.toml` (`format = 1` and its `[[rule]]`s; empty for none), in place of the ones before, its folder's `rules.toml`'s at the start included. Each rule is checked against its site's arguments and the mod's snapshot, and needs the tier of what it reaches: `hooks.observe` to capture a core site's arguments, `hooks.change` to change them or answer, `hooks.unsafe` for a field through a pointer, a string or a site of the mod's own. A site of the mod's own is named as its `sites.toml` names it; its rules run on the thread that reached it, after its listeners, and answer only at a serial site that can return. A rule that fails a check refuses the whole text, and the rules before stay.
 
 | | |
 |---|---|

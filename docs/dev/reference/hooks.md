@@ -573,7 +573,7 @@ capture = { name = "line", text = { at = "text", max = 64, utf16 = true } }
 |---|---|
 | `set`, `scale`, `add`, `min`, `max`, `or`, `and` | on a place, by an operand: floats in the place's precision (`scale` floats only), whole numbers wrapping at its width (`or`, `and` whole numbers only), written back only when it changed |
 | `when` | an AND of up to four comparisons (`eq`, `ne`, `lt`, `le`, `gt`, `ge`) of places with operands; a place that cannot be read (a null pointer on the way) is false |
-| `keep` | f32 fields scaled from the game's own value, given back when no rule keeps them; one engine table a field of a site (`program::KeepTable`), so several mods' factors multiply |
+| `keep` | f32 fields scaled from the game's own value, given back when no rule keeps them (when the table's last program goes, once no hit runs it); one engine table a field of a site (`program::KeepTable`), so several mods' factors multiply |
 | `capture` | up to four places and a bounded string (UTF-8, or UTF-16 converted; at most 64 bytes, never a cut character) into the capture's buffer: `kind` `last` (the default), `count` or `ring`; the script reads it with `captures(name)` |
 | `answer` | the site's answer, over the rest of the chain's: a serial site whose form reads one only |
 
@@ -591,7 +591,25 @@ own (a built-in mod's sites are its own; a mod uses the game's sites and its own
 One program a site holds every running mod's rules there in load order (`program::Program`, at most 64 rules and 16
 kept fields), one link of the site's chain inside the mods' listeners (events see the arguments as the game passed
 them) and outside the core. A mod's start, stop or `setRules` makes every site's program again and swaps it in; the
-one before is retired once no hit runs it. The inline value templates (`scale_f32`, the damage rules: a load and a
+one before is retired once no hit runs it.
+
+A rule may name a site of the mod's own, by its name in the mod's `sites.toml` (never `modsite.s<k>`: the build numbers
+the slots in the list's order, and two mods' sites may share one). The hooks service looks the name up among the mod's
+own rows of `mod_sites.txt` first, as `listen` does, then among the game's sites (`program::compile_own`): a slot's row
+gives the rule its arguments (by the row's names, so two mods sharing a slot each use their own); a row naming one of
+the game's sites makes the rule that site's, at that site's tier; a row the build left out, a data rule or a
+`[[function]]` row refuses the rule with why (the mod does not start). A rule at a slot always needs `hooks.unsafe`,
+and `answer` only where the site is serial and its form reads an answer (a worker site's rules change its registers
+and fields, never its answer). A slot's program is not a chain link: it is published per slot (`modsite::set_program`,
+an `Arc<Program>`'s pointer swapped whole, read under the slot's own `SiteReaders` and retired as a chain is) and run in
+`hos_modsite_call` on the thread that reached the slot, after the listeners: as at the game's sites, a listener hears
+the game's values (a serial filter's write-back first), the rules have the last word, and the answer is a listener's
+when one gave it, else the rules', else 0 (with no listener, an `allow` slot's 1: its branch left to its own test,
+while a rule's `answer = 0` still vetoes it). A slot is on while it has a listener or a program, and its call takes the
+hooks service's handler only while it has a listener, so a slot with rules alone records no visits. A hit now reads
+two flags after its stats start (its listener's, acquire, and its program's, relaxed); with a program, the reader
+count around `Program::apply` too. `Longshot.exe mod check` checks
+such rules against the mod's own `sites.toml` before any build. The inline value templates (`scale_f32`, the damage rules: a load and a
 branch built into the slot) are unchanged: still the fastest form for the hottest sites.
 
 ## The site runtime

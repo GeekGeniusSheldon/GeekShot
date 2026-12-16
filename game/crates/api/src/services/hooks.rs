@@ -86,8 +86,12 @@ struct Row {
     shape: Shape,
     /// Its form reads the answer (`can_return`, `branch`, `allow`).
     answers: bool,
+    /// An `allow` site: its branch taken only on its own test and a non-zero answer, so unanswered it answers 1.
+    allow: bool,
     /// (shared: a visit's listeners read them, and are told of it without a copy)
     args: Arc<[(Arg, String)]>,
+    /// The same, as a rule at the site reads them (by name).
+    rule_args: Vec<site_table::Arg>,
     /// Each argument's place in its slot's visit (two mods' sites sharing a slot read its registers together).
     arg_index: Arc<[usize]>,
     note: String,
@@ -414,6 +418,8 @@ pub(crate) struct HooksService {
     rules: BTreeMap<ModId, ModRules>,
     /// Each site's program of rules in its chain (by the site's index), every mod's in load order.
     programs: BTreeMap<usize, (HandlerHandle, Arc<program::Program>)>,
+    /// Each slot's program of rules (the mods' own sites', run in the slot's call), every mod's in load order.
+    slot_programs: BTreeMap<u32, Arc<program::Program>>,
     /// The hits and time of the sites the mods use, each frame.
     frames: stats::Frames,
     /// Each running mod's site runtime (its `src/sites.ts`) and its handlers in their sites' chains.
@@ -459,8 +465,20 @@ fn capture_record(info: &program::CaptureInfo, r: &game_sites::capture::Record) 
 /// them, so a mod publishes only what changed).
 struct Snap {
     id: snapshot::SnapshotId,
+    /// The cell's claim: let go once the mod has stopped and no program reading it is left (each published program
+    /// of the mod's rules holds it, and goes only once no hit runs it).
+    hold: Arc<SnapHold>,
     layout: snapshot::Layout,
     words: Vec<u64>,
+}
+
+/// A snapshot cell's claim, released when the last holder lets go.
+struct SnapHold(snapshot::SnapshotId);
+
+impl Drop for SnapHold {
+    fn drop(&mut self) {
+        snapshot::release(self.0);
+    }
 }
 
 /// One field of a `publish` set into a snapshot's words, as its type keeps it: `Err` with why the value is not one.
@@ -658,7 +676,9 @@ fn parse_line(line: &str, format: u8) -> Option<Row> {
         worker: false,
         shape: Shape::Event,
         answers: false,
+        allow: false,
         args: Arc::from([]),
+        rule_args: Vec::new(),
         arg_index: Arc::from([]),
         note: note.into(),
         refused: false,
@@ -699,6 +719,7 @@ fn parse_line(line: &str, format: u8) -> Option<Row> {
         return None;
     }
     r.answers = f[7] == "1" || f[6] == "branch" || f[6] == "allow";
+    r.allow = f[6] == "allow";
     if (r.shape == Shape::Data) != (f[8] == "mul_f32" || f[8] == "scale_f32") || (r.shape != Shape::Data && f[8] != "-")
     {
         return None;
@@ -713,6 +734,7 @@ fn parse_line(line: &str, format: u8) -> Option<Row> {
                 return None;
             }
             args.push(parse_arg(a)?);
+            r.rule_args.push(site_table::Arg::parse(a).ok()?);
         }
         r.args = args.into();
     }
@@ -760,7 +782,12 @@ fn read_list(text: &str) -> Option<(Vec<Row>, usize)> {
         let ok = (|| {
             if let Some(f) = first[s] {
                 let (a, b) = (&rows[f], &rows[i]);
-                if a.worker != b.worker || a.answers != b.answers || a.shape == Shape::Data || b.shape == Shape::Data {
+                if a.worker != b.worker
+                    || a.answers != b.answers
+                    || a.allow != b.allow
+                    || a.shape == Shape::Data
+                    || b.shape == Shape::Data
+                {
                     return false;
                 }
             }
@@ -790,8 +817,9 @@ fn read_list(text: &str) -> Option<(Vec<Row>, usize)> {
         }
     }
     for (s, args) in slot_args.iter().enumerate() {
-        if first[s].is_some() {
+        if let Some(f) = first[s] {
             let _ = modsite::define(s as u32, args);
+            modsite::set_unanswered(s as u32, i32::from(rows[f].allow));
         }
     }
     // (the places in each chain: a slot's rows, or the rows of one of the game's sites, in the list's order)
@@ -1052,7 +1080,7 @@ impl Services {
                 shared.clash(b, Some(by));
             }
         }
-        Answer { answer: i32::from(visit.answer), write_back: visit.wrote }
+        Answer { answer: i32::from(visit.answer), given: visit.given.is_some(), write_back: visit.wrote }
     }
 
     /// The visits recorded since the last frame told to their sites' listeners (after the actors' events).
@@ -1127,16 +1155,18 @@ impl Services {
     /// A starting mod's snapshot cell claimed, when its `mod.toml` declares a snapshot: zeros until it publishes.
     pub(crate) fn hooks_starting(&mut self, id: &ModId, m: &crate::manifest::ModManifest) {
         let h = self.hooks.get_mut();
-        if let Some(old) = h.snaps.remove(id) {
-            snapshot::release(old.id);
-        }
+        // (its cell let go once no program of its rules is left to read it)
+        drop(h.snaps.remove(id));
         if m.snapshot.is_empty() {
             return;
         }
         match snapshot::claim(m.snapshot.words()) {
             Some(cell) => {
                 let words = vec![0; m.snapshot.words()];
-                h.snaps.insert(id.clone(), Snap { id: cell, layout: m.snapshot.clone(), words });
+                h.snaps.insert(
+                    id.clone(),
+                    Snap { id: cell, hold: Arc::new(SnapHold(cell)), layout: m.snapshot.clone(), words },
+                );
             }
             None => host_sys::log::warn(&format!(
                 "mods: {id}: {} mods hold a snapshot already: its rules and handlers read none",
@@ -1187,7 +1217,7 @@ impl Services {
             .map(|r| (r.name.clone(), r.engine.clone(), r.counted().map(|c| h.frames.frame(c)).unwrap_or_default()))
             .collect();
         let mut used: Vec<SiteId> =
-            h.rules.get(id).map(|r| r.compiled.iter().map(|c| c.site()).collect()).unwrap_or_default();
+            h.rules.get(id).map(|r| r.compiled.iter().filter_map(|c| c.site()).collect()).unwrap_or_default();
         used.extend(h.handlers.get(id).map(|(rt, _)| rt.sites()).unwrap_or_default());
         {
             for s in used {
@@ -1220,9 +1250,18 @@ impl Services {
                 None => (snapshot::Layout::default(), None),
             }
         };
+        let own = self.own_sites(id);
         let mut mine = ModRules::default();
         for (i, d) in defs.iter().enumerate() {
-            let c = program::compile(id.as_str(), d, &layout, snap)
+            let c = self
+                .own_rule(id, d)
+                .and_then(|alias| match alias {
+                    Some(engine) => {
+                        let d = site_table::rules::RuleDef { site: engine, ..d.clone() };
+                        program::compile(id.as_str(), &d, &layout, snap)
+                    }
+                    None => program::compile_own(id.as_str(), d, &own, &layout, snap),
+                })
                 .map_err(|e| format!("rule {} (site {}): {e}", i + 1, d.site))?;
             let need = c.tier().permission();
             if !self.holds(id, need) {
@@ -1238,15 +1277,72 @@ impl Services {
             }
             mine.compiled.push(Arc::new(c));
         }
-        {
+        let before = {
             let mut h = self.hooks.borrow_mut();
-            if mine.compiled.is_empty() {
-                h.rules.remove(id);
-            } else {
-                h.rules.insert(id.clone(), mine);
+            if mine.compiled.is_empty() { h.rules.remove(id) } else { h.rules.insert(id.clone(), mine) }
+        };
+        // (a publish that refuses builds no program and changes nothing: the mod's rules before are put back, so a
+        // later publish never runs the refused ones)
+        self.rules_publish().inspect_err(|_| {
+            let mut h = self.hooks.borrow_mut();
+            match before {
+                Some(b) => {
+                    h.rules.insert(id.clone(), b);
+                }
+                None => {
+                    h.rules.remove(id);
+                }
             }
+        })
+    }
+
+    /// The mod's own sites a rule can name: its rows the build placed in a slot (not a data rule's), as `sites.toml`
+    /// names them.
+    fn own_sites(&self, id: &ModId) -> Vec<program::OwnSite> {
+        let h = self.hooks.borrow();
+        h.rows
+            .iter()
+            .filter(|r| r.owner == id.as_str() && r.built() && r.shape != Shape::Data)
+            .filter_map(|r| {
+                Some(program::OwnSite {
+                    name: r.name.clone(),
+                    slot: r.slot?,
+                    args: r.rule_args.clone(),
+                    serial: !r.worker,
+                    answers: r.answers,
+                })
+            })
+            .collect()
+    }
+
+    /// What a rule's site is among the mod's own `sites.toml` entries: `Ok(Some(engine))` for a row that hooks one
+    /// of the game's sites by name (the rule is that site's), `Ok(None)` for a slot of its own or no row of its own
+    /// (one of the game's sites), `Err` for a site the rule cannot have (not built, a data rule, a function).
+    fn own_rule(&self, id: &ModId, d: &site_table::rules::RuleDef) -> Result<Option<String>, String> {
+        let h = self.hooks.borrow();
+        if let Some(r) = h.rows.iter().find(|r| r.owner == id.as_str() && r.name == d.site) {
+            if !r.built() {
+                return Err(format!(
+                    "the game was not built with the mod's site {}: {}",
+                    r.name,
+                    if r.note.is_empty() { "it did not resolve" } else { &r.note }
+                ));
+            }
+            if r.shape == Shape::Data {
+                return Err(format!(
+                    "the site {} is a data rule: its slot applies the value setValue sets, and takes no rules",
+                    r.name
+                ));
+            }
+            return Ok((!r.engine.is_empty()).then(|| r.engine.clone()));
         }
-        self.rules_publish()
+        if h.functions.iter().any(|f| f.owner == id.as_str() && f.name == d.site) {
+            return Err(format!(
+                "{} is a function of the mod's sites.toml (called with hooks.call), not a hook site",
+                d.site
+            ));
+        }
+        Ok(None)
     }
 
     /// A starting mod's handlers: its `src/sites.ts` read (when its folder has one), made a site runtime by the
@@ -1314,40 +1410,60 @@ impl Services {
     fn rules_publish(&self) -> Result<(), String> {
         let order = Rc::clone(&self.load_order.borrow());
         let mut h = self.hooks.borrow_mut();
-        let mut by_site: BTreeMap<usize, (SiteId, Vec<Arc<program::Compiled>>)> = BTreeMap::new();
+        let mut by_site: BTreeMap<program::At, (Vec<Arc<program::Compiled>>, Vec<&ModId>)> = BTreeMap::new();
         let ranked = h.rules.iter().map(|(m, r)| (order.iter().position(|o| o == m).unwrap_or(usize::MAX), m, r));
         let mut ranked: Vec<_> = ranked.collect();
         ranked.sort_by_key(|(at, m, _)| (*at, (*m).clone()));
-        for (_, _, r) in ranked {
+        for (_, m, r) in ranked {
             for c in &r.compiled {
-                by_site.entry(c.site().index()).or_insert_with(|| (c.site(), Vec::new())).1.push(Arc::clone(c));
+                let (rules, mods) = by_site.entry(c.at()).or_default();
+                rules.push(Arc::clone(c));
+                if !mods.contains(&m) {
+                    mods.push(m);
+                }
             }
         }
-        let mut programs = BTreeMap::new();
-        for (i, (site, rules)) in by_site {
-            programs.insert(i, Arc::new(program::Program::new(site, rules)?));
+        let mut programs = Vec::new();
+        for (at, (rules, mods)) in by_site {
+            let mut p = program::Program::new(at, rules)?;
+            // (a hit still running it after its mod stopped reads that mod's cell, never another mod's that took it)
+            for m in mods {
+                if let Some(s) = h.snaps.get(m) {
+                    p.hold(Arc::clone(&s.hold) as Arc<dyn Send + Sync>);
+                }
+            }
+            programs.push(Arc::new(p));
         }
-        let before: Vec<Arc<program::KeepTable>> =
-            h.programs.values().flat_map(|(_, p)| p.keep_tables().cloned().collect::<Vec<_>>()).collect();
+        // (a field a rule kept gets the game's value back when its keep table's last program goes: once no hit runs
+        // that program, game_sites::program's Drop)
         for (_, (handle, _)) in std::mem::take(&mut h.programs) {
             chain::remove(handle);
         }
-        for (i, p) in programs {
-            let run = Arc::clone(&p);
-            let handler = Handler::Shared(Arc::new(move |cx: &mut SiteCx<'_, '_>| run.run(cx)));
-            match chain::add(p.site(), RULES_PRIORITY, handler) {
-                Ok(handle) => {
-                    h.programs.insert(i, (handle, p));
+        let slots_before: Vec<u32> = std::mem::take(&mut h.slot_programs).into_keys().collect();
+        for p in programs {
+            match p.at() {
+                program::At::Slot(k) => {
+                    modsite::set_program(k, Some(Arc::clone(&p)));
+                    h.slot_programs.insert(k, p);
                 }
-                Err(e) => {
-                    host_sys::log::warn(&format!("mods: the rules at the site {} are not run: {e}", p.site().name()))
+                program::At::Site(site) => {
+                    let run = Arc::clone(&p);
+                    let handler = Handler::Shared(Arc::new(move |cx: &mut SiteCx<'_, '_>| run.run(cx)));
+                    match chain::add(site, RULES_PRIORITY, handler) {
+                        Ok(handle) => {
+                            h.programs.insert(site.index(), (handle, p));
+                        }
+                        Err(e) => host_sys::log::warn(&format!(
+                            "mods: the rules at the site {} are not run: {e}",
+                            site.name()
+                        )),
+                    }
                 }
             }
         }
-        let now: Vec<&Arc<program::KeepTable>> = h.programs.values().flat_map(|(_, p)| p.keep_tables()).collect();
-        for t in before {
-            if !now.iter().any(|n| Arc::ptr_eq(n, &t)) {
-                t.restore();
+        for k in slots_before {
+            if !h.slot_programs.contains_key(&k) {
+                modsite::set_program(k, None);
             }
         }
         Ok(())
@@ -1369,9 +1485,8 @@ impl Services {
             host_sys::log::warn(&format!("mods: the rules left at their sites are not run: {e}"));
         }
         let mut h = self.hooks.borrow_mut();
-        if let Some(s) = h.snaps.remove(id) {
-            snapshot::release(s.id);
-        }
+        // (its cell let go once no program of its rules is left to read it: a hit still running one reads its own)
+        drop(h.snaps.remove(id));
         for i in 0..h.rows.len() {
             let r = &mut h.rows[i];
             let had = !r.listeners.is_empty();
@@ -1769,6 +1884,115 @@ mod tests {
         let (s, id) = started(&main, "\"hooks.observe\"", LENS);
         let e = s.rules_start(&id).unwrap_err();
         assert!(e.contains("rules.toml") && e.contains("hooks.change"), "{e}");
+    }
+
+    /// A mod's own sites in the build's list: a worker slot, a serial one that can return, one the build left out, a
+    /// data rule, one hooking the game's site by name, and another mod's.
+    const OWN_SITES: &str = "# mod_sites.txt 2: test\n\
+        a/x\th\tlink.model\t41\tworker\tevent\tafter\t0\t-\tw1:u32:model\t-\t\n\
+        a/x\th\tchest.open\t42\tserial\tevent\tentry\t1\t-\tw2:u32:item\t-\t\n\
+        a/x\th\tgone\t-\tserial\tevent\tafter\t0\t-\t-\t-\tWaits for a build\n\
+        a/x\th\tscale\t43\tserial\tdata\tafter\t0\tmul_f32\t-\t-\t\n\
+        a/x\th\tpouch\t-\tserial\tevent\tafter\t0\t-\tw0:u32:added\titems.pouchAdded\t\n\
+        b/y\th\ttheirs\t44\tworker\tevent\tafter\t0\t-\tw1:u32:model\t-\t\n\
+        a/x\th\tshared\t45\tworker\tevent\tafter\t0\t-\tw1:u32:model\t-\t\n\
+        b/y\th\tshared\t45\tworker\tevent\tafter\t0\t-\tw1:u32:model\t-\t\n";
+
+    fn own_rules(main: &MainThread, perms: &str, rules: &str) -> (Services, ModId) {
+        let (s, id) = started(main, perms, rules);
+        let (rows, bad) = read_list(OWN_SITES).unwrap();
+        assert_eq!(bad, 0);
+        {
+            let mut h = s.hooks.borrow_mut();
+            h.install(rows);
+            h.functions.push(calls::parse_function_line("a/x\th\tpoke\tcall\tf_80010000\t-\t-\t").unwrap());
+        }
+        (s, id)
+    }
+
+    #[test]
+    fn a_rule_at_a_site_of_the_mods_own_runs_in_its_slot_until_it_stops() {
+        let main = MainThread::for_tests();
+        let rules = "format = 1\n[[rule]]\nsite = \"link.model\"\nwhen = { arg = \"model\", eq = 3 }\nset = \"model\"\nby = 7\n\
+                     [[rule]]\nsite = \"chest.open\"\nwhen = { arg = \"item\", eq = 9 }\nanswer = 1\n";
+        let (mut s, id) = own_rules(&main, "\"hooks.unsafe\"", rules);
+        s.rules_start(&id).unwrap();
+        assert!(modsite::fake_on(41) && modsite::fake_on(42), "on with rules and no listener");
+        let mut c = host_sys::Ctx::zeroed();
+        c.x[1] = 3;
+        assert_eq!(modsite::fake_call(&mut c, 41), 0);
+        assert_eq!(c.x[1], 7, "the rule changed it on the thread that reached the site");
+        c.x[2] = 9;
+        assert_eq!(modsite::fake_call(&mut c, 42), 1, "the rule's answer");
+        assert!(s.hooks.borrow().shared.ring.lock().unwrap().visits.is_empty(), "no listener: nothing recorded");
+        let mut h = Host(Arc::default());
+        HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &id, &mut h), "").unwrap();
+        assert!(!modsite::fake_on(41) && !modsite::fake_on(42), "no rules, no listener: off");
+        HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &id, &mut h), rules).unwrap();
+        assert!(modsite::fake_on(41));
+        s.mod_stopped(&main, &id);
+        assert!(!modsite::fake_on(41), "stopped: its rules gone");
+        c.x[1] = 3;
+        assert_eq!(modsite::fake_call(&mut c, 41), 0);
+        assert_eq!(c.x[1], 3);
+        game_sites::retire::reclaim();
+    }
+
+    #[test]
+    fn rules_a_shared_slot_cannot_take_leave_the_mods_rules_as_they_were() {
+        let main = MainThread::for_tests();
+        let one = "format = 1\n[[rule]]\nsite = \"shared\"\nset = \"model\"\nby = 1\n";
+        let (mut s, a) = own_rules(&main, "\"hooks.unsafe\"", one);
+        s.rules_start(&a).unwrap();
+        let b = ModId::new("b/y");
+        let m = crate::manifest::parse(
+            br#"{"id":"b/y","name":"Y","version":"1.0.0","permissions":["hooks.unsafe"]}"#,
+            crate::manifest::Reader::Player,
+        )
+        .unwrap();
+        let grants = m.permissions.iter().cloned().collect::<crate::perms::Grants>();
+        s.mod_starting(&main, &b, &Arc::new(m), &grants, false);
+        // (b's 64 and a's 1 at the one slot: 65, past what a site runs)
+        let many: String = std::iter::once("format = 1\n".to_owned())
+            .chain(
+                (0..program::RULES_A_SITE).map(|_| "[[rule]]\nsite = \"shared\"\nset = \"model\"\nby = 2\n".to_owned()),
+            )
+            .collect();
+        let mut h = Host(Arc::default());
+        assert!(HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &b, &mut h), &many).is_err(), "65 at one slot");
+        assert!(!s.hooks.borrow().rules.contains_key(&b), "the refused rules are not kept");
+        s.mod_stopped(&main, &a);
+        assert!(s.hooks.borrow().slot_programs.is_empty(), "a's gone, and b's refused ones never run");
+        s.mod_stopped(&main, &b);
+        game_sites::retire::reclaim();
+    }
+
+    #[test]
+    fn a_rule_at_a_site_of_the_mods_own_is_refused_where_it_cannot_run() {
+        let main = MainThread::for_tests();
+        let rule = |site: &str, action: &str| format!("format = 1\n[[rule]]\nsite = \"{site}\"\n{action}\n");
+        let refused = |perms: &str, text: &str, want: &str| {
+            let (s, id) = own_rules(&main, perms, text);
+            let e = s.rules_start(&id).unwrap_err();
+            assert!(e.contains(want), "{text}: {e}");
+            assert!(s.hooks.borrow().slot_programs.is_empty(), "nothing published");
+        };
+        let model = rule("link.model", "set = \"model\"\nby = 7");
+        refused("\"hooks.change\"", &model, "needs hooks.unsafe");
+        refused("\"hooks.unsafe\"", &rule("link.model", "answer = 1"), "does not take an answer");
+        refused("\"hooks.unsafe\"", &rule("gone", "answer = 1"), "Waits for a build");
+        refused("\"hooks.unsafe\"", &rule("scale", "set = \"x\"\nby = 1"), "data rule");
+        refused("\"hooks.unsafe\"", &rule("theirs", "set = \"model\"\nby = 7"), "no hook site theirs");
+        refused("\"hooks.unsafe\"", &rule("poke", "answer = 1"), "function of the mod's sites.toml");
+        // (a row hooking one of the game's sites by name: the rule is that site's, at its tier)
+        let pouch = rule("pouch", "capture = { name = \"p\", kind = \"last\", values = [\"added\"] }");
+        let (mut s, id) = own_rules(&main, "\"hooks.observe\"", &pouch);
+        s.rules_start(&id).unwrap();
+        let pouch_added = SiteId::by_name("items.pouchAdded").unwrap().index();
+        assert!(s.hooks.borrow().programs.contains_key(&pouch_added), "the game's site's program");
+        assert!(s.hooks.borrow().slot_programs.is_empty(), "no slot's");
+        s.mod_stopped(&main, &id);
+        game_sites::retire::reclaim();
     }
 
     #[test]
