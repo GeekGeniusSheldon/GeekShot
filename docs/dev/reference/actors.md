@@ -114,6 +114,52 @@ Killed with the Kokiri Sword while locked on, twice: in the frame the larva's li
 and `player.target()` still named it (life 0); from the next frame it read null too, and the actor left the list
 about 110 frames later.
 
+### Link's lock-on blocked
+
+`player.blockLockOn()` is `game_core::player::lock_on_link_update`, made by Link's own update (the site `player.update`,
+on his job thread, as [the writes](#writes) are: never from the main thread) while the main thread has published at the
+frame's serial point, after the update listeners (`services.lock_on`, `game_core::player::hold_lock_on_block`), that a
+running mod holding `state.write` has a block. It does what the game's BT action OneShotSetTimerInvalidAttentionLockOn
+(f_8295dea0) does to an actor's attention component, and in the same place, inside the actor's update, for Link's: the
+component is the one f_80992d40 answers (the actor's components at +0x270, its +0x158), taken only when its vtable is
+the named location `player.attentionClass` and its actor (+0x18) is Link. The candidates (count +0x78, an array of nodes
++0x80, a free list +0x88) are emptied by the named function `player.attentionClear` (f_82de62e0), which takes the list's
+own mutex (+0x98); the core calls it in each of his updates while the block holds, and the function reads the count
+itself under that mutex. Then the lock-on invalid timer: +0x180 and +0x184 the seconds (`LOCK_ON_BLOCK_SECS`,
+0.501953125, set again in each of his updates), +0x188 -1.0, as the BT action writes them; a longer time the game set
+itself (+0x184 another number, the timer above the block's) is left to run. A time of the game's own that the block's
+replaces (shorter, or a longer one once counted down below it) is kept apart with its +0x184, less what the game counts
+off the block's timer from one update to the next; a time the game sets while the block holds replaces the one kept,
+as its write would with no block. While the timer is above about 1e-7 the component's registration (its
+vtable slot 0x88, f_82de63f0) leaves it out of the system's active receivers, so nothing is picked for it. The release,
+when +0x184 still holds the block's time and the timer is at most it, writes back what is left of the game's own
+time kept apart (with its own +0x184), else 0 (a timer the game set itself after the block's last update, another
+number, is left to run out): a block never cuts the game's own time short. The block's
+time is half a second and a 512th, exactly an `f32`, so that it tells the block's timer from the game's: the trees' own
+times were not read, and a round 0.5 could be one of them. A block released while Link is absent (a pause, a load: no
+update of his) is given back at his next update. Where the game counts the timer down was not found; the release does
+not wait for it. A frame longer than the block's time (a hitch past half a second) could let the timer run out for a
+frame if the game counts it down by the frame's real time: a press of the button in that frame alone would lock on (not
+seen).
+
+Runs (2026-12-15, `dev.py game-tests` from `kokiri-start`, Windows, this PC's NVIDIA GPU, the block made in Link's
+update as above; Link moved 2.5 m from the
+game's own Saria by the mod, as spawned copies of her have no attention client, then turned with a stick tap until
+Navi attended her): with no block, ZL locked on to her in 5 frames (body animation `LockOnWait`). With a block taken
+before the press and ZL held 90 frames: never locked on, Navi's attention null every frame, the same `LockOnWait`
+stance. Released with ZL still held: no lock-on within 60 frames (the game locks on at a press, so this is its own
+behaviour); a fresh press after it locked on. A block taken while locked on ended the lock-on in the next frame. A
+press in the frame after a release locked on in 5 frames, as with no block. From `castle-gate` with nothing to lock
+on to: ZL gave `Wait` then `LockOnWait` with and without a block. No fault in any run.
+
+On enemies and across a map change (2026-12-16, run 20261216-012516, and again on the rebased code in
+20261216-015328): a test mod took a block at its start, as Kokiri Forest loaded, and took Link Inside the Deku Tree with
+it through the game's own map change, then set him 5 m from three Deku Babas (two of the room's, one it spawned beside
+them), still facing as he arrived. ZL held 90 frames there: no lock-on, Navi's attention null every frame. After the
+release, in the same pose, a fresh press locked on to a Deku Baba in 5 frames; then (Link turned toward them by the mod
+meanwhile) a block taken while locked on to it ended the lock-on in the next frame; 10 frames on, still no target and
+Navi attended nothing. No fault. Not seen: Linux.
+
 ### What Navi attends to
 
 `player.attention()` is `game_core::player::attention`, read as the game's QueryNaviGetAttentionActorLink

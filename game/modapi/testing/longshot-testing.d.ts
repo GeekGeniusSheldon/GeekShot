@@ -1011,6 +1011,10 @@ declare module "longshot/testing" {
      *  nothing; for the accessory and the boots, `worn` (true when left out) whether it is on. items.equipmentChanged
      *  tells the change at the next frame. */
     setEquipment(slot: EquipmentSlot, item: string | null, options?: { worn?: boolean }): this;
+    /** Whether Link's lock-on is held invalid now (a mod's `player.blockLockOn`), as the game reads it: from the frame
+     *  after the block, a lock-on that stood (setTarget) ends, none starts, and Navi attends to nothing
+     *  (setAttention). */
+    readonly lockOnBlocked: boolean;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */

@@ -233,6 +233,10 @@ locations! {
     player_lifeInvincible = "player.lifeInvincible",
     /// The variable holding the attention system, whose link names what Link is locked on to (crate::player::target).
     player_attention = "player.attention",
+    /// Empties an attention component's list of candidates under its mutex (crate::player::lock_on_link_update).
+    player_attentionClear = "player.attentionClear",
+    /// The attention component's vtable: tells Link's attention component (crate::player::lock_on_link_update).
+    player_attentionClass = "player.attentionClass",
     /// The variable holding the object Navi is found from (crate::player::attention).
     player_naviOwner = "player.naviOwner",
     /// Slot 0 of Navi's part's vtable: tells her part (crate::player::attention).

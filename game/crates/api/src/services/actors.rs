@@ -243,6 +243,8 @@ pub(crate) struct ActorsService {
     /// Link's speed rates held (`player.setSpeedRate`): each mod's own, at most one on every path and one for each
     /// gait a mod, multiplied together into the core's ([`Services::speed_rates_publish`]).
     speed_holds: Vec<SpeedHold>,
+    /// Link's lock-on blocked (`player.blockLockOn`): every mod's blocks.
+    pub(crate) lock_on: super::lock_on::LockOn,
 }
 
 /// A mod's hold on one of Link's speed rates (`player.setSpeedRate`): on every path (`gait` none) or for one gait.

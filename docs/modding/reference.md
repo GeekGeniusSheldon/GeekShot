@@ -679,9 +679,9 @@ Takes over a button of the title screen, until it is released or the mod stops. 
 import player from "longshot/player";
 ```
 
-Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting and what Navi points out. Since 0.1.
+Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting (and keeping him from it) and what Navi points out. Since 0.1.
 
-Exports: `state`, `actor`, `target`, `attention`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
+Exports: `state`, `actor`, `target`, `attention`, `blockLockOn`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
 
 ### state()
 
@@ -751,6 +751,23 @@ What Navi attends to: the actor she flies to when Link comes near something he c
 | Feature | `player.attention` |
 | Returns | [PlayerAttention](#playerattention-record)?: What she attends to now, or null. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### blockLockOn()
+
+```
+blockLockOn() -> LockOnBlock
+```
+
+Keeps Link from locking on with Z-targeting while the block stands: the target button locks on to nothing, a lock-on that stood ends, and Navi attends to nothing (`attention()` reads null). The button still does what it does with nothing to lock on to: Link takes his Z-target stance, so a mod can have the stance without the lock-on. The game's own way, as its behaviour-tree action OneShotSetTimerInvalidAttentionLockOn does it: in each of Link's own updates from the next frame, his lock-on candidates are emptied through the game's own function and his lock-on kept invalid. Every mod's blocks stand together: lock-on is the game's again from the frame after the last one is released (its `release()`, a `using` block's end, the mod's stop), and a time the game blocked it for itself meanwhile runs on to its end. The game locks on when the button is pressed, so a button held through the release locks on at its next press. It holds across maps and loads. At most 16 at once for a mod, and 256 for all mods together (LimitError past either). Seen in a game: the button held 90 frames beside Saria, no lock-on; a lock-on that stood ended in the frame after the block; a press in the frame after the release locked on in 5 frames, as with no block; the stance the same with and without the block. Among three Deku Babas Inside the Deku Tree: a block taken in Kokiri Forest still held after the map change, and one taken while locked on to one ended the lock-on in the next frame.
+
+| | |
+|---|---|
+| Permission | `state.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.blockLockOn` |
+| Returns | [LockOnBlock](#lockonblock-handle): The block, standing until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### magic()
 
@@ -7352,6 +7369,24 @@ Places it at a point of the world from the next frame on: a voice of `play` beco
 | Returns | `bool`: True when it plays; false once it has ended. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError` |
 
+### LockOnBlock (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands. Since 0.1.
+
+#### LockOnBlock.release()
+
+```
+release() -> void
+```
+
+Ends the block. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### Duck (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The game's music held down (`audio.duck`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the music comes back over its `release`. Since 0.1.
@@ -10545,6 +10580,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `player` | namespace |
 | `player.actor` | function |
 | `player.attention` | function |
+| `player.blockLockOn` | function |
 | `player.clearSpeedRate` | function |
 | `player.kill` | function |
 | `player.magic` | function |

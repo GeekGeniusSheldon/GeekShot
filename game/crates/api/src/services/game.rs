@@ -934,6 +934,10 @@ impl PlayerApi for Services {
         self.player_attention(cx)
     }
 
+    fn block_lock_on(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
+        self.player_block_lock_on(cx)
+    }
+
     fn set(&self, cx: &mut CallCx<'_>, changes: &PlayerChanges) -> ApiResult<bool> {
         self.player_set(cx, changes)
     }

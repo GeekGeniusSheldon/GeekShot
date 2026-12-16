@@ -2559,6 +2559,20 @@ fields = [
 ]
 
 [[handle]]
+name = "LockOnBlock"
+since = "0.1"
+release = "release"
+doc = """Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` \
+block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands."""
+
+[[handle.function]]
+name = "release"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = "Ends the block. A second release does nothing."
+
+[[handle]]
 name = "Duck"
 since = "0.1"
 release = "release"

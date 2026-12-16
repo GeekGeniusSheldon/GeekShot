@@ -90,6 +90,11 @@ screen too. From his next update his speed is what the Cheats mod's Movement spe
 his own at 100% with no other rate, twice it at 200%, as before the hold (all of them multiply while it lasts).
 Neither counts toward the frame's 64 writes, and the table below is the flags' and `player.set`'s.
 
+**A lock-on block is a hold too.** `player.blockLockOn()` returns a handle at any time, in a load too, and Link's next
+update keeps him from locking on, and each update after it, across maps and loads, until the last block any mod holds
+is released or its mod stops ([Link's lock-on](actors.md#what-link-is-z-targeting)). It counts toward no frame's
+writes.
+
 **What is refused, and how.** In this order (the game and the fake game alike):
 
 | Check | Result |

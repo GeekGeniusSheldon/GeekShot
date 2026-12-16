@@ -105,7 +105,9 @@ game, walk or run him (`game.press`, a replay's stick) and read `gait`. `game.se
 makes him wear `item` in a slot (`"weapon"`, `"shield"`, `"tunic"`, `"accessory"`, `"boots"`; `item` the actor's
 name, `null` for nothing; `worn`, true when left out, whether the mask or the boots are on), as his `PlayerStatus`
 flags show it: `items.equipmentChanged` tells the change at the next frame. In the real game, `items.setEquipment`
-and `setEquipmentWorn` make the change. Both throw `FakeOnlyError` there. And `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
+and `setEquipmentWorn` make the change. Both throw `FakeOnlyError` there. `game.lockOnBlocked`: whether Link's
+lock-on is blocked now (`player.blockLockOn`); in the real game, hold the target button and read `player.target()`.
+And `game.scriptTime`: your mod's script time in each frame since it started, `{ frames: [ms,
 ...], maxMs }`, as the runtime counts it for the [budgets](scripting.md) (its callbacks', its UI flushes' and its
 collector's), on the OS's CPU clock for the script's thread (the fake game's own clocks are the test's, and never run
 out a budget): CPU time, not the wall's, so a busy PC's wait for a core is not in it. A ceiling on it is multiplied by

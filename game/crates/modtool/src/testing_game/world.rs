@@ -520,6 +520,8 @@ impl World {
         // (game-core keeps Link's tokens and pieces of heart in globals: none counted yet in a new world)
         game_core::player::progress(None, None);
         game_core::texts::fake_reset();
+        // (and Link's lock-on block, his thread's: none held or made in a new world)
+        game_core::player::fake_reset_lock_on_block();
         let start = CLOCK.fetch_add(86_400_000_000_000, Ordering::Relaxed);
         host_sys::fake::set_now(start);
         // (each read of the clock moves it on a microsecond: a script that never returns reaches its deadline, as the
@@ -827,12 +829,50 @@ impl World {
         game_core::guard::site(component + gl::RECORD_IN_LIFE, hit);
     }
 
-    /// The attention system, held by the variable `player.attention` names: locked on to nothing.
+    /// The attention system, held by the variable `player.attention` names: locked on to nothing. And Link's attention
+    /// component (his components' `COMPONENTS_ATTENTION`, of the class `player.attentionClass` names, him its actor)
+    /// with the game's clear of its candidates (`player.attentionClear`), in a region of their own so that no other
+    /// fake address moves: what `player.blockLockOn` holds invalid ([`World::lock_on_frame`]).
     fn make_attention(&mut self) {
         let system = self.alloc(lp::ATTENTION_LOCK_ON + 0x20);
         Self::link_to_own(system + lp::ATTENTION_LOCK_ON, None);
         self.attention = system;
         self.global(Location::player_attention, system);
+        host_sys::fake::map(LOCK_ON_BASE, 0x2000);
+        let (class, clear, component) = (LOCK_ON_BASE, LOCK_ON_BASE + 0x10, LOCK_ON_BASE + 0x1000);
+        locations::set(Location::player_attentionClass, class);
+        host_sys::fake::add_function(clear, |a| {
+            host_sys::fake::write_u32(a[0] + lp::ATTENTION_CANDIDATES.offset(), 0);
+            host_sys::call::CallResult::default()
+        });
+        locations::set(Location::player_attentionClear, clear);
+        host_sys::fake::write_u64(component, class);
+        host_sys::fake::write_u64(component + lp::ATTENTION_ACTOR.offset(), self.link);
+        let components = read_u64(self.link + lp::COMPONENTS.offset());
+        host_sys::fake::write_u64(components + lp::COMPONENTS_ATTENTION.offset(), component);
+    }
+
+    /// Whether Link's lock-on is invalid now, as the game reads it (`game.lockOnBlocked`): his attention component's
+    /// timer above the game's threshold, which `player.blockLockOn` holds there.
+    pub fn lock_on_blocked(&self) -> bool {
+        let component = read_u64(read_u64(self.link + lp::COMPONENTS.offset()) + lp::COMPONENTS_ATTENTION.offset());
+        lp::ATTENTION_INVALID.read(component).is_some_and(|t| t > LOCK_ON_INVALID_ABOVE)
+    }
+
+    /// The game's attention system at a frame's start, `dt` seconds after the last: while Link's lock-on is invalid,
+    /// his component is no active receiver, so a lock-on that stood ends (the target button locks on to nothing) and
+    /// Navi attends to nothing (a run's: `player.attention()` read null throughout a block); and the timer counted down
+    /// by the frame, as the game counts it, so a block not set again in his next updates runs out.
+    fn lock_on_frame(&mut self, dt: f64) {
+        if self.lock_on_blocked() {
+            Self::link_to_own(self.attention + lp::ATTENTION_LOCK_ON, None);
+            Self::link_to_own(self.navi + lp::NAVI_ATTENTION, None);
+            host_sys::fake::write_u32(self.navi + lp::NAVI_KIND.offset(), 0);
+        }
+        let component = read_u64(read_u64(self.link + lp::COMPONENTS.offset()) + lp::COMPONENTS_ATTENTION.offset());
+        if let Some(t) = lp::ATTENTION_INVALID.read(component).filter(|&t| t > 0.0) {
+            let _ = lp::ATTENTION_INVALID.write(component, (f64::from(t) - dt).max(0.0) as f32);
+        }
     }
 
     /// Navi, found as the game finds her: the variable `player.naviOwner` names holds an object whose parts table
@@ -2468,6 +2508,10 @@ impl World {
         host_sys::fake::advance(ns as i64);
         if self.link_here && self.mode != Mode::Paused {
             game_core::player::seen(self.link);
+            // (his update makes a block of his lock-on the mods hold, then the attention system's frame reads it)
+            let components = read_u64(self.link + lp::COMPONENTS.offset());
+            game_core::player::lock_on_link_update(&mut game_core::call::OwnThread, self.link, components);
+            self.lock_on_frame(dt);
         }
         self.hearts_seen = self.link_life_param(Self::MAX_LIFE).and_then(Self::param);
         self.texts_open();
@@ -2520,6 +2564,12 @@ const UI_BASE: u64 = 0x30_0000_0000;
 const MATERIALS_BASE: u64 = 0x40_0000_0000;
 /// Where the damage registrar's fake function lives (`make_items`): a region of its own too.
 const DAMAGE_BASE: u64 = 0x60_0000_0000;
+/// Where Link's attention component, its class and the game's clear of its candidates live (`make_attention`): a region
+/// of its own too.
+const LOCK_ON_BASE: u64 = 0x70_0000_0000;
+/// The lock-on invalid timer above which the game leaves Link's attention component out of its active receivers (its
+/// threshold, about 1e-7).
+const LOCK_ON_INVALID_ABOVE: f32 = 1.2e-7;
 
 thread_local! {
     static ANIM_MEM: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

@@ -65,6 +65,7 @@ pub mod images;
 pub mod input;
 pub mod inspect;
 pub mod items;
+mod lock_on;
 pub mod longshot;
 pub mod map;
 pub mod materials;

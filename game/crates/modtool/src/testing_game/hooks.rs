@@ -1129,6 +1129,8 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             g.world.set_equipment(slot, item, worn);
             Ok(J::Null)
         }
+        // (Link's lock-on held invalid now, as the game reads it: a mod's player.blockLockOn)
+        "lockOnBlocked" => Ok(json!(g.world.lock_on_blocked())),
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };

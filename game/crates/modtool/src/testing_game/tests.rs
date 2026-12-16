@@ -941,6 +941,124 @@ export default {
     passes(&s, "w");
 }
 
+/// `player.blockLockOn` through the script API: a block ends a lock-on that stood and keeps any from starting, from
+/// the frame after it is taken, across a map change; released, or its mod stopped, lock-on is the game's again; every
+/// mod's blocks stand together; at most 16 a mod.
+#[test]
+fn a_lock_on_block_keeps_link_from_locking_on_until_it_is_released() {
+    let s = Scratch::new("lock-on-block");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Block", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "state.read", "state.write"],
+  "settings": [{{ "id": "blocks", "type": "slider", "label": "Blocks", "min": 0, "max": 20, "step": 1,
+    "default": 0 }}] }}"#
+        ))
+    };
+    // (each mod holds as many blocks as its Blocks setting says, taking or releasing the difference; its errors logged)
+    let main = r#"import player from "longshot/player";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+const held = [];
+changed.on(() => {
+  const want = settings.get("blocks");
+  try {
+    while (held.length < want) held.push(player.blockLockOn());
+    while (held.length > want) held.pop().release();
+    log.info(`holds ${held.length}`);
+  } catch (e) {
+    log.info(`${e.name}: ${e.message}`);
+  }
+});
+"#;
+    s.write("block/mod.toml", manifest("local/block"));
+    s.write("block/src/main.js", main);
+    // (a mod beside it holding one block from its start)
+    s.write("other/mod.toml", manifest("local/other"));
+    s.write(
+        "other/src/main.js",
+        "import player from \"longshot/player\";\nexport const held = player.blockLockOn();\n",
+    );
+    s.write(
+        "block/test/t.test.js",
+        r#"import player from "longshot/player";
+const said = (game) => game.logs.map((l) => l.text);
+const field = (game) => {
+  game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+  game.setActor("baba", { type: "Enemy", file: "Enemy_DekuBaba", position: { x: 3, y: 0, z: 0 } });
+};
+export default {
+  "a lock-on ended, none started, then the game's again": async (game, assert) => {
+    field(game);
+    game.setTarget("baba");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Enemy_DekuBaba", "locked on");
+    assert.equal(game.lockOnBlocked, false);
+    game.setSetting("blocks", 1);
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, true, "held invalid");
+    assert.equal(player.target(), null, "the lock-on that stood ended");
+    game.setTarget("baba");
+    game.setAttention("baba", 3);
+    await game.frames(2);
+    assert.equal(player.target(), null, "none starts while the block stands");
+    assert.equal(player.attention(), null, "and Navi attends to nothing");
+    game.setSetting("blocks", 0);
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, false, "released: the game's again at Link's next update");
+    game.setTarget("baba");
+    await game.frames(1);
+    assert.equal(player.target()?.file, "Enemy_DekuBaba", "locks on again");
+    game.setSetting("blocks", 17);
+    await game.frames(2);
+    assert.deepEqual(said(game), ["holds 1", "holds 0",
+      "LimitError: longshot/player blockLockOn(): a mod holds at most 16 lock-on blocks at once: release one first"]);
+    assert.equal(game.lockOnBlocked, true, "the 16 taken stand");
+  },
+  "across a map; every mod's together; the stop gives it back": async (game, assert) => {
+    const other = game.addMod("../other");
+    field(game);
+    game.setSetting("blocks", 2);
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, true);
+    game.toTitle();
+    await game.frames(1);
+    field(game);
+    // (a second's frames, more than the block's time: a block not set again in his updates would have run out)
+    await game.frames(60);
+    assert.equal(game.lockOnBlocked, true, "held across the title and a map");
+    game.setSetting("blocks", 0);
+    await game.frames(60);
+    assert.equal(game.lockOnBlocked, true, "the other mod's block stands");
+    game.setSetting("blocks", 1);
+    other.stop();
+    await game.frames(60);
+    assert.equal(game.lockOnBlocked, true, "this mod's stands");
+    game.stop();
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, false, "the last holder's stop gives it back");
+  },
+  "a test's own block, as its mod's while the mod runs": async (game, assert) => {
+    field(game);
+    await game.frames(2);
+    const b = player.blockLockOn();
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, true, "the test's own block stands");
+    b.release();
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, false, "released");
+    player.blockLockOn();
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, true);
+    game.stop();
+    await game.frames(2);
+    assert.equal(game.lockOnBlocked, false, "its mod stopped: the test's block stands no more");
+  },
+};"#,
+    );
+    passes(&s, "block");
+}
+
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
 /// Wallet's 1000: both setters take 1000 with it, refuse 501 with the Adult's Wallet and leave the balance (#3516).
 #[test]

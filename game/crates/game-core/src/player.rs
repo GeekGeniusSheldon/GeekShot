@@ -12,8 +12,11 @@
 //! must be finite and within 1e6 m (a torn or freed actor's floats are not), the flags are read as [`crate::flags`]
 //! reads them. A position can still be one frame's x with the next frame's z if Link's update overlaps the read;
 //! nothing here tells that apart. A field that cannot be read is `None`, never a guess.
+//!
+//! One write besides: [`lock_on_link_update`], Link's lock-on blocked by the mods, which his own update makes on his
+//! thread through the game's own clear (`player.blockLockOn`).
 
-use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering, fence};
 
 use crate::flags::{FlagKind, GameData};
 use crate::layout::player as layout;
@@ -410,6 +413,189 @@ fn linked(link: u64) -> Option<crate::actors::ActorRef> {
     }
 }
 
+/// The seconds Link's lock-on stays invalid while a block holds ([`lock_on_link_update`]): set again in each of his
+/// updates, so any frame shorter than this keeps it invalid. Half a second and a 512th, exactly as an `f32`: a time the
+/// game's own behaviour trees are not likely to give, so the release can tell the block's timer from the game's
+/// ([`layout::ATTENTION_INVALID_SET`]).
+pub const LOCK_ON_BLOCK_SECS: f32 = 0.5 + 1.0 / 512.0;
+
+/// A block of Link's lock-on as his updates make it ([`lock_on_link_update`]).
+struct LockOnBlock {
+    /// Whether the mods hold a block now: the main thread's, published at the frame's serial point
+    /// ([`hold_lock_on_block`]), read by his update.
+    held: AtomicBool,
+    /// The attention component his update last blocked, 0 none: written by his update only, as the two below.
+    blocked: AtomicU64,
+    /// The seconds the game's own time (one its action set, not the block's) still had when the block's last update
+    /// replaced it, an `f32`'s bits: counted down with the block's timer, given back at the release.
+    games_left: AtomicU32,
+    /// That time's set time ([`layout::ATTENTION_INVALID_SET`]), an `f32`'s bits: given back with it.
+    games_set: AtomicU32,
+}
+
+impl LockOnBlock {
+    const fn new() -> Self {
+        Self {
+            held: AtomicBool::new(false),
+            blocked: AtomicU64::new(0),
+            games_left: AtomicU32::new(0),
+            games_set: AtomicU32::new(0),
+        }
+    }
+}
+
+#[cfg(not(any(test, feature = "fake")))]
+static LOCK_ON_BLOCK: LockOnBlock = LockOnBlock::new();
+
+// (a fake game's memory is its thread's, and so is its Link's block: the tests run fake games side by side; the main
+// thread's step and Link's update are that thread's too)
+#[cfg(any(test, feature = "fake"))]
+std::thread_local! {
+    static LOCK_ON_BLOCK: LockOnBlock = const { LockOnBlock::new() };
+}
+
+fn with_block<R>(f: impl FnOnce(&LockOnBlock) -> R) -> R {
+    #[cfg(not(any(test, feature = "fake")))]
+    {
+        f(&LOCK_ON_BLOCK)
+    }
+    #[cfg(any(test, feature = "fake"))]
+    {
+        LOCK_ON_BLOCK.with(f)
+    }
+}
+
+/// The mods hold a block of Link's lock-on from now while `held` (`player.blockLockOn`): the main thread at the frame's
+/// serial point. His update makes it ([`lock_on_link_update`]), on his own thread, from his next one.
+pub fn hold_lock_on_block(_main: &game_sites::MainThread, held: bool) {
+    with_block(|b| b.held.store(held, Ordering::Relaxed));
+}
+
+/// A new fake game's Link holds no block: none held, none made (the fake game, at its world's start).
+#[cfg(feature = "fake")]
+pub fn fake_reset_lock_on_block() {
+    with_block(|b| {
+        b.held.store(false, Ordering::Relaxed);
+        b.blocked.store(0, Ordering::Relaxed);
+        b.games_left.store(0, Ordering::Relaxed);
+        b.games_set.store(0, Ordering::Relaxed);
+    });
+}
+
+/// Whether this build can block Link's lock-on: it names the attention component's class and the game's clear of its
+/// candidates (`player.blockLockOn`).
+#[must_use]
+pub fn block_lock_on_available() -> bool {
+    Location::player_attentionClass.addr() != 0 && Location::player_attentionClear.func().is_some()
+}
+
+/// Link's attention component, `link` him and `components` his: their [`layout::COMPONENTS_ATTENTION`], of the class
+/// `Location::player_attentionClass` names (its first word, as an actor's is its vtable) and with him as its actor
+/// (`None` for anything else, a freed one or a build that names no class).
+fn attention_component(link: u64, components: u64) -> Option<u64> {
+    let class = Location::player_attentionClass.addr();
+    if class == 0 {
+        return None;
+    }
+    let component = ptr_at(components, layout::COMPONENTS_ATTENTION)?;
+    (layout::ACTOR_VTABLE.read(component) == Some(class) && layout::ATTENTION_ACTOR.read(component) == Some(link))
+        .then_some(component)
+}
+
+/// Link's update (`crate::debug::player_update`, on his thread; `link` him, `components` his): his lock-on blocked for
+/// this frame while the mods hold a block ([`hold_lock_on_block`]), given back once they do not. On his own thread
+/// because the game's records are written by the job threads through the frame (no write is made from the main
+/// thread), and it is where the game's own BT action that blocks an actor's lock-on runs:
+/// OneShotSetTimerInvalidAttentionLockOn, inside the actor's update.
+///
+/// Held, it does what that action does to an actor's attention component, every frame: the candidates emptied
+/// through the game's own clear (`Location::player_attentionClear`, which reads the list and empties it under the
+/// list's mutex: the attention system adds to it on its own thread), and the lock-on invalid timer set to
+/// [`LOCK_ON_BLOCK_SECS`]. The game then leaves his component out of the attention system's active receivers: no
+/// lock-on starts, and one that stood ends. His guard (ZL with nothing to lock on to) is his own and stays. A longer
+/// time the game's own action set (its set time not the block's) is left to run: it blocks the lock-on as well.
+///
+/// The game's own time is never cut short: one the block's timer replaces (shorter than it, or a longer one once it
+/// has counted down below it) is kept apart, counted down with the block's timer (what the game took off that since
+/// the update before), and given back at the release with its own set time, the rest of it still to run. A time the
+/// game's own action sets while the block holds replaces the one kept, as its write would with no block.
+///
+/// Released, the timer is set to what is left of the game's own time, else 0 at once, when it still holds the block's
+/// time (its set time still [`LOCK_ON_BLOCK_SECS`]): with none of the game's, lock-on is the game's again from the next
+/// frame. A timer the game's own action set after the block's last update (its own set time) is the game's, and left
+/// to run. While Link is absent (a pause, a load) his update does not run and nothing is touched: released then, the
+/// block is given back when he is there again with the same component; a new Link (a map load) is blocked afresh, or
+/// his old component forgotten.
+pub fn lock_on_link_update(caller: &mut impl crate::call::Caller, link: u64, components: u64) {
+    with_block(|b| block_update(b, caller, link, components));
+}
+
+fn block_update(b: &LockOnBlock, caller: &mut impl crate::call::Caller, link: u64, components: u64) {
+    let held = b.held.load(Ordering::Relaxed);
+    let blocked = b.blocked.load(Ordering::Relaxed);
+    if (!held && blocked == 0) || !block_lock_on_available() {
+        return;
+    }
+    let Some(c) = attention_component(link, components) else { return };
+    let ours = |t: f32| t.to_bits() == LOCK_ON_BLOCK_SECS.to_bits();
+    let timer = layout::ATTENTION_INVALID.read(c);
+    let timer_set = layout::ATTENTION_INVALID_SET.read(c);
+    // (the game's own time left: kept from the update before for the same component, less what the game counted off
+    // the block's timer since; or one its action set since, which replaces the one kept, as its own write would)
+    let (mut left, mut left_set) = if c == blocked {
+        (f32::from_bits(b.games_left.load(Ordering::Relaxed)), f32::from_bits(b.games_set.load(Ordering::Relaxed)))
+    } else {
+        (0.0, 0.0)
+    };
+    match (timer, timer_set) {
+        (Some(t), Some(s)) if ours(s) && c == blocked => left = (left - (LOCK_ON_BLOCK_SECS - t).max(0.0)).max(0.0),
+        (Some(t), Some(s)) if !ours(s) => (left, left_set) = (t, s),
+        _ => {}
+    }
+    if !held {
+        if c == blocked && timer_set.is_some_and(ours) && timer.is_some_and(|t| t <= LOCK_ON_BLOCK_SECS) {
+            give_back(c, left, left_set);
+        }
+        b.blocked.store(0, Ordering::Relaxed);
+        return;
+    }
+    if let Err(e) = crate::call::at(caller, Location::player_attentionClear, &[c]) {
+        warn_block_once(&format!("player: Link's lock-on candidates could not be emptied: {e}"));
+    }
+    // (a timer above the block's time with the block's set time would be one written without its set time: the
+    // block's again)
+    let games_longer = timer_set.is_some_and(|s| !ours(s)) && timer.is_some_and(|t| t > LOCK_ON_BLOCK_SECS);
+    let set = games_longer
+        || (layout::ATTENTION_INVALID.write(c, LOCK_ON_BLOCK_SECS)
+            && layout::ATTENTION_INVALID_SET.write(c, LOCK_ON_BLOCK_SECS)
+            && layout::ATTENTION_INVALID_END.write(c, -1.0));
+    // (left to run as it is, the game's longer time keeps itself: none kept apart)
+    let (left, left_set) = if games_longer { (0.0, 0.0) } else { (left, left_set) };
+    b.blocked.store(if set { c } else { 0 }, Ordering::Relaxed);
+    b.games_left.store(left.to_bits(), Ordering::Relaxed);
+    b.games_set.store(left_set.to_bits(), Ordering::Relaxed);
+}
+
+/// The block's timer in `component` given back: what is left of the game's own time with its set time, else 0 (see
+/// [`lock_on_link_update`]).
+fn give_back(component: u64, left: f32, left_set: f32) {
+    if left > 0.0 {
+        if layout::ATTENTION_INVALID.write(component, left) {
+            let _ = layout::ATTENTION_INVALID_SET.write(component, left_set);
+        }
+    } else {
+        let _ = layout::ATTENTION_INVALID.write(component, 0.0);
+    }
+}
+
+/// A failed block's line, said once a run.
+fn warn_block_once(line: &str) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        host_sys::log::warn(line);
+    }
+}
+
 /// What Navi attends to now: the actor she flies to, which the target button would lock on to, and its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attention {
@@ -708,6 +894,213 @@ mod tests {
         assert!(target().is_some());
         fake::write_u64(MOVEMENT + 24, LINK + 8);
         assert_eq!(target(), None, "no Link");
+    }
+
+    /// A held block empties Link's candidates through the game's clear and sets his lock-on invalid timer in each of
+    /// his updates, as the game's BT action does; released, the timer is what is left of a time of the game's own the
+    /// block's replaced, else 0 at once, unless the game's own action set it since. A longer time the game set is left
+    /// to run while it holds; a component switched while held is blocked in its first update. Nothing is done for
+    /// another class, another actor's component, or a build that names no clear; with no update of his (absent),
+    /// nothing at all.
+    #[test]
+    fn a_block_empties_link_candidates_and_holds_his_lock_on_invalid() {
+        const ATTENTION: u64 = 0x8060_0000;
+        const CLASS: u64 = 0x8061_0000;
+        const CLEAR: u64 = 0x8100_0000;
+        link();
+        with_block(|b| {
+            b.held.store(false, Ordering::Relaxed);
+            b.blocked.store(0, Ordering::Relaxed);
+            b.games_left.store(0, Ordering::Relaxed);
+        });
+        fake::map(ATTENTION, 0x2000);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION);
+        fake::write_u64(ATTENTION, CLASS);
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK);
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = std::rc::Rc::clone(&calls);
+        let expect = std::rc::Rc::new(std::cell::Cell::new(ATTENTION));
+        let expected = std::rc::Rc::clone(&expect);
+        fake::add_function(CLEAR, move |a| {
+            assert_eq!(a[0], expected.get(), "Link's attention component");
+            counted.set(counted.get() + 1);
+            fake::write_u32(a[0] + layout::ATTENTION_CANDIDATES.offset(), 0);
+            host_sys::call::CallResult::default()
+        });
+        let f32_at = |f: mem::Field<f32>| f.read(ATTENTION).unwrap_or(f32::NAN);
+        let candidates = |n: u32| fake::write_u32(ATTENTION + layout::ATTENTION_CANDIDATES.offset(), n);
+        let main = game_sites::MainThread::for_tests();
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = guest::GuestCtx::new(&mut raw);
+        let active = || with_block(|b| b.blocked.load(Ordering::Relaxed)) != 0;
+        // (the main thread's step, then his update: none while he is absent)
+        let mut frame = |held: bool, here: bool| {
+            hold_lock_on_block(&main, held);
+            if here {
+                lock_on_link_update(&mut g, LINK, COMPONENTS);
+            }
+        };
+        candidates(2);
+
+        frame(true, true);
+        assert!(!active(), "the build names no class: nothing done");
+        assert!(!block_lock_on_available());
+        locations::set(Location::player_attentionClass, CLASS);
+        frame(true, true);
+        assert_eq!((calls.get(), active()), (0, false), "no clear named: no timer set either");
+        locations::set(Location::player_attentionClear, CLEAR);
+        assert!(block_lock_on_available());
+
+        frame(true, true);
+        assert_eq!(calls.get(), 1, "the candidates emptied by the game's clear");
+        assert!(active());
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "lock-on invalid");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), LOCK_ON_BLOCK_SECS);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_END), -1.0, "as the BT action sets it");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1); // (the game counts it down)
+        frame(true, true);
+        assert_eq!(calls.get(), 2, "called in every update: the game reads the list under its own lock");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "set again each frame");
+        candidates(1);
+        frame(true, true);
+        assert_eq!(
+            (calls.get(), layout::ATTENTION_CANDIDATES.read(ATTENTION)),
+            (3, Some(0)),
+            "a candidate added since: emptied"
+        );
+
+        frame(false, true);
+        assert!(!active());
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.0, "released: lock-on is the game's again at once");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.3, "no block: the timer is the game's");
+
+        // the game's own action sets its own time after the block's last frame: the release leaves the game's timer
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "the game's own block runs on");
+        // a shorter time of its own, set after the block's last frame: its set time not the block's, left too
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.3);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.3, "the game's shorter time runs on: told by its set time");
+        // and while the block holds: its longer time is left to run, and is still the game's at the release
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "a longer time of the game's: left as it is");
+        assert!(active(), "the block holds through it");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.2); // (counted down below the block's)
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "shorter: the block's again");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 2.0, "the game's, set while the block held, runs on");
+
+        // the game's own time replaced by the block's: kept apart, counted down with the block's, given back
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.3);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "a shorter time of the game's: the block's");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.1); // (the game counts 0.1 off)
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.05);
+        frame(false, true);
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.15), "released: the game's 0.15 left given back");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), 0.3, "with its own set time: the game's");
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.15), "and left to the game");
+        // a time of the game's set while one is kept: it replaces the one kept, as the game's write does
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.4);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.4);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.1);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.05);
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.05), "the game's later, shorter time given back, less 0.05");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID_SET), 0.1);
+        // a longer time of the game's counted down below the block's while it held: the rest given back too
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 2.0);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 2.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.4);
+        frame(true, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "below the block's: the block's");
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.1);
+        frame(false, true);
+        assert!(near(f32_at(layout::ATTENTION_INVALID), 0.3), "its 0.3 left given back, not cut to 0");
+        // its time out while the block held: 0 at the release
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.1);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION, 0.1);
+        frame(true, true);
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, LOCK_ON_BLOCK_SECS - 0.2);
+        frame(false, true);
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), 0.0, "the game's time ran out under the block's: 0");
+
+        // not Link's component, another class: nothing touched
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION, 0.0);
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK + 8);
+        frame(true, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "another actor's component");
+        fake::write_u64(ATTENTION + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u64(ATTENTION, CLASS + 8);
+        frame(true, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "another class");
+        fake::write_u64(ATTENTION, CLASS);
+        frame(true, true);
+        assert!(active());
+        // released while he is absent (a pause: no update of his): his records untouched then, given back at his next
+        frame(false, false);
+        assert!(active(), "no update: the block kept");
+        assert_eq!(f32_at(layout::ATTENTION_INVALID), LOCK_ON_BLOCK_SECS, "his records not touched while he is absent");
+        frame(false, true);
+        assert_eq!((active(), f32_at(layout::ATTENTION_INVALID)), (false, 0.0), "given back");
+
+        // a new component while the block holds (a map load): its first update blocks it, the old one forgotten
+        frame(true, true);
+        fake::map(ATTENTION + 0x2000, 0x1000);
+        fake::write_u64(ATTENTION + 0x2000, CLASS);
+        fake::write_u64(ATTENTION + 0x2000 + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u32(ATTENTION + 0x2000 + layout::ATTENTION_CANDIDATES.offset(), 3);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION + 0x2000);
+        expect.set(ATTENTION + 0x2000);
+        let before = calls.get();
+        frame(true, true);
+        assert_eq!(calls.get(), before + 1, "the new one's candidates emptied");
+        assert_eq!(layout::ATTENTION_CANDIDATES.read(ATTENTION + 0x2000), Some(0));
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x2000), Some(LOCK_ON_BLOCK_SECS), "and blocked at once");
+        assert_eq!(with_block(|b| b.blocked.load(Ordering::Relaxed)), ATTENTION + 0x2000);
+        frame(false, true);
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x2000), Some(0.0), "released: the new one's given back");
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION);
+        expect.set(ATTENTION);
+
+        // a new Link (a map load) while it was released: the old component forgotten, the new one's timer the game's
+        frame(true, true);
+        // (the new one's timer as the block would have left it: only the component tells them apart)
+        let _ = layout::ATTENTION_INVALID.write(ATTENTION + 0x1000, 0.3);
+        let _ = layout::ATTENTION_INVALID_SET.write(ATTENTION + 0x1000, LOCK_ON_BLOCK_SECS);
+        fake::write_u64(ATTENTION + 0x1000, CLASS);
+        fake::write_u64(ATTENTION + 0x1000 + layout::ATTENTION_ACTOR.offset(), LINK);
+        fake::write_u64(COMPONENTS + layout::COMPONENTS_ATTENTION.offset(), ATTENTION + 0x1000);
+        frame(false, true);
+        assert!(!active());
+        assert_eq!(layout::ATTENTION_INVALID.read(ATTENTION + 0x1000), Some(0.3), "another component: not touched");
     }
 
     /// Navi's attention is the actor her part's link names, with the kind while she attends (her mode otherwise); none

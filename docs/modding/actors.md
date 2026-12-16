@@ -134,6 +134,27 @@ const a = player.attention();
 if (a) log.info(`Navi points at ${a.target.file} (kind ${a.kind})`);
 ```
 
+`player.blockLockOn()` (`state.write`) keeps Link from locking on while the handle it returns stands: the target button
+locks on to nothing, a lock-on that stood ends from the next frame, and Navi attends to nothing (`player.attention()`
+reads null). The button still gives his Z-target stance, so a mod that wants the stance without the lock-on (a free-aim
+mode, a scripted fight's own targeting) holds one. It is the game's own way, what its behaviour-tree action
+OneShotSetTimerInvalidAttentionLockOn does: in each of Link's own updates from the next frame, his lock-on candidates
+emptied through the game's function and his lock-on held invalid. Every mod's blocks stand together; lock-on is the
+game's again from the frame after the last is released (`release()`, a `using` block's end, the mod's stop), and a time
+the game blocked it for itself meanwhile runs on to its end. The game locks on at a press of the button, so a button
+held through the release locks on at its next press. A mod holds at most 16 at once, all mods together 256 (LimitError
+past either). Feature `player.blockLockOn`; **Preview**: seen in a run beside Saria (the button held 90 frames, no
+lock-on; a lock-on that stood ended the frame after the block; a press the frame after the release locked on in 5
+frames, as with no block), and among Deku Babas: a block taken before a map change still kept Link from locking on to
+them after it, and one taken while he was locked on to one ended the lock-on in the next frame.
+
+```js
+import player from "longshot/player";
+const free = player.blockLockOn();   // ZL: the stance, no lock-on
+// ...
+free.release();                       // the game's lock-on again
+```
+
 **Not yet: alertness** (whether an actor has noticed Link, or is fighting): the game keeps no single field for it that
 all actors share. The nearest, an actor's "suspicious" flag, has not been seen to change in a run, so it is not offered
 until one shows it does. Who lifted something is the lift events' `lifter` ([Lifting and throwing](#lifting-and-throwing)).
@@ -797,7 +818,9 @@ writes answer false for one with neither; `visible: null` is one without a model
 (`player.target()`), `game.setTarget(null)` lets go; in the real game, hold the target button on it instead
 (`game.hold("zl", frames)`, with Link in play, not in a cutscene). `game.setAttention(key, kind?)` makes Navi attend to
 that actor (`player.attention()`, kind 1 unless given), `game.setAttention(null)` to nothing; in the real game, Link
-walks near it. As in the game, a placed
+walks near it. While a mod's `player.blockLockOn()` stands, from the frame after it is taken (Link's next update),
+`game.lockOnBlocked` is true and, as in the game, a `setTarget` or `setAttention` ends at the next frame. As in the
+game, a placed
 actor is spawned at the next frame's serial point, after `update`, so a HUD reading `list()` at `update` shows it a
 frame later. A write a mod makes is applied after the frame's update listeners, as the game makes it at the actor's next
 update: the next frame's `list()` shows it, and `game.actorWrites` lists those made (`{ key, life?, position?, rotation?,

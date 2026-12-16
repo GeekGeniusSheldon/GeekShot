@@ -1251,6 +1251,7 @@
         call("setEquipment", { slot, item: item ?? null, worn });
         return self();
       },
+      get lockOnBlocked() { return call("lockOnBlocked"); },
       selectUsable(item, { cancel = false } = {}) {
         if (!cancel) call("selectUsable", item);
         return self();
