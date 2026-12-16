@@ -124,6 +124,41 @@ fn the_short_names_never_repeat_their_kinds_word() {
     }
 }
 
+/// A line shows under its area's name (the Progress window's lists, the side panel, the launcher's page) or by its spot
+/// (the labels in the world), its detail under its name: a name never says its area again ("Lost Woods, bridge" was a
+/// bean spot's), nor a short form of it ("Kakariko Shooting Gallery"), nor does a detail start by saying the name or the
+/// area once more, then a comma or a colon (a start that says more of the place stays: "Central hall with the four
+/// torches" for the Hall). A line listed under Story, Side quests or Trades shows with no area above it: its detail may
+/// say where, never its name again.
+#[test]
+fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
+    // (an area's short forms, English then French, as names said them)
+    const SHORT: [(&str, [&str; 2]); 3] = [
+        ("KakarikoVillage", ["kakariko", "cocorico"]),
+        ("Market", ["castle town", "citadelle"]),
+        ("HountedWasteland", ["haunted wasteland", "désert hanté"]),
+    ];
+    let c = shipped();
+    for i in &c.items {
+        let apart = ["Story", "SideQuests", "TradingSequence"].contains(&&*i.place);
+        for (n, l) in LANGUAGES.iter().enumerate() {
+            let s = &STRINGS[n];
+            let Some(name) = s.get(&i.id) else { continue };
+            let name = name.to_lowercase();
+            let area = s.get(&format!("place.{}", i.place)).filter(|_| !apart).map(|a| a.to_lowercase());
+            let short = SHORT.iter().filter(|(k, _)| *k == i.place).map(|(_, w)| w[n]);
+            for said in area.iter().map(String::as_str).chain(short) {
+                assert!(!name.contains(said), "{} in {l}: {name:?} says its area ({said:?})", i.id);
+            }
+            let detail = s.get(&format!("{}.detail", i.id)).map(|d| d.to_lowercase()).unwrap_or_default();
+            for said in std::iter::once(&name).chain(area.as_ref()) {
+                let again = detail.strip_prefix(said.as_str()).map(str::trim_start);
+                assert!(!again.is_some_and(|r| r.starts_with([',', ':', ';'])), "{} in {l}: its detail says {said:?} again", i.id);
+            }
+        }
+    }
+}
+
 /// The kinds, rewards and areas are API too, in the order the Progress lists show them (the launcher's page takes it
 /// from the game), with the names it showed.
 #[test]

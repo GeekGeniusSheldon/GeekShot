@@ -55,7 +55,10 @@ rank in the game only. The tests resolve against made-up ids
 The texts, by key: a line's name under its id, and `<id>.reward`, `<id>.needs`, `<id>.detail` (each only when it has
 one); `chapter.<n>`, `place.<key>`, `kind.<key>`, `reward.<key>`. The names of a chest, a Piece of Heart, a Heart
 Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade and the Skulltula House's rewards are short, the thing
-alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. Where a name
+alone ("Cliff Chest", "Gohma", "Keaton Mask", "10 tokens"): a list says the kind by its icon and group. A name never says
+its area (a list shows it under its area's name, a label in the world by its spot: "Bridge Clearing", not "Lost Woods,
+bridge"), and a detail, shown under its name, never starts by saying the name or the area again ("Opened at night: ...",
+not "Shield grave, opened at night: ..."); a line listed under Story or Side quests keeps its area in its detail. Where a name
 shows alone, its kind's word goes before it: `named.<kind>` (`chest`, `boss` for a Heart Container, `heart`, `fairy`, `bean`, `skulltula`,
 `trade`, `skulltula_house`); `kind.boss` names the Heart Containers' group (the Progress window's). English (`en.json`) has every key, French
 (`fr.json`) too; a language without a key falls back to English (`text`). The other languages of the menu are to be
