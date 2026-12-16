@@ -377,6 +377,72 @@ mod prepare_tests {
         assert_eq!(names, ["a64_fn_count", "hos_main_base"], "each once, C names only");
         let c = stand_ins_c(&names);
         assert!(c.contains("char a64_fn_count[256];") && c.contains("char hos_main_base[256];"));
+        // (COFF's: lld's MinGW driver and lld-link say them the same way)
+        let coff = "ld.lld: error: undefined symbol: lifted_boot\n>>> referenced by host.o:(main)\n\n\
+                    lld-link: error: undefined symbol: a64_image\n>>> referenced by host.o:(.refptr.a64_image)\n";
+        assert_eq!(undefined_names(coff), ["a64_image", "lifted_boot"]);
+    }
+
+    /// The Windows game's early shader preparation's driver, linked by llvm-mingw as a Windows player's build links
+    /// the game: named as the game, every lifted name the host names stood in for (lld lists only 20 undefined names
+    /// unless told otherwise, and one link more must have them all), and the game's manifest in it (the segment heap
+    /// the preparation counts its workers by; UTF-8 and long paths). With the llvm-mingw `LONGSHOT_MINGW` names
+    /// (Linux's, as the Windows compile check has it), which the workspace's test run has none of: asked for by name.
+    #[test]
+    #[ignore = "links with llvm-mingw: LONGSHOT_MINGW=<llvm-mingw> cargo test -p build-compile -- --ignored the_windows_preparation"]
+    fn the_windows_preparation_s_driver_stands_in_for_every_lifted_name_and_has_the_game_s_manifest() {
+        let mingw = std::env::var_os("LONGSHOT_MINGW").map(PathBuf::from).filter(|m| m.join("bin").is_dir());
+        let mingw = mingw.expect("no llvm-mingw to link with: LONGSHOT_MINGW names its folder");
+        let d = testdir("prepare-windows");
+        let (root, work) = (d.join("tree"), d.join("work"));
+        for dir in [&root, &work] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let mut o = Options::new(&root, &work);
+        let m = mingw.display().to_string();
+        o.settings = Settings::from_lookup(|n| match n {
+            "RX_TARGET" => Some("windows".into()),
+            "LONGSHOT_MINGW" => Some(m.clone()),
+            "RX_MARCH" => Some("x86-64-v3".into()),
+            _ => None,
+        });
+        let tc = toolchain::Toolchain::find(&o.settings, &work, toolchain::Build::Source, &|_| {}).unwrap();
+        assert!(tc.windows && tc.mingw.is_some());
+        let l = Layout::of(&o);
+        std::fs::create_dir_all(&l.out).unwrap();
+        let names: Vec<String> = (0..25).map(|i| format!("lifted_{i:02}")).collect();
+        let mut c: String = names.iter().map(|n| format!("extern char {n}[];\n")).collect();
+        c += &format!(
+            "int main(int argc, char **argv) {{ (void)argv; char *t[] = {{{}}}; return argc > 99 ? t[argc][0] : 0; }}\n",
+            names.join(", ")
+        );
+        std::fs::write(d.join("host.c"), c).unwrap();
+        let made = toolchain::clang(&tc.cc)
+            .args(&tc.target)
+            .args(["-c", "-O2", "-o"])
+            .arg(d.join("host.o"))
+            .arg(d.join("host.c"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let mut host = unit("hos_main.c", Module::Game, plan::Kind::Tree, "host/hos_main.c");
+        host.object = d.join("host.o");
+        // (the lifted game's own unit: left out, its object never made)
+        let lifted = unit("lifted_1.ll", Module::Game, plan::Kind::LiftedIr, "work/gen/lifted_1.ll");
+        let p = plan::Plan { units: vec![host, lifted], link_game: true, ..Default::default() };
+        let r = build_core::report::Reporter::to(build_core::report::Format::Text, Box::new(std::io::sink()));
+        let exe = link_prepare(&o, &r, &tc, &l, &p, "cc", 2, &RustLink::default()).unwrap().expect("linked");
+        assert_eq!(exe, l.out.join("prepare").join("longshot-game.exe"));
+        let image = std::fs::read(&exe).unwrap();
+        assert!(image.starts_with(b"MZ"), "a PE executable");
+        let stand_ins = std::fs::read_to_string(l.out.join("prepare/lifted_stand_ins.c")).unwrap();
+        for n in &names {
+            assert!(stand_ins.contains(&format!(" {n}[256];")), "{n} stood in for");
+        }
+        let has = |what: &str| image.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(has("<heapType") && has("SegmentHeap</heapType>"), "the game's manifest, with the segment heap");
+        assert!(has("<activeCodePage") && has("<longPathAware"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
@@ -597,8 +663,12 @@ pub fn run(o: &Options, r: &Reporter) -> Result<Outcome> {
     let lift_dir = l.gen_dir.clone();
     let cc_id = keys.compilers[&tc.cc].clone();
     // (the renderer and the shader preparation's driver first, linked as soon as their units are, on a thread of their
-    // own while the game's units compile, the driver told then: o.early)
-    let tell = o.early.as_ref().filter(|_| p.link_game && units.iter().any(|u| u.module == Module::Renderer));
+    // own while the game's units compile, the driver told then: o.early. Never for a game of another system, a Windows
+    // game built on Linux, whose driver could not run here)
+    let tell = o
+        .early
+        .as_ref()
+        .filter(|_| p.link_game && tc.windows == cfg!(windows) && units.iter().any(|u| u.module == Module::Renderer));
     let wanted = |u: &Unit| u.module == Module::Renderer || in_prepare(u);
     // (the game's Rust, cargo's build of it a minute cold, on a thread of its own beside the C: the links take it)
     let rust = RustLink::default();
@@ -1095,30 +1165,9 @@ fn links(
     } else {
         String::new()
     }]);
-    let host_libs: Vec<String> = if linux {
-        ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
-    } else if tc.macos {
-        Vec::new()
-    } else {
-        // (setupapi: host/hos_sdl.c's pads' containers)
-        [
-            "-lwinhttp",
-            "-luser32",
-            "-lwinmm",
-            "-ladvapi32",
-            "-lole32",
-            "-lshell32",
-            "-lgdi32",
-            "-ldbghelp",
-            "-lsetupapi",
-            // (build_core's Switch 2 Pro driver, in the builder's pads: the game links build_core, whose objects name
-            // WinUSB's and HID's calls)
-            "-lwinusb",
-            "-lhid",
-        ]
-        .map(String::from)
-        .to_vec()
-    };
+    // (Windows' are WINDOWS_HOST_LIBS, in windows_exe_link)
+    let host_libs: Vec<String> =
+        if linux { ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec() } else { Vec::new() };
     let mut game = None;
     let mut game_module = None;
     // (RX_GAME_MODULE: the module first, whose imports the executable then keeps and exports)
@@ -1207,29 +1256,7 @@ fn links(
             cmd.extend(p.ffmpeg_linux_libs.iter().cloned());
             cmd.extend(host_libs.iter().cloned());
         } else {
-            cmd = vec![tc.cc.display().to_string()];
-            cmd.extend(tc.native_target.iter().cloned());
-            cmd.extend(tc.native_link.iter().cloned());
-            cmd.extend(["-o".into(), exe.display().to_string()]);
-            cmd.extend(tc.linker(&[format!("/map:{}", exe.with_extension("map").display())]));
-            cmd.extend([tc.link_opt("/stack:8388608"), format!("@{}", rsp.display())]);
-            cmd.extend(rust_link.iter().cloned());
-            cmd.extend(host_libs.iter().cloned());
-            cmd.extend(exe_resources(o, l)?.iter().map(|p| p.display().to_string()));
-            if s.release {
-                // (no console window)
-                cmd.extend([tc.link_opt("/subsystem:windows"), tc.link_opt("/entry:mainCRTStartup")]);
-            }
-            if let Some(ff) = &p.ffmpeg_windows {
-                cmd.extend(packages::ffmpeg_windows_libs(ff).iter().map(|p| p.display().to_string()));
-                cmd.extend(["-lbcrypt", "-lmfplat", "-lmfuuid", "-lstrmiids", "-lole32"].map(String::from));
-            }
-            if let Some(d) = &p.dav1d {
-                cmd.push(d.join("lib/libdav1d.a").display().to_string());
-            }
-            if tc.mingw.is_some() {
-                cmd.extend(["-lc++".into(), "-lunwind".into()]); // (llvm-mingw: the C++ parts' runtime, linked in)
-            }
+            cmd = windows_exe_link(o, tc, l, p, &exe, &rsp, &rust_link, true)?;
             if s.tracy {
                 // (the client's sockets, the user name it shows the viewer, and its C API's import library for the renderer)
                 cmd.extend(["-lws2_32".into(), "-lsecur32".into()]);
@@ -1316,16 +1343,7 @@ fn links(
                 }
             }
         } else {
-            // (a shared FFmpeg's DLLs beside it; the static one needs none)
-            if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
-                for e in std::fs::read_dir(&bin).at(&bin)?.flatten() {
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    if n.ends_with(".dll") && packages::FFMPEG_LIBS.iter().any(|lib| n.starts_with(&format!("{lib}-")))
-                    {
-                        std::fs::copy(e.path(), l.out.join(&n)).at(l.out.join(&n))?;
-                    }
-                }
-            }
+            ffmpeg_dlls_into(p, &l.out)?;
             // (SDL2.dll is sdl2-compat over SDL3, the controllers' library: host/pad_sdl.c. The builder's sdl tool, else
             // the tree's third_party/sdl2)
             let sdl = s.sdl_dir.clone().unwrap_or_else(|| o.root.join("third_party/sdl2"));
@@ -1349,6 +1367,81 @@ fn icd_manifest(lib: &str, portability: bool) -> String {
         "{{\n  \"file_format_version\": \"1.0.1\",\n  \"ICD\": {{\n    \"library_path\": \"./{lib}\",\n    \
          \"api_version\": \"1.3.0\",\n    \"is_portability_driver\": {portability}\n  }}\n}}\n"
     )
+}
+
+/// The Windows host's system libraries, on the game's link and the shader preparation's driver's. (setupapi:
+/// host/hos_sdl.c's pads' containers; winusb and hid: build_core's Switch 2 Pro driver, in the builder's pads: the game
+/// links build_core, whose objects name WinUSB's and HID's calls)
+const WINDOWS_HOST_LIBS: [&str; 11] = [
+    "-lwinhttp",
+    "-luser32",
+    "-lwinmm",
+    "-ladvapi32",
+    "-lole32",
+    "-lshell32",
+    "-lgdi32",
+    "-ldbghelp",
+    "-lsetupapi",
+    "-lwinusb",
+    "-lhid",
+];
+
+/// The Windows game's executable link at `exe`, its lld's threads and Tracy's parts aside: the objects in `rsp`, the
+/// game's Rust (`rust`), the host's system libraries, the game's resources ([`exe_resources`]: its manifest, whose
+/// segment heap the shader preparation's worker count reads, and its name and icons), FFmpeg and dav1d, and
+/// llvm-mingw's C++ runtime. One command for the game ([`links`], with its `map`) and the shader preparation's driver
+/// ([`link_prepare`]), so the driver is the same program as the game but the lifted code.
+#[allow(clippy::too_many_arguments)]
+fn windows_exe_link(
+    o: &Options,
+    tc: &toolchain::Toolchain,
+    l: &Layout,
+    p: &plan::Plan,
+    exe: &Path,
+    rsp: &Path,
+    rust: &[String],
+    map: bool,
+) -> Result<Vec<String>> {
+    let mut cmd = vec![tc.cc.display().to_string()];
+    cmd.extend(tc.native_target.iter().cloned());
+    cmd.extend(tc.native_link.iter().cloned());
+    cmd.extend(["-o".into(), exe.display().to_string()]);
+    if map {
+        cmd.extend(tc.linker(&[format!("/map:{}", exe.with_extension("map").display())]));
+    }
+    cmd.extend([tc.link_opt("/stack:8388608"), format!("@{}", rsp.display())]);
+    cmd.extend(rust.iter().cloned());
+    cmd.extend(WINDOWS_HOST_LIBS.map(String::from));
+    cmd.extend(exe_resources(o, l)?.iter().map(|p| p.display().to_string()));
+    if o.settings.release {
+        // (no console window)
+        cmd.extend([tc.link_opt("/subsystem:windows"), tc.link_opt("/entry:mainCRTStartup")]);
+    }
+    if let Some(ff) = &p.ffmpeg_windows {
+        cmd.extend(packages::ffmpeg_windows_libs(ff).iter().map(|p| p.display().to_string()));
+        cmd.extend(["-lbcrypt", "-lmfplat", "-lmfuuid", "-lstrmiids", "-lole32"].map(String::from));
+    }
+    if let Some(d) = &p.dav1d {
+        cmd.push(d.join("lib/libdav1d.a").display().to_string());
+    }
+    if tc.mingw.is_some() {
+        cmd.extend(["-lc++".into(), "-lunwind".into()]); // (llvm-mingw: the C++ parts' runtime, linked in)
+    }
+    Ok(cmd)
+}
+
+/// A shared FFmpeg's DLLs copied into folder `to` (beside the game, or the shader preparation's driver), which the
+/// executable imports; the static one (tools.lock's) has none.
+fn ffmpeg_dlls_into(p: &plan::Plan, to: &Path) -> Result<()> {
+    if let Some(bin) = p.ffmpeg_windows.as_ref().map(|f| f.join("bin")).filter(|b| b.is_dir()) {
+        for e in std::fs::read_dir(&bin).at(&bin)?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n.ends_with(".dll") && packages::FFMPEG_LIBS.iter().any(|lib| n.starts_with(&format!("{lib}-"))) {
+                std::fs::copy(e.path(), to.join(&n)).at(to.join(&n))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The file calls the confined game's file layer wraps (host/hos_file_linux.c), at the executable's link and the
@@ -1739,11 +1832,14 @@ fn stand_ins_c(names: &[String]) -> String {
 
 /// The shader preparation's driver, linked: the game's executable without the lifted game ([`in_prepare`]), so
 /// `--prepare-shaders` runs the game's own code for it (it returns before the image and the OS layer) while the
-/// game's units still compile. Named as the game is, in a folder of its own (`prepare/longshot-game`): NVIDIA's driver files
-/// its shader cache by the program's file name (host/hos_main.c driver_cache_folder), so play finds what it made. The
-/// game's Rust is linked in as the game's link has it ([`rust_link`]); the lifted game's symbols the host still names
-/// (its table, its boot) are stand-ins ([`stand_ins_c`]). Linux only for now (`None` elsewhere, and when it does not
-/// link, said in the log: the preparation then runs after the finish).
+/// game's units still compile. Named as the game is, in a folder of its own (`prepare/longshot-game`, on Windows
+/// `prepare/longshot-game.exe`): NVIDIA's Linux driver files its shader cache by the program's file name
+/// (host/hos_main.c driver_cache_folder), so play finds what it made (Windows' drivers: not measured yet). The game's
+/// Rust is linked in as the game's link has it ([`rust_link`]); the lifted game's symbols the host still names (its
+/// table, its boot) are stand-ins ([`stand_ins_c`]). On Windows it is the game's own link ([`windows_exe_link`]: its
+/// manifest, whose segment heap gives the preparation its workers, its resources, the same libraries), and a shared
+/// FFmpeg's DLLs, which it imports, are put beside it. `None` on macOS, with Tracy (its client is the game's), and when it does not link (said in the log: the
+/// preparation then runs after the finish).
 #[allow(clippy::too_many_arguments)]
 pub fn link_prepare(
     o: &Options,
@@ -1755,13 +1851,13 @@ pub fn link_prepare(
     jobs: usize,
     rust: &RustLink,
 ) -> Result<Option<PathBuf>> {
-    if tc.windows || tc.macos || !p.link_game || o.settings.tracy {
+    if tc.macos || !p.link_game || o.settings.tracy {
         return Ok(None);
     }
     let log = |t: &str| r.log(t);
     let dir = l.out.join("prepare");
     std::fs::create_dir_all(&dir).at(&dir)?;
-    let exe = dir.join(game_exe_name(true));
+    let exe = dir.join(game_exe_name(!tc.windows));
     let rsp = dir.join("objs.rsp");
     let objs: Vec<PathBuf> = p.units.iter().filter(|u| in_prepare(u)).map(|u| u.object.clone()).collect();
     let (stand_c, stand_o) = (dir.join("lifted_stand_ins.c"), dir.join("lifted_stand_ins.o"));
@@ -1774,6 +1870,13 @@ pub fn link_prepare(
             all.push(stand_o.clone());
         }
         link::response_file(&rsp, &all)?;
+        if tc.windows {
+            // (/errorlimit:0: every undefined name said, not lld's first 20, so one more link has them all)
+            let mut cmd = windows_exe_link(o, tc, l, p, &exe, &rsp, &rust, false)?;
+            cmd.push(tc.link_opt("/errorlimit:0"));
+            cmd.extend(tc.linker(&[format!("/threads:{jobs}")]));
+            return Ok(cmd);
+        }
         Ok(prepare_link_command(tc, p, &exe, &rsp, &rust, jobs))
     };
     let t = Instant::now();
@@ -1816,6 +1919,9 @@ pub fn link_prepare(
     }
     if !res.skipped {
         r.log(format!("linked {} ({:.1}s)", exe.display(), compile::since(t)));
+    }
+    if tc.windows {
+        ffmpeg_dlls_into(p, &dir)?;
     }
     Ok(Some(exe))
 }

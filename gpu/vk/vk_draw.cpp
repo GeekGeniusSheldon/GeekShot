@@ -2484,6 +2484,12 @@ VkResult guarded_compute(VkPipelineCache cache, const VkComputePipelineCreateInf
 VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, int part = -1,
                           bool* cold = nullptr);
 void census_fan_made(VkPipeline pl, VkPrimitiveTopology topo);   // (FanKey's census: a whole graphics pipeline built, below)
+/// (longshot) What this thread's last build_graphics came to: the driver's VkResult, VK_ERROR_UNKNOWN for a build refused before
+/// the driver (targets out of range, the program faulted on), VK_ERROR_OUT_OF_HOST_MEMORY for one whose modules were let go for
+/// memory. The preparation's warm reads it to tell a passing failure from a permanent one (warm_bounded.h failure_passes)
+thread_local VkResult build_graphics_result = VK_SUCCESS;
+static_assert(warm_bounded::kOutOfHostMemory == VK_ERROR_OUT_OF_HOST_MEMORY && warm_bounded::kOutOfDeviceMemory == VK_ERROR_OUT_OF_DEVICE_MEMORY &&
+              warm_bounded::kDeviceLost == VK_ERROR_DEVICE_LOST && warm_bounded::kCompileRequired == VK_PIPELINE_COMPILE_REQUIRED);
 bool gpl_libs_cached() {
     static const bool on = !env_on("RX_VK_GPL_NO_CACHE");
     return on;
@@ -2646,6 +2652,17 @@ uint64_t journal_program(const VkGraphicsPipelineCreateInfo* ci) {
     return 0;
 }
 uint64_t journal_program(const VkComputePipelineCreateInfo* ci) { return journal_wanted() ? journal_module_of(ci->stage.module) : 0; }
+/// (--prepare-skip) How many programs this preparation left out that play still hands to the driver: those the supervisor
+/// gave up waiting for (left out "for this preparation only", supervisor.rs), and a crash's that longshot_driver_faults.txt
+/// could not take. A crash's that it took is kept out of the driver in play too (fault_quarantine). Their notes were walked
+/// by the warm, not built (warm_bounded.h leaves_marker)
+size_t journal_left_out_for_now() {
+    if (!journal_wanted()) return 0;
+    size_t n = 0;
+    for (const uint64_t k : journal().asked.skip)
+        if (!driver_faults_on() || !fault_quarantine().contains(k)) n++;
+    return n;
+}
 /// One driver call of the preparation, from before it to after it. skip: the supervisor named its program (--prepare-skip):
 /// the caller answers kPrepareSkip without entering the driver
 struct JournalEntry {
@@ -3077,11 +3094,27 @@ std::string pipe_notes_path() { return cache_path("longshot_pipelines.bin"); }
 /// (its stamp, note count and compute coverage). RX_VK_LOAD=create loads pipelines from the caches alone, and only once this says they are there.
 /// What adds notes without building them (state_list_prepare) removes it; a note play adds was built by play, into its cache
 std::string precompile_built_path() { return pipe_notes_path() + ".built"; }
-void precompile_built_write(size_t notes, uint64_t compute_coverage) {
-    // (not by a --prepare-shaders run: on NVIDIA the pipeline cache that process writes does not answer the play process
-    // ("kept 0 of 32"), so the first play after a preparation found none of the noted pipelines in a cache and compiled them
-    // in play with draws left out. Left unwritten, the first play start builds them itself, and its cache does answer)
-    if (env_on("LONGSHOT_PREPARE_ONLY")) return;
+/// prepared: the preparation's own warm, which got to its end and saved the cache (precompile_warm, warm_bounded.h
+/// leaves_marker). No other writer leaves it in a --prepare-shaders run: not the warm that gave up after two starts that
+/// crashed in it (a record that says only "don't build these again"), nor RX_VK_LOAD=start's precompile. Its record is the
+/// whole one, kBuiltWhole and warm_bounded::kByPreparation with it, put in place at once: a record cut short is never taken
+/// for a play process's
+void precompile_built_write(size_t notes, uint64_t compute_coverage, bool prepared = false) {
+    if (env_on("LONGSHOT_PREPARE_ONLY") && !prepared) return;
+    if (prepared) {
+        const std::string path = precompile_built_path(), part = path + ".part";
+        const uint64_t rec[warm_bounded::kPreparedWords] = {program_cache_stamp(), (uint64_t)notes, compute_coverage,
+                                                            pcache_stamp::kBuiltWhole, warm_bounded::kByPreparation};
+        bool ok = false;
+        if (FILE* f = fopen(part.c_str(), "wb")) {
+            ok = fwrite(rec, sizeof rec, 1, f) == 1;
+            ok = fclose(f) == 0 && ok;
+        }
+        std::error_code ec;
+        if (ok) std::filesystem::rename(part, path, ec);
+        if (!ok || ec) remove(part.c_str()), remove(path.c_str());
+        return;
+    }
     if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) {
         const uint64_t rec[] = {program_cache_stamp(), (uint64_t)notes, compute_coverage};
         fwrite(rec, sizeof rec, 1, f);
@@ -3089,7 +3122,8 @@ void precompile_built_write(size_t notes, uint64_t compute_coverage) {
     }
 }
 /// The record just written also says the cache's file holds what it counts (pcache_stamp::kBuiltWhole), so that its size can be the
-/// carry's base. Not said by a start that gave up on building them, nor before the file was written
+/// carry's base. Not said by a start that gave up on building them, nor before the file was written. (A preparation's record
+/// has it already: precompile_built_write)
 void precompile_built_whole() {
     if (env_on("LONGSHOT_PREPARE_ONLY")) return;
     const std::string path = precompile_built_path();
@@ -3100,6 +3134,16 @@ void precompile_built_whole() {
         fwrite(&whole, sizeof whole, 1, f);
         fclose(f);
     }
+}
+/// Whether the marker there is a preparation's record (warm_bounded::by_preparation): made in another process, which may have
+/// had other driver cache folders or keys than this one (notes_lost_by_driver)
+bool precompile_marker_by_preparation() {
+    uint64_t rec[warm_bounded::kPreparedWords + 1]{};   // (one more: a longer record is no preparation's)
+    FILE* f = fopen(precompile_built_path().c_str(), "rb");
+    if (!f) return false;
+    const size_t n = fread(rec, sizeof *rec, warm_bounded::kPreparedWords + 1, f);
+    fclose(f);
+    return warm_bounded::by_preparation(rec, n, pcache_stamp::kBuiltWhole);
 }
 /// The notes of this build (longshot_pipelines.bin), each pipeline once
 /// (longshot) Targets a pipeline can be made with: at most 8 colour targets, a sample count Vulkan has, a topology it has.
@@ -4616,7 +4660,9 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
 #ifdef TRACY_ENABLE
     HT_SCOPE("build_graphics (pipeline)");
 #endif
-    if (at.n < 0 || at.n > 8 || program_modules_dropped(p)) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    build_graphics_result = VK_ERROR_UNKNOWN;   // (a return before the driver's answer: refused here)
+    if (at.n < 0 || at.n > 8) return VK_NULL_HANDLE;   // (longshot: at most 8 colour targets)
+    if (program_modules_dropped(p)) return build_graphics_result = VK_ERROR_OUT_OF_HOST_MEMORY, VK_NULL_HANDLE;
     const Shader::Info& vs = *vertex_info(p);
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<VkPipelineShaderStageCreateInfo> stages;
@@ -4863,6 +4909,7 @@ VkPipeline build_graphics(const Program& p, const NvnState& s, const Targets& at
         if (r == VK_SUCCESS)
             logf("vk: graphics pipeline for %016llx recovered with optimization disabled", (unsigned long long)p.key);
     }
+    build_graphics_result = r;
     if (gated && fault_quarantine().end(p.key, r == kDriverFault)) {
         logf("vk: the driver faulted building a pipeline of %016llx: that program is not asked of it again (%s)",
              (unsigned long long)p.key, driver_faults_path().c_str());
@@ -17708,9 +17755,15 @@ bool prepare_run(void (*progress)(size_t done, size_t total), bool background, b
     // (in play: a quarter of the CPUs, two to four, the game's own threads before them)
     // (device_policy.h program_workers_in_play; and never more than the process may use now)
     const unsigned workers = background ? std::min(dev.policy.program_workers_in_play, cpus) : prepare_cpus();
-    if (!background)
-        logf("vk: preparation: %u workers for the shader programs (%u CPUs usable; %s)", workers, cpus,
-             segment_heap() ? "the segment heap: as many as the free memory allows" : "half the CPUs");
+    if (!background) {
+        char room[64] = "";   // (beside the builder's compile: the room its memory gate holds, which the count keeps to)
+        const uint64_t held = prepare_reserved_mb();
+        if (held) snprintf(room, sizeof room, ", %llu MB held by the builder", (unsigned long long)held);
+        logf("vk: preparation: %u workers for the shader programs (%u CPUs usable%s; %s)", workers, cpus, room,
+             !segment_heap() ? "half the CPUs"
+             : held          ? "the segment heap: as many as the free memory and that room allow"
+                             : "the segment heap: as many as the free memory allows");
+    }
     for (unsigned i = 0; i < workers; i++) threads.emplace_back(worker);
     while (done.load() < total && !prepare_stopped()) {
         prepare_programs_done().total.store(programs), prepare_programs_done().done.store(steps.finished.load());
@@ -17880,7 +17933,8 @@ std::vector<NoteRef> start_note_refs(bool take) {
     return std::move(k.refs);
 }
 
-/// (longshot, RX_VK_LOAD=create) The first start after a preparation: every noted pipeline built into the pipeline cache and let
+/// (longshot, RX_VK_LOAD=create) The first start after a preparation that left no marker, a start whose caches lost what the
+/// marker said (precompile_run), and the preparation's own process: every noted pipeline built into the pipeline cache and let
 /// go, so that the loads at the programs' create calls find each one there and never meet a pipeline the prepare should have
 /// compiled. The precompile does the same by keeping them all ready, which is the memory RX_VK_LOAD=create is there to save
 /// and more than a 16 GB PC has (its precompile was killed at 23,407 of 35,870 pipelines under a 12 GB cap). Here each
@@ -17933,6 +17987,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         program_cache_add_fallback_keys(computes);
     const size_t all_n = total + computes.size();
     std::atomic<size_t> done{0}, built{0}, failed{0}, no_program{0};
+    std::atomic<size_t> passing{0};   // (of failed and computes_failed: those another try may make, warm_bounded.h failure_passes)
     const std::string notes_path = pipe_notes_path();
     auto log_at = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     std::chrono::steady_clock::time_point save_at{};   // (warm_save_tick: the cache written as it goes)
@@ -17954,6 +18009,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
                 const VkPipeline made = build_graphics(p, note->s, note_targets(*note), (VkPrimitiveTopology)note->topo);
                 if (made) vkDestroyPipeline(dev.device, made, nullptr);   // (it is in the cache now: that is all it was built for)
                 (made ? built : failed)++;
+                if (!made && warm_bounded::failure_passes(build_graphics_result)) passing++;
             }
         });
         no_program += list.size() - std::min(found, list.size());
@@ -17992,11 +18048,13 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
             VkComputePipelineCreateInfo ci = compute_pipeline_info(p, true);   // (as a dispatch and a load ask for it)
             precompile_compute_quick(ci);
             VkPipeline made = VK_NULL_HANDLE;
-            if (cached_compute(&ci, &made) == VK_SUCCESS && made) {
+            const VkResult r = cached_compute(&ci, &made);
+            if (r == VK_SUCCESS && made) {
                 vkDestroyPipeline(dev.device, made, nullptr);
                 computes_built++;
             } else {
                 computes_failed++;
+                if (warm_bounded::failure_passes(r)) passing++;
             }
         });
         computes_done++;
@@ -18010,6 +18068,7 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
              mesh_stages.load(), computes.size() - ordinary, mesh_failed.load());
     const bool all = done == total && computes_done == computes.size();
     static const bool prepare_only = env_on("LONGSHOT_PREPARE_ONLY");   // (a --prepare-shaders run: vk_main.cpp)
+    static const bool prepare_leaves = env_on_or("RX_VK_PREPARE_LEAVES_MARKER", 1);   // (warm_bounded.h leaves_marker)
     if (all && !prepare_stopped()) {
         // (the whole cache written, a GB and more, with every pipeline counted: the start-up screen says so, not "a few seconds
         // left")
@@ -18019,10 +18078,21 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
         prepare_saving_now.store(false, std::memory_order_relaxed);
         logf("vk: precompile: the pipeline cache %s, in %.0f ms", precompile_save::said(pcache_save_outcome).c_str(),
              std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count());
-        // (not by the preparation's own process: warm_bounded.h leaves_marker)
-        if (warm_bounded::leaves_marker(prepare_only, all, prepare_stopped())) precompile_built_write(total, compute_warm_plan().coverage());
-        if (warm_bounded::leaves_marker(prepare_only, all, prepare_stopped()) && precompile_save::in_file(pcache_save_outcome))
-            precompile_built_whole();
+        // (by the preparation's own process too, once its cache is in the file: warm_bounded.h leaves_marker)
+        const bool saved = precompile_save::in_file(pcache_save_outcome);
+        const size_t left_out = prepare_only ? journal_left_out_for_now() : 0;
+        if (left_out)
+            logf("vk: precompile: %zu programs were left out of this preparation alone (--prepare-skip: the driver did not return "
+                 "from them), and play still compiles them: no marker, the first start of the game builds the notes again",
+                 left_out);
+        if (prepare_only && passing)
+            logf("vk: precompile: %zu pipelines not made for a passing reason (memory short, the device lost, a compiler busy), "
+                 "which play would make: no marker, the first start of the game builds the notes again", passing.load());
+        const bool owed = left_out != 0 || passing != 0;
+        if (warm_bounded::leaves_marker(prepare_only, prepare_leaves, all, prepare_stopped(), saved, owed)) {
+            precompile_built_write(total, compute_warm_plan().coverage(), prepare_only);
+            if (saved && !prepare_only) precompile_built_whole();
+        }
         driver_env_note();
         crash_markers::end(warming);
     }
@@ -18033,8 +18103,12 @@ void precompile_warm(void (*progress)(size_t done, size_t total)) {
          std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(),
          std::chrono::duration<double>(std::chrono::steady_clock::now() - c0).count(), start_note_refs_kept.walks,
          !all || prepare_stopped() ? "; stopped before the end: the next start goes on"
-         : prepare_only ? "; the preparation's own process: the first start of the game builds them again, from the driver's "
-                          "cache, into the cache it then loads from" : "");
+         : prepare_only && !precompile_marker_by_preparation()
+             ? "; the preparation's own process, which left no marker (RX_VK_PREPARE_LEAVES_MARKER=0, the cache not in its file, "
+               "programs left out, or pipelines not made for a passing reason): the first start of the game builds them again, from the driver's cache, into the cache it "
+               "then loads from"
+         : prepare_only ? "; the preparation's own process left the marker: the first start of the game asks a sample of the "
+                          "caches and builds the noted pipelines again only if they lost them" : "");
 }
 
 /// (longshot, RX_VK_LOAD=create) The start with nothing kept ready by a list: each note is only found, by its place in the file,
@@ -18224,14 +18298,25 @@ void precompile_at_create(void (*progress)(size_t done, size_t total)) {
 /// Intel's drivers keep the pipelines in ours itself. Asked of the driver alone an RX 580 (AMD 25.8.1, 26.11.2) answered 0 of 60
 /// at every start, a run after a clean close included, and each start ran the warm pass again for 70-90 s, which found every
 /// noted pipeline in our cache and compiled none ("not written: nothing new since it was read"); a Radeon 780M, an RX 7600 and
-/// an Arc B580 the same
-bool notes_lost_by_driver() {
-    if (!dev.vk13.pipelineCreationCacheControl) return false;
+/// an Arc B580 the same.
+/// prepared: the marker is a preparation's (precompile_marker_by_preparation), made in another process, whose driver cache
+/// folders or keys may not be this one's (Steam's MESA_SHADER_CACHE_DIR, the Steam Deck's Game Mode, Windows' sandbox). A
+/// sample that cannot be asked (no pipelineCreationCacheControl, fewer notes than the sample, the notes' file not opened, or
+/// fewer than a third of it asked) counts as lost for such a marker, and the warm rewrites it as this process's. A play
+/// process's marker is trusted then, as before: it was made by a start like this one
+bool notes_lost_by_driver(bool prepared) {
+    const auto unasked = [prepared](const char* why) {
+        if (prepared)
+            logf("vk: the noted pipelines could not be asked of the caches (%s), and the marker is the shader preparation's, made in "
+                 "another process: they are built again before the title", why);
+        return prepared;
+    };
+    if (!dev.vk13.pipelineCreationCacheControl) return unasked("no pipelineCreationCacheControl");
     constexpr size_t kSample = 48;
     const std::vector<NoteRef> refs = start_note_refs(false);
-    if (refs.size() < kSample) return false;
+    if (refs.size() < kSample) return unasked("fewer notes than the sample");
     FILE* f = fopen(pipe_notes_path().c_str(), "rb");
-    if (!f) return false;
+    if (!f) return unasked("the notes' file did not open");
     const auto t0 = std::chrono::steady_clock::now();
     // (the thread's asking and the file put back and let go however this ends: a throw from a borrow or a build would otherwise
     // leave the thread asking without building from then on)
@@ -18261,11 +18346,14 @@ bool notes_lost_by_driver() {
             else if (cold) asked++, cold_n++;
         });
     }
-    const bool lost = asked >= kSample / 3 && cold_n * 2 > asked;
+    const bool few = asked < kSample / 3;
+    const bool lost = few ? prepared : cold_n * 2 > asked;
     logf("vk: the driver's shader cache has %zu of %zu noted pipelines asked (a sample, in %.0f ms)%s", asked - cold_n, asked,
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-         lost ? ": it lost them (a driver update, or evicted): they are built again before the title"
-              : "");
+         !lost ? ""
+         : few ? ": too few to judge the shader preparation's marker by, made in another process: they are built again before "
+                 "the title"
+               : ": it lost them (a driver update, or evicted): they are built again before the title");
     return lost;
 }
 
@@ -18284,15 +18372,16 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
     texture_pipelines_warm();
     programs_start_measure(true);   // (start: what its loads take, from here to pipeline_cache_play)
     // (longshot, RX_VK_LOAD=create: only once every note has been built into the pipeline cache, so that a load from the
-    // caches alone never meets a pipeline the prepare should have compiled. The first start after a preparation builds them
-    // there and lets each go, precompile_warm: before the game, and never more of them alive than workers)
+    // caches alone never meets a pipeline the prepare should have compiled. The preparation builds them there and lets each go,
+    // precompile_warm, and so does a start the marker does not cover: before the game, and never more of them alive than workers)
     if (programs_load_at_create()) {
         // (the pipeline cache's files dropped at this start, pcache_drop_stale, or its file refused as another driver's,
         // pcache_init: what the marker says is in them is gone. The file read first, so the marker is judged on what it holds)
         pcache_init();
         if (pcache_drop_stale() || pcache_file_rejected || pcache_files_unused()) remove(precompile_built_path().c_str());
-        // (and where the driver's own cache lost what the marker says was built: notes_lost_by_driver)
-        if (precompile_covers_notes() && !env_on("LONGSHOT_PREPARE_ONLY") && notes_lost_by_driver())
+        // (and where the driver's own cache lost what the marker says was built, or could not be asked for a preparation's
+        // marker: notes_lost_by_driver)
+        if (precompile_covers_notes() && !env_on("LONGSHOT_PREPARE_ONLY") && notes_lost_by_driver(precompile_marker_by_preparation()))
             remove(precompile_built_path().c_str());
         // (a first start's two passes on the bar as one count: start_steps. The second's steps counted before the warm, which only
         // borrows the programs; a --prepare-shaders run has no second pass, and its warm ends the bar)
@@ -18300,15 +18389,18 @@ void precompile_run(void (*progress)(size_t done, size_t total)) {
         const bool then = warms && !env_on("LONGSHOT_PREPARE_ONLY");
         start_steps::begin(progress, then, then ? program_cache_fallback_steps() : 0);
         if (warms) precompile_warm(progress ? start_steps::warm : nullptr);
-        if (precompile_covers_notes()) {
+        // (the preparation's own process ends with its warm, which may have left the marker: it plays nothing to load at create
+        // calls for. One that found a marker already there and did not warm goes on as before)
+        if (precompile_covers_notes() && !(warms && env_on("LONGSHOT_PREPARE_ONLY"))) {
             if (!env_on("LONGSHOT_PREPARE_ONLY")) pipelines_drawn_open();   // (for play's draws, off the recording thread)
             precompile_at_create(progress ? start_steps::create : nullptr);
             return start_steps::end();
         }
         // (no load at create this start: what start_note_refs kept for it is let go here, as each walk's were before)
         start_note_refs_kept = StartNoteRefs{};
-        // (the window was closed in it; or this is the preparation's own process, which leaves no marker: its warm filled
-        // the driver's cache, the first start of the game warms again and loads at create calls from then on)
+        // (the window was closed in it; or this is the preparation's own process: its warm filled the caches and left the marker
+        // (warm_bounded.h leaves_marker), and the first start of the game asks a sample of them and loads at create calls; with
+        // none left (RX_VK_PREPARE_LEAVES_MARKER=0, the cache not saved, programs left out) that start warms again)
         if (prepare_stopped() || env_on("LONGSHOT_PREPARE_ONLY")) return;
     }
     const auto t0 = std::chrono::steady_clock::now();

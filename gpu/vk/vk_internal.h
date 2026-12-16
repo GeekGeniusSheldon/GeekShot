@@ -985,8 +985,11 @@ unsigned usable_cores();   // vk_progcache.cpp
 /// below normal priority), and never more than usable_cpus: on 12 of 24 CPUs, 6 workers made the translation 40% slower than 12
 unsigned half_cpus();   // vk_progcache.cpp
 /// (longshot) The workers of the preparation's first part (prepare_run): half_cpus, or with the segment heap every usable CPU as far
-/// as the free memory allows (gpu/vk/prepare_workers.h, where the measurements are)
+/// as the free memory allows, and beside the builder's compile its room (gpu/vk/prepare_workers.h, where the measurements are)
 unsigned prepare_cpus();   // vk_progcache.cpp
+/// (longshot) The room the builder's memory gate holds for a --prepare-shaders run beside its compile, in MB (LONGSHOT_PREPARE_MB,
+/// build-driver shaders.rs prepare_need_mb); 0: none (after the build, a run of its own, or a start that goes on to play)
+uint64_t prepare_reserved_mb();   // vk_progcache.cpp
 bool segment_heap();       // vk_progcache.cpp (the process heap is the segment heap: builder/crates/build-compile/src/generated/res.rs)
 /// (longshot) The driver's shader cache folders' size, logged with when: at the start, after the prediction
 void driver_cache_log(const char* when);   // vk_draw.cpp

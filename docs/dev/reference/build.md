@@ -1222,10 +1222,15 @@ A vendor DLL in the game folder that is not the pinned one (the player's own, ne
 - **What a running compiler holds** is the resident memory of the compiler and all its descendants. A compiler that
   has ended counts 0, and so does a counter that can't be read.
 - The free memory is read again every second, so a program opened during a build makes later compiles wait.
-- **One gate for the build**: the shader preparation that runs beside the compile on a first build (9.5 GB, or
+- **One gate for the build**: the shader preparation that runs beside the compile on a first build (9.5 GB; on Linux
   `LONGSHOT_MEM_LIMIT_GB` when that is less) waits in the same gate until it fits beside the compilers running, or none
   is in. It counts in the room like a compiler but not toward the compilers that always run, so the compile goes on
-  while it runs.
+  while it runs. The game is told the room it was let in for (`LONGSHOT_PREPARE_MB`). On Windows its need is 9.5 GB
+  and 768 MB for each worker past half the CPUs, never cut to the limit, and it goes in only when that fits with 1 GB
+  more for each of the compilers that always run (up to 4, which come in beside it whatever is left; 1 GB is a C++
+  unit's estimate, `compile::CXX_MB`), never for the gate being empty: its translation takes a worker past half the
+  CPUs only as that room allows ([the run](shader-preparation.md#the-run)). A PC without that room before the shader
+  step (16 GB, or a lower limit) prepares after the finish instead, and none is let in once that step has come.
 
 The scheduler starts the costliest units first; when the first waiting one does not fit, the next that does starts
 instead, so the CPUs stay busy while a big one waits for room.

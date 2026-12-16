@@ -20,6 +20,34 @@ starts the Vulkan renderer with no window and no game, does what a first start d
    pipeline cache and let go.
 4. The pipeline cache written out.
 
+**Workers** (`gpu/vk/prepare_workers.h`, `vk_progcache.cpp` `prepare_cpus`): step 1's translation runs on half the
+CPUs. On Windows with the segment heap (the game's manifest asks for it) it takes one worker more for each 768 MB of
+free physical memory past 4 GB, up to every usable CPU (32 at most). The state list and the stage libraries keep half
+the CPUs, step 3 up to 16 threads, and on Linux step 1 keeps half the CPUs too. Beside the compile, the builder also
+sets `LONGSHOT_PREPARE_MB`, the room its memory gate holds (`shaders.rs` `prepare_need_mb`). The memory free is no
+guide there, because the compilers the gate let in grow into it, so each worker past half must fit in that room past
+9,500 MB as well. The builder holds 768 MB more for each CPU past half on Windows, so the count is the one after the
+build; on Linux under `LONGSHOT_MEM_LIMIT_GB` the room is no more than that limit (on Windows one that does not fit
+in it whole prepares after the build). The first line of step 1 gives the count:
+`vk: preparation: <n> workers for the shader programs (<n> CPUs usable[, <n> MB held by the builder]; ...)`.
+
+When step 3 got to its end and step 4 put the cache in its file, the run leaves `longshot_pipelines.bin.built`, the
+marker that every noted pipeline is in the caches (`gpu/vk/warm_bounded.h` `leaves_marker`; its record says a
+preparation left it), and the game's first start builds none of them again. A start with the marker asks the caches for
+a sample of 48 noted pipelines first (`vk_draw.cpp` `notes_lost_by_driver`, log line `the driver's shader cache has <n>
+of <m> noted pipelines asked`), and builds them all again before the title when more than half of those asked are gone
+(a driver update, a cleared or other cache folder). For a preparation's marker it also builds them again when the
+sample cannot be asked: a driver without `pipelineCreationCacheControl`, fewer than 48 notes, or fewer than 16 of the
+sample asked. The warm then leaves the marker as the start's own. For the sample to find them on Linux, the builder gives
+the preparation the driver cache folders play gets (`build_core::driver_caches`: `~/.cache/longshot/nvidia`,
+`~/.cache/longshot/mesa`, unless the player named others; `shaders.rs` `game_env`); a start from Steam may still use
+Steam's. A run that was stopped, gave up on step 3 after two crashes in it, could not write the cache, left out a
+program the driver did not return from (below: left out of that preparation alone, so play still compiles it), or
+failed to make a pipeline for a passing reason (memory short, the device lost, a compiler busy: `warm_bounded.h`
+`failure_passes`) leaves no marker, and the first start builds the pipelines itself. A pipeline the driver rejects the
+same way every time, or a program it faulted on, does not hold the marker back: play meets it the same way. `RX_VK_PREPARE_LEAVES_MARKER=0` leaves none either (the
+kill switch).
+
 Its progress goes to the builder as `@@stage` and `@@progress` lines (the weighted bar), and its real counts beside them:
 `@@counts programs|predicted|noted <done> <total>` (the shader programs finished, not the bar's work, which counts a
 compute program's driver compiles at their cost; the predicted pipelines built; the noted pipelines built) and `@@phase

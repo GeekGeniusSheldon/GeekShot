@@ -1194,6 +1194,7 @@ fn on_panic(format: Format, logs: Vec<PathBuf>) {
                     Reporter::to(format, Box::new(tee)).send(event.clone());
                 }
             }
+            after::stop_before_exit();
             std::process::exit(if ended == Some(true) { 0 } else { 1 });
         }));
     });

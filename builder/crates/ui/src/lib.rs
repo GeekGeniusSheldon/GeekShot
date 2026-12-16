@@ -242,11 +242,24 @@ impl Default for Ui {
     }
 }
 
+/// What the program does before Cancel's default ends it ([`before_cancel_exit`]).
+static BEFORE_EXIT: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// `f` run by Cancel's default (the progress window's Cancel and close) once its windows are gone, before the process
+/// exits: an exit runs no destructor, so what a build cleans up on its way out (the builder's: the shader preparation
+/// beside the compile, its staging folder) is done here. Set once; a later call changes nothing.
+pub fn before_cancel_exit(f: fn()) {
+    let _ = BEFORE_EXIT.set(f);
+}
+
 /// Cancel's default, as Ctrl-C stops a build: the builder ends at once (its children with it: build_core's child.rs),
-/// exit status 130.
+/// exit status 130, once [`before_cancel_exit`]'s cleanup is done.
 fn cancel_as_ctrl_c() {
     // (its windows let go first when on their thread, as Ui::close does before an exit)
     WINDOWS.with(|w| drop(w.borrow_mut().take()));
+    if let Some(f) = BEFORE_EXIT.get() {
+        f();
+    }
     std::process::exit(130);
 }
 

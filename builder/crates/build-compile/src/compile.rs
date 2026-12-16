@@ -486,10 +486,15 @@ pub fn mem_need(u: &Unit, size: u64, measured: Option<u64>) -> u64 {
         Kind::LiftedIr => (400.0 + 16.0 * mb(size)) as u64,
         Kind::LiftedHotIr => (800.0 + 16.0 * mb(size)) as u64,
         Kind::LiftedColdIr => (300.0 + 8.0 * mb(size)) as u64,
-        _ if u.source.extension().is_some_and(|e| e == "cpp") => 1000,
+        _ if u.source.extension().is_some_and(|e| e == "cpp") => CXX_MB,
         _ => 400,
     }
 }
+
+/// [`mem_need`]'s estimate for a C++ unit, the largest it gives without a measure or the unit's size: what the shader
+/// preparation beside the compile keeps free for each compiler the gate's floor lets in whatever the room
+/// (build-driver's shaders.rs, Windows).
+pub const CXX_MB: u64 = 1000;
 
 /// A unit's expected compile time, in seconds: what it took last time, else the rates a first build on the
 /// development PC showed at 23 jobs (what orders a first build, longest first, so no long unit starts last): a lifted

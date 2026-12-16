@@ -214,3 +214,11 @@ parts = [{block = "static const Program* seed_variant_made("}, {block = "const P
 [start_create_branch]
 source = "gpu/vk/vk_draw.cpp"
 block = "if (programs_load_at_create()) {"
+
+[[start_create_branch.mutant]]
+name = "the preparation goes on to load at create calls after the warm that left its marker"
+replace = [["if (precompile_covers_notes() && !(warms && env_on(\"LONGSHOT_PREPARE_ONLY\"))) {", "if (precompile_covers_notes()) {"]]
+
+[[start_create_branch.mutant]]
+name = "a preparation that found the marker there skips the second pass"
+replace = [["if (precompile_covers_notes() && !(warms && env_on(\"LONGSHOT_PREPARE_ONLY\"))) {", "if (precompile_covers_notes() && !env_on(\"LONGSHOT_PREPARE_ONLY\")) {"]]

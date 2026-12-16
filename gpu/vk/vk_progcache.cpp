@@ -2094,13 +2094,17 @@ bool segment_heap() {
     return false;
 #endif
 }
+uint64_t prepare_reserved_mb() {
+    const char* e = env_on("LONGSHOT_PREPARE_ONLY") ? getenv("LONGSHOT_PREPARE_MB") : nullptr;
+    return e ? strtoull(e, nullptr, 10) : 0;
+}
 unsigned prepare_cpus() {
     uint64_t avail_mb = 0;
 #ifdef _WIN32
     MEMORYSTATUSEX m{sizeof m};
     if (GlobalMemoryStatusEx(&m)) avail_mb = m.ullAvailPhys >> 20;
 #endif
-    return prepare_workers::count(half_cpus(), usable_cpus(), avail_mb, segment_heap());
+    return prepare_workers::count(half_cpus(), usable_cpus(), avail_mb, segment_heap(), prepare_reserved_mb());
 }
 
 } // namespace mkwvk

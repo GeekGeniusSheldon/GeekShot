@@ -59,10 +59,11 @@ std::string predict_pending_path() { return pipe_notes_path() + ".predicting"; }
 std::string prepared_path() { return dir + "/longshot_prepared.bin"; }
 struct Plan { uint64_t coverage() const { return 1; } };
 Plan compute_warm_plan() { return {}; }
-void precompile_built_write(size_t n, uint64_t) {
+void precompile_built_write(size_t n, uint64_t, bool = false) {
   if (FILE* f = fopen(precompile_built_path().c_str(), "wb")) fprintf(f, "%u\n", (unsigned)n), fclose(f);
 }
 void precompile_built_whole() {}
+size_t journal_left_out_for_now() { return 0; }   // (vk_draw.cpp: the programs a preparation left out for itself alone)
 void pcache_init() {}
 void driver_env_note() {}   // (vk_draw.cpp: a completed build records its driver environment; nothing to record here)
 void pipeline_cache_save(bool) {}
@@ -94,8 +95,9 @@ void warm() {
 #include "cut/qnc_warm_head.inc"
   work();
   const bool all = !prepare_stopped();
-  static const bool prepare_only = false;
+  static const bool prepare_only = false, prepare_leaves = true;
   const size_t total = refs.size();
+  std::atomic<size_t> passing{0};   // (vk_draw.cpp: the pipelines not made for a passing reason)
 #include "cut/qnc_warm_tail.inc"
 }
 

@@ -118,23 +118,46 @@ flowchart TD
    path for the first preparation and `LONGSHOT_SHADER_STORE` to its current path. The old path need no longer exist.
    Once preparation succeeds, the builder remembers it. A completion record from an older builder applies only to its original game folder. The first
    matching preparation completed by this builder can then serve other instances. A new renderer binary or driver can require another pipeline pass even when translated shaders are available.
-   When the game folder's caches are made from nothing (a first build, or its caches deleted; Linux), the
-   preparation starts beside the compile instead (`shaders::Early`): the renderer's units and the preparation's
-   driver's go first, both are linked as soon as they are compiled, and once the finish's assets are made the driver
+   When the game folder's caches are made from nothing (a first build, or its caches deleted; Linux, and Windows for
+   a Windows game built there), the preparation starts beside the compile instead (`shaders::Early`): the renderer's
+   units and the preparation's driver's go first, both are linked as soon as they are compiled, and once the finish's assets are made the driver
    runs in `<work>/prepare/` (the assets, the renderer and the fetched files linked in) once the build's memory gate,
-   the compile's own, has room for it (9.5 GB, at most `LONGSHOT_MEM_LIMIT_GB`) beside the compilers running, or no
+   the compile's own, has room for it (9.5 GB, on Linux at most `LONGSHOT_MEM_LIMIT_GB`; the game is told it in
+   `LONGSHOT_PREPARE_MB`, and on Windows keeps its translation's workers to it, [the run](shader-preparation.md#the-run)) beside the compilers running, or no
    compiler is in it: one limit holds both, and the compile keeps its floor while the preparation runs. The driver is the game's executable without the lifted game (`build_compile::link_prepare`: the
    host, the game's Rust and the lift's runtime, the lifted game's few symbols the host names stood in for), named `longshot-game` as the
    game is, since NVIDIA's driver files its shader cache by the program's name; `--prepare-shaders` returns before the
-   image and the OS layer, so it runs the game's own code for this. Its lines wait until this step, so its progress
+   image and the OS layer, so it runs the game's own code for this. On Windows it is `longshot-game.exe`, linked by the
+   game's own link command (its manifest, whose segment heap gives the preparation its workers, and its resources),
+   with a shared FFmpeg's DLLs beside it; the renderer is copied into the staging folder, not linked (Windows refuses
+   to replace a file a program has loaded). There it goes into the gate only once its room fits with 1 GB more for
+   each compiler of Windows' floor (up to 4, let in beside it whatever they need), never because the gate is empty,
+   and its room is 9.5 GB and 768 MB for each worker past half the CPUs (`shaders::prepare_need_mb`,
+   gpu/vk/prepare_workers.h), never cut to `LONGSHOT_MEM_LIMIT_GB`: the game counts its workers once, from that room
+   and the memory free at its start, and one started with less would keep fewer for its whole run than after the
+   build. Its room not come before the shader step (a 16 GB PC, a lower limit), it gives way to the preparation there.
+   On Linux the gate holds the room to the limit, and the game is told the room it was let in for. Its lines wait until this step, so its progress
    never shows as the compile's; from the step on they are said as they come while the build waits for its end
    ([events](build-events.md)). A game folder built for a profile keeps its caches in the shared shader cache folder
-   ([where things are](build.md#where-things-are)): the early preparation writes there itself, and nothing moves.
-   Otherwise its `cache/` is moved into the game folder's at this step, each entry put beside its
+   ([where things are](build.md#where-things-are)): on Linux the early preparation writes there itself, and nothing
+   moves. Otherwise (always on Windows) its `cache/` is moved into that folder at this step, each entry put beside its
    place first (renamed, or copied when the work folder is on another drive) and only then swapped for the old one;
-   one that can't be moved leaves the preparation to run in the game folder now, as without it. A build that stops
-   before this step (an error in the compile or the finish) stops the preparation with it: its game killed, its
-   staging folder removed. `LONGSHOT_PREPARE_EARLY=0`: after the finish, as before.
+   one that can't be moved leaves the preparation to run in the game folder now, as without it, and so does a
+   staging folder that can't be made (an earlier one that can't be removed) or a driver that could not start or load
+   (not started, the loader's exit status: 127 on Linux, 0xC0000135 and the like on Windows). One that ran and failed
+   is "not prepared", as the preparation after the build would be, on Linux; on Windows, whose driver (the host's code
+   around its stand-ins) no Windows PC had run, it gives way too, but for no usable Vulkan (exit 3) and a run stuck for
+   minutes (silent, or the game's watchdog, exit 4), which end the same on another try. On Windows the early run's
+   driver faults list (`longshot_driver_faults.txt`, the programs never asked of that driver again) is its own: a copy
+   in the staging folder's caches, which start as the shader cache folder's, never moved out, so the game's and the
+   shared folder's lists never get what it attributes however the builder ends (a stand-in reached while a driver call
+   was open would be taken for that program's fault). A run that added any gives way: the preparation after the build,
+   with the game itself, decides. A build that stops before this step (an error in the compile or the finish) stops
+   the preparation with it: its game killed, its staging folder removed (on Windows tried again for two seconds while
+   a file in it is held); the progress window's Cancel and close and a panic, which exit at once, do the same first,
+   waiting 5 s at most (`shaders::stop_early_preparations`). A builder that ends however it ends takes the game with it
+   (build_core::child: on Windows its job object); a staging folder left by one stopped outright (Ctrl+C, a launcher's
+   stop, a kill) is removed at the next build's start. `LONGSHOT_PREPARE_EARLY=0`: after the finish, as before.
 
 A build stopped in the swap itself (the PC lost power: the swap takes milliseconds) can leave some files of each
 build, a `<name>.old` whose `<name>` is missing, or a `<name>.new` never swapped in. The next build's finish first
@@ -835,13 +858,12 @@ made from the game: no instruction words of it, no addresses beyond what a
 
 ## Still to come
 
-- A driver shader cache folder of Longshot's own (`__GL_SHADER_DISK_CACHE_PATH`, `MESA_SHADER_CACHE_DIR`, set by the
-  game when no one else did), shared by the preparation and play: not done, since on Linux NVIDIA files its cache by
-  the program's name (both are `longshot-game`) and play was measured to find all 38,021 pipelines the preparation built
-  (3.9 s to load them, against 188 s to build them); it would cost every player one rebuild. Only if Mesa (RADV) is
-  measured to miss what the preparation made. The preparation's `.built` marker likewise waits for RADV's first-play
-  numbers.
-- The early preparation on Windows (its driver linked with lld-link's stand-ins).
+- The first start after a preparation measured on Mesa (RADV): the preparation and play share Longshot's own driver
+  cache folders (`build_core::driver_caches`), and that start trusts the preparation's `.built` marker after a sample
+  of the caches ([shader preparation](shader-preparation.md#the-run)).
+- The early preparation on Windows is built but not yet run on a Windows PC: whether NVIDIA's and AMD's Windows
+  drivers file their own shader caches by the program's path (the staging folder's, not the game folder's) is not
+  known, so whether play finds what it made in them, besides Longshot's own pipeline cache, waits for that run.
 - The build tools' compiler built from the pinned LLVM source with only the targets the build needs, about half the
   size of LLVM's release trimmed ([releases](releases.md#toolslock)).
 - Guest registers passed between functions in machine registers was tried (direct calls into `preserve_none`

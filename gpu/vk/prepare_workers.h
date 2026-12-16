@@ -10,6 +10,12 @@
 // the free memory allows: each worker more held 0.4-0.5 GB more at the peak (6 more: 8.9 -> 11.3 GB private on one build,
 // 9.0 -> 12.1 GB on another), and a worker is added only for each kPerWorkerMB free past kReserveMB. Without it (Linux, a
 // Windows before 10 2004 that ignores the manifest, a build without it) the count is half_cpus, as before.
+//
+// A --prepare-shaders run the builder starts beside its compile (build-driver's shaders.rs, Early) is told the room its memory
+// gate holds for it (LONGSHOT_PREPARE_MB; prepare_need_mb there): the memory free then is not all the preparation's, since the
+// compilers the gate let in grow into it. That room's first kBaseMB (PREPARE_MB there) is what the run takes with half the
+// CPUs, so a worker past half is added only for each kPerWorkerMB of the room past it too, as well as of the memory free.
+// gpu/vk/tests/prepare/prepare_workers.cpp holds kBaseMB, kPerWorkerMB and kMaxWorkers to the builder's numbers.
 #pragma once
 
 #include <algorithm>
@@ -20,13 +26,16 @@ namespace prepare_workers {
 constexpr uint64_t kReserveMB = 4096;    // (physical memory left to the rest of the PC)
 constexpr uint64_t kPerWorkerMB = 768;   // (a worker past half the CPUs, each: measured 400-520 MB at the peak, with room)
 constexpr unsigned kMaxWorkers = 32;
+constexpr uint64_t kBaseMB = 9500;       // (what the preparation takes with half the CPUs: the builder's PREPARE_MB)
 
 /// half: half_cpus(); usable: usable_cpus(); avail_mb: physical memory free now (MB); segment: the process heap is the segment
-/// heap. At least 1, at most kMaxWorkers
-inline unsigned count(unsigned half, unsigned usable, uint64_t avail_mb, bool segment) {
+/// heap; reserved_mb: the room the builder's memory gate holds for the run (LONGSHOT_PREPARE_MB; 0: none). At least 1, at most
+/// kMaxWorkers
+inline unsigned count(unsigned half, unsigned usable, uint64_t avail_mb, bool segment, uint64_t reserved_mb = 0) {
     const unsigned base = std::clamp(half, 1u, kMaxWorkers);
     if (!segment || usable <= base) return base;
-    const uint64_t room = avail_mb > kReserveMB ? (avail_mb - kReserveMB) / kPerWorkerMB : 0;
+    uint64_t room = avail_mb > kReserveMB ? (avail_mb - kReserveMB) / kPerWorkerMB : 0;
+    if (reserved_mb) room = std::min<uint64_t>(room, reserved_mb > kBaseMB ? (reserved_mb - kBaseMB) / kPerWorkerMB : 0);
     const uint64_t extra = std::min<uint64_t>(room, (uint64_t)(usable - base));
     return (unsigned)std::min<uint64_t>(base + extra, kMaxWorkers);
 }

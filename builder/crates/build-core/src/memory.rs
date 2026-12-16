@@ -12,7 +12,8 @@
 //! A build has one gate for all its jobs ([`Gate::from_env`] once), so its limit is one limit. A job beside the step's
 //! own ([`Gate::enter_beside`]: the shader preparation beside the compile) counts in the room like the others but not
 //! toward the floor, and goes in when it fits or the gate is empty: it never holds the compile below its floor, and
-//! never waits for room the PC does not have.
+//! never waits for room the PC does not have. Where the floor is more than one (Windows) it goes in only when its whole
+//! need and the floor's jobs fit ([`Gate::enter_beside_with_room`]), as those come in beside it whatever room is left.
 
 use std::collections::HashMap;
 use std::sync::{Condvar, Mutex};
@@ -87,9 +88,16 @@ impl std::fmt::Debug for Gate {
 pub struct Ticket<'g> {
     gate: &'g Gate,
     id: u64,
+    need: u64,
 }
 
 impl Ticket<'_> {
+    /// The MB the job was let in for: what it asked, or less where the limit held it to the limit
+    /// ([`Gate::enter_beside`]). What the job may take, so what it is told it has.
+    pub fn need(&self) -> u64 {
+        self.need
+    }
+
     /// The job's process, once started: what it holds is then counted as it grows.
     pub fn started(&self, pid: u32) {
         let mut r = self.gate.running.lock().unwrap_or_else(|p| p.into_inner());
@@ -171,7 +179,7 @@ impl Gate {
         let id = r.next;
         r.next += 1;
         r.leases.insert(id, Lease { need, pid: None, beside });
-        Ticket { gate: self, id }
+        Ticket { gate: self, id, need }
     }
 
     /// Waits until a job that needs `need` MB fits, and lets it in.
@@ -185,16 +193,29 @@ impl Gate {
     }
 
     /// A job beside the step's own (the shader preparation beside the compile) let in: once `need` MB fits (its need
-    /// at most the limit, when there is one), or the gate is empty; `None` when `stop` says so first. It does not
-    /// count toward the floor, so the step's own jobs still run while it is in.
+    /// at most the limit, when there is one), or the gate is empty; `None` when `stop` says so while it does not fit.
+    /// It does not count toward the floor, so the step's own jobs still run while it is in.
     pub fn enter_beside(&self, need: u64, stop: &dyn Fn() -> bool) -> Option<Ticket<'_>> {
-        let need = self.limit.map_or(need, |l| need.min(l));
+        self.beside(need.min(self.limit.unwrap_or(u64::MAX)), stop, None)
+    }
+
+    /// As [`Gate::enter_beside`], but only once its whole `need` (not held to the limit) fits with room for the floor's
+    /// jobs beside it, `floor_job` MB each: where the floor is more than one (Windows), those come in whatever room is
+    /// left, so neither an empty gate nor a need cut to the limit is room for it. `None` when `stop` says so first.
+    pub fn enter_beside_with_room(&self, need: u64, floor_job: u64, stop: &dyn Fn() -> bool) -> Option<Ticket<'_>> {
+        self.beside(need, stop, Some(self.floor as u64 * floor_job))
+    }
+
+    /// A job beside the step's own let in for `need`: once the room holds it and `floor_room` more, or with no
+    /// `floor_room` (`None`) also once the gate is empty. `stop` is asked first: one told to stop is not let in.
+    fn beside(&self, need: u64, stop: &dyn Fn() -> bool, floor_room: Option<u64>) -> Option<Ticket<'_>> {
         let mut r = self.running.lock().unwrap_or_else(|p| p.into_inner());
         loop {
             if stop() {
                 return None;
             }
-            if r.leases.is_empty() || self.room(&r).is_none_or(|room| room >= need) {
+            let empty = floor_room.is_none() && r.leases.is_empty();
+            if empty || self.room(&r).is_none_or(|room| room >= need.saturating_add(floor_room.unwrap_or(0))) {
                 return Some(self.admit(&mut r, need, true));
             }
             r = self.changed.wait_timeout(r, Duration::from_millis(200)).unwrap_or_else(|p| p.into_inner()).0;
@@ -342,6 +363,78 @@ mod tests {
             assert!(waiting.join().unwrap(), "stopped while it waited");
         });
         drop(job);
+    }
+
+    #[test]
+    fn a_job_beside_that_needs_its_room_does_not_go_in_for_the_gate_being_empty() {
+        // (4 GB free: an empty gate is no room for 9.5 GB; it waits until stopped)
+        let tiny = Gate::with_probes(0, None, 4, || Some(4_000), |_| None);
+        let stopped = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let waiting =
+                s.spawn(|| tiny.enter_beside_with_room(9_500, 0, &|| stopped.load(Ordering::SeqCst)).is_none());
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!waiting.is_finished(), "the gate empty, but no room: it waits");
+            stopped.store(true, Ordering::SeqCst);
+            assert!(waiting.join().unwrap(), "stopped while it waited");
+        });
+        // (room for it beside a compile: in, and counted in the room)
+        let big = Gate::with_probes(0, None, 4, || Some(20_000), |_| None);
+        let job = big.enter(2_000);
+        let prep = big.enter_beside_with_room(9_500, 0, &|| false).expect("18 GB of room holds it");
+        let r = big.running.lock().unwrap();
+        assert_eq!(big.room(&r), Some(8_500));
+        drop(r);
+        drop((job, prep));
+        assert_eq!(big.enter(2_000).need(), 2_000, "without a limit: what it asked");
+        // (enter_beside under a limit: held to it, and told so)
+        let limited = Gate::with_probes(0, Some(8_000), 4, || None, |_| None);
+        assert_eq!(limited.enter_beside(9_500, &|| false).map(|t| t.need()), Some(8_000));
+    }
+
+    /// The strict admission (Windows): the job's whole need, never cut to the limit, and the floor's jobs beside it,
+    /// which come in whatever room is left: an 8 GB limit is no room for a 9.5 GB preparation even with nothing in.
+    #[test]
+    fn a_job_beside_that_needs_its_room_has_its_whole_need_and_the_floor_s_jobs() {
+        let stop_soon = || {
+            let t = std::time::Instant::now();
+            move || t.elapsed() > Duration::from_millis(300)
+        };
+        let limited = Gate::with_probes(0, Some(8_000), 4, || None, |_| None);
+        assert!(limited.enter_beside_with_room(9_500, 1_000, &stop_soon()).is_none(), "9.5 GB is over the limit");
+        // (16 GB: 9.5 and the floor's 4 x 1 GB fit with nothing in, not beside 3 GB of compiles)
+        let roomy = Gate::with_probes(0, Some(16_000), 4, || None, |_| None);
+        let job = roomy.enter(3_000);
+        assert!(roomy.enter_beside_with_room(9_500, 1_000, &stop_soon()).is_none(), "13 GB left: 13.5 needed");
+        drop(job);
+        let prep = roomy.enter_beside_with_room(9_500, 1_000, &stop_soon()).expect("16 GB left");
+        assert_eq!(prep.need(), 9_500, "its whole need, as the game is told");
+        drop(prep);
+        // (the memory free, the same: 14 GB free holds 9.5 and 4 x 1 GB)
+        let free = Gate::with_probes(0, None, 4, || Some(14_000), |_| None);
+        assert!(free.enter_beside_with_room(9_500, 1_000, &stop_soon()).is_some());
+        let short = Gate::with_probes(0, None, 4, || Some(13_000), |_| None);
+        assert!(short.enter_beside_with_room(9_500, 1_000, &stop_soon()).is_none());
+    }
+
+    /// The deadline comes before the room: a job told to stop is not let in, even when its room is there that moment
+    /// (the shader step reached: what is left of the compile is no overlap worth its start).
+    #[test]
+    fn a_job_beside_told_to_stop_is_not_let_in_when_its_room_comes_at_that_moment() {
+        let gate = Gate::with_probes(0, Some(20_000), 4, || None, |_| None);
+        assert!(gate.enter_beside_with_room(9_500, 1_000, &|| true).is_none(), "room there, but the deadline passed");
+        assert!(gate.enter_beside(9_500, &|| true).is_none());
+        // (a compile holds the room; the deadline and its end come together)
+        let job = gate.enter(12_000);
+        let due = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let waiting =
+                s.spawn(|| gate.enter_beside_with_room(9_500, 1_000, &|| due.load(Ordering::SeqCst)).map(|t| t.id));
+            std::thread::sleep(Duration::from_millis(100));
+            due.store(true, Ordering::SeqCst);
+            drop(job); // (its room free, the waiter woken)
+            assert_eq!(waiting.join().unwrap(), None, "the deadline first");
+        });
     }
 
     #[test]
