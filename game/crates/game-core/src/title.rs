@@ -216,9 +216,9 @@ pub mod fake {
     pub const REC: u64 = 0x8300_0000;
     /// The slots the two holders sit in: this test's build's own, named in the table like the game's pair. (0x2000
     /// apart: each is mapped for two pages around its slot, and the fake host refuses an overlapping map.)
-    pub const CAPTIONS_SLOT: u64 = 0x8600_0000;
+    pub const CAPTIONS_SLOT: u64 = 0x9800_0000;
     /// ... and the blackboard's.
-    pub const BLACKBOARD_SLOT: u64 = 0x8600_2000;
+    pub const BLACKBOARD_SLOT: u64 = 0x9800_2000;
     /// The caption manager.
     pub const CAPTIONS: u64 = 0x8400_0000;
     /// The game data's blackboard.

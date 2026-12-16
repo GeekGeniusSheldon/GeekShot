@@ -625,6 +625,14 @@ mod tests {
         reset();
         host_sys::fake::reset();
         host_sys::fake::set_build("test", game_core::layout::title::BUILD);
+        game_core::locations::fake::set(
+            game_core::locations::Location::saves_manager,
+            game_core::title::fake::CAPTIONS_SLOT,
+        );
+        game_core::locations::fake::set(
+            game_core::locations::Location::title_blackboardHolder,
+            game_core::title::fake::BLACKBOARD_SLOT,
+        );
         let root = saves("wired-normal", &[("slot_02", true), ("slot_24", true), ("slot_26", true)]);
         let got = skip_in(&root, Ok(Some(24)), true);
         assert_eq!(got.state, TitleSkipState::Waiting);
@@ -669,6 +677,14 @@ mod tests {
         let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         host_sys::fake::reset();
         host_sys::fake::set_build("test", game_core::layout::title::BUILD);
+        game_core::locations::fake::set(
+            game_core::locations::Location::saves_manager,
+            game_core::title::fake::CAPTIONS_SLOT,
+        );
+        game_core::locations::fake::set(
+            game_core::locations::Location::title_blackboardHolder,
+            game_core::title::fake::BLACKBOARD_SLOT,
+        );
         for (name, folders, asked) in [
             ("mq-asked", &[("slot_07", true), ("slot_13", true)][..], Some(13)),
             ("mq-newest", &[("slot_07", true), ("slot_13", true)][..], None),
@@ -832,6 +848,14 @@ mod tests {
         let _skip = SKIP_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
         host_sys::fake::reset();
         host_sys::fake::set_build("test", game_core::layout::title::BUILD);
+        game_core::locations::fake::set(
+            game_core::locations::Location::saves_manager,
+            game_core::title::fake::CAPTIONS_SLOT,
+        );
+        game_core::locations::fake::set(
+            game_core::locations::Location::title_blackboardHolder,
+            game_core::title::fake::BLACKBOARD_SLOT,
+        );
         for (name, folders, asked, start) in [
             ("past-13-asked", &[("slot_26", true)][..], Some(26), 26),
             ("past-13-newest", &[("slot_26", true), ("slot_28", true)][..], None, 28),
