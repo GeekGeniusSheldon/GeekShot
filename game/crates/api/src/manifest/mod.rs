@@ -472,7 +472,15 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
     }
     let ver = req_str(root, "version")?;
     let Some(version) = Version::parse(ver, false) else {
-        return bad("version", format!("\"{}\" is not major.minor.patch", short(ver, 40)));
+        // (what to write instead: a test build is a beta, "1.2.3-beta" or "1.2.3test" never a version)
+        return bad(
+            "version",
+            format!(
+                "\"{}\" is not major.minor.patch: three whole numbers from 0 to 65535 such as 1.2.0, no leading zero, \
+                 letter, - or + (a test build gets its own number and is marked a beta in the mod index)",
+                short(ver, 40)
+            ),
+        );
     };
     let text128 = |field: &'static str| -> Result<Option<String>, ManifestError> {
         match opt_str(root, field)? {
@@ -1086,6 +1094,23 @@ mod tests {
         let name = if top.starts_with("name ") { "" } else { "name = \"B\"\n" };
         let t = format!("id = \"a/b\"\n{name}version = \"1.0.0\"\n{top}\n{settings}");
         parse_toml(t.as_bytes(), Reader::Player)
+    }
+
+    /// A refused version names itself and says what to write instead: three whole numbers from 0 to 65535 with no
+    /// leading zero (`1.2.0`), and a test build as a beta, since a letter, a `-` or a `+` is refused (a modder asked
+    /// why `1.2.3test` was).
+    #[test]
+    fn a_refused_version_says_what_to_write() {
+        for bad in ["1.2.3test", "1.2.3-beta.1", "1.2.3+abc", "1.2", "v1.2.3", "01.2.3", "1.70000.0"] {
+            let t = format!("id = \"a/b\"\nname = \"B\"\nversion = \"{bad}\"\n");
+            let e = parse_toml(t.as_bytes(), Reader::Player).unwrap_err();
+            assert_eq!(e.field, "version", "{bad}: {e}");
+            let says =
+                ["three whole numbers", "0 to 65535", "no leading zero", "1.2.0", "marked a beta in the mod index"];
+            for says in std::iter::once(format!("\"{bad}\"")).chain(says.map(String::from)) {
+                assert!(e.message.contains(&says), "{bad}: {e} (no {says})");
+            }
+        }
     }
 
     /// A choice `speed` locked by the toggle `other`, `fields` its own beside them.

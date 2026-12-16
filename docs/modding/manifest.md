@@ -405,7 +405,7 @@ as an emulator mod's when the mod loads. A folder whose manifest cannot be read 
 A refused manifest keeps the mod off, and the reason names the field: `<field>: <what is wrong>`, for example
 
 ```
-version: "1.2" is not major.minor.patch
+version: "1.2" is not major.minor.patch: three whole numbers from 0 to 65535 such as 1.2.0, no leading zero, letter, - or + (a test build gets its own number and is marked a beta in the mod index)
 dependencies: "! old/heart-hud >= 1.0.0": an incompatible mod takes no version
 multiplayer: a mod with items.grant cannot be "local" (say "all" or "host")
 permissions: "teleport" is not a permission
