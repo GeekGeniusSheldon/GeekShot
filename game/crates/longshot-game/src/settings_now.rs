@@ -2599,8 +2599,11 @@ fog_sky_scattering_percent = 150
             assert!(text.lines().any(|l| l.starts_with(&format!("{key}="))), "{key}");
         }
         let d = doc(&text, &[]);
-        assert!(!d.dirty.load(Ordering::Acquire), "nothing to move");
-        assert_eq!(d.text(), text);
+        assert!(!d.dirty.load(Ordering::Acquire), "a current version: no write owed");
+        // (but the old menu's NFC tag, one further past the row's None: options_store::migrate)
+        let moved = text.replace("\nnfc_tag=0\n", "\nnfc_tag=1\n");
+        assert_ne!(moved, text, "the file has nfc_tag=0");
+        assert_eq!(d.text(), moved);
     }
 
     /// A profile's file an older Longshot wrote keeps the menu shortcuts' choices by their options' names: read as the

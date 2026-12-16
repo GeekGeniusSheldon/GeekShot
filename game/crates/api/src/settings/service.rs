@@ -778,6 +778,13 @@ impl MenuHandle {
         Arc::clone(&self.shared.rows.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
 
+    /// The last edit of a row still queued (made at the next acquire phase), if any: `Some(None)` for a queued reset. Any thread.
+    #[must_use]
+    pub fn pending(&self, mod_id: &str, key: &str) -> Option<Option<SettingValue>> {
+        let edits = self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        edits.iter().rev().find(|(m, k, ..)| m == mod_id && k == key).map(|e| e.2.clone())
+    }
+
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
         self.set_sampled(mod_id, key, Some(value), None);

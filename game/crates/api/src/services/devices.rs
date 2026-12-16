@@ -77,7 +77,6 @@ fn missing<'a>(want: &str, ids: impl Iterator<Item = &'a str>, unique: bool) -> 
 #[derive(Debug, Default)]
 struct Devices {
     started: bool,
-    generation: u64,
     frames: u32,
     menu_was_open: bool,
     /// The page the menu shows ([`Action::Page`]).
@@ -95,7 +94,8 @@ struct Devices {
     monitors: Vec<Monitor>,
     monitor_want: String,
     nfc: Vec<String>,
-    nfc_choice: usize,
+    /// The NFC tag setting: 0 None, then `nfc`'s place plus one (the row lists None, then the tags).
+    nfc_tag: i32,
     /// The Vibration strength as the frame before had it.
     rumble: Option<i32>,
 }
@@ -148,9 +148,7 @@ impl Devices {
     }
 
     fn refresh_nfc(&mut self) {
-        let was = self.nfc.get(self.nfc_choice).cloned();
         self.nfc = host::nfc_tags(NFC_MOST);
-        self.nfc_choice = was.and_then(|w| self.nfc.iter().position(|n| *n == w)).unwrap_or(0);
     }
 
     /// The settings' choices told to the host where they moved. `start`: the run's first, every choice told.
@@ -181,10 +179,8 @@ impl Devices {
             host::select_monitor(&self.monitor_want);
             self.refresh_monitors();
         }
-        if start || s.generation != self.generation {
-            self.generation = s.generation;
-            self.nfc_choice = usize::try_from(s.nfc_tag).unwrap_or(0).min(self.nfc.len().saturating_sub(1));
-        }
+        // (read as the tag is tapped, from the list the row shows: the folder is listed as the menu opens)
+        self.nfc_tag = s.nfc_tag;
     }
 
     /// A game frame: the choices told, the lists made again as the menu opens, and the microphone test run: on only
@@ -225,6 +221,15 @@ impl Devices {
         self.monitors.iter().find(|m| m.flags & MONITOR_CURRENT != 0).map(|m| m.id.as_str())
     }
 
+    /// The tag the NFC tag row's `value` shows held: the row lists None, then the first CAPS_LIST tags, and a value past
+    /// them is no tag it shows.
+    fn tap_tag(&self, value: i32) {
+        let listed = self.nfc.len().min(link::CAPS_LIST);
+        if let Some(at) = usize::try_from(value.saturating_sub(1)).ok().filter(|&i| i < listed) {
+            host::nfc_tap(Some(at));
+        }
+    }
+
     /// A button of the devices': `true` when `key` is one.
     fn press(&mut self, key: &str) -> bool {
         match key {
@@ -233,11 +238,7 @@ impl Devices {
                     self.mic_testing = !self.mic_testing;
                 }
             }
-            "tap_tag" => {
-                if !self.nfc.is_empty() {
-                    host::nfc_tap(Some(self.nfc_choice));
-                }
-            }
+            "tap_tag" => self.tap_tag(self.nfc_tag),
             "remove_tag" => host::nfc_tap(None),
             "scan_tag" => {
                 host::nfc_scan(true);
@@ -512,6 +513,17 @@ pub fn frame(s: &LsSettings) {
     if let Some(monitor) = listed {
         follow_screen(monitor);
     }
+}
+
+/// Tap tag held on the NFC tag row's `value` as it stands now (a queued edit applied, not the frame's cached copy).
+pub fn tap_tag_at(value: i32) {
+    with(|d| d.tap_tag(value));
+}
+
+/// The NFC folder listed now, as the menu's opening does.
+#[cfg(test)]
+pub(crate) fn list_nfc_for_tests() {
+    with(Devices::refresh_nfc);
 }
 
 fn capabilities_part(c: &mut LsCapabilities) {

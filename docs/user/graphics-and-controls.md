@@ -746,7 +746,7 @@ Dolphin or any program that reads the adapter first: only one program can have i
 own (`.bin`, or a Flipper Zero's `.nfc`) in `%LOCALAPPDATA%\Longshot\nfc` on Windows or `~/.local/share/longshot/nfc` on
 Linux; the Longshot Launcher's NFC page adds and removes them. Choose one in **NFC tag** and press **Tap tag**. A real
 tag held on that Pro Controller over USB is read too, and **Scan tag on controller** saves one. No tag is ever
-written.
+written. **Tap tag** holds the tag **NFC tag** shows, also when you have just changed it.
 
 <details>
 <summary>Writing the controls in your settings file yourself</summary>

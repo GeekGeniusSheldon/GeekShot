@@ -2163,6 +2163,22 @@ impl SettingsHostApi for Services {
             self.settings.borrow().menu().set(&row.mod_id, &row.key, row.default.clone());
             self.binds_moved();
             promise.resolve(Value::Bool(true));
+        } else if key == "tap_tag"
+            && let Some(row) = self.service_row("nfc_tag")
+        {
+            // (Tap tag in order with the row's edits: a queued edit, a queued reset as the row's default, else the committed
+            // value, never the frame's copy)
+            let value = match self.settings.borrow().menu().pending(&row.mod_id, &row.key) {
+                Some(Some(v)) => v,
+                Some(None) => row.default.clone(),
+                None => row.value.clone(),
+            };
+            if let SettingValue::Int(n) = value
+                && let Ok(n) = i32::try_from(n)
+            {
+                super::devices::tap_tag_at(n);
+            }
+            promise.resolve(Value::Bool(true));
         } else if link::action(link::Action::Press(key)) == 1 {
             // (the renderer's buttons: its RENDERER_ACTION table)
             promise.resolve(Value::Bool(true));
@@ -2472,6 +2488,69 @@ mod tests {
         };
         let free = with(0x1234_5678_9abc_def0);
         assert_eq!(with(0xabcd_ef12_3456_7890), free, "the locks moved with the Upscaler: the declarations kept");
+        fake_set(None, None);
+    }
+
+    #[test]
+    fn tap_tag_holds_the_tag_set_just_before_it() {
+        use crate::manifest::{Reader, Version, parse_toml};
+        use crate::settings::decl::{SettingDecl, decl_of};
+        use crate::settings::options::MemOptions;
+        use host_sys::settings_link::fake_set;
+
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        CAPS_WINDOW_HERE.with(|w| w.set(true));
+        CAPS_KEPT_HERE.with(|k| *k.borrow_mut() = Default::default());
+        let main = MainThread::for_tests();
+        let path = format!("{}/../../mods/gameplay/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man = parse_toml(&std::fs::read(path).expect("gameplay mod.toml"), Reader::System).expect("parse");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
+        let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        *services.settings.borrow_mut() =
+            crate::settings::service::Settings::new(Arc::new(MemOptions::default()), Box::new(|_, _| None));
+        services.settings.borrow_mut().declare_native("system/gameplay", Version::new(1, 0, 0), &decls);
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        host_sys::devices::fake::with(|f| f.nfc_tags = vec!["a.bin".into(), "b.bin".into()]);
+        super::super::devices::list_nfc_for_tests();
+        let mut caps = LsCapabilities { n_nfc_tags: 2, ..LsCapabilities::default() };
+        caps.nfc_tags[0][0] = b'a';
+        caps.nfc_tags[1][0] = b'b';
+        fake_set(Some(caps), None);
+        struct NoHost;
+        impl crate::call::CallHost for NoHost {
+            fn promise(&mut self) -> Promise {
+                unreachable!()
+            }
+            fn call_now(&mut self, _: crate::CallbackId) -> ApiResult<Value> {
+                unreachable!()
+            }
+            fn keep(&mut self, _: crate::CallbackId) {}
+            fn release(&mut self, _: crate::CallbackId) {}
+            fn charge(&mut self, _: usize) -> Option<crate::call::HeapCharge> {
+                None
+            }
+            fn fault(&mut self, _: &str, _: &str) {}
+        }
+        let menu = ModId::new("system/menu");
+        let mut host = NoHost;
+        let mut cx = CallCx::on_main(&main, &menu, &mut host);
+        let settlements = Arc::new(crate::call::Settlements::default());
+        let asked = || host_sys::devices::fake::with(|f| std::mem::take(&mut f.asked));
+        asked();
+        // (set A then press, no frame between: the queued edit's tag)
+        SettingsHostApi::set(&services, &mut cx, "nfc_tag", 1, settlements.promise(1)).expect("set");
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(2)).expect("press");
+        assert_eq!(asked(), ["tap 0"], "set, then press: the tag just set");
+        // (the edit committed, a second one queued: the newest again)
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        SettingsHostApi::set(&services, &mut cx, "nfc_tag", 2, settlements.promise(3)).expect("set");
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(4)).expect("press");
+        assert_eq!(asked(), ["tap 1"]);
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        SettingsHostApi::press(&services, &mut cx, "tap_tag", settlements.promise(5)).expect("press");
+        assert_eq!(asked(), ["tap 1"], "committed: the held value");
+        CAPS_WINDOW_HERE.with(|w| w.set(false));
         fake_set(None, None);
     }
 

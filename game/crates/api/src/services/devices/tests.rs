@@ -181,7 +181,7 @@ fn the_buttons_drive_the_host_and_others_are_left_to_the_renderer() {
     fake::with(|f| f.nfc_tags = vec!["a.bin".into(), "b.bin".into()]);
     let mut d = Devices::default();
     d.refresh_nfc();
-    d.nfc_choice = 1;
+    d.nfc_tag = 2;
     asked();
     for key in ["tap_tag", "remove_tag", "scan_tag", "test_vibration", "restart", "quit"] {
         assert!(d.press(key), "{key}");
@@ -189,6 +189,41 @@ fn the_buttons_drive_the_host_and_others_are_left_to_the_renderer() {
     assert_eq!(asked(), ["tap 1", "tap -1", "scan", "rumble", "restart", "quit"]);
     for key in ["bug_report", "reshade_rescan"] {
         assert!(!d.press(key), "{key}");
+    }
+}
+
+#[test]
+fn tap_tag_holds_the_tag_the_row_shows_and_none_for_none() {
+    // (the NFC tag row lists None, then the folder's tags: its value 1 is the first tag)
+    fake::with(|f| f.nfc_tags = vec!["a.bin".into(), "b.bin".into(), "c.bin".into()]);
+    let mut s = LsSettings::new(0);
+    s.nfc_tag = 3;
+    let mut d = Devices::default();
+    // (the saved choice is taken at the run's first frame, before the menu first lists the folder)
+    d.frame(&s, false, true);
+    d.frame(&s, true, true);
+    asked();
+    assert!(d.press("tap_tag"));
+    assert_eq!(asked(), ["tap 2"], "the saved third tag, the game just started");
+    for (value, tapped) in [(1, vec!["tap 0"]), (2, vec!["tap 1"]), (0, vec![]), (4, vec![])] {
+        s.nfc_tag = value;
+        s.generation += 1;
+        d.frame(&s, true, true);
+        asked();
+        assert!(d.press("tap_tag"));
+        assert_eq!(asked(), tapped, "the row's value {value}");
+    }
+    // (a folder of more tags than the row lists: a value past the row's is no tag it shows)
+    fake::with(|f| f.nfc_tags = (0..20).map(|i| format!("t{i:02}.bin")).collect());
+    d.frame(&s, false, true);
+    d.frame(&s, true, true);
+    for (value, tapped) in [(16, vec!["tap 15"]), (17, vec![])] {
+        s.nfc_tag = value;
+        s.generation += 1;
+        d.frame(&s, true, true);
+        asked();
+        assert!(d.press("tap_tag"));
+        assert_eq!(asked(), tapped, "the row's value {value} of 20 tags");
     }
 }
 
