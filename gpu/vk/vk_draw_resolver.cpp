@@ -202,6 +202,14 @@ void texture_demand(uint32_t handle, DemandList& out) {
     if (handle && texture_of((int)(handle & 0xFFFFF), &t, &v, &has_view) && texture_unswizzle_source(&t, &gpu, &size))
         out.push_back({gpu, size, DemandClass::Storage, false});
 }
+/// A storage descriptor the resolver leaves to build_descriptors: the renderer's own (miss_binding), and a simulated-turf
+/// one (Longshot grass), whose buffer build_descriptors chooses at the draw: its private one, or the game's own only when
+/// there is none. Read here, the game's range would be planned for (segments, admission) on every draw that binds the
+/// private one
+static bool resolver_skips(const Shader::StorageBufferDescriptor& d) {
+    return (d.count == 1 && d.cbuf_index == 0 && d.cbuf_offset == 0xff0) || Shader::IsSimTurfStorage(d);
+}
+
 /// The descriptors' buffers of program p, as build_descriptors binds them
 void descriptor_demands(const NvnState& s, const Program& p, DemandList& out) {
     const uint64_t salign = storage_binding_align();
@@ -217,7 +225,7 @@ void descriptor_demands(const NvnState& s, const Program& p, DemandList& out) {
                 }
         for (const auto& d : info.storage_buffers_descriptors)
             for (uint32_t k = 0; k < d.count; k++) {
-                if (d.count == 1 && d.cbuf_index == 0 && d.cbuf_offset == 0xff0) continue;   // (miss_binding: the renderer's own)
+                if (resolver_skips(d)) continue;
                 const StorageBinding b = storage_binding(s, st, d, k, salign);
                 if (!b.addr || !b.plausible) continue;
                 const bool written = d.is_written && !b.bare;
@@ -326,7 +334,7 @@ SegSig seg_sig_of(const NvnState& s, const Program& p, bool* refused) {
         const Shader::Info& info = st.info;
         for (size_t i = 0; spans && i < info.storage_buffers_descriptors.size(); i++) {
             const auto& d = info.storage_buffers_descriptors[i];
-            if (d.count == 1 && d.cbuf_index == 0 && d.cbuf_offset == 0xff0) continue;   // (miss_binding: the renderer's own)
+            if (resolver_skips(d)) continue;
             uint32_t most = 0;
             for (uint32_t k = 0; k < d.count; k++) {
                 const StorageBinding b = storage_binding(s, st, d, k, salign);

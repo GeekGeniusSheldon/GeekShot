@@ -6417,7 +6417,9 @@ StorageBinding storage_binding(const NvnState& s, const Stage& st, const Shader:
                                uint64_t salign, const uint64_t* cached = nullptr) {
     StorageBinding b;
     const Shader::Info& info = st.info;
-    const uint32_t off = d.cbuf_offset + k * 16;
+    // (a simulated-turf descriptor's flags are in its offset's high bits: its words are at the original offset, as
+    // build_descriptors reads them for the private buffer, so with no private one the game's own buffer is bound)
+    const uint32_t off = Shader::SimTurfStorageOrig(d) + k * 16;
     // (AyyBeeDee20738, PR 138; EvilOOT the same before it, for the game's culling tables in c4) through the stage's banks as
     // its program reads them (c1 from the program, c3+ from the bound uniform buffer with the stream's inline updates):
     // a storage buffer named there read 0 from the driver banks and was bound to nothing
