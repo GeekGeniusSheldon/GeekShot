@@ -22,6 +22,15 @@ between = ["if (perf && f.ms > 0) perf_frame(", "\n"]
 name = "the draw waits dropped on the way"
 replace = [["perf_frame(f, wait_ms, waits);", "perf_frame(f, wait_ms, 0);"]]
 
+# (perf_first_frame: perf_frame, over stand-ins for the counters it reads)
+[perf_first_frame]
+source = "gpu/vk/perf_report.cpp"
+block = "void perf_frame("
+
+[[perf_first_frame.mutant]]
+name = "the first frame adds the phases and detail"
+replace = [["const bool was_primed = std::exchange(primed, true);", "const bool was_primed = true; primed = true;"]]
+
 # (perf_failed_programs: program_failed at the start and at each summary)
 [perf_failed_start]
 source = "gpu/vk/perf_report.cpp"

@@ -18,6 +18,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <vector>
 #include <iterator>
 
@@ -487,7 +488,9 @@ void perf_frame(const fs::Frame& f, double wait_ms, int64_t pipe_waits) {
     w.readback = (readback - l_readback) / 1e6;
     memcpy(l_prof, prof_ns, sizeof l_prof);
     l_wait_ms = wait_ms, l_translate = translate, l_readback = readback;
-    if (!primed) w = pr::Waits{}, primed = true;
+    // (taken before primed is set: the block that adds this frame's intervals below reads it too)
+    const bool was_primed = std::exchange(primed, true);
+    if (!was_primed) w = pr::Waits{};
 
     std::lock_guard lk(mu);
     if (!current || since_map >= kMapEvery) {   // (each second: where Link is, and the next one-second sample)
@@ -504,7 +507,7 @@ void perf_frame(const fs::Frame& f, double wait_ms, int64_t pipe_waits) {
     const double cap_ms = target_frame_ms();
     const double target = cap_ms > 0 ? cap_ms : usual;
     // (the render thread's time in each phase, the same intervals as the waits above, summed for the summary)
-    if (primed) {   // (one frame's intervals: phases, waits and per-cause detail together)
+    if (was_primed) {   // (one frame's intervals: phases, waits and per-cause detail together)
         for (int p = 0; p < pr::kPhases; p++) current->phase[p] += phase_ms[p];
         current->wait[pr::kWaitTranslate] += w.translate;
         current->wait[pr::kWaitPipeline] += w.pipeline;
