@@ -968,3 +968,13 @@ risk = "low"
 told = "Can make Navi say one of her lines"
 since = "0.1"
 # (longshot/navi's say: one of the game's own voice lines, rate limited. Added last, so no permission's number moved.)
+
+[[permission]]
+name = "actors.sound"
+risk = "low"
+told = "Can make the game's characters and objects play their own sounds"
+since = "0.1"
+# (longshot/actors' playSound: one of an actor's own sound events, by the key its table names, played by the game's own
+# play by name from the actor's update; no sound of the mod's reaches the game. Low (#4048: a low one is granted without
+# asking), as navi: only what the actor would play itself, held to 8 a second a mod; it changes nothing of how the game
+# plays and writes nothing to the disk. Added last, so no permission's number moved.)

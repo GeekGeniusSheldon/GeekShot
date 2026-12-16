@@ -163,6 +163,19 @@ in it and makes the write on the thread about to update it, before anything of t
   frame list and the pending table): never merged with another field, so a move that cannot be made does not hold it
   back, and it never joins an entry a table published before it holds (a site could take that entry without it). All
   three destinations are checked before the first store.
+- a sound (`actors.playSound`, a listed actor only): one of the actor's own sound events played by the game's play by
+  name (the location `actors.soundPlay`), in mode 1 (the sound user's event alone), with the actor's sound object
+  (components +0x68) and a cell on the site's stack holding the event's own key text, the 16-byte handle it fills
+  below that (x8). The write carries the text's pointer and the event's index, both read from the live table on the
+  main thread; the site plays only when that index of the table it reads still holds that pointer, so no mod string
+  ever reaches the game. A write of its own, as a hit is: each play its own entry, never merged.
+
+**An actor's sound events** ([`layout::sounds`](../../../game/crates/game-core/src/layout/sounds.rs), from the play by
+name's own search, `f_80460170` in e0f3ccfa): the sound object's user (+0x78) holds at +0x58, then +0x18, a holder of
+two tables, its u32 at +0x18 the live one (2 or more: the first). A table is set up when its byte +0xb0 is 1; its
+header (+0x08) has the count at +0x08 and its events (+0x28) are 0x30 bytes each, the first word the key's text (the
+search compares the texts with `strcmp` through a sorted index at +0x20). `actors.sounds` lists those texts in the
+events' order (at most 4,096, each 1 to 127 printable bytes).
 
 A write not taken within 3 frames (`WRITE_FRAMES`: the actor frozen or gone) is dropped. Each pending write has a
 ticket, `(epoch << 2) | state`, taken by compare-and-swap, so a site holding an older table never takes a write the main
@@ -666,6 +679,8 @@ also after a map change; turned off in play, the next hit landed.
 - `sourceKind` and `damageType` on Linux.
 - `actors.guarded` on Linux.
 - Writes: a life, a position and `shown` set on an Octorok hold, and a scripted hit kills it the game's way.
+- Sounds: an event that loops (whether the play's handle ever stops it), and an actor whose table changes with its
+  state.
 - A lit bomb lights, counts down and blows up; an answered `isDead` changes what its tree does, and nothing else.
 - Attaching: which bones follow as expected, each mode, and a child that lasts (an unbreakable one, such as
   `Weapon_DekuStick`).

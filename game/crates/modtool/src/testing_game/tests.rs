@@ -432,6 +432,121 @@ export default {
     );
 }
 
+/// `actors.sounds` and `actors.playSound` through the script API: the fake game's sound events (`setSounds`) read in
+/// the table's order; a key played at the actor's next update as a write of its own (each one recorded), an unknown
+/// key ArgumentError, at most 8 a second a mod, and nothing outside play or for an actor with no sound events.
+#[test]
+fn an_actors_own_sound_is_played_by_its_key_at_its_update() {
+    let s = Scratch::new("sounds");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/sounds", "name": "S", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["actors.read", "actors.sound"] }"#,
+        ),
+    );
+    s.write(
+        "src/main.js",
+        r#"import actors from "longshot/actors";
+import log from "longshot/log";
+actors.spawned.on((a) => {
+  const keys = actors.sounds(a.actor);
+  log.info(a.file + " keys " + JSON.stringify(keys));
+  if (a.file === "Npc_Many") {
+    log.info(a.file + " plays " + actors.playSound(a.actor, keys[keys.length - 1]));
+    return;
+  }
+  if (!keys?.includes("Notice")) {
+    log.info(a.file + " plays " + actors.playSound(a.actor, "Greeting"));
+    return;
+  }
+  try { actors.playSound(a.actor, "Hey"); } catch (e) { log.info("threw " + e.name + ": " + e.message); }
+  const r = [];
+  for (let i = 0; i < 9; i++) r.push(actors.playSound(a.actor, "Notice"));
+  log.info("played " + JSON.stringify(r));
+});"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"import actors from "longshot/actors";
+import { has } from "longshot";
+export default {
+  "played by key": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("soldier", { file: "Npc_Soldier", position: { x: 1, y: 1, z: 0 } });
+    game.setActor("sign", { file: "Obj_Kokiri_Signboard_A_01" });
+    game.setSounds("soldier", ["Greeting", "Notice", "Happy"]);
+    await game.frames(4);
+    assert.ok(has("actors.sounds") && has("actors.playSound"));
+    const said = (t) => game.logs.some((l) => l.text === t);
+    const logs = JSON.stringify(game.logs.map((l) => l.text));
+    assert.ok(said('Npc_Soldier keys ["Greeting","Notice","Happy"]'), "the table's order: " + logs);
+    assert.ok(said("Obj_Kokiri_Signboard_A_01 keys null"), "no sound events: " + logs);
+    assert.ok(said("Obj_Kokiri_Signboard_A_01 plays false"), "nothing to play: " + logs);
+    assert.ok(game.logs.some((l) => /^threw ArgumentError: .*"Hey".*sounds\(actor\)/.test(l.text)), logs);
+    assert.ok(said("played [true,true,true,true,true,true,true,true,false]"), "8 a second: " + logs);
+    const made = game.actorWrites.filter((w) => w.sound);
+    assert.deepEqual(made.map((w) => w.key + " " + w.sound), Array(8).fill("soldier Notice"), "each its own write");
+    assert.ok(made.every((w) => w.life === undefined && w.position === undefined), "alone");
+  },
+  "a key at the end of its page": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("many", { file: "Npc_Many" });
+    // (51 one-byte keys: the table's last text starts 12 bytes before its page ends, the next page unmapped)
+    const keys = [..."abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXY"];
+    game.setSounds("many", keys);
+    await game.frames(4);
+    const logs = JSON.stringify(game.logs.map((l) => l.text));
+    assert.ok(game.logs.some((l) => l.text === "Npc_Many plays true"), logs);
+    assert.deepEqual(game.actorWrites.filter((w) => w.key === "many").map((w) => w.sound), ["Y"], "made, its key read");
+  },
+  "an empty table": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("quiet", { file: "Npc_Quiet" });
+    game.setSounds("quiet", []);
+    await game.frames(1);
+    const quiet = actors.list({ file: "Npc_Quiet" })[0];
+    assert.deepEqual(actors.sounds(quiet.actor), []);
+    assert.equal(actors.playSound(quiet.actor, "Greeting"), false, "nothing to play, no error");
+    const link = actors.list({ type: "Player", limit: 1 })[0]?.actor;
+    assert.ok(link, "Link listed");
+    assert.equal(actors.playSound(link, "Nope"), false, "Link: false whatever the key, no error");
+  },
+  "eight a second, then more": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("soldier", { file: "Npc_Soldier" });
+    game.setSounds("soldier", ["Greeting"]);
+    await game.frames(1);
+    const soldier = actors.list({ file: "Npc_Soldier" })[0];
+    const played = [];
+    for (let i = 0; i < 9; i++) played.push(actors.playSound(soldier.actor, "Greeting"));
+    assert.deepEqual(played, [true, true, true, true, true, true, true, true, false], "the ninth in the second");
+    await game.frames(70);
+    assert.equal(actors.playSound(soldier.actor, "Greeting"), true, "a second later");
+  },
+  "not outside play": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    game.setActor("soldier", { file: "Npc_Soldier" });
+    game.setSounds("soldier", ["Greeting"]);
+    await game.frames(1);
+    const soldier = actors.list({ file: "Npc_Soldier" })[0];
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(actors.playSound(soldier.actor, "Greeting"), false, "on the title");
+    assert.equal(actors.playSound(soldier.actor, "Hey"), false, "an unknown key too: nothing is searched");
+    assert.throws(() => game.setSounds("nobody", ["A"]), /no actor "nobody"/);
+    assert.throws(() => game.setSounds("soldier", ["with space"]), /printable ASCII/);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "played by key").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "eight a second, then more").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "not outside play").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "an empty table").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "a key at the end of its page").status, Status::Passed, "{r:#?}");
+}
+
 /// `player.attention()` through the script API: the fake game's Navi (`setAttention`) read as the list's snapshot of
 /// that actor with its kind, null when she attends to nothing, outside play and for an actor gone.
 #[test]

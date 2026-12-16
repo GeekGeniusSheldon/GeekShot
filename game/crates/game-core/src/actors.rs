@@ -108,6 +108,8 @@ impl Features {
     pub const BEHAVIOUR: Self = Self(1 << 10);
     /// Exact position writes: the actor's own direct set (`SeqOneShotSetPlayerPos`'s) is in this build.
     pub const WRITE_POS_EXACT: Self = Self(1 << 11);
+    /// Sounds: the game's play by name is in this build (`crate::sounds`).
+    pub const SOUND: Self = Self(1 << 12);
 
     /// The bits, as the C numbered them.
     #[must_use]
@@ -179,6 +181,9 @@ pub fn features() -> Features {
     }
     if has(Location::actors_bsaVerbName) {
         f |= Features::BEHAVIOUR;
+    }
+    if has(Location::actors_soundPlay) {
+        f |= Features::SOUND;
     }
     f
 }

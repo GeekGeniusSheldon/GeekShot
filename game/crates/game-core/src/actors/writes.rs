@@ -19,6 +19,9 @@
 //!   his update's own reading of it (a store from the main thread was undone by that update: it read the peak first
 //!   and stored the greater of it and his y after the store). A write of its own, as a hit is: never merged with
 //!   another field, so it never waits on one's success and never joins an entry a table published before it holds.
+//! - a sound (`actors.playSound`): one of the actor's own sound events, by its index in the actor's table and the
+//!   table's own pointer to its key's text, played by the game's play by name ([`crate::sounds::play`]), heard from
+//!   the actor. A write of its own, as a hit is; checked again at the site against the live table.
 //!
 //! A write its actor's update has not taken within [`WRITE_FRAMES`] frames (the actor frozen, or gone) is dropped,
 //! counted from the latest write that joined it.
@@ -71,8 +74,11 @@ impl WriteKinds {
     pub const AIR_PEAK: Self = Self(1 << 6);
     /// The position set exactly (with POS): the actor's own direct set, no sweep, shown from its second update on.
     pub const EXACT: Self = Self(1 << 7);
+    /// One of the actor's own sound events played (`crate::sounds::play`): a listed actor's, a separate request as a
+    /// hit is, never merged with a setter or another sound.
+    pub const SOUND: Self = Self(1 << 8);
     /// Every kind.
-    pub const ALL: Self = Self(0xff);
+    pub const ALL: Self = Self(0x1ff);
 
     /// The bits.
     #[must_use]
@@ -153,6 +159,8 @@ pub struct ActorWrite {
     /// The position set exactly: the actor's own direct set (no sweep, no collision, its velocity kept), shown from its
     /// second update on; with `pos` only.
     pub exact: bool,
+    /// One of its sound events played: alone in its write, and for a listed actor only.
+    pub sound: Option<crate::sounds::Key>,
     /// Who asked for a hit (0: no one in particular): [`WriteQueue::cancel_hits`] takes back only that one's.
     pub tag: u32,
 }
@@ -171,6 +179,7 @@ impl ActorWrite {
             shown: None,
             air_peak: false,
             exact: false,
+            sound: None,
             tag: 0,
         }
     }
@@ -192,6 +201,7 @@ impl ActorWrite {
         set(self.damage.is_some(), WriteKinds::DAMAGE);
         set(self.air_peak, WriteKinds::AIR_PEAK);
         set(self.exact && self.pos.is_some(), WriteKinds::EXACT);
+        set(self.sound.is_some(), WriteKinds::SOUND);
         k
     }
 }
@@ -226,6 +236,12 @@ pub struct WriteEntry {
     pub vel: [f32; 3],
     /// Shown (0 or 1).
     pub shown: i32,
+    /// A sound: the pointer to its key's text (the table's own) ...
+    pub sound: u64,
+    /// ... and its event's index in the table.
+    pub sound_index: u32,
+    /// (padding)
+    pub pad: u32,
 }
 
 impl WriteEntry {
@@ -244,12 +260,15 @@ impl WriteEntry {
         rot: [0.0; 9],
         vel: [0.0; 3],
         shown: 0,
+        sound: 0,
+        sound_index: 0,
+        pad: 0,
     };
 }
 
 const _: () = {
     use core::mem::{offset_of, size_of};
-    assert!(size_of::<WriteEntry>() == 120);
+    assert!(size_of::<WriteEntry>() == 136);
     assert!(offset_of!(WriteEntry, damage_source) == 24);
     assert!(offset_of!(WriteEntry, what) == 40);
     assert!(offset_of!(WriteEntry, ticket) == 44);
@@ -259,6 +278,8 @@ const _: () = {
     assert!(offset_of!(WriteEntry, rot) == 68);
     assert!(offset_of!(WriteEntry, vel) == 104);
     assert!(offset_of!(WriteEntry, shown) == 116);
+    assert!(offset_of!(WriteEntry, sound) == 120);
+    assert!(offset_of!(WriteEntry, sound_index) == 128);
 };
 
 /// Each pending write's ticket: `(epoch << 2) | state`. Shared by the main thread and the sites.
@@ -291,7 +312,8 @@ const T_DROPPED: u32 = 3;
 const EPOCH_MASK: u32 = 0x3fff_ffff;
 
 /// The one-shot requests, each in a slot of its own and never merged: a hit and Link's air peak reset.
-const ONE_SHOT: WriteKinds = WriteKinds(WriteKinds::DAMAGE.bits() | WriteKinds::AIR_PEAK.bits());
+const ONE_SHOT: WriteKinds =
+    WriteKinds(WriteKinds::DAMAGE.bits() | WriteKinds::AIR_PEAK.bits() | WriteKinds::SOUND.bits());
 
 /// The table the site reads: its header and entries exactly the C's `WriteTable { u32 n, epoch; WriteEntry e[]; }`
 /// (sorted by actor, for the site's binary search), with room for every pending write, then the tickets (which only
@@ -607,6 +629,12 @@ impl WriteQueue {
         };
         let Some(address) = address else { return false };
         let Some(components) = ptr(address, layout::COMPONENTS) else { return false };
+        // (a sound: alone, of a listed actor, a script's)
+        if what.contains(WriteKinds::SOUND)
+            && (what != WriteKinds::SOUND || !matches!(w.target, WriteTarget::Listed(_)) || w.sound.is_none())
+        {
+            return false;
+        }
         // (Link's air peak: alone, by his address only, host code's that holds him)
         if what.contains(WriteKinds::AIR_PEAK)
             && (what != WriteKinds::AIR_PEAK || !matches!(w.target, WriteTarget::Address(_)))
@@ -638,15 +666,15 @@ impl WriteQueue {
             }
         }
         let life = ptr(components, layout::LIFE_COMPONENT).unwrap_or(0);
-        // (a hit and an air peak reset each in a slot of its own, with its own ticket: never merged into another write,
-        //  so neither waits on another field's success. One a published table holds is taken back from it first: its
-        //  waiting ticket compare-and-swapped to dropped, as a site takes one, so the actor's update never makes that
-        //  table's entry without this field, until the next table is up, and the field is lost. A site that took it
-        //  first wins: that one is its update's)
+        // (a hit, an air peak reset and a sound each in a slot of its own, with its own ticket: never merged into
+        //  another write, so none waits on another field's success. One a published table holds is taken back from it
+        //  first: its waiting ticket compare-and-swapped to dropped, as a site takes one, so the actor's update never
+        //  makes that table's entry without this field, until the next table is up, and the field is lost. A site that
+        //  took it first wins: that one is its update's)
         let (tickets, epoch) = (self.tickets, self.epoch);
         let mergeable = |i: usize, p: &Pending| {
             p.used
-                && !(WriteKinds(p.e.what) | what).intersects(WriteKinds::DAMAGE | WriteKinds::AIR_PEAK)
+                && !(WriteKinds(p.e.what) | what).intersects(ONE_SHOT)
                 && p.e.actor == address
                 && p.e.components == components
                 && (p.age < 0
@@ -714,6 +742,10 @@ impl WriteQueue {
         if let Some(v) = w.shown {
             e.shown = i32::from(v);
         }
+        if let Some(k) = w.sound {
+            e.sound = k.text;
+            e.sound_index = k.index;
+        }
         true
     }
 }
@@ -721,9 +753,10 @@ impl WriteQueue {
 impl ActorList {
     /// Whether the listed actor can take that write now (`game_actor_can_write`): it is in the list and a GameActor;
     /// for life (and a hit) it has a life component with a life above 0 and a maximum (a defeated actor is the
-    /// game's), and it is not Link (his life is `player.set`'s, the game's own flag); for position and rotation a
-    /// character controller, or a main rigid body and a rotation and position read this poll (the body's transform is
-    /// set whole); for velocity a controller or a main rigid body; for shown a model controller.
+    /// game's), and it is not Link (his life is `player.set`'s, the game's own flag); for a sound a sound user, and not
+    /// Link (his sounds are read, not played); for position and rotation a character controller, or a main rigid body
+    /// and a rotation and position read this poll (the body's transform is set whole); for velocity a controller or a
+    /// main rigid body; for shown a model controller.
     #[must_use]
     pub fn can_write(&self, handle: Handle, what: WriteKinds, features: Features) -> bool {
         let Some(a) = self.find(handle) else { return false };
@@ -771,6 +804,13 @@ impl ActorList {
         }
         if what.contains(WriteKinds::SHOWN)
             && !(features.contains(Features::WRITE_SHOWN) && super::model(a.address).is_some())
+        {
+            return false;
+        }
+        if what.contains(WriteKinds::SOUND)
+            && !(features.contains(Features::SOUND)
+                && a.type_name != "Player"
+                && crate::sounds::user_of(a.address).is_some())
         {
             return false;
         }
@@ -864,6 +904,9 @@ fn make(g: &mut GuestCtx<'_>, e: &WriteEntry, actor: u64) -> bool {
     }
     if ok && what.contains(WriteKinds::AIR_PEAK) {
         ok = crate::player::reset_air_peak_of(actor);
+    }
+    if ok && what.contains(WriteKinds::SOUND) {
+        ok = crate::sounds::play(g, actor, crate::sounds::Key { text: e.sound, index: e.sound_index });
     }
     ok
 }
@@ -1411,6 +1454,68 @@ mod tests {
             ..ActorWrite::new(WriteTarget::Listed(h))
         };
         assert_eq!(q.writes(&list, features(), &[with_life, by_address, no_source], &mut |_| true), 0);
+    }
+
+    #[test]
+    fn a_sound_is_a_listed_actors_write_of_its_own_played_at_its_update() {
+        world();
+        put_actor(0, 1);
+        put_actor(1, 2);
+        let keys = ["Attention_00".to_owned(), "Notice_00".to_owned()];
+        assert!(crate::sounds::fake_user(components(0), MISC + 0x8_0000, &keys));
+        let play = 0x8e30_0000;
+        crate::locations::fake::set(Location::actors_soundPlay, play);
+        let got = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let g2 = got.clone();
+        fake::add_function(play, move |args| {
+            g2.borrow_mut().push((args[0], mem::read_ptr(args[1], 0), args[2]));
+            host_sys::call::CallResult::default()
+        });
+        let list = listed(&[0, 1]);
+        let handle = |k| {
+            (1..=2)
+                .map(|id| Handle { id, generation: 1 })
+                .find(|&h| list.find(h).map(|a| a.address) == Some(actor(k)))
+                .expect("listed")
+        };
+        let (h0, h1) = (handle(0), handle(1));
+        assert!(list.can_write(h0, WriteKinds::SOUND, features()));
+        assert!(!list.can_write(h1, WriteKinds::SOUND, features()), "no sound user");
+        let key = crate::sounds::key(actor(0), "Notice_00").expect("its key");
+        let sound = |h| ActorWrite { sound: Some(key), ..ActorWrite::new(WriteTarget::Listed(h)) };
+        // (with another field, or by address, refused; two sounds and a setter of one actor: three entries)
+        let with_life = ActorWrite { life: Some(1), ..sound(h0) };
+        let by_address = ActorWrite { sound: Some(key), ..ActorWrite::new(WriteTarget::Address(actor(0))) };
+        let mut q = queue();
+        assert_eq!(q.writes(&list, features(), &[with_life, by_address], &mut |_| true), 0);
+        let mut published = Published::default();
+        let shown = ActorWrite { shown: Some(false), ..ActorWrite::new(WriteTarget::Listed(h0)) };
+        assert_eq!(
+            q.writes(&list, features(), &[sound(h0), shown, sound(h0)], &mut |t| {
+                published.0.push(t);
+                true
+            }),
+            3
+        );
+        let t = published.last();
+        assert_eq!(t.n, 3, "each sound its own entry");
+        let sounds: Vec<_> = t.entries().iter().filter(|e| e.what == WriteKinds::SOUND.bits()).collect();
+        assert_eq!(sounds.len(), 2);
+        assert!(sounds.iter().all(|e| (e.sound, e.sound_index) == (key.text, 1)));
+        site(t, actor(0));
+        let object = MISC + 0x8_0000;
+        let want = (object, Some(key.text), crate::layout::sounds::PLAY_SOUND_MODE);
+        assert_eq!(*got.borrow(), [want, want], "both played at the actor's update, with the table's own text");
+        // (Link, with a sound user of his own: his sounds are read, never played)
+        put_life(1, "Player", 12, 12);
+        assert!(crate::sounds::fake_user(components(1), MISC + 0x9_0000, &keys));
+        let list = listed(&[0, 1]);
+        let link = (1..=2)
+            .map(|id| Handle { id, generation: 1 })
+            .find(|&h| list.find(h).map(|a| a.address) == Some(actor(1)))
+            .expect("listed");
+        assert_eq!(list.find(link).map(|a| a.type_name.as_str()), Some("Player"));
+        assert!(!list.can_write(link, WriteKinds::SOUND, features()), "Link");
     }
 
     #[test]

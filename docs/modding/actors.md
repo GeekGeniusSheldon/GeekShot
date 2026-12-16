@@ -681,6 +681,41 @@ clearAnimRate(link.actor);
   hook, a play, a cancel, a change, a stop, a held speed) and what it did not (the variables' effect, the speeds'
   proportion, the full name list).
 
+## Sounds
+
+An actor plays its own sounds: its voice, its steps, its cries. Each is a **sound event** of the actor's, named by a
+**key** the game's data gives it for that kind of actor (a Hylian soldier's voice: `Greeting`, `Happy`, `Notice`...).
+`sounds(actor)` (the permission `actors.read`) lists the keys the actor has, read from its own table when called;
+`playSound(actor, key)` (the permission **`actors.sound`**, low) plays one: the game's own sound, played by the game's
+own call, heard from the actor as its own sounds are.
+
+```ts
+import { list, playSound, sounds } from "longshot/actors";
+
+const [soldier] = list({ type: "NpcCommon", limit: 1 });  // (a townsperson: the Market's soldiers are)
+if (soldier && sounds(soldier.actor)?.includes("Greeting"))
+  playSound(soldier.actor, "Greeting");               // from them, at their next update
+```
+
+- **`sounds(actor)`**: the keys, in the order the actor's table has them. Empty for an actor whose table has none; null
+  for an actor gone, or one with no sound events to read (many objects have none). The keys are the game's own names:
+  these docs give a few, print an actor's for the rest.
+- **`playSound(actor, key)`** plays the event at the actor's next update, on the actor's own thread, as the game's own
+  actors play theirs. A key the actor has not is an ArgumentError. Only the actor's own events, by key: a mod cannot
+  play its own sound through it (that is [`longshot/audio`](audio.md)), nor one actor's sound from another. Each play is
+  a write of its own ([Writes](#writes): the frame's limit applies), and a mod asks at most **8 a second**: a call past
+  that plays nothing and returns `false`, as one outside play, for Link or for an actor gone does.
+- **What `true` says**: the play is queued for the actor's next update, not that it was heard. It is dropped there if
+  the actor is gone or its sound table has changed since (the event's slot is checked to hold the same key), and each
+  `true` counts toward the 8 when the call is made, whether the play is made or not.
+- **How it sounds is the game's**: its volume, its distance and whether it plays at all. An event may play only in
+  some of the actor's states, or be one of a set the game picks from.
+- **What has sounds**: most of the game's actors. A run in the Market as a child listed a soldier with 171 keys (`Greeting`,
+  `Happy`, `Notice`, `LaughL`...), breakable boxes (`Hit_Additional`...), trees, grass and chests, and Link with
+  1,550. Link's are read only: `playSound` on him is `false` (his voice and steps are the game's to play, and no game
+  run has played one of his yet).
+- **Navi** is not an actor of the list: `longshot/navi`'s `say` plays her lines, with the permission `navi`.
+
 ## Answers
 
 An actor's behaviour (its behaviour trees) asks the game questions: is it dead, is it thrown. `answer(query, filter, fn)`
@@ -766,7 +801,8 @@ walks near it. As in the game, a placed
 actor is spawned at the next frame's serial point, after `update`, so a HUD reading `list()` at `update` shows it a
 frame later. A write a mod makes is applied after the frame's update listeners, as the game makes it at the actor's next
 update: the next frame's `list()` shows it, and `game.actorWrites` lists those made (`{ key, life?, position?, rotation?,
-velocity?, visible? }`).
+velocity?, visible?, sound? }`). `game.setSounds(key, keys)` gives a placed actor sound events with those keys, in that
+order: `sounds` reads them, and each `playSound` the game makes is a write with its `sound`.
 
 A spawn is made at the next frame's poll (in play: `enterMap` first) and its Promise settles with the list's key then;
 `game.spawned` holds `{ live, ended }`: each live spawn's `testKey` (the actor's key for `setActor` and `removeActor`: the

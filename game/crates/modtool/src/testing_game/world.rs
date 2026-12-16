@@ -690,6 +690,8 @@ impl World {
         self.function(Location::actors_cctChangeRotation);
         self.function(Location::actors_cctSetVelocity);
         self.function(Location::actors_bodySetVelocity);
+        // (the play by name: an actor's sound event, a write the fake game records as made)
+        self.function(Location::actors_soundPlay);
         // (the placements' drop reader, after which the rewards' sites write a reward's item)
         self.function(Location::rewards_dropRead);
         // (the behaviour trees' queries the mods may answer: their sites read the answers' tables)
@@ -2285,6 +2287,13 @@ impl World {
             }
             rec.insert("visible".into(), (e.shown != 0).into());
         }
+        if has(K::SOUND) {
+            // (the key's text the write carries, the table's own: read as the game's reads are, never past its end;
+            // the write is made only while it is still the live table's event, as the site checks: `sound_live`)
+            if let Some(text) = game_core::sounds::read_key(e.sound) {
+                rec.insert("sound".into(), text.into());
+            }
+        }
         self.actor_writes.push(serde_json::Value::Object(rec));
     }
 
@@ -2415,6 +2424,10 @@ impl World {
             for (key, a) in actors {
                 let mut made = Vec::new();
                 game_core::actors::fake_writes(a.address, None, &mut |e| {
+                    // (a sound whose event is no longer the live table's at its index is dropped, as at the site)
+                    if !Self::sound_live(a.address, e) {
+                        return false;
+                    }
                     made.push(*e);
                     true
                 });
@@ -2707,6 +2720,35 @@ impl World {
         }
     }
 
+    /// Whether a write is no sound, or one whose event is still the actor's live table's at its index: the site's check
+    /// before the game's play by name.
+    fn sound_live(actor: u64, e: &game_core::actors::WriteEntry) -> bool {
+        use game_core::actors::WriteKinds as K;
+        e.what & K::SOUND.bits() == 0
+            || game_core::sounds::live(actor, game_core::sounds::Key { text: e.sound, index: e.sound_index }).is_some()
+    }
+
+    /// `game.setSounds(key, keys)`: the actor's sound user, whose live table has these sound events, in this order
+    /// (`actors.sounds` reads them, `actors.playSound` plays one: recorded in `actorWrites` as its `sound`).
+    pub fn set_sounds(&mut self, key: &str, keys: &[String]) -> Result<(), String> {
+        let Some(components) = self.actor(key).map(|a| a.components) else {
+            return Err(format!("setSounds: no actor {key:?} (setActor first)"));
+        };
+        // (checked before the table is mapped: a refused call maps nothing)
+        if !game_core::sounds::fake_keys_ok(keys) {
+            return Err(format!(
+                "setSounds: a key is 1 to {} bytes of printable ASCII with no space, and there are at most {}",
+                game_core::sounds::KEY_MAX,
+                game_core::sounds::KEYS_MAX
+            ));
+        }
+        let at = self.alloc(game_core::sounds::fake_size(keys));
+        if !game_core::sounds::fake_user(components, at, keys) {
+            return Err("setSounds: the table could not be laid out".into());
+        }
+        Ok(())
+    }
+
     /// `game.setFaces(key, names)`: the actor's graph gets these states too (the face animations among them).
     pub fn set_faces(&mut self, key: &str, names: &[String]) -> bool {
         let Some((_, w)) = self.controller_of(key) else { return false };
@@ -2768,5 +2810,99 @@ impl World {
                 PHASE.with_borrow_mut(|p| *p.entry((controller, i as u32)).or_insert(0.0) += r);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sound_tests {
+    use super::{ActorSpec, Mode, World};
+    use game_core::actors::{ActorWrite, ActorsSink, WRITE_FRAMES, WRITES_MAX, WriteCounts, WriteTarget};
+    use game_sites::MainThread;
+
+    struct Quiet;
+    impl ActorsSink for Quiet {}
+
+    /// A fake game whose actors' list is watched: on drop (a check failed too) the watch is turned off, which empties
+    /// the process's list, so no later game sees this one's actor.
+    struct Game {
+        w: World,
+        main: MainThread,
+    }
+
+    impl Drop for Game {
+        fn drop(&mut self) {
+            game_core::actors::watch(&self.main, false);
+        }
+    }
+
+    impl Game {
+        /// Writes made and dropped since the start, once the queue has reaped what the last update finished.
+        fn counts(&self) -> WriteCounts {
+            game_core::actors::writes(&self.main, &[]);
+            game_core::actors::writes_counts(&self.main)
+        }
+    }
+
+    /// The fake game in play with one listed actor whose table has the key `Old`, and a sound of it queued (published
+    /// for the actor's next update) through the actors' write queue, as `playSound` queues it.
+    fn queued() -> Game {
+        let main = MainThread::for_tests();
+        // (an earlier game's writes still waiting aged out first: the queue is the process's)
+        for _ in 0..=WRITE_FRAMES {
+            game_core::actors::writes(&main, &[]);
+        }
+        assert_eq!(game_core::actors::writes_room(&main), WRITES_MAX, "an empty queue");
+        let mut g = Game { w: World::new(), main };
+        g.w.set_mode(Mode::Play);
+        g.w.set_actor("stale", &ActorSpec { file: Some("Npc_Stale".into()), ..ActorSpec::default() });
+        g.w.set_sounds("stale", &["Old".to_owned()]).expect("a table");
+        let a = g.w.actor("stale").expect("placed").address;
+        game_core::actors::watch(&g.main, true);
+        for frame in 0..3 {
+            g.w.frame(1.0 / 60.0);
+            game_core::actors::poll(&g.main, &mut Quiet, frame);
+        }
+        let h = game_core::actors::with_list(&g.main, |l| l.iter().find(|x| x.address == a).map(|x| x.handle))
+            .expect("listed");
+        let k = game_core::sounds::key(a, "Old").expect("its key");
+        let sound = ActorWrite { sound: Some(k), ..ActorWrite::new(WriteTarget::Listed(h)) };
+        assert_eq!(game_core::actors::writes(&g.main, &[sound]), 1, "queued");
+        assert!(g.w.actor_writes.is_empty(), "not made before the actor's update");
+        g
+    }
+
+    /// The sounds the fake game recorded made for the actor `stale`.
+    fn made(w: &World) -> Vec<String> {
+        let of = |r: &serde_json::Value| (r["key"] == "stale").then(|| r["sound"].as_str().unwrap_or("").to_owned());
+        w.actor_writes.iter().filter_map(of).collect()
+    }
+
+    /// Through the fake game's update (the site `actors.write` as it plays it): a sound queued for one table is made
+    /// at the actor's update; queued for one and updated after `setSounds` laid out another, it is dropped and nothing
+    /// is recorded, as the site drops it. A refused `setSounds` maps nothing.
+    #[test]
+    fn a_sound_of_a_table_since_replaced_is_dropped_and_a_refused_table_maps_nothing() {
+        // (the actors' list and queue are the process's: one game at a time)
+        let _one = super::super::ONE_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut g = queued();
+        let before = g.counts();
+        g.w.after_phase();
+        let after = g.counts();
+        assert_eq!(made(&g.w), ["Old"], "made at the update, the table unchanged");
+        assert_eq!((after.made - before.made, after.dropped - before.dropped), (1, 0), "its ticket made");
+        drop(g);
+
+        let mut g = queued();
+        g.w.set_sounds("stale", &["Old".to_owned()]).expect("another table");
+        let before = g.counts();
+        g.w.after_phase();
+        let after = g.counts();
+        assert_eq!(made(&g.w), Vec::<String>::new(), "the same key, another table's event: nothing recorded");
+        assert_eq!((after.made - before.made, after.dropped - before.dropped), (0, 1), "its ticket dropped");
+
+        let next = g.w.next;
+        assert!(g.w.set_sounds("stale", &["with space".to_owned()]).is_err());
+        assert!(g.w.set_sounds("stale", &vec!["A".to_owned(); game_core::sounds::KEYS_MAX as usize + 1]).is_err());
+        assert_eq!(g.w.next, next, "nothing mapped for a refused table");
     }
 }

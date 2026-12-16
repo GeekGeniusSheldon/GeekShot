@@ -2554,7 +2554,7 @@ import actors from "longshot/actors";
 
 The game's live actors: Link, enemies, characters. A frozen list each frame, a handle per actor, and events when one appears, goes or dies. Seen at the frame's serial point: an actor's own update runs on the game's threads, so what this says is how the actor was at the end of the game's last frame. Since 0.1.
 
-Exports: `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated`, and `default`.
+Exports: `animSlots`, `list`, `info`, `alive`, `damage`, `setLife`, `setPosition`, `setRotation`, `setVelocity`, `setVisible`, `light`, `spawn`, `remove`, `despawn`, `attach`, `detach`, `attached`, `pose`, `poseBone`, `setPose`, `clearPose`, `freeze`, `materials`, `setMaterialVisible`, `animation`, `faceNames`, `sounds`, `playSound`, `play`, `stopAnimation`, `expression`, `setAnimRate`, `clearAnimRate`, `setAnimVar`, `setAnimationRules`, `clearAnimationRules`, `answer`, `removed`, `spawned`, `died`, `damaged`, `guarded`, `lifted`, `thrown`, `dropped`, `animated`, and `default`.
 
 ### animSlots
 
@@ -3026,6 +3026,43 @@ The face animations the actor's animation set has: the animation states it can p
 | `actor` | [Actor](#actor-handle): The actor, Link too. |
 | Returns | list<`string`>?: The names, in the game's order; null when they cannot be read. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### sounds()
+
+```
+sounds(actor: Actor) -> list<string>?
+```
+
+The keys of the actor's own sound events, which `playSound` takes: as the game's data names them for that kind of actor (a Hylian soldier's voice: `Greeting`, `Happy`...), read from the actor's live table when called, in its order. Empty for an actor whose table has none; null for an actor gone, or with no sound events to read.
+
+| | |
+|---|---|
+| Permission | `actors.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `actors.sounds` |
+| `actor` | [Actor](#actor-handle): The actor, Link too. |
+| Returns | list<`string`>?: The keys, in the game's order; null when they cannot be read. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### playSound()
+
+```
+playSound(actor: Actor, key: string) -> bool
+```
+
+Plays one of the actor's own sound events by its key (`sounds` lists them): the game's own sound, heard from the actor as its own sounds are, started at the actor's next update on its own thread. Only the actor's own events, by key: no sound of the mod's, and none of another actor; not Link's (his are read only). A key the actor has not is ArgumentError. A mod asks at most 8 a second: each call that returns true counts when it is made, whether or not the play is made later; a call past that plays nothing and returns false. Each is a write of its own (the frame's limit of writes applies). True says the play is queued, not that it was heard: it is dropped if the actor is gone or its table changes before its update, and how it sounds is the game's (an event may play only in some of the actor's states). In play only: outside play, or for Link, an actor gone or one with no sound events, false.
+
+| | |
+|---|---|
+| Permission | `actors.sound` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `actors.playSound` |
+| `actor` | [Actor](#actor-handle): The actor (Link: false). |
+| `key` | `string`: One of its sound events' keys (`sounds`). |
+| Returns | `bool`: True when the request is queued for the actor's next update; it can still be dropped there if the actor or its sound table changes. False when it cannot be queued now. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### play()
 
@@ -6737,6 +6774,8 @@ A handle: an object a script holds, with no data of its own (it cannot be stored
 | `setMaterialVisible(material, visible)` | `actors.setMaterialVisible()` |
 | `animation()` | `actors.animation()` |
 | `faceNames()` | `actors.faceNames()` |
+| `sounds()` | `actors.sounds()` |
+| `playSound(key)` | `actors.playSound()` |
 | `play(slot, name, options)` | `actors.play()` |
 | `stopAnimation(slot, options)` | `actors.stopAnimation()` |
 | `expression(name, options)` | `actors.expression()` |
@@ -10387,6 +10426,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `actors.list` | function |
 | `actors.materials` | function |
 | `actors.play` | function |
+| `actors.playSound` | function |
 | `actors.pose` | function |
 | `actors.poseBone` | function |
 | `actors.remove` | function |
@@ -10401,6 +10441,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `actors.setRotation` | function |
 | `actors.setVelocity` | function |
 | `actors.setVisible` | function |
+| `actors.sounds` | function |
 | `actors.spawn` | function |
 | `actors.spawned` | event |
 | `actors.stopAnimation` | function |

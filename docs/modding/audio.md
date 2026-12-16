@@ -139,6 +139,9 @@ the middle. `playOn` follows the actor's position each frame (an `Actor` comes f
 A mod with `audio.game` can change how loud the game's own groups of sounds are, and hold its music down under a voice of
 its own. It never hears them: a script cannot read the game's sound.
 
+To play one of the game's own sounds, an actor plays it: `actors.playSound(actor, key)` plays one of that actor's own
+sound events, heard from it ([actors: sounds](actors.md#sounds)).
+
 ```js
 import audio from "longshot/audio";
 import { has } from "longshot";

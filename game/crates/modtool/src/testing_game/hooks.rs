@@ -1034,6 +1034,18 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let key = str_of(a, "animation(key): the actor's key")?;
             g.world.animation(key).ok_or_else(|| format!("animation: no actor {key:?} (setActor first)"))
         }
+        "setSounds" => {
+            let key = str_of(&a["key"], "setSounds(key, keys): the actor's key")?;
+            let keys: Vec<String> = a
+                .get("keys")
+                .and_then(|n| n.as_array())
+                .ok_or("setSounds(key, keys): keys is a list of strings")?
+                .iter()
+                .map(|n| n.as_str().map(str::to_owned).ok_or("setSounds(key, keys): keys is a list of strings"))
+                .collect::<Result<_, _>>()?;
+            g.world.set_sounds(key, &keys)?;
+            Ok(J::Null)
+        }
         "setFaces" => {
             let key = str_of(&a["key"], "setFaces(key, names): the actor's key")?;
             let names: Vec<String> = a

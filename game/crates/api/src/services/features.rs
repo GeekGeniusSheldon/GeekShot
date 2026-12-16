@@ -403,6 +403,9 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         }
         "actors.freeze" => game_core::pose::features().hold && actors_have(Actors::LIST),
         "actors.animation" | "actors.faceNames" => game_core::anim::features().read && actors_have(Actors::LIST),
+        // (the keys are read of the live table; a play is a write of its own, made through the game's play by name)
+        "actors.sounds" => actors_have(Actors::LIST),
+        "actors.playSound" => actors_have(Actors::LIST | Actors::SOUND),
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => {
             game_core::anim::features().ask && actors_have(Actors::LIST)
         }

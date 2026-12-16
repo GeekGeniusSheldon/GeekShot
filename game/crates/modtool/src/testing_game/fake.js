@@ -1274,6 +1274,11 @@
       bones(key) { return call("bones", key); },
       /** The actor's animation controller: its nine slots (state name, speed, cross-fade, time played) and the variables set */
       animation(key) { return call("animation", key); },
+      /** The actor's sound user has these sound events, by key, in this order (actors.sounds, actors.playSound) */
+      setSounds(key, keys) {
+        call("setSounds", { key, keys });
+        return this;
+      },
       /** The actor's animation graph also has these states (its face animations begin with `Face`) */
       setFaces(key, names) {
         call("setFaces", { key, names });

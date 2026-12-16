@@ -4178,6 +4178,9 @@ builds.e0f3ccfa = { fn = "f_806d21c0" }
 name = "actors.registerDamage"    # (registers an internal hit)
 builds.e0f3ccfa = { fn = "f_804a58d0" }
 [[location]]
+name = "actors.soundPlay"         # (plays an actor's sound event by its key: game_core::sounds; Navi's navi.voicePlay too)
+builds.e0f3ccfa = { fn = "f_8045fbd0" }
+[[location]]
 name = "actors.shootableState"    # (the Shootable query's execute: the site actors.lights's function)
 builds.e0f3ccfa = { fn = "f_82b03400" }
 [[location]]

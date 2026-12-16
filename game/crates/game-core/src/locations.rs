@@ -157,6 +157,9 @@ locations! {
     actors_bodySetTransform = "actors.bodySetTransform",
     /// An actor's damage registration.
     actors_registerDamage = "actors.registerDamage",
+    /// An actor's sound event played by its key (its sound object, a cell holding the key's text, the mode; x8 a 16-byte
+    /// handle back): crate::sounds.
+    actors_soundPlay = "actors.soundPlay",
     /// The shootable state.
     actors_shootableState = "actors.shootableState",
     /// The behaviour-tree node's verb name.

@@ -60,6 +60,7 @@ pub mod save_now;
 pub mod session;
 pub mod skips;
 pub mod songs;
+pub mod sounds;
 pub mod spawn;
 pub mod state;
 pub mod state_tap;

@@ -404,6 +404,8 @@ declare module "longshot/testing" {
     readonly rotation?: Rotation;
     readonly velocity?: Vec3;
     readonly visible?: boolean;
+    /** One of the actor's sound events played (actors.playSound): its key. */
+    readonly sound?: string;
   }
 
   /** A grant in the game's queue (items.grant): queued, given in play, or kept by a save. */
@@ -969,6 +971,9 @@ declare module "longshot/testing" {
       slots: { slot: number; name: string | null; rate: number; blend: number; time: number }[];
       variables: Record<string, number | boolean>;
     };
+    /** The actor's sound user has these sound events, by key, in this order: what `actors.sounds` reads and
+     *  `actors.playSound` takes. Each play the game makes is an `actorWrites` record with its `sound`. */
+    setSounds(key: string, keys: readonly string[]): this;
     /** The actor's animation graph has these states too besides its own (`Idle`, `Walk`, `Roll`): the ones whose names
      *  begin `Face` are its face animations. */
     setFaces(key: string, names: readonly string[]): this;

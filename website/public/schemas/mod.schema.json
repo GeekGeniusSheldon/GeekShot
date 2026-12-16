@@ -940,6 +940,10 @@
             "description": "Can make Navi say one of her lines"
           },
           {
+            "const": "actors.sound",
+            "description": "Can make the game's characters and objects play their own sounds"
+          },
+          {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
             "pattern": "^net:(?:https|wss)://[a-z0-9](?:(?:[a-z0-9-]|\\.[a-z0-9-])*\\.?[a-z0-9])?(?::(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
             "type": "string"
@@ -1188,6 +1192,10 @@
           {
             "const": "navi",
             "description": "Can make Navi say one of her lines"
+          },
+          {
+            "const": "actors.sound",
+            "description": "Can make the game's characters and objects play their own sounds"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",

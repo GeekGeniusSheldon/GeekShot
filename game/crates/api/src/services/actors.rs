@@ -32,6 +32,7 @@ use crate::script::ScriptHost;
 use crate::value::{CallbackId, Handle, Json, ToValue, Value};
 
 use game_core::actors::{Actor, ActorWrite, Hit, WriteTarget};
+use game_core::sounds::Found;
 
 use super::Services;
 
@@ -39,6 +40,10 @@ use super::Services;
 pub const QUERIES: usize = 16;
 /// Writes one mod queues a frame.
 pub const WRITES_PER_MOD: usize = 64;
+/// Sounds one mod plays (`playSound`) in [`SOUND_WINDOW_NS`].
+pub const SOUNDS_A_SECOND: usize = 8;
+/// The window [`SOUNDS_A_SECOND`] counts in: a second.
+pub const SOUND_WINDOW_NS: i64 = 1_000_000_000;
 /// Metres from the origin a position may be, on each axis.
 pub const POSITION_LIMIT: f64 = 1e6;
 /// Degrees an angle may be.
@@ -226,6 +231,8 @@ pub(crate) struct ActorsService {
     answer_lines: u32,
     spawned: Vec<Spawned>,
     spawn_asked: BTreeMap<ModId, Vec<i64>>,
+    /// When each mod's sounds were queued (`playSound`), in the last [`SOUND_WINDOW_NS`].
+    sound_asked: BTreeMap<ModId, Vec<i64>>,
     despawned: Vec<(ModId, u64, u32)>,
     told_writes: bool,
     told_despawn: bool,
@@ -619,13 +626,13 @@ impl Services {
         any
     }
 
-    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit or
-    /// an air peak reset: each a write of its own; a second reset of the frame is the first).
+    /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit, an
+    /// air peak reset or a sound: each a write of its own; a second reset of the frame is the first).
     fn queue_write(&self, main: &MainThread, id: &ModId, perm: &'static str, w: ActorWrite) -> ApiResult<bool> {
         let mut s = self.actors.borrow_mut();
         let frame_max = game_core::actors::WRITES_MAX / 2;
         let mine = s.queued.iter().filter(|q| &q.owner == id).count();
-        let alone = |w: &ActorWrite| w.damage.is_some() || w.air_peak;
+        let alone = |w: &ActorWrite| w.damage.is_some() || w.air_peak || w.sound.is_some();
         if w.air_peak && s.queued.iter().any(|q| &q.owner == id && q.w.target == w.target && q.w.air_peak) {
             return Ok(true);
         }
@@ -657,6 +664,11 @@ impl Services {
 
     /// The common checks of a listed actor's write: in play, listed and able to take it now; then queued.
     fn queue_checked(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite) -> ApiResult<bool> {
+        self.queue_checked_as(cx, actor, w, "actors.write")
+    }
+
+    /// [`Self::queue_checked`] under the permission `perm` (the queued write is made while the mod holds it).
+    fn queue_checked_as(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite, perm: &'static str) -> ApiResult<bool> {
         let main = cx.main()?;
         let h = game_handle(actor);
         if game_core::actors::find(main, h).is_none()
@@ -665,7 +677,46 @@ impl Services {
         {
             return Ok(false);
         }
-        self.queue_write(main, cx.mod_id, "actors.write", w)
+        self.queue_write(main, cx.mod_id, perm, w)
+    }
+
+    /// `playSound`: the actor's event of that key, checked against its live table, queued as a sound write of its own
+    /// under `actors.sound`, at most [`SOUNDS_A_SECOND`] a second a mod.
+    fn play_sound_of(&self, cx: &CallCx<'_>, actor: Handle, key: &str) -> ApiResult<bool> {
+        let main = cx.main()?;
+        let Some(a) = game_core::actors::find(main, game_handle(actor)) else { return Ok(false) };
+        // (Link's sounds are read only: false before any search, whatever the key, as the writes refuse him)
+        if self.game_mode() != GameMode::Play || a.type_name == "Player" {
+            return Ok(false);
+        }
+        // (the rate before the table's search: a mod past it pays no search)
+        let now = host_sys::time::now_ns();
+        {
+            let mut s = self.actors.borrow_mut();
+            let v = s.sound_asked.entry(cx.mod_id.clone()).or_default();
+            v.retain(|t| now - *t < SOUND_WINDOW_NS);
+            if v.len() >= SOUNDS_A_SECOND {
+                return Ok(false);
+            }
+        }
+        // (one pass over the table: a key it has not is told without its keys copied)
+        let k = match game_core::sounds::find(a.address, key) {
+            Found::Key(k) => k,
+            Found::NotIn => {
+                return Err(ApiError::argument(format!(
+                    "the actor has no sound event {key:?}: `sounds(actor)` lists its keys"
+                )));
+            }
+            // (no sound user, or a table not set up or empty: nothing to play now)
+            Found::NoEvents => return Ok(false),
+        };
+        let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
+        w.sound = Some(k);
+        let queued = self.queue_checked_as(cx, actor, w, "actors.sound")?;
+        if queued {
+            self.actors.borrow_mut().sound_asked.entry(cx.mod_id.clone()).or_default().push(now);
+        }
+        Ok(queued)
     }
 
     /// The actors' frame, after the items' events: the list watched and polled, its events fired; spawns followed.
@@ -934,6 +985,7 @@ impl Services {
         s.cancel_kills.extend(gone);
         s.lights.retain(|(m, _)| m != id);
         s.spawn_asked.remove(id);
+        s.sound_asked.remove(id);
     }
 
     // ---- attachments ----
@@ -1719,6 +1771,15 @@ impl ActorsApi for Services {
 
     fn face_names(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<String>>> {
         self.anim_face_names(cx, actor)
+    }
+
+    fn sounds(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<Option<Vec<String>>> {
+        let main = cx.main()?;
+        Ok(game_core::actors::find(main, game_handle(actor)).and_then(|a| game_core::sounds::keys(a.address)))
+    }
+
+    fn play_sound(&self, cx: &mut CallCx<'_>, actor: Handle, key: &str) -> ApiResult<bool> {
+        self.play_sound_of(cx, actor, key)
     }
 
     fn play(

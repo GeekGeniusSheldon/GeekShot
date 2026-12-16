@@ -435,6 +435,39 @@ params = [{ name = "actor", type = "Actor", doc = "The actor, Link too." }]
 returns = { type = "list<string>?", doc = "The names, in the game's order; null when they cannot be read." }
 
 [[function]]
+name = "sounds"
+since = "0.1"
+permission = "actors.read"
+contexts = ["mod"]
+method = true
+doc = """The keys of the actor's own sound events, which `playSound` takes: as the game's data names them for that kind \
+of actor (a Hylian soldier's voice: `Greeting`, `Happy`...), read from the actor's live table when called, in its order. \
+Empty for an actor whose table has none; null for an actor gone, or with no sound events to read."""
+params = [{ name = "actor", type = "Actor", doc = "The actor, Link too." }]
+returns = { type = "list<string>?", doc = "The keys, in the game's order; null when they cannot be read." }
+
+[[function]]
+name = "playSound"
+since = "0.1"
+permission = "actors.sound"
+contexts = ["mod"]
+method = true
+doc = """Plays one of the actor's own sound events by its key (`sounds` lists them): the game's own sound, heard from \
+the actor as its own sounds are, started at the actor's next update on its own thread. Only the actor's own events, \
+by key: no sound of the mod's, and none of another actor; not Link's (his are read only). A key the actor has not is \
+ArgumentError. A mod asks at most 8 a second: each call that returns true counts when it is made, whether or not the \
+play is made later; a call past that plays nothing and returns false. Each is a write of its own (the frame's limit of \
+writes applies). True says the play is queued, not that it was heard: it is dropped if the actor is gone or its table \
+changes before its update, and how it sounds is the game's (an event may play only in some of the actor's states). In \
+play only: outside play, or for Link, an actor gone or one with no sound events, false."""
+params = [
+  { name = "actor", type = "Actor", doc = "The actor (Link: false)." },
+  { name = "key", type = "string", doc = "One of its sound events' keys (`sounds`)." },
+]
+returns = { type = "bool", doc = "True when the request is queued for the actor's next update; it can still be dropped there if the actor or its sound table changes. False when it cannot be queued now." }
+throws = ["ArgumentError", "LimitError"]
+
+[[function]]
 name = "play"
 since = "0.1"
 permission = "actors.animate"
