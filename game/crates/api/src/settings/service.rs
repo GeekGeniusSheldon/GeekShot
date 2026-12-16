@@ -983,12 +983,13 @@ impl Settings {
         None
     }
 
+    /// A setting changed, to be told: once a frame, by the last who changed it, at its last change's place (a mod whose
+    /// settings act on each other, Cheats' masks, hears them in the order the player left them).
     fn queue(&mut self, id: &str, key: &str, by: Source) {
-        if let Some(c) = self.changes.iter_mut().find(|c| c.0 == id && c.1 == key) {
-            c.2 = by; // (once a frame: the last who changed it)
-        } else {
-            self.changes.push((id.to_owned(), key.to_owned(), by));
+        if let Some(i) = self.changes.iter().position(|c| c.0 == id && c.1 == key) {
+            self.changes.remove(i);
         }
+        self.changes.push((id.to_owned(), key.to_owned(), by));
     }
 
     /// A setting's value now as JSON, and whether something valid is stored: what is kept when it is still one of its
@@ -2640,6 +2641,36 @@ mod tests {
         assert_eq!(s.take_native_changes(&crate::call::ModId::new("system/sprint")), ["sprint"]);
         assert_eq!(s.by_legacy_id(41), Some(("system/sprint", "sprint")));
         assert_eq!(s.native_get(&main, &st, "system/sprint", "sprint_speed").unwrap(), SettingValue::Int(2));
+    }
+
+    #[test]
+    fn settings_changed_in_one_frame_are_told_in_the_order_of_their_last_changes() {
+        // (Cheats' Debug tab, its masks: one mask given returns the other, so the one checked last must reach the game
+        // last. Keaton checked, Truth checked, then Keaton cleared and checked again, all before the next frame: Keaton
+        // was told first, at its first change's place, and Truth was given last.)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let rows: Vec<SettingDecl> = ["keaton", "truth"]
+            .into_iter()
+            .map(|key| {
+                let mut row = decls().remove(0);
+                row.key = key.into();
+                row.legacy_id = None;
+                row
+            })
+            .collect();
+        s.declare_native("system/cheats", Version::new(1, 0, 0), &rows);
+        s.fire(&main, &mut st, &[]);
+        let id = crate::call::ModId::new("system/cheats");
+        let _ = s.take_native_changes(&id);
+        for (key, on) in [("keaton", true), ("truth", true), ("keaton", false), ("keaton", true)] {
+            s.menu().set("system/cheats", key, SettingValue::Bool(on));
+        }
+        s.fire(&main, &mut st, &[]);
+        assert_eq!(s.take_native_changes(&id), ["truth", "keaton"]);
     }
 
     #[test]

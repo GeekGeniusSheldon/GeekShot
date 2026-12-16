@@ -83,6 +83,15 @@ pub(crate) fn pause_up() -> bool {
     recent_menu(&PAUSE_NS)
 }
 
+/// The screens' updates forgotten, for a test that notes its own (hold [`PAUSE_TESTS`]): another test's, at a time of
+/// its own clock, would read as recent.
+#[cfg(test)]
+pub(crate) fn forget_screens() {
+    for at in [&MENU_NS, &PAUSE_NS, &TITLE_NS] {
+        at.store(0, Ordering::Relaxed);
+    }
+}
+
 fn recent_menu(last: &AtomicI64) -> bool {
     let at = last.load(Ordering::Relaxed);
     at != 0 && host_sys::time::now_ns() - at < MENU_UP_NS
@@ -110,6 +119,14 @@ const TITLE_UP_NS: i64 = 500_000_000;
 pub fn title_up() -> bool {
     let at = TITLE_NS.load(Ordering::Relaxed);
     at != 0 && host_sys::time::now_ns() - at < TITLE_UP_NS
+}
+
+/// When the title screen or the file select last updated (ns of the host's clock), `None`: never in this run. Any
+/// thread.
+#[must_use]
+pub fn title_seen_ns() -> Option<i64> {
+    let at = TITLE_NS.load(Ordering::Relaxed);
+    (at != 0).then_some(at)
 }
 
 /// Record which screen updated before platform-specific mouse handling.

@@ -99,7 +99,8 @@ payload = "SettingChanged"
 filter_ids = "SettingId"
 doc = """One of the mod's own settings changed: the player set it in the Mods tab, the mod set it, or a setting of \
 scope `save` took a loaded save's value. Delivered in the acquire phase, after `update` and the items' events, \
-once for each setting that changed (a setting changed twice in a frame, once). `changed.on("text_speed", fn)` or \
+once for each setting that changed (a setting changed twice in a frame, once), in the order of their last \
+changes. `changed.on("text_speed", fn)` or \
 `changed.on(["text_speed", "text_size"], fn)` hears only those (each one mod.toml declares: another is \
 UnknownNameError when it subscribes); `changed.on(fn)` hears them all. Another mod's setting is never told here: \
 `readChanged` tells those."""

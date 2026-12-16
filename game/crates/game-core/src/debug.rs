@@ -367,8 +367,15 @@ pub const INVENTORY_ACTION: i32 = 3000;
 pub const POUCH_ACTION: i32 = 200;
 /// The hour's first action code: hour `h` is this plus `h`.
 pub const HOUR_ACTION: i32 = 100;
-/// The Inventory page's operation that unlocks (adds one) or relocks (removes all).
+/// The Inventory page's operation that unlocks (adds one) or relocks (removes all), by what Link holds when the game
+/// takes it.
 pub const INVENTORY_TOGGLE: u32 = 200;
+/// The Inventory page's operation that unlocks (adds one) unless Link holds it when the game takes it: the menu's, so
+/// that an edit worked out before an earlier one was made (a Bow, which comes with its Quiver, then the Quiver) asks for
+/// what the player asked, not the opposite of what Link then holds (#2980).
+pub const INVENTORY_UNLOCK: u32 = 201;
+/// The Inventory page's operation that relocks (removes all) if Link holds it when the game takes it.
+pub const INVENTORY_RELOCK: u32 = 202;
 
 /// One of the Debug tab's actions, as the menu, the live input file, the control bridge and the input movie name it
 /// (an action code, recorded by the input movie as it is).
@@ -387,7 +394,7 @@ pub enum Action {
     /// A teleport to the destination of that number.
     Teleport(usize),
     /// An Inventory page edit: the item's place in [`travel::INVENTORY_ITEMS`], and the operation (0 to 127 adds
-    /// `op - 64`; [`INVENTORY_TOGGLE`] unlocks or relocks).
+    /// `op - 64`; [`INVENTORY_TOGGLE`] unlocks or relocks; [`INVENTORY_UNLOCK`] and [`INVENTORY_RELOCK`] do the one).
     Inventory {
         /// The item.
         item: usize,
@@ -1373,7 +1380,8 @@ pub fn edit_pouch(g: &mut GuestCtx<'_>, code: i32) {
 }
 
 /// An Inventory page edit (`game_inventory_edit`): a song learned or forgotten (its saved flag; songs have no
-/// quantity), an item unlocked (one) or relocked (all), or a quantity changed. A mask returns whichever mask is in
+/// quantity), an item unlocked (one) or relocked (all), or a quantity changed. An unlock of a thing Link holds, or a
+/// relock of one he holds not, does nothing. A mask returns whichever mask is in
 /// the shared slot first, and is added as `Item_Mask_X`, as the shop does, and removed under whichever spelling holds
 /// it.
 pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
@@ -1405,7 +1413,12 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     let have = travel::item_count(g, name);
     let n = |v: Option<i32>| v.unwrap_or(-1);
     if let Some(song) = travel::song_flag(name) {
-        let Some(have) = have.filter(|_| op == INVENTORY_TOGGLE) else { return };
+        let Some(have) = have.filter(|_| matches!(op, INVENTORY_TOGGLE | INVENTORY_UNLOCK | INVENTORY_RELOCK)) else {
+            return;
+        };
+        if (op == INVENTORY_UNLOCK && have != 0) || (op == INVENTORY_RELOCK && have == 0) {
+            return;
+        }
         let mgr = GameData::current();
         // the game's own setter alone, which queues the value in play and the save's copy for its next update: with the
         // value in play written here first, the game would drop the queued change and the save's copy with it
@@ -1423,6 +1436,10 @@ pub fn inventory_edit(g: &mut GuestCtx<'_>, item: usize, op: u32) {
     let Some(have) = have else { return };
     let mut delta = if op == INVENTORY_TOGGLE {
         if have > 0 { -have } else { 1 }
+    } else if op == INVENTORY_UNLOCK {
+        i32::from(have <= 0)
+    } else if op == INVENTORY_RELOCK {
+        -have.max(0)
     } else if op < 128 {
         op as i32 - 64
     } else {
@@ -1874,9 +1891,13 @@ mod tests {
         }
 
         fn toggle(&self) {
+            self.edit(INVENTORY_TOGGLE);
+        }
+
+        fn edit(&self, op: u32) {
             let mut raw = guest::Ctx::zeroed();
             raw.x[31] = 0x8400_8000;
-            inventory_edit(&mut GuestCtx::new(&mut raw), self.item, INVENTORY_TOGGLE);
+            inventory_edit(&mut GuestCtx::new(&mut raw), self.item, op);
         }
 
         /// The game's update of its data: a waiting change is made, in play and in the save's copy, unless the value
@@ -1904,6 +1925,22 @@ mod tests {
                 game.update();
                 assert_eq!(game.learned(), (!learned, !learned), "{song}: in play, and what a save keeps");
             }
+        }
+    }
+
+    #[test]
+    fn a_songs_unlock_or_relock_asks_for_that_whatever_it_finds() {
+        // (the menu's edits: worked out before the game took an earlier one, they never ask the opposite: #2980)
+        for (op, learned, after) in [
+            (INVENTORY_UNLOCK, false, true),
+            (INVENTORY_UNLOCK, true, true),
+            (INVENTORY_RELOCK, true, false),
+            (INVENTORY_RELOCK, false, false),
+        ] {
+            let game = SongGame::new("Item_Melody_EponaSong", learned, true);
+            game.edit(op);
+            game.update();
+            assert_eq!(game.learned(), (after, after), "op {op}, learned {learned}");
         }
     }
 

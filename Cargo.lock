@@ -6658,6 +6658,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "game-core",
+ "guest",
  "host-sys",
  "serde_json",
  "thiserror 2.0.21",

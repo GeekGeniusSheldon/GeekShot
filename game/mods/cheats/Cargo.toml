@@ -21,6 +21,9 @@ thiserror.workspace = true
 [dev-dependencies]
 # (game-free tests: the stand-in host)
 game-core = { workspace = true, features = ["fake"] }
+# (a guest thread's context for the game side's inventory edit, on the stand-in host)
+guest = { workspace = true, features = ["fake"] }
+host-sys = { workspace = true, features = ["fake"] }
 
 [lints]
 workspace = true

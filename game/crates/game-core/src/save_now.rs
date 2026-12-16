@@ -424,12 +424,15 @@ mod tests {
     fn the_title_screen_is_known_before_game_data_exists() {
         use host_sys::fake;
 
+        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         fake::reset();
         crate::locations::fake::reset();
         fake::set_now(1);
+        crate::menus::forget_screens();
         crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
         assert!(crate::flags::GameData::current().is_none());
         assert_eq!(Game::now().refusal(), Some(Why::Title));
+        crate::menus::forget_screens();
     }
 
     #[test]
@@ -437,9 +440,11 @@ mod tests {
         use crate::layout::menus::{KEY_ITEMS_VTABLE, PANEL_FRAME_VTABLE, PAUSE_SCREEN_VTABLE, THREADS_VTABLE};
         use host_sys::fake;
 
+        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         fake::reset();
         crate::locations::fake::reset();
         fake::set_now(1);
+        crate::menus::forget_screens();
         assert!(crate::pause::types().is_none());
         for screen in [PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE, PAUSE_SCREEN_VTABLE] {
             crate::menus::note_screen(screen);
@@ -448,6 +453,7 @@ mod tests {
         }
         fake::advance(200_000_000);
         assert!(!Game::now().paused);
+        crate::menus::forget_screens();
     }
 
     #[test]

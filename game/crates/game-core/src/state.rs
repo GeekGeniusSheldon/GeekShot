@@ -17,25 +17,32 @@ use crate::flags::GameData;
 use crate::layout::state as layout;
 use crate::locations::Location;
 use crate::mem;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 /// Link updated within this long (ns of the host's clock): he is in play.
 pub const PLAYER_PRESENT_NS: i64 = 250_000_000;
-/// Within this long of Link's last update, a map is still loaded (a built-in mod's status keeps the place this long).
+/// Within this long of Link's last update, a map is still loaded (a built-in mod's status keeps the place this long);
+/// for as long as the game is held still by a pause, too.
 pub const IN_MAP_NS: i64 = 90_000_000_000;
+
+/// After a hold of the game ends ([`read`]'s `held`), how long a map whose Link has not updated for [`IN_MAP_NS`] still
+/// reads as loaded: Link's update starts again a frame or a few later. The title's screen ends the wait at once.
+pub const RESUME_NS: i64 = 2_000_000_000;
 
 /// What the game is doing, as the host can tell it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Mode {
-    /// The title screen: no map, or Link never updated or not for [`IN_MAP_NS`].
+    /// The title screen: no map, or Link never updated or not for [`IN_MAP_NS`] with no pause holding the game (none
+    /// does once the title's screen has shown since his last update).
     #[default]
     Title,
     /// A map loads.
     Loading,
     /// Link plays.
     Play,
-    /// Link's update stopped, within [`IN_MAP_NS`], nothing loading or playing: inferred (the pause menu stops Link's
-    /// update; any other stop of it reads paused too, and back at the title it reads paused until [`IN_MAP_NS`] has
-    /// passed).
+    /// Link's update stopped, within [`IN_MAP_NS`] or while a pause holds the game (and [`RESUME_NS`] after it lets
+    /// go), nothing loading or playing: inferred (the pause menu stops Link's update; any other stop of it reads paused
+    /// too, and back at the title it reads paused until [`IN_MAP_NS`] has passed, whatever pause the game keeps set).
     Paused,
     /// An event plays (a cutscene, a map change's), or a movie while Link is not updated.
     Movie,
@@ -163,17 +170,74 @@ pub fn event_running() -> bool {
 #[must_use]
 pub fn in_play(mgr: GameData) -> bool {
     let since = crate::player::seen_ns().map(|seen| host_sys::time::now_ns() - seen);
+    // (a pause is no play, held or not: the held read is [`held_still`], for [`read`]'s mode, and left out here.)
     matches!(
-        mode_of(true, since, loading(mgr) == Some(true), event() == Some(true), crate::video::movie_playing()),
+        mode_of(true, since, loading(mgr) == Some(true), event() == Some(true), crate::video::movie_playing(), false),
         Mode::Play | Mode::Movie
     )
 }
 
-/// The mode by the host's rules, in this order: the title (no map, Link never updated or not for [`IN_MAP_NS`]), a
-/// load, an event, play (Link updated within [`PLAYER_PRESENT_NS`]), a movie, else paused.
-fn mode_of(has_map: bool, since_seen: Option<i64>, loading: bool, event: bool, movie: bool) -> Mode {
+/// The pause types that hold the game still for [`read`]'s mode: its own pause (its pause menu, the game over screen:
+/// [`crate::pause::MENU_TYPES`]) and a mod's (`DebugPause`).
+const HOLDING: u32 = crate::pause::MENU_TYPES | crate::pause::PauseType::Debug.bit();
+
+/// When the game was last seen held still ([`held_still`]; ns of the host's clock, 0: not since the title showed).
+static HELD_NS: AtomicI64 = AtomicI64::new(0);
+
+/// Whether the game is held still, as [`mode_of`]'s `held`, with a map (`has_map`) whose Link last updated
+/// `since_seen` ago, at `now`: [`held_by`] with the title's screen, the game's pause manager and the pause screen.
+fn held_still(has_map: bool, since_seen: Option<i64>, now: i64) -> bool {
+    held_by(
+        has_map,
+        since_seen,
+        now,
+        &HELD_NS,
+        crate::menus::title_seen_ns,
+        crate::pause::types,
+        crate::menus::pause_up,
+    )
+}
+
+/// [`held_still`] by its parts, in this order. Read only for a map whose Link has not updated for [`IN_MAP_NS`] less
+/// [`RESUME_NS`]: before, a pause decides nothing, and nothing is read at every state read. Then the title: its screen
+/// or the file select seen since Link's last update (`title_seen`, when it last updated: [`crate::menus::title_seen_ns`])
+/// holds nothing, whatever the pause manager holds (back at the title from the game over screen, its pause stays set),
+/// and ends a wait after a hold. A latch, not "up lately": the title's movie may stop its screen's updates. Then held
+/// by a [`HOLDING`] type of the pause manager's (`types`, [`crate::pause::types`]), or where the manager cannot be
+/// read, by the pause screen updated lately (`pause_screen`, the pause menu's own, not a panel's page); or let go less
+/// than [`RESUME_NS`] ago (`last`: when it was last seen held) while Link's update has not started again.
+fn held_by(
+    has_map: bool,
+    since_seen: Option<i64>,
+    now: i64,
+    last: &AtomicI64,
+    title_seen: impl FnOnce() -> Option<i64>,
+    types: impl FnOnce() -> Option<u32>,
+    pause_screen: impl FnOnce() -> bool,
+) -> bool {
+    let Some(since) = since_seen.filter(|&since| has_map && since >= IN_MAP_NS - RESUME_NS) else {
+        return false;
+    };
+    if title_seen().is_some_and(|at| at > now - since) {
+        // (the title's screen since Link's last update: no save Link comes back to)
+        last.store(0, Ordering::Relaxed);
+        return false;
+    }
+    if types().map_or_else(pause_screen, |held| held & HOLDING != 0) {
+        last.fetch_max(now, Ordering::Relaxed);
+        return true;
+    }
+    let at = last.load(Ordering::Relaxed);
+    at != 0 && (0..RESUME_NS).contains(&(now - at))
+}
+
+/// The mode by the host's rules, in this order: the title (no map, Link never updated, or not for [`IN_MAP_NS`] while
+/// the game is not `held` still: [`held_still`], where the title's screen seen since comes first), a load, an event,
+/// play (Link updated within [`PLAYER_PRESENT_NS`]), a movie, else paused. (Link does not update while the pause menu
+/// is up, and a player may keep it up for minutes: #2980.)
+fn mode_of(has_map: bool, since_seen: Option<i64>, loading: bool, event: bool, movie: bool, held: bool) -> Mode {
     match since_seen {
-        Some(since) if has_map && since < IN_MAP_NS => {
+        Some(since) if has_map && (since < IN_MAP_NS || held) => {
             if loading {
                 Mode::Loading
             } else if event {
@@ -205,8 +269,10 @@ pub fn read() -> Option<State> {
         movie: crate::video::movie_playing(),
         ..State::default()
     };
-    let since = crate::player::seen_ns().map(|seen| host_sys::time::now_ns() - seen);
-    s.mode = mode_of(s.map.is_some(), since, s.loading == Some(true), s.event == Some(true), s.movie);
+    let now = host_sys::time::now_ns();
+    let since = crate::player::seen_ns().map(|seen| now - seen);
+    let held = held_still(s.map.is_some(), since, now);
+    s.mode = mode_of(s.map.is_some(), since, s.loading == Some(true), s.event == Some(true), s.movie, held);
     s.paused = s.mode == Mode::Paused;
     if s.mode == Mode::Title {
         s.map = None;
@@ -225,15 +291,144 @@ mod tests {
     #[test]
     fn the_mode_follows_the_hosts_rules_in_order() {
         const S: i64 = 1_000_000_000;
-        assert_eq!(mode_of(false, Some(0), false, false, false), Mode::Title, "no map");
-        assert_eq!(mode_of(true, None, false, false, false), Mode::Title, "Link never updated");
-        assert_eq!(mode_of(true, Some(IN_MAP_NS), true, true, true), Mode::Title, "not for 90 s");
-        assert_eq!(mode_of(true, Some(0), true, true, false), Mode::Loading, "a load first");
-        assert_eq!(mode_of(true, Some(0), false, true, false), Mode::Movie, "an event next");
-        assert_eq!(mode_of(true, Some(0), false, false, true), Mode::Play, "Link updated: play, a movie or not");
-        assert_eq!(mode_of(true, Some(S), false, false, true), Mode::Movie, "not updated while a movie plays");
-        assert_eq!(mode_of(true, Some(S), false, false, false), Mode::Paused);
-        assert_eq!(mode_of(true, Some(PLAYER_PRESENT_NS - 1), false, false, false), Mode::Play);
+        assert_eq!(mode_of(false, Some(0), false, false, false, false), Mode::Title, "no map");
+        assert_eq!(mode_of(true, None, false, false, false, false), Mode::Title, "Link never updated");
+        assert_eq!(mode_of(true, Some(IN_MAP_NS), true, true, true, false), Mode::Title, "not for 90 s");
+        assert_eq!(mode_of(true, Some(0), true, true, false, false), Mode::Loading, "a load first");
+        assert_eq!(mode_of(true, Some(0), false, true, false, false), Mode::Movie, "an event next");
+        assert_eq!(mode_of(true, Some(0), false, false, true, false), Mode::Play, "Link updated: play, a movie or not");
+        assert_eq!(mode_of(true, Some(S), false, false, true, false), Mode::Movie, "not updated while a movie plays");
+        assert_eq!(mode_of(true, Some(S), false, false, false, false), Mode::Paused);
+        assert_eq!(mode_of(true, Some(PLAYER_PRESENT_NS - 1), false, false, false, false), Mode::Play);
+    }
+
+    #[test]
+    fn a_pause_is_no_title_however_long_it_lasts() {
+        // (Link does not update while the game's pause menu is up: a player who reads it, or the Insert menu over it,
+        // for 90 s had the title, the Debug tab's inventory locked and its edits dropped (#2980), and the mods' save
+        // data let go. The pause manager holds the pause for as long as it lasts, a frame late or not.)
+        for since in [IN_MAP_NS, 10 * IN_MAP_NS] {
+            assert_eq!(mode_of(true, Some(since), false, false, false, true), Mode::Paused, "{since} ns");
+        }
+        assert_eq!(
+            mode_of(true, Some(IN_MAP_NS), false, false, false, false),
+            Mode::Title,
+            "the pause gone: the title"
+        );
+        assert_eq!(mode_of(false, Some(IN_MAP_NS), false, false, false, true), Mode::Title, "no map");
+        assert_eq!(mode_of(true, None, false, false, false, true), Mode::Title, "Link never updated");
+    }
+
+    #[test]
+    fn a_long_hold_let_go_is_no_title_while_link_starts_again() {
+        // (A mod's game.pause(), or the pause menu, held 95 s, then let go: Link's update starts again a frame or so
+        // later, and a read in between had the title, and the mods' save data let go with it. The wait is bounded,
+        // and the title's screen ends it at once.)
+        const S: i64 = 1_000_000_000;
+        use crate::pause::PauseType;
+        let last = AtomicI64::new(0);
+        let at = 1_000 * S;
+        // (Link last updated 95 s before `at`)
+        // (`title`: when the title's screen last updated)
+        let mode = |now: i64, types: u32, title: Option<i64>| {
+            let since = Some(95 * S + now - at);
+            let held =
+                held_by(true, since, now, &last, || title, || Some(types), || unreachable!("the manager is read"));
+            mode_of(true, since, false, false, false, held)
+        };
+        for t in [PauseType::Debug, PauseType::Game, PauseType::GameOver] {
+            assert_eq!(mode(at, t.bit(), None), Mode::Paused, "{t:?} held");
+        }
+        assert_eq!(mode(at + S / 10, 0, None), Mode::Paused, "let go a moment ago, Link not updated yet");
+        assert_eq!(mode(at + RESUME_NS - 1, 0, None), Mode::Paused);
+        assert_eq!(mode(at + RESUME_NS, 0, None), Mode::Title, "Link never came back: the title");
+        assert_eq!(mode(at + 3 * S, PauseType::Game.bit(), None), Mode::Paused);
+        assert_eq!(
+            mode(at + 3 * S + 1, 0, Some(at + 3 * S + 1)),
+            Mode::Title,
+            "the title's screen up: the title at once"
+        );
+        assert_eq!(mode(at + 3 * S + 2, 0, None), Mode::Title, "and the wait is over");
+        let last = AtomicI64::new(0);
+        let loading = PauseType::Loading.bit();
+        assert!(!held_by(true, Some(95 * S), at, &last, || None, || Some(loading), || true), "a load holds nothing");
+    }
+
+    #[test]
+    fn a_pause_left_counted_at_the_title_holds_nothing() {
+        // (Link died, the game over screen stayed up past 90 s, then the title: the game keeps its game over pause
+        // set at the title, so a read held by it never had the title. The Debug tab's inventory stayed unlocked and its
+        // edit waiting reached the next save (#2980). The title's screen seen since Link's last update decides first;
+        // its movie may stop the screen's updates, so it is when it was seen, not whether it is up.)
+        const S: i64 = 1_000_000_000;
+        use crate::pause::PauseType;
+        use std::sync::atomic::Ordering;
+        let game_over = PauseType::GameOver.bit();
+        let last = AtomicI64::new(0);
+        let at = 1_000 * S;
+        // (Link last updated at `link`, the title's screen at `title`)
+        let mode = |now: i64, link: i64, title: Option<i64>| {
+            let since = Some(now - link);
+            let held = held_by(true, since, now, &last, || title, || Some(game_over), || unreachable!("the manager"));
+            mode_of(true, since, false, false, false, held)
+        };
+        let died = at - 95 * S;
+        assert_eq!(mode(at, died, None), Mode::Paused, "the game over screen up 95 s");
+        assert_eq!(mode(at + S, died, Some(at + S)), Mode::Title, "to the title, the game over pause still set");
+        assert_eq!(mode(at + 11 * S, died, Some(at + S)), Mode::Title, "10 s on, the title's screen not updated since");
+        assert_eq!(last.load(Ordering::Relaxed), 0, "and no wait after the hold");
+        let loaded = at + 20 * S;
+        assert_eq!(
+            mode(loaded + 95 * S, loaded, Some(at + S)),
+            Mode::Paused,
+            "a save loaded from the title since: its game over screen up 95 s holds it"
+        );
+    }
+
+    #[test]
+    fn the_pause_manager_is_read_only_when_it_can_decide_the_mode() {
+        // (Every state read, each frame's storage poll among them, would read the pause manager's table: only a map whose
+        // Link has not updated for nearly IN_MAP_NS needs it, from RESUME_NS before, so that a hold let go then is seen.)
+        let last = AtomicI64::new(0);
+        let reads = std::cell::Cell::new(0);
+        let held = |has_map: bool, since: Option<i64>| {
+            let read = || {
+                reads.set(reads.get() + 1);
+                Some(crate::pause::PauseType::Game.bit())
+            };
+            held_by(has_map, since, 1_000 * IN_MAP_NS, &last, || None, read, || true)
+        };
+        for (has_map, since) in
+            [(true, Some(0)), (true, Some(IN_MAP_NS - RESUME_NS - 1)), (false, Some(10 * IN_MAP_NS)), (true, None)]
+        {
+            assert!(!held(has_map, since), "{has_map} {since:?}");
+        }
+        assert_eq!(reads.get(), 0, "not read while it decides nothing");
+        assert!(held(true, Some(IN_MAP_NS - RESUME_NS)));
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn without_the_pause_manager_only_the_pause_screen_holds_the_game() {
+        // (A panel's page (the map, Key Items, Threads of Time) updates where the pause menu is not up: it is no pause.)
+        use crate::layout::menus::{KEY_ITEMS_VTABLE, PANEL_FRAME_VTABLE, PAUSE_SCREEN_VTABLE, THREADS_VTABLE};
+        use std::sync::atomic::Ordering;
+        let _alone = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        fake::reset();
+        locations::reset();
+        let now = 1;
+        fake::set_now(now);
+        crate::menus::forget_screens();
+        HELD_NS.store(0, Ordering::Relaxed);
+        assert!(crate::pause::types().is_none());
+        for screen in [PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE] {
+            crate::menus::note_screen(screen);
+            assert!(!held_still(true, Some(IN_MAP_NS), now), "screen {screen:#x}");
+        }
+        crate::menus::note_screen(PAUSE_SCREEN_VTABLE);
+        assert!(held_still(true, Some(IN_MAP_NS), now), "the pause screen");
+        crate::menus::forget_screens();
+        HELD_NS.store(0, Ordering::Relaxed);
     }
 
     #[test]
