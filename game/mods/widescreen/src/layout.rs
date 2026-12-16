@@ -163,11 +163,12 @@ pub use game_core::layout::menus::{
 };
 /// A pane's dirty bits (its first word).
 pub const PANE_DIRTY: Field<u32> = Field::new(0);
-/// A pane's final 3x4 transform, by rows (+0x28 ... +0x54): 12 floats; the translation is each row's last.
+/// A pane's final 3x4 transform (+0x28 ... +0x54): 12 floats, four columns of three: the across axis, the up axis, the
+/// depth axis, then the translation (floats 9 to 11, [`PANE_X`] and [`PANE_Y`] its first two).
 pub const PANE_TRANSFORM: u64 = 0x28;
-/// The transform's across scale (row 0, column 0).
+/// The transform's across scale (float 0: the across axis's first).
 pub const PANE_XX: Field<f32> = Field::new(0x28);
-/// The transform's up scale (row 1, column 1).
+/// The transform's up scale (float 4: the up axis's second).
 pub const PANE_YY: Field<f32> = Field::new(0x38);
 /// The pane's own width.
 pub const PANE_W: Field<f32> = Field::new(0x58);

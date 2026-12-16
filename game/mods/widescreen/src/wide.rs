@@ -669,6 +669,15 @@ impl Pane {
         }
     }
 
+    /// Multiplies the transform's up axis (floats 3 to 5) by `k`: what is in it drawn shorter or taller.
+    pub fn scale_up(self, k: f32) {
+        for i in 3..6 {
+            if let Some(v) = self.transform(i) {
+                let _ = self.set_transform(i, v * k);
+            }
+        }
+    }
+
     /// Its translation across.
     #[must_use]
     pub fn x(self) -> Option<f32> {

@@ -6,11 +6,11 @@
 //! translation, and its children follow, since theirs are made from it. The panes' memory is reached through
 //! [`PaneMem`]: [`GameMem`] is the game's (over [`crate::wide`]), and the tests give their own.
 
-use crate::layout::{DIRTY_RECT, DIRTY_TRANSFORM};
+use crate::layout::{CANVAS_HALF_Y, DIRTY_RECT, DIRTY_TRANSFORM};
 use crate::wide::{Layout, Pane, guest_is};
 
 use crate::hud::{HudTransform, IDENTITY};
-use crate::names::{Class, LayoutKind, Names, Rule};
+use crate::names::{Class, Edge, LayoutKind, Names, Rule};
 use crate::ui::{MapMode, PAGE_STRIDE, TYPE_CAPTURE, TYPE_HOST, TYPE_SCISSOR, Ui};
 
 /// A pane's memory, as the planner reads and writes it.
@@ -39,6 +39,8 @@ pub trait PaneMem {
     fn set_w(&mut self, pane: u64, v: f32);
     /// Multiplies its transform's first `n` floats by `k` (9: the whole 3x3; 3: its across axis).
     fn scale_transform(&mut self, pane: u64, n: u64, k: f32);
+    /// Multiplies its transform's up axis by `k`.
+    fn scale_up(&mut self, pane: u64, k: f32);
     /// Marks it for its rectangle to be made again.
     fn mark_rect(&mut self, pane: u64);
     /// Marks it for its transform to be made again.
@@ -106,6 +108,9 @@ impl PaneMem for GameMem {
     }
     fn scale_transform(&mut self, pane: u64, n: u64, k: f32) {
         Pane(pane).scale_transform(n, k);
+    }
+    fn scale_up(&mut self, pane: u64, k: f32) {
+        Pane(pane).scale_up(k);
     }
     fn mark_rect(&mut self, pane: u64) {
         Pane(pane).mark(DIRTY_RECT);
@@ -183,12 +188,26 @@ impl Ui {
         if !self.shape.on {
             return; // (off: the transforms are the game's)
         }
-        let squeeze = self.shape.whole_squeeze;
-        if squeeze < 1.0 && self.squeezed.iter().any(|&(p, l)| p == pane && mem.alive(p, l)) {
-            // (the system overlay's header or prompt bar, its layout drawn over the whole picture: at its own shape in
-            // the middle 16:9, across axis and place across times the middle's share; its panes are made from it)
-            mem.scale_transform(pane, 3, squeeze);
-            mem.set_x(pane, mem.x(pane) * squeeze);
+        let (squeeze, squeeze_up) = (self.shape.whole_squeeze, self.shape.whole_squeeze_up);
+        if (squeeze < 1.0 || squeeze_up < 1.0)
+            && let Some(&(_, _, edge)) = self.squeezed.iter().find(|&&(p, l, _)| p == pane && mem.alive(p, l))
+        {
+            if squeeze < 1.0 {
+                // (the system overlay's header or prompt bar, its layout drawn over the whole picture: at its own shape in
+                // the middle 16:9, across axis and place across times the middle's share; its panes are made from it)
+                mem.scale_transform(pane, 3, squeeze);
+                mem.set_x(pane, mem.x(pane) * squeeze);
+            }
+            // (narrower, at its own shape at the picture's width: up axis times the middle's share of the height, and
+            // its place up as far from the canvas's edge its rule holds it at, times that, #4078)
+            if squeeze_up < 1.0 {
+                let edge = match edge {
+                    Edge::Top => CANVAS_HALF_Y,
+                    Edge::Bottom => -CANVAS_HALF_Y,
+                };
+                mem.scale_up(pane, squeeze_up);
+                mem.set_y(pane, edge + (mem.y(pane) - edge) * squeeze_up);
+            }
         }
         let pn = self.find(parent).map(|p| self.nodes[p]);
         if parent != 0 && !pn.is_some_and(|p| p.layout != 0 && !p.dead && p.tree) {
@@ -387,15 +406,15 @@ impl Ui {
     /// A layout's panes just built (the site `ui.layoutBuilt`), or its root first placed ([`Ui::placed`]): its
     /// [`Rule::Squeeze`] panes noted (the system overlay's header and prompt bar), the ones of layouts let go forgotten.
     pub fn note_squeezed(&mut self, mem: &impl PaneMem, layout: u64) {
-        self.squeezed.retain(|&(p, l)| l != layout && mem.alive(p, l));
+        self.squeezed.retain(|&(p, l, _)| l != layout && mem.alive(p, l));
         let panes = mem.layout_panes(layout);
         let Some(&root) = panes.first() else { return };
         if !mem.classify(root, layout).0.overlay {
             return;
         }
         for pane in panes {
-            if mem.classify(pane, layout).0.rule == Rule::Squeeze {
-                self.squeezed.push((pane, layout));
+            if let Rule::Squeeze(edge) = mem.classify(pane, layout).0.rule {
+                self.squeezed.push((pane, layout, edge));
             }
         }
     }
@@ -493,7 +512,8 @@ impl Ui {
         }
         // (the layouts with squeezed panes: every pane of each made again, as the start's forced pass does. The header
         // and prompt bar are no noted panes, and the game did not remake them from their marked root)
-        let mut squeezed: Vec<u64> = self.squeezed.iter().filter(|&&(p, l)| mem.alive(p, l)).map(|&(_, l)| l).collect();
+        let mut squeezed: Vec<u64> =
+            self.squeezed.iter().filter(|&&(p, l, _)| mem.alive(p, l)).map(|&(_, l, _)| l).collect();
         squeezed.sort_unstable();
         squeezed.dedup();
         for layout in squeezed {
@@ -653,6 +673,9 @@ pub(crate) mod fake {
             if n >= 9 {
                 p.yy *= k;
             }
+        }
+        fn scale_up(&mut self, pane: u64, k: f32) {
+            self.at(pane).yy *= k;
         }
         fn mark_rect(&mut self, pane: u64) {
             self.at(pane).dirty = true;
@@ -1346,6 +1369,95 @@ mod tests {
             assert_eq!(mem.get(MAP).xx, 1.0, "its dungeon's map by the page's root alone");
             assert_eq!(mem.get(MAP).x, 100.0);
         }
+    }
+
+    #[test]
+    fn below_16_9_a_system_overlay_kept_whole_has_its_header_and_prompts_at_their_own_shape_at_the_screens_edges() {
+        // (the Load screen's header and Back prompt bar: their layout drawn over the whole picture, stretched up and
+        // down on a narrower one, #4078. At their own shape at the picture's width instead, held at the edge each is at)
+        const OVERLAY: u64 = 0x4000;
+        const ROOT: u64 = 0x5_ff00;
+        const HEADER: u64 = 0x6_0000;
+        const FOOTER: u64 = 0x6_0060;
+        const BACKGROUND: u64 = 0x6_00b0;
+        const GAME: f32 = 16.0 / 9.0;
+        let mut mem = FakeMem::default();
+        mem.add(ROOT, OVERLAY, ("SystemOverlay_00", "RootPane"), [0.0, 0.0, 3840.0, 2160.0]);
+        mem.add(HEADER, OVERLAY, ("SystemOverlay_00", "N_Header_00"), [0.0, 0.0, 3840.0, 240.0]);
+        mem.add(FOOTER, OVERLAY, ("SystemOverlay_00", "N_Footer_00"), [0.0, 0.0, 3840.0, 200.0]);
+        mem.add(BACKGROUND, OVERLAY, ("SystemOverlay_00", "P_UpSh_00"), [0.0, 0.0, 3840.0, 200.0]);
+        let mut ui = Ui::new();
+        ui.note_squeezed(&mem, OVERLAY);
+        // (the header's top and the prompt bar's bottom at the canvas's edges, as the game puts them)
+        let rest =
+            [(HEADER, 960.0, CANVAS_HALF_Y - 120.0), (FOOTER, 960.0, -CANVAS_HALF_Y + 100.0), (BACKGROUND, 0.0, 0.0)];
+        let at = |ui: &mut Ui, mem: &mut FakeMem, ratio: f32, keep_mask: u32, hud_layout: i64| {
+            let inp = TickIn {
+                ratio,
+                hud_layout,
+                menus_extended: false,
+                keep_mask,
+                keep_forced: false,
+                placements: [DEFAULT_PLACEMENT; 3],
+                hud_area: HudArea::WHOLE,
+            };
+            ui.tick(&inp, mem);
+            for (pane, x, y) in rest {
+                let p = mem.panes.get_mut(&pane).unwrap();
+                (p.x, p.y, p.xx, p.yy) = (x, y, 1.0, 1.0);
+                ui.placed(mem, pane, ROOT, Scope::default());
+            }
+            let b = mem.get(BACKGROUND);
+            assert_eq!((b.x, b.y, b.xx, b.yy), (0.0, 0.0, 1.0, 1.0), "the overlay's background stays over the picture");
+            (mem.get(HEADER).clone(), mem.get(FOOTER).clone())
+        };
+        // (the HUD at the screen's edges, and at Middle 16:9: the overlay is no HUD, kept at its shape either way)
+        for (ratio, hud_layout) in
+            [16.0 / 10.0, 4.0 / 3.0].into_iter().flat_map(|r| [(r, 0), (r, crate::settings::HUD_LAYOUT_MIDDLE)])
+        {
+            // (the menus centred, and Full width: on a narrower picture the menus fit its width either way)
+            for keep_mask in [0x15, 0x1d] {
+                let (h, f) = at(&mut ui, &mut mem, ratio, keep_mask, hud_layout);
+                for (p, name) in [(&h, "header"), (&f, "prompt bar")] {
+                    // (the overlay's canvas over the whole picture: a unit across is ratio / (16:9) of one up)
+                    let (across, up) = (p.xx * ratio / GAME, p.yy);
+                    assert!(
+                        (across - up).abs() < 1e-5,
+                        "{ratio}, {keep_mask:#x}, HUD {hud_layout}: the {name} at its own shape: {across} x {up}"
+                    );
+                    assert_eq!(
+                        (p.x, p.xx),
+                        (960.0, 1.0),
+                        "{ratio}, HUD {hud_layout}: the {name} across as the game draws it"
+                    );
+                }
+                let top = h.y + 0.5 * h.h * h.yy;
+                let bottom = f.y - 0.5 * f.h * f.yy;
+                assert!((top - CANVAS_HALF_Y).abs() < 1e-3, "{ratio}: the header's top at the screen's: {top}");
+                assert!(
+                    (bottom + CANVAS_HALF_Y).abs() < 1e-3,
+                    "{ratio}: the prompt bar's bottom at the screen's: {bottom}"
+                );
+                // (a footer at y = 0: its rule anchors it to the bottom, not its place's sign to the top)
+                let p = mem.panes.get_mut(&FOOTER).unwrap();
+                (p.x, p.y, p.xx, p.yy) = (960.0, 0.0, 1.0, 1.0);
+                ui.placed(&mut mem, FOOTER, ROOT, Scope::default());
+                let f0 = mem.get(FOOTER);
+                let up = ratio / GAME;
+                assert_eq!(f0.yy, up, "{ratio}: a footer at y=0 at its own shape up");
+                assert!(
+                    (f0.y - (-CANVAS_HALF_Y + CANVAS_HALF_Y * up)).abs() < 1e-3,
+                    "{ratio}: a footer at y=0 anchored to the bottom: {}",
+                    f0.y
+                );
+            }
+        }
+        // 16:9 has nothing to keep; wider, the middle 16:9's (the test above)
+        let (h, f) = at(&mut ui, &mut mem, 0.0, 0x15, 0);
+        assert_eq!((h.y, h.xx, h.yy), (CANVAS_HALF_Y - 120.0, 1.0, 1.0));
+        assert_eq!((f.y, f.xx, f.yy), (-CANVAS_HALF_Y + 100.0, 1.0, 1.0));
+        let (h, _) = at(&mut ui, &mut mem, 21.0 / 9.0, 0x15, 0);
+        assert_eq!((h.y, h.yy), (CANVAS_HALF_Y - 120.0, 1.0), "wider, up and down as the game draws it");
     }
 
     #[test]
