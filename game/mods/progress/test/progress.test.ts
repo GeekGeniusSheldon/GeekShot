@@ -220,7 +220,7 @@ export default {
     assert.deepEqual(names("left"), ["now", "later"], "what is feasible, and what is not yet, from any chapter");
   },
 
-  "a line its bean must be planted for shows once it is; one with another way shows all along": async (_game, assert) => {
+  "on Left, a line its bean must be planted for shows once it is; one with another way shows all along; All lists every line": async (_game, assert) => {
     const BEAN = "bool IsPlantedMagicBean_SmallFarm.@A_Adult:Obj_SmallFarm_A_01 0", SWORD = "bool IsGet.Weapon_Sword_Master 0";
     const lines: Partial<Line>[] = [
       { id: "bean.a.plant", kind: "bean" },
@@ -230,10 +230,12 @@ export default {
     ];
     const tests = [BEAN, "", "", ""];
     const c = catalogueOf(cat(lines).lines, lists(), () => false, tests);
-    const names = (states: State[]): string[] =>
-      groups(c, states, "A", "all", new Set()).flatMap((g) => g.lines.map((i) => c.lines[i].id));
-    assert.deepEqual(names(["locked", "locked", "locked", "locked"]).sort(), ["bean.a.plant", "or", "plain"]);
-    assert.deepEqual(names(["done", "locked", "locked", "locked"]).sort(), ["bean.a.plant", "only", "or", "plain"]);
+    const names = (show: Show, states: State[]): string[] =>
+      groups(c, states, "A", show, new Set()).flatMap((g) => g.lines.map((i) => c.lines[i].id));
+    assert.deepEqual(names("left", ["locked", "locked", "locked", "locked"]).sort(), ["bean.a.plant", "or", "plain"]);
+    assert.deepEqual(names("left", ["done", "locked", "locked", "locked"]).sort(), ["only", "or", "plain"]);
+    // (All keeps its word, every line, as the launcher's All: the wait is Left's)
+    assert.deepEqual(names("all", ["locked", "locked", "locked", "locked"]).sort(), ["bean.a.plant", "only", "or", "plain"]);
     // (without the tests, nothing is held back)
     assert.equal(catalogueOf(cat(lines).lines, lists()).beans.size, 0);
   },

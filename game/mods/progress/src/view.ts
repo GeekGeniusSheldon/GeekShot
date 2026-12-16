@@ -741,7 +741,7 @@ export interface Group {
 
 /** An area's lines (STORY: the story's) as shown, kind by kind: what is feasible first, then what is not yet, then what
  *  is done; the rewards switched off left out. "left" is every line not done, from any chapter, except a line that needs a
- *  bean not yet planted (waitsForBean): the bean's own line shows instead */
+ *  bean not yet planted (waitsForBean): the bean's own line shows instead. "all" is every line, as the launcher's All */
 export function groups(c: Catalogue, states: State[], zone: string, show: Show, rewardsOff: ReadonlySet<string>): Group[] {
   const by = new Map<string, Group>();
   c.lines.forEach((l, i) => {
@@ -756,9 +756,10 @@ export function groups(c: Catalogue, states: State[], zone: string, show: Show, 
     // (whatever its chapter: what is feasible now is, so the area's count and its list agree, and what is left is all
     // that is not done, so it holds what is feasible)
     const shown = show === "all" || (show === "left" ? s !== "done" : s === "available");
-    // (a line a bean must be planted for shows once it is, on Left too: the bean's own line shows until then, and the
-    // line behind it would send the player to a place they cannot yet reach, as the Gold Skulltula on the bean platform)
-    if (shown && !rewardsOff.has(l.reward) && !waitsForBean(c, states, i))
+    // (on Left, a line a bean must be planted for shows once it is: the bean's own line shows until then, and the line
+    // behind it would send the player to a place they cannot yet reach, as the Gold Skulltula on the bean platform;
+    // Feasible needs no wait, a feasible line has its bean planted)
+    if (shown && !rewardsOff.has(l.reward) && !(show === "left" && waitsForBean(c, states, i)))
       g.lines.push(i);
   });
   for (const g of by.values())
