@@ -30,6 +30,7 @@ pub mod anim;
 pub mod attach;
 pub mod bridge;
 pub mod camera;
+pub mod controls;
 pub mod debug;
 pub mod heart_gauge;
 pub mod heart_protection;

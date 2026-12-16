@@ -605,7 +605,8 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **DualSense light bar and mic light** (on): the bar flashes red when your character is hit and breathes orange at one heart or
   less (after either it is blue); the microphone light breathes when the controller's battery is at 20 % or less.
 - **Hookshot: squeeze to fire** and **Hookshot: let go to cancel** (both off) change how the Hookshot and Longshot on ZR
-  work: squeezing an analog right trigger all the way fires without letting go; letting go of a held aim lowers it.
+  work: squeezing an analog right trigger all the way fires without letting go; letting go of a held aim lowers it with
+  the game's own Put Away button, which follows the game's Swap Jump Controls option.
 - **Touchpad opens Map and Pause** (off): the left half of a DualSense or DualShock 4 touchpad presses Minus, the right
   half Plus, and the touchpad no longer opens the menu.
 - **Lift weak rumble** makes faint vibration easier to feel, and **Xbox direct rumble** (off) mixes the game's vibration

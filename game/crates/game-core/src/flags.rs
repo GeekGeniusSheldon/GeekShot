@@ -652,6 +652,34 @@ pub fn actor_placement_key(actor: u64) -> Option<u64> {
     layout::PLACEMENT_ID.read(record).filter(|&id| id != 0 && id != u64::MAX)
 }
 
+/// A fake game's GameDataMgr with these Bool flags (hash, value), in the fake host's memory from `base` (`0x3000`
+/// bytes), made [`GameData::current`] for this test thread.
+#[cfg(any(test, feature = "fake"))]
+pub fn fake_bools(base: u64, flags: &[(u32, bool)]) {
+    use host_sys::fake;
+    let (mgr, table, entries) = (base + 0x100, base + 0x1000, base + 0x2000);
+    let c = FlagKind::Bool.container();
+    let size = 16u32;
+    assert!(flags.len() < size as usize && (flags.len() as u64) * c.stride <= 0x1000);
+    fake::map(base, 0x3000);
+    fake::write_u64(base, base + 0x10);
+    fake::write_u64(base + 0x10, mgr);
+    crate::locations::fake::set(Location::flags_manager, base);
+    fake::write_u32(mgr + c.at + layout::HEADER_COUNT.offset(), flags.len() as u32);
+    fake::write_u64(mgr + c.at + layout::HEADER_ENTRIES.offset(), entries);
+    fake::write_u64(mgr + c.at + layout::HEADER_TABLE.offset(), table);
+    fake::write_u32(mgr + c.at + layout::HEADER_SIZE.offset(), size);
+    for (i, &(h, v)) in flags.iter().enumerate() {
+        let mut s = h % size;
+        while fake::read(table + u64::from(s) * layout::SLOT_SIZE, 4) != [0; 4] {
+            s = (s + 1) % size;
+        }
+        fake::write_u32(table + u64::from(s) * layout::SLOT_SIZE, h);
+        fake::write_u32(table + u64::from(s) * layout::SLOT_SIZE + 4, i as u32);
+        fake::write(entries + i as u64 * c.stride + c.value, &[u8::from(v)]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

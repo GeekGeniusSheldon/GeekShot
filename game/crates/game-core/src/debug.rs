@@ -348,11 +348,12 @@ pub fn give_live_action(code: i32) {
     LIVE_ACTION.store(code, Ordering::Relaxed);
 }
 
-/// Whether the flight's double-jump shortcut may work: Link is in play and no event (a cutscene, a map change) plays
-/// (`hos_game_flight_shortcut_ready`).
+/// Whether the flight's double-jump shortcut may work: Link is in play, no event (a cutscene, a map change) plays and
+/// none of the game's menus is up (its pause menu, a panel's page: two presses of Back there, B with the game's Swap
+/// Jump Controls on, are the menu's) (`hos_game_flight_shortcut_ready`).
 #[must_use]
 pub fn flight_shortcut_ready() -> bool {
-    crate::session::player_seen() && !travel::event_playing()
+    crate::session::player_seen() && !travel::event_playing() && !crate::menus::up_now()
 }
 
 // ---- the actions ----
@@ -1551,6 +1552,25 @@ mod tests {
     use host_sys::fake;
 
     const MEM: u64 = 0x8000_0000;
+
+    /// The flight's double-tap waits while the game's pause menu is up: there B (Back, the flight's Jump with the
+    /// game's Swap Jump Controls on) is the menu's, and two presses of it must not take off.
+    #[test]
+    fn the_flight_waits_out_the_game_s_menus() {
+        let _menus = lock(&crate::menus::PAUSE_TESTS);
+        crate::menus::forget_screens();
+        fake::reset();
+        crate::locations::fake::reset();
+        fake::set_now(1);
+        crate::session::note_player_seen();
+        assert!(flight_shortcut_ready(), "Link in play");
+        crate::menus::note_screen(crate::layout::menus::PAUSE_SCREEN_VTABLE);
+        assert!(!flight_shortcut_ready(), "the pause menu up");
+        fake::advance(220_000_000);
+        crate::session::note_player_seen();
+        assert!(flight_shortcut_ready(), "the pause menu closed");
+        crate::menus::forget_screens();
+    }
 
     #[test]
     fn action_codes_round_trip_in_the_cs_order() {

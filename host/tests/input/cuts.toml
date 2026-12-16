@@ -48,6 +48,7 @@ parts = [{block = "static int keyboard_counts("}, {block = "static int key("},
          {between = ["static int pause_space_reserved;", "\n"]},
          {block = "static int bound_down("}, {block = "static uint64_t hud_pad_mask("}, {block = "static void hud_shortcut("},
          {block = "static void oc_notes("}, {block = "static uint64_t oc_pad_word("}, {block = "static int flight_jump_shortcut("},
+         {block = "static uint64_t flight_climb("}, {block = "static int flight_takes_input("},
          {block = "static void read_input("}]
 
 [[input_hid_read.mutant]]
@@ -281,6 +282,18 @@ replace = [["(int)wp == HOS_SETTING(menu_shortcut, VK_INSERT)", "wp == VK_INSERT
 source = "host/nn_hid.c"
 parts = [{between = ["enum { B_A = 0", "};"]}, {between = ["static int flight_mode(void)", "/* Menu, capture, focus and rebinding"]}]
 replace = [["static int flight_mode(void)", "};\nstatic int flight_mode(void)"]]
+
+[[input_flight.mutant]]
+name = "the flight's Jump always X, whatever the game's Swap Jump Controls"
+replace = [["    const uint64_t jump = game_jump_button();", "    const uint64_t jump = 1ULL << B_X;"]]
+
+[[input_flight.mutant]]
+name = "the flight's climb always X, whatever the game's Swap Jump Controls"
+replace = [["    return game_jump_button() | (1ULL << B_R);", "    return (1ULL << B_X) | (1ULL << B_R);"]]
+
+[[input_flight.mutant]]
+name = "the flight takes B, L, R and the stick from the game's pause menu"
+replace = [["    return flying && !menu_open && !game_note_wait() && !game_menu_screen_up();", "    return flying && !menu_open && !game_note_wait();"]]
 
 # (batch 31-32: input recordings, issue 1113: the glue with its platform stubbed)
 [input_movie_glue]

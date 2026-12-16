@@ -232,6 +232,8 @@ uint64_t hos_sprint_input(uint64_t buttons, int on, int down, int l3, int toggle
 }
 void game_live_cheat(int action) { (void)action; CHECK(!"unexpected live cheat"); }
 int game_flight_shortcut_ready(void) { CHECK(!"unexpected cheat readiness query"); return 0; }
+uint64_t game_jump_button(void) { CHECK(!"unexpected Jump button query"); return 0; }
+int game_menu_screen_up(void) { CHECK(!"unexpected game menu query: no flight here"); return 0; }
 void rx_option_set(int id, int value) { (void)id; (void)value; CHECK(!"unexpected cheat option change"); }
 /* (the sprint-walk system mod's Walk, game.h game_walk_read and game_walk_stick, as walk.rs does it) */
 static int walk_on, walk_was_down = 1;

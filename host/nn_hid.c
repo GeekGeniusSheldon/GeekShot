@@ -1380,16 +1380,15 @@ static int free_camera_on(void) {
     return game_setting_get("debug_tools") && game_setting_get("free_camera");
 }
 
-/* Two presses of Jump (X) within 300 ms take off or land, only while the player turned Double-tap to fly on: Enable
-   cheats alone must not arm it (a double press in play is easy to make by accident). Nor while the game waits for notes
-   (X is one of the ocarina's). mode: flight_mode(). Returns
-   whether Link flies, however the flight was switched on */
+/* Two presses of Jump (X, or B with the game's Swap Jump Controls on: game_jump_button) within 300 ms take off or
+   land, only while the player turned Double-tap to fly on: Enable cheats alone must not arm it (a double press in play
+   is easy to make by accident). Nor while the game waits for notes (the ocarina's notes and its Cancel are its own),
+   nor with a game menu up (game_flight_shortcut_ready). mode: flight_mode(). Returns whether Link flies, however the
+   flight was switched on */
 
 static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int free_camera) {
     static int64_t first_press;
     static int held, consume_jump;
-    const uint64_t jump = 1ULL << B_X;
-    const int down = !!(*buttons & jump);
     if (mode < 0 || !game_setting_get("double-tap_to_fly") || menu_open || free_camera || game_note_wait() ||
         !game_flight_shortcut_ready() || !game_in_front()) {
         first_press = 0;
@@ -1397,6 +1396,9 @@ static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int 
         consume_jump = 0;
         return mode > 0;
     }
+    /* (asked only with the shortcut armed and Link in play) */
+    const uint64_t jump = game_jump_button();
+    const int down = !!(*buttons & jump);
     if (down && !held) {
         const int64_t now = hos_now_ns();
         if (first_press && now - first_press <= 300000000) {
@@ -1414,6 +1416,18 @@ static int flight_jump_shortcut(uint64_t *buttons, int mode, int menu_open, int 
     held = down;
     if (consume_jump) *buttons &= ~jump;
     return mode > 0;
+}
+
+/* The flight's climb: Jump (X, or B with the game's Swap Jump Controls on) or R, taken from what the game is given */
+static uint64_t flight_climb(void) {
+    return game_jump_button() | (1ULL << B_R);
+}
+
+/* Whether the flight takes its buttons and the left stick this read: flying with neither menu up (the Insert menu's or
+   the game's: its Back, B with the swap on, its page turns on L and R and its stick are the menu's) and no wait for the
+   ocarina's notes (its notes and its Cancel are the ocarina's) */
+static int flight_takes_input(int flying, int menu_open) {
+    return flying && !menu_open && !game_note_wait() && !game_menu_screen_up();
 }
 
 /* Menu, capture, focus and rebinding can all hand back an already-held shortcut. Wait for release before toggling. */
@@ -1892,8 +1906,8 @@ static void npad_states(Ctx *c) {
             height = (int)(buttons >> B_R & 1) - (int)(buttons >> B_L & 1);
             memset(stick, 0, sizeof stick);
             buttons &= ~((1ULL << B_L) | (1ULL << B_R));
-        } else if (flying && !menu_open && !game_note_wait()) {   /* (the ocarina out: X is its note) */
-            const uint64_t climb = (1ULL << B_X) | (1ULL << B_R);
+        } else if (flight_takes_input(flying, menu_open)) {
+            const uint64_t climb = flight_climb();
             const int vertical = !!(buttons & climb) - (int)(buttons >> B_L & 1);
             flight = (uint16_t)stick[0] | (uint64_t)(uint16_t)stick[1] << 16 |
                      (uint64_t)(uint16_t)vertical << 32;
@@ -1927,7 +1941,8 @@ static void npad_states(Ctx *c) {
         __atomic_store_n(&free_camera_axes, axes, __ATOMIC_RELAXED);
         __atomic_store_n(&free_camera_height, height, __ATOMIC_RELAXED);
         /* (longshot) the Hookshot's squeeze to fire and let go to cancel (game-core's triggers; both off by default) */
-        _Static_assert(B_ZR == 9 && B_B == 1, "longshot-game's triggers.rs ZR and B");
+        _Static_assert(B_ZR == 9 && B_B == 1 && B_X == 2,
+                       "longshot-game's triggers.rs ZR, game-core's controls.rs B and X");
         int hos_headset_hookshot(int pad, int pads, int source, int zr_held, int *fell);   /* (headset_pad.c) */
         /* (longshot) the pull: the deeper of a pad's R2 and the right VR controller's, where the player's pads reach the
            game (read_input read them: none of theirs with an exclusive source's word, or behind with them not counting);

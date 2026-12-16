@@ -1090,8 +1090,18 @@ void game_set_sandbox_note(const char *note);
 // `pcm` null or writable for `frames * channels` samples.
 void game_audio_mix(int16_t *pcm, size_t frames, int channels);
 
-// Whether the Debug tab's flight shortcut may act now (Link in play).
+// Whether the Debug tab's flight shortcut may act now: Link in play, no event and none of the game's menus up
+// (`game_core::debug::flight_shortcut_ready`).
 int game_flight_shortcut_ready(void);
+
+// Whether a screen of the game's menus is up, 1 or 0: its pause menu or a panel's page updated within 200 ms
+// ([`game_core::menus::up_now`]). There the flight cheat takes no buttons (`host/nn_hid.c` `flight_takes_input`): its
+// Back (B with the game's Swap Jump Controls on), page turns and stick are the menu's. Any thread.
+int game_menu_screen_up(void);
+
+// The game's Jump button in the controller word (host/nn_hid.c's flight cheat): X, or B with the game's own Swap Jump
+// Controls on (`game_core::controls`). Any thread.
+uint64_t game_jump_button(void);
 
 // The ocarina's note wait as the game's sites left it, for the note controls (`host/nn_hid.c`): 0 none, 1 for the
 // note buttons, 2 another way (the game's own). Any thread.

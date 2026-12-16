@@ -69,6 +69,16 @@ static MENU_NS: AtomicI64 = AtomicI64::new(0);
 static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
 #[cfg(test)]
 pub(crate) static PAUSE_TESTS: Mutex<()> = Mutex::new(());
+
+/// Forget the pause and panel screens seen so far (not the title's), for a test holding [`PAUSE_TESTS`]: the times are
+/// the process's while each test's clock is its own, so one left by an earlier test would count as a menu up now.
+#[cfg(test)]
+pub(crate) fn forget_screens() {
+    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
+    MENU_NS.store(0, Ordering::Relaxed);
+    PAUSE_NS.store(0, Ordering::Relaxed);
+}
+
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 

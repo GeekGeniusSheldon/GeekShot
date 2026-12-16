@@ -126,8 +126,9 @@ const PULL_ANALOG: std::ops::RangeInclusive<u32> = 100..=800;
 const PULL_DEEP: u32 = 950;
 /// ZR held at least this long before letting go cancels the aim (a tap is not one).
 const CANCEL_AFTER_NS: i64 = 250_000_000;
-/// The cancel: ZR and B held to here, then ZR alone to [`CANCEL_END_NS`], then the player's buttons again.
-const CANCEL_B_NS: i64 = 100_000_000;
+/// The cancel: ZR and the game's cancel button (B, or X with its Swap Jump Controls on: [`crate::controls`]) held to
+/// here, then ZR alone to [`CANCEL_END_NS`], then the player's buttons again.
+const CANCEL_PRESS_NS: i64 = 100_000_000;
 const CANCEL_END_NS: i64 = 150_000_000;
 
 /// One read of the controller, as [`Assist::apply`] sees it.
@@ -147,16 +148,16 @@ pub struct Read {
     pub cancel: bool,
 }
 
-/// What the game is to be given in place of the player's ZR and B.
+/// What the game is to be given in place of the player's ZR and the game's cancel button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Give {
     /// The player's own buttons.
     Own,
     /// ZR let go though it is held: the Hookshot fires.
     LetGo,
-    /// ZR held though it is let go, and B pressed: the aim is cancelled.
+    /// ZR held though it is let go, and the cancel button pressed: the aim is cancelled.
     CancelPress,
-    /// ZR still held, B let go: the end of the cancel.
+    /// ZR still held, the cancel button let go: the end of the cancel.
     CancelEnd,
 }
 
@@ -173,7 +174,7 @@ pub struct Assist {
 impl Assist {
     /// What to give the game for this read. Squeeze to fire: past [`PULL_DEEP`] after an analog pull, ZR is let go for
     /// the game until the player lets go of it too. Let go to cancel: ZR held a while, never squeezed to fire, then let
-    /// go, becomes ZR held with B pressed.
+    /// go, becomes ZR held with the game's cancel button pressed.
     pub fn apply(&mut self, r: Read) -> Give {
         let released = self.zr && !r.zr;
         if r.zr && !self.zr {
@@ -201,7 +202,7 @@ impl Assist {
             self.cancel_at = Some(r.now_ns);
         }
         match self.cancel_at.map(|at| r.now_ns - at) {
-            Some(dt) if dt < CANCEL_B_NS => return Give::CancelPress,
+            Some(dt) if dt < CANCEL_PRESS_NS => return Give::CancelPress,
             Some(dt) if dt < CANCEL_END_NS => return Give::CancelEnd,
             _ => self.cancel_at = None,
         }
