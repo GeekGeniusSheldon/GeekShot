@@ -390,6 +390,7 @@ fn set_hud_visibility(s: &Services, cx: &mut CallCx<'_>, args: &[Value]) -> ApiR
     };
     let element = match name.as_str() {
         "minimap" => api::services::camera::HudElement::Minimap,
+        "lockOn" => api::services::camera::HudElement::LockOn,
         name => api::services::camera::DpadHudDirection::parse(name)
             .map(api::services::camera::HudElement::Dpad)
             .ok_or_else(|| ApiError::argument("unknown HUD element"))?,

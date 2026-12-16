@@ -4010,6 +4010,31 @@ signature_offset = 0x90
 signature = "f9400260 b9400e61 94000000/fc000000 b940a808 36000008/fff8001f 36080008/fff8001f"
 builds.e0f3ccfa = { fn = "f_81559dc0", offset = 0x9c }
 
+# The lock-on cursor hidden for a mod (game_core::hud::lock_on: longshot/ui's setHudVisibility("lockOn", false)).
+[[site]]
+name = "hud.lockOnHidden"
+doc = "The attention system's update has worked out whether its lock-on cursor is hidden (w28): a mod's hide sets it"
+at = "before"
+shape = "data"
+thread = "worker"
+rule = "or_u32"
+value = "hud.lockOnHidden"
+args = ["w28:u32:out"]
+# e0f3ccfa: f_8022ffc0, the attention system's update (x19 the system: the variable player.attention names). w28 is its
+# own "cursor hidden": 1 unless the object it asks is shown, ANDed with a global's bit. The cursor's effects (the
+# handles from +0xbb8: the four arrows round the target) take alpha 0 while it is set (each `cmp w28, #0;
+# fcsel s0, s1(0), s0(the fade at +0xbf0)`), and their fade otherwise; nothing else reads it. Both ways to it (the
+# object found, or none: `mov w28, wzr`) meet at the signature, and its `cbz` (no global) jumps to this load, after the
+# bit's AND: every way in passes the site.
+signature_offset = 0x2b0
+signature = "f9400328 f9406108 b4000068 39445108 0a481f9c f9400308"   # (ldr x8, [x25]; ldr x8, [x8, #0xc0]; cbz x8, the site (whole, not masked: its third way in); ldrb w8, [x8, #0x114]; and w28, w28, w8, lsr #7; ldr x8, [x24])
+guards = [
+    { offset = 0x298, signature = "39469808 7100011f 39469408 13001d08 7a400900 1a9fd7fc" },   # (ldrb w8, [x0, #0x1a6]; cmp w8, #0; ldrb w8, [x0, #0x1a5]; sxtb w8, w8; ccmp w8, #0, #0, eq; csinc w28, wzr, wzr, le)
+    { offset = 0xae4, signature = "2a1f03fc 17fffdf2" },   # (mov w28, wzr; b: no object. The branch whole, not masked: its target is the signature's first word)
+    { offset = 0xf04, signature = "7100039f 1e201c20" },   # (cmp w28, #0; fcsel s0, s1, s0, ne: the arrows' alpha)
+]
+builds.e0f3ccfa = { fn = "f_8022ffc0", offset = 0x2c4 }
+
 # ---- The named locations: a function or a datum of the game's that the game side's Rust reads by its name
 # (game/crates/game-core/src/locations.rs), each with where it is in each build (docs/dev/reference/hooks.md, "Named
 # locations").
@@ -4490,6 +4515,11 @@ name = "frame.stepObject"
 doc = "The object the step probe saw last (host/nn_vi.c)"
 type = "uint64_t"
 symbol = "hos_step_probe"
+[[value]]
+name = "hud.lockOnHidden"
+doc = "1 while a mod hides the lock-on cursor, 0 otherwise (host/game_host.c; game_core::hud::lock_on sets it)"
+type = "uint32_t"
+symbol = "hos_hud_lock_on_hidden"
 
 # The tables the data rules read (a rule site's `value` that names one): each a `const void *volatile` the game side
 # publishes whole (game_sites::Tables), with its readers' counter hos_table_readers_<name's identifier>; game-sites'

@@ -39,6 +39,7 @@ extern "C" {
 /* ---- the host's own, which host/'s files share through this header and the game side does not bind */
 extern volatile uint32_t hos_frame_seconds_bits;   /* the frame's seconds, a float's bits */
 extern volatile uint64_t hos_step_probe;
+extern volatile uint32_t hos_hud_lock_on_hidden;   /* (host/game_host.c: a mod hides the lock-on cursor, the value hud.lockOnHidden) */
 extern volatile int hos_fps_timing;
 extern volatile uint64_t hos_wide_scene;   /* (host/hos_main.c: the wide screen's scene size; hos_wide_out below) */
 extern volatile float hos_wide_ratio, hos_wide_squeeze, hos_wide_margin;

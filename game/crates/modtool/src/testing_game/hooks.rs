@@ -836,6 +836,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
                     .collect(),
             ))
         }
+        "lockOnHidden" => Ok(json!(game_core::hud::lock_on::hidden())),
         "actionPrompt" => Ok(game_core::action_prompt::shown()
             .map_or(J::Null, |(button, command)| json!({ "button": button, "command": command }))),
         // (the Insert menu: the renderer's declarations and the Mods tab a test gives, testing_game::menu)
@@ -985,6 +986,10 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         }
         "allowActionPrompt" => {
             game_core::action_prompt::lack_for_tests(a.as_bool() == Some(false));
+            Ok(J::Null)
+        }
+        "allowHideLockOn" => {
+            game_core::hud::lock_on::lack_for_tests(a.as_bool() == Some(false));
             Ok(J::Null)
         }
         "audio" => {

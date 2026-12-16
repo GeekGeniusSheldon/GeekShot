@@ -6,6 +6,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 1 while a mod hides the game's lock-on cursor (longshot/ui's setHudVisibility("lockOn", false)), 0 otherwise: the value
+   hud.lockOnHidden the site hud.lockOnHidden's inline rule ORs into the attention system's own "cursor hidden"
+   (game/sites/sites.toml). Set by the game side (game/crates/game-core's hud::lock_on, game_sites::rules::set_value) */
+volatile uint32_t hos_hud_lock_on_hidden = 0;
+
 /* The game folder, UTF-8, with its separator at the end ("" when it cannot be found): the executable's folder, or the
    folder above when the game is an older builder's bin/longshot(.exe) beside image.bin (hos_paths.h's hos_game_path_*). Worked out once */
 const char *hos_game_folder(void) {

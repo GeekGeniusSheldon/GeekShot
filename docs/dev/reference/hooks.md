@@ -139,7 +139,7 @@ the lift writes their symbols into the rules' code. A built-in mod's file and a 
 [[value]]
 name = "frame.seconds"                 # (a rule site's value names it)
 doc = "The frame's real time at the step divides, a float's bits (host/nn_vi.c)"
-type = "uint32_t"                      # (its C type: the rule's, uint32_t for mul_f32 and scale_f32, uint64_t for note_u64)
+type = "uint32_t"                      # (its C type: the rule's, uint32_t for mul_f32, scale_f32 and or_u32, uint64_t for note_u64)
 symbol = "hos_frame_seconds_bits"      # (the host's volatile C variable, defined by the feature that owns it)
 
 [[table]]
@@ -392,6 +392,7 @@ table: [the values and tables](#the-values-and-tables-the-rules-read)). Off is a
 | `mul_f32` | `sN:f32:out`, `sM:f32:in` | `uint32_t`, a float's bits | `out = in * value` when the value is not 0 (after a divide: the divide still runs, its flags as before) |
 | `scale_f32` | `sN:f32:out` | `uint32_t`, a float's bits | `out *= value` unless the value is 0 or 1.0 |
 | `note_u64` | `xN:...:what` | `uint64_t` | `value = what`: the game tells the host something with a store, no call |
+| `or_u32` | `wN:u32:out` | `uint32_t` | `out \|= value` (a W write: zero-extended) when the value is not 0; 0 leaves the register as it was: a flag of the game's set while the host holds it (`hud.lockOnHidden`) |
 | `life_rules_hit` | `xN:ptr:target`, `xN:ptr:life`, `wN:u32:old`, `wN:u32:next`, `wN:u32:hit` | a table (`[[table]]`) | for a write that lowers the life (`next < old`, tested first) while a table is published, `next = hos_rules_life(c, table, target, life, old, next, hit)`: the mods' damage rules at an actor's life write |
 | `actor_writes` | `xN:ptr:actor` | a table | while a table is published, `hos_actor_writes(c, table, actor)`: the mods' writes to an actor, made at the entry of its own update |
 | `actor_binds` | `xN:ptr:actor` | a table | while a table is published, `hos_actor_binds(c, table, actor)`: the mods' asked clears and binds of an actor's model bind, made at the entry of its own update |

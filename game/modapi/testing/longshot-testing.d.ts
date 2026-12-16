@@ -866,12 +866,18 @@ declare module "longshot/testing" {
     /** The command the action ring shows for a mod (longshot/ui showActionPrompt): its Switch button and its command,
      *  null while none is held (the newest prompt held, of all mods, is the one shown). */
     readonly actionPrompt: { readonly button: "A" | "B" | "X" | "Y"; readonly command: string } | null;
+    /** The game's lock-on cursor (its four arrows and its 2D screen) hidden for a mod: longshot/ui's
+     *  setHudVisibility("lockOn", false), the newest request of all mods' a hide. */
+    readonly lockOnHidden: boolean;
     /** game.pause and hideGameHud there (the default) or not (false: a game build without them). */
     allowPause(on?: boolean): this;
     allowHideHud(on?: boolean): this;
     /** The action ring takes a mod's prompt (showActionPrompt) there (the default) or not (false: a game build without
      *  the ring's sites, where showActionPrompt throws NotAvailableError). */
     allowActionPrompt(on?: boolean): this;
+    /** The lock-on cursor can be hidden (setHudVisibility("lockOn", ...)) there (the default) or not (false: a game
+     *  build without its two sites, where has("ui.hud.lockOn") is false and the call throws NotAvailableError). */
+    allowHideLockOn(on?: boolean): this;
     /** Change the native pause state without building or destroying a menu. game.paused observes it on the next
      *  frame. After menu.openPause(), use false then true with a frame between to simulate a cached screen
      *  closing and reopening. state().mode is the test's to set (setState). */

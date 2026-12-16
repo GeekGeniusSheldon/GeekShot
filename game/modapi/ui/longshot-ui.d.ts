@@ -609,8 +609,11 @@ declare module "longshot/ui" {
   export function hideGameHud(): Handle;
 
   export type DpadHudElement = "dpadUp" | "dpadDown" | "dpadLeft" | "dpadRight";
-  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud. */
-  export function setHudVisibility(element: "minimap" | DpadHudElement, visible: boolean): Handle;
+  /** Override a gameplay HUD element until release or unload. The newest request wins. Requires ui.hud.
+   *  `"lockOn"` is the lock-on cursor: the four arrows round the target and its 2D screen, the rest of the HUD as it
+   *  is (the lock-on itself, the camera and Navi are the game's). Throws NotAvailableError for an element the game
+   *  build cannot hide (`has("ui.hud.lockOn")` says whether the lock-on cursor can be). */
+  export function setHudVisibility(element: "minimap" | "lockOn" | DpadHudElement, visible: boolean): Handle;
   /** A hidden D-pad shortcut's centre in HUD virtual pixels, or null until the game draws its HUD. Requires ui.hud. */
   export function dpadIconAnchor(element: DpadHudElement): { readonly x: number; readonly y: number } | null;
   /** The Switch's buttons the action ring has a place for: the controls put each where its pad input is. */

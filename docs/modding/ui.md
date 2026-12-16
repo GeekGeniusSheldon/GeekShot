@@ -920,8 +920,25 @@ const hide = setHudVisibility("minimap", false);
 hide.release();
 ```
 
+`"lockOn"` is the lock-on cursor: the four arrows round the actor Link has locked on to and the
+cursor's 2D screen. Pass `false` to hide it and leave the rest of the HUD as it is; `true` lets the game draw it again.
+Only the cursor's drawing changes: the lock-on itself, its camera, Navi and the targeting stay the game's. The arrows
+are drawn in the 3D scene, not on the HUD, so `hideGameHud()` leaves them. The game draws them round an enemy; a lock-on
+to someone to talk to (a guard, a villager) has none to hide. A game build that cannot hide the cursor
+has `has("ui.hud.lockOn")` false, and the call throws `NotAvailableError` there.
+
+```ts
+import { has } from "longshot";
+import { setHudVisibility } from "longshot/ui";
+
+const cursor = has("ui.hud.lockOn") ? setHudVisibility("lockOn", false) : null;
+// ... cursor?.release(): the game's cursor back
+```
+
 The newest active request wins. Releasing a handle twice is safe. Unloading a mod releases its requests.
-With no request, the game controls each picture and the player's saved minimap choice applies.
+With no request, the game controls each picture and the player's saved minimap choice applies. In the fake game,
+`game.lockOnHidden` says whether the lock-on cursor is hidden, and `game.allowHideLockOn(false)` makes it a game build
+that cannot hide it.
 
 ### The game's action ring: showActionPrompt
 

@@ -458,14 +458,22 @@ fn the_rules_are_inline_with_their_value_read_once() {
                 rule(Rule::NoteU64, "note"),
                 vec![arg(RegClass::X, 3, ArgType::U64, "what")],
             ),
+            site(
+                "t.or",
+                BASE,
+                Point::Before { pc: BASE + 12 },
+                rule(Rule::OrU32, "or"),
+                vec![arg(RegClass::W, 4, ArgType::U32, "out")],
+            ),
         ],
         &[],
     );
     let f = lifted(&img, &p, &e, BASE).body;
     let text = f.to_string();
-    for g in ["hos_mul", "hos_scale"] {
+    for g in ["hos_mul", "hos_scale", "hos_or"] {
         assert_eq!(text.matches(&format!("host load i32 @{g}")).count(), 1, "{g} read once: {f}");
     }
+    assert!(text.contains("host load i32 @hos_or Relaxed"), "or_u32's value read atomically: {f}");
     assert!(text.contains("host store @hos_note"), "{f}");
     assert!(!text.contains("host call"), "no callback: {f}");
     assert!(text.contains("fmul"), "{f}");
@@ -1078,9 +1086,10 @@ static char order[8];
 static uint64_t seen_callee, seen_lr;
 volatile uint32_t hos_scale;
 volatile uint64_t hos_note;
+volatile uint32_t hos_or;
 _Thread_local uint64_t hos_site_callee;
 void f_80000000(Ctx *); void f_80000008(Ctx *); void f_80000010(Ctx *); void f_80000018(Ctx *);
-void f_80000020(Ctx *); void f_80000028(Ctx *); void f_80000034(Ctx *);
+void f_80000020(Ctx *); void f_80000028(Ctx *); void f_80000034(Ctx *); void f_80000040(Ctx *);
 /* the replaced bl's callback: what it is told, then the call itself, as a callback makes it */
 static int cb_call(Ctx *c) { calls++; seen_callee = hos_site_callee; seen_lr = c->x[30]; f_80000020(c); return 0; }
 static int cb_pre(Ctx *c) { (void)c; strcat(order, "p"); return 0; }
@@ -1126,6 +1135,12 @@ int main(void) {
     /* a callback that sets Z before a b.eq: the branch reads it */
     { Ctx c = run(f_80000034, 5, 0, 1, 0); CHECK("callback's flags read", calls == 1 && c.x[0] == 5); }
     { Ctx c = run(f_80000034, 5, 0, 0, 0); CHECK("callback off", calls == 0 && c.x[0] == 6); }
+    /* or_u32 on w1 (x1's high half set) before x0 = x1 + 1: ORed into w1 as a W write, zero-extended, and the add
+       reads it so; 0 leaves all of x1, and the add reads that */
+    { Ctx c; memset(&c, 0, sizeof c); c.x[1] = 0xffffffff00000004ull; hos_or = 3; f_80000040(&c);
+      CHECK("or on", c.x[1] == 7 && c.x[0] == 8); }
+    { Ctx c; memset(&c, 0, sizeof c); c.x[1] = 0xffffffff00000004ull; hos_or = 0; f_80000040(&c);
+      CHECK("or 0 is off", c.x[1] == 0xffffffff00000004ull && c.x[0] == 0xffffffff00000005ull); }
     return bad;
 }
 "#;
@@ -1139,6 +1154,7 @@ fn more_sites_behave_as_their_contracts_say() {
     const ADD_X0_10: u32 = 0x9100_2800; // add x0, x0, #10
     const BL_FWD_16: u32 = 0x9400_0004; // bl #16
     const BEQ_8: u32 = 0x5400_0040; // b.eq #8
+    const ADD_X0_X1: u32 = 0x9100_0420; // add x0, x1, #1
     let words = [
         ADD_X0_1, RET, // 0x00: scale_f32 after the add
         ADD_X0_1, RET, // 0x08: note_u64 after the add
@@ -1147,12 +1163,14 @@ fn more_sites_behave_as_their_contracts_say() {
         ADD_X0_10, RET, // 0x20: what the bl calls
         CBZ_X0_8, ADD_X0_1, RET, // 0x28: a before and a branch site at the cbz
         BEQ_8, ADD_X0_1, RET, // 0x34: a callback setting Z before the b.eq
+        ADD_X0_X1, RET, // 0x40: or_u32 on w1 before an add reading x1
     ];
     let img = image(&words);
-    let fs = [(0x00, 2), (0x08, 2), (0x10, 2), (0x18, 2), (0x20, 2), (0x28, 3), (0x34, 3)];
+    let fs = [(0x00, 2), (0x08, 2), (0x10, 2), (0x18, 2), (0x20, 2), (0x28, 3), (0x34, 3), (0x40, 2)];
     let p = plan(&fs.map(|(o, n)| (BASE + o, n)));
     let scale = Hook::Rule { rule: Rule::ScaleF32, value: "scale".into(), symbol: "hos_scale".into() };
     let note = Hook::Rule { rule: Rule::NoteU64, value: "note".into(), symbol: "hos_note".into() };
+    let or = Hook::Rule { rule: Rule::OrU32, value: "or".into(), symbol: "hos_or".into() };
     let mut e = edits_of(
         &img,
         &p,
@@ -1175,6 +1193,13 @@ fn more_sites_behave_as_their_contracts_say() {
             site("t.pre", BASE + 0x28, Point::Before { pc: BASE + 0x28 }, Hook::Callback, vec![]),
             site("t.take", BASE + 0x28, Point::Branch { pc: BASE + 0x28 }, Hook::Callback, vec![]),
             site("t.flags", BASE + 0x34, Point::Before { pc: BASE + 0x34 }, Hook::Callback, vec![]),
+            site(
+                "t.or",
+                BASE + 0x40,
+                Point::Before { pc: BASE + 0x40 },
+                or,
+                vec![arg(RegClass::W, 1, ArgType::U32, "out")],
+            ),
         ],
         &[],
     );

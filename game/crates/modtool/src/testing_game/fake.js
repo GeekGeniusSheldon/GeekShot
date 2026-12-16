@@ -1206,9 +1206,11 @@
       get hudHidden() { return call("hudHidden"); },
       get markers() { return call("markers"); },
       get actionPrompt() { return call("actionPrompt"); },
+      get lockOnHidden() { return call("lockOnHidden"); },
       allowPause(on = true) { call("allowPause", !!on); return self(); },
       allowHideHud(on = true) { call("allowHideHud", !!on); return self(); },
       allowActionPrompt(on = true) { call("allowActionPrompt", !!on); return self(); },
+      allowHideLockOn(on = true) { call("allowHideLockOn", !!on); return self(); },
       get audio() {
         return {
           get plays() { return call("audio").plays; },

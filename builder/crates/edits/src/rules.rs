@@ -62,7 +62,9 @@ fn template(rule: Rule) -> Template {
         Rule::ScaleRules => ("hos_rules_scale", &[Zero, W("value")], Some("value")),
         Rule::ScaleRulesBy => ("hos_rules_scale", &[W("key"), W("value")], Some("value")),
         Rule::BottleRules => ("hos_rules_bottle", &[W("content")], Some("content")),
-        Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64 => unreachable!("{}: a rule over a value", rule.name()),
+        Rule::MulF32 | Rule::ScaleF32 | Rule::NoteU64 | Rule::OrU32 => {
+            unreachable!("{}: a rule over a value", rule.name())
+        }
     };
     Template { function, params, answer }
 }

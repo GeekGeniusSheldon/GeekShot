@@ -12,7 +12,7 @@
 # update (sound.systemHeld) after sound.systemUpdate, 2026-12-09; camera.followSpeed (#3618) after navi.turnHeading, 2026-12-08;
 # the model LOD coefficient's readers (lod.modelCoefRead1-8, #3929) in place of its stores (lod.modelStartCoefDocked and
 # lod.modelStartCoefHandheld), 2026-12-12; the map screens' map.* sites and navi.voiceTick (game_core::map) after
-# pauseButtons.gone, 2026-12-13.
+# pauseButtons.gone, 2026-12-13; hud.lockOnHidden (a mod's lock-on hide) after hud.dpadIcon, 2026-12-15.
 
 text.letterStep	system/text
 opening.request	core
@@ -240,6 +240,7 @@ output.graphicsHeapUse	core
 output.afterGraphicsHeap	core
 hud.screenUpdate	core
 hud.dpadIcon	core
+hud.lockOnHidden	core
 wide.outSize	system/widescreen
 wide.outSizeOther	system/widescreen
 wide.sceneSize	system/widescreen

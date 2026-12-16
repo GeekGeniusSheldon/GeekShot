@@ -6579,3 +6579,43 @@ parent.message.on(() => { read.version(); });"#,
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "refused").status, Status::Passed, "{r:#?}");
 }
+
+/// `setHudVisibility("lockOn", false)`: the fake game's lock-on cursor hidden while the mod holds it and given back when
+/// it stops; on a build without the cursor's sites (`allowHideLockOn(false)`), `has("ui.hud.lockOn")` is false and the
+/// call throws NotAvailableError.
+#[test]
+fn a_mod_hides_the_lock_on_cursor_and_gives_it_back() {
+    let s = a_mod(
+        "lock-on",
+        r#"
+import { setHudVisibility } from "longshot/ui";
+import { has, NotAvailableError } from "longshot";
+import log from "longshot/log";
+log.info(`has: ${has("ui.hud.lockOn")}`);
+try {
+  setHudVisibility("lockOn", false);
+} catch (e) {
+  log.info(e instanceof NotAvailableError ? "not available" : String(e));
+}
+"#,
+        r#"export default {
+  "hidden while the mod runs, given back when it stops": async (game, assert) => {
+    assert.equal(game.lockOnHidden, false, "the game's before the mod starts");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["has: true"]);
+    assert.equal(game.lockOnHidden, true);
+    await game.turnOff();
+    await game.frames(2);
+    assert.equal(game.lockOnHidden, false, "given back");
+  },
+  "a build without the cursor's sites": async (game, assert) => {
+    game.allowHideLockOn(false);
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["has: false", "not available"]);
+    assert.equal(game.lockOnHidden, false);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
+}

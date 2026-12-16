@@ -466,9 +466,15 @@ fn orthonormal(rows: &[[f64; 4]; 3]) -> bool {
 }
 
 impl CameraService {
-    fn publish_dpad(&self, element: HudElement) {
-        if let HudElement::Dpad(direction) = element {
-            game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
+    /// An element's newest request given to the game: the D-pad pictures' and the lock-on cursor's (the minimap's
+    /// is applied each frame, [`Services::hud_step`]).
+    fn publish_element(&self, element: HudElement) {
+        match element {
+            HudElement::Dpad(direction) => {
+                game_core::hud::dpad::visible(direction, self.requested(element) != Some(false));
+            }
+            HudElement::LockOn => game_core::hud::lock_on::hide(self.requested(element) == Some(false)),
+            HudElement::Minimap => {}
         }
     }
 
@@ -724,7 +730,9 @@ impl Services {
         element: game_core::hud::Element,
         visible: bool,
     ) -> ApiResult<Handle> {
-        if matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available() {
+        if (matches!(element, HudElement::Dpad(_)) && !game_core::hud::dpad::available())
+            || (element == HudElement::LockOn && !game_core::hud::lock_on::available())
+        {
             return Err(ApiError::not_available("ui.setHudVisibility"));
         }
         let mut c = self.camera.borrow_mut();
@@ -734,13 +742,13 @@ impl Services {
             .elements
             .insert(id, HeldElement { key: LiveKey::default(), element, visible, seq })
             .ok_or_else(|| ApiError::limit("too many HUD element overrides"))?;
-        c.publish_dpad(element);
+        c.publish_element(element);
         drop(c);
         let owner = id.clone();
         let key = self.live_add(main, id, format!("HUD element {element:?}"), move |s, _| {
             let mut c = s.camera.borrow_mut();
             if c.elements.remove(&owner, h).is_some() {
-                c.publish_dpad(element);
+                c.publish_element(element);
             }
         });
         if let Some(entry) = self.camera.borrow_mut().elements.get_mut(id, h) {
@@ -753,7 +761,7 @@ impl Services {
     pub fn hud_element_release(&self, id: &ModId, h: Handle) {
         let mut c = self.camera.borrow_mut();
         if let Some(entry) = c.elements.remove(id, h) {
-            c.publish_dpad(entry.element);
+            c.publish_element(entry.element);
             drop(c);
             self.live_end(entry.key);
         }
@@ -1242,6 +1250,43 @@ mod tests {
         s.hud_element_release(&a, first);
         s.mod_stopped(&main, &b);
         assert_eq!(s.camera.borrow().elements.len(), 0);
+    }
+
+    /// The lock-on cursor: the newest request of every mod's hides it or gives it to the game (the rule's value and
+    /// the 2D screen's flag, `game_core::hud::lock_on`), a mod's stop gives its request back, and a build without the
+    /// cursor's sites refuses the element.
+    #[test]
+    fn the_lock_on_cursor_follows_the_newest_request() {
+        use game_core::hud::lock_on;
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        let a = ModId::new("test/first");
+        let b = ModId::new("test/second");
+        for id in [&a, &b] {
+            let json = format!(r#"{{"id":"{id}","name":"X","version":"1.0.0","permissions":["ui.hud"]}}"#);
+            let m = Arc::new(parse(json.as_bytes(), Reader::Player).unwrap());
+            s.mod_starting(&main, id, &m, &Grants::from_names(["ui.hud"]), true);
+        }
+        host_sys::fake::set_build("t", "0000000000000000000000000000000000000000");
+        let refused = s.hud_element(&main, &a, HudElement::LockOn, false).map_err(|e| e.class);
+        assert_eq!(refused, Err(ErrorClass::NotAvailable), "no site placed: refused");
+        assert!(!lock_on::hidden());
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        assert!(lock_on::available(), "the build places hud.lockOnHidden");
+        let hide = s.hud_element(&main, &a, HudElement::LockOn, false).unwrap();
+        assert!(lock_on::hidden(), "hidden");
+        let show = s.hud_element(&main, &b, HudElement::LockOn, true).unwrap();
+        assert!(!lock_on::hidden(), "a newer request to show it wins");
+        s.hud_element_release(&b, show);
+        assert!(lock_on::hidden(), "the older hide again");
+        let minimap = s.hud_element(&main, &b, HudElement::Minimap, true).unwrap();
+        assert!(lock_on::hidden(), "another element's request leaves it");
+        s.hud_element_release(&b, minimap);
+        s.mod_stopped(&main, &a);
+        assert!(!lock_on::hidden(), "the mod stopped: given back");
+        s.hud_element_release(&a, hide);
+        assert!(!lock_on::hidden());
+        host_sys::fake::set_build("", "");
     }
 
     struct Host(Arc<Settlements>);

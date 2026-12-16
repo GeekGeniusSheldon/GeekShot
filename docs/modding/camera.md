@@ -226,6 +226,9 @@ Both are handles (released by `release()`, a `using` block's end, or the mod's s
   the player opens from a text box, with its blurred backdrop; the text box's button guide stays hidden. Your own UI
   stays. Counted the same way: the HUD is back when the last hide is released. It works anywhere, the title screen
   included.
+- **The lock-on cursor's arrows** are drawn in the 3D scene, not on the HUD, so `hideGameHud()` leaves them. To
+  hide the cursor too (and it alone, without the rest of the HUD), hold `setHudVisibility("lockOn", false)` from
+  `longshot/ui` (`ui.hud`: [gameplay HUD elements](ui.md#gameplay-hud-elements)).
 - 32 pauses and 32 hides at most, all mods together (`LimitError`).
 
 A game build without them says so: `has("game.pause")` is false and `game.pause()` throws `NotAvailableError`, and so

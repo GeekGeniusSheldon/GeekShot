@@ -215,6 +215,8 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "camera.override.lens" => &["camera.lens", "jitter.viewRows", "jitter.viewRowX", "jitter.viewRowY"],
         "camera.override.collide" => &["physics.stepped", "physics.steppedOther"],
         "game.songPlayed" => &["ocarina.melody"],
+        // (the lock-on cursor's arrows: the attention system's own hide, game_core::hud::lock_on)
+        "ui.hud.lockOn" => &[game_core::hud::lock_on::SITE, game_core::hud::lock_on::SCREEN_SITE],
         _ => &[],
     }
 }
@@ -251,6 +253,10 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
     // (the UI's map surfaces: the UI's own, but there only with the map screen's engine, before the UI's own prefix)
     if UI_MAP_SURFACES.contains(&name) {
         return game_core::map::available();
+    }
+    // (the lock-on cursor's hide: its two sites, before the UI's own prefix)
+    if name == "ui.hud.lockOn" {
+        return game_core::hud::lock_on::available();
     }
     if let Some(own) = host_own(name) {
         return own;
@@ -614,6 +620,20 @@ mod tests {
             assert!(!named(name, FeatureKind::Function, false, Drawn::default()), "{name}");
         }
         assert!(!named("actors.guarded", FeatureKind::Event, false, Drawn::default()), "no guard site placed");
+    }
+
+    /// The lock-on cursor's hide (`setHudVisibility("lockOn", ...)`) is here only where the build places its two sites, the
+    /// UI's own prefix notwithstanding.
+    #[test]
+    fn the_lock_on_cursor_is_here_with_its_sites() {
+        assert_eq!(sites_of("ui.hud.lockOn"), ["hud.lockOnHidden", "hud.screenUpdate"]);
+        let kind = Feature::ALL.iter().find(|f| f.name() == "ui.hud.lockOn").expect("the schema's feature").kind();
+        host_sys::fake::reset();
+        host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
+        assert!(!named("ui.hud.lockOn", kind, false, Drawn::default()), "no site placed");
+        host_sys::fake::set_build("t", game_core::layout::queries::BUILD);
+        assert!(named("ui.hud.lockOn", kind, false, Drawn::default()), "the build places it");
+        host_sys::fake::set_build("", "");
     }
 
     /// `longshot/map` and `longshot/navi` are absent where the build places no map site (the stand-in's), and here

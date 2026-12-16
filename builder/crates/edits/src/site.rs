@@ -3,7 +3,7 @@
 //! `hos_site_fn_<ident>` (an `int (*)(Ctx *)`), the replaced call's `hos_site_callee`, and a data rule's value.
 
 use crate::code::{Arg, Cond, Expr, Stmt, Target};
-use mir::{Callee, FBinOp, Global, Loc, Pred, Type};
+use mir::{Callee, FBinOp, Global, Loc, Order, Pred, Type};
 use sites::{Hook, Placed, Point, RegClass, Rule};
 
 /// The code a site adds, by where it goes.
@@ -90,6 +90,18 @@ fn rule(p: &Placed, rule: Rule, symbol: &str) -> Vec<Stmt> {
             ]
         }
         Rule::NoteU64 => vec![Stmt::SetGlobal(g, Expr::x(arg(p, "what", RegClass::X)))],
+        Rule::OrU32 => {
+            // (the value's bits ORed into W<out>, written as a W write is, zero-extended; 0 is off: X<out> then keeps
+            //  all of its bits. Read with a relaxed atomic load: the serial point stores it while a worker thread may
+            //  be running the site)
+            let out = arg(p, "out", RegClass::W);
+            let k = Expr::Var(0);
+            let ored = Expr::x(out).trunc(Type::I32).or(k.clone()).zext(Type::I64);
+            vec![
+                Stmt::Let(0, Expr::GlobalAtomic(g, Type::I32, Order::Relaxed)),
+                Stmt::Set(Loc::X(out), k.cmp(Pred::Ne, Expr::k32(0)).select(ored, Expr::x(out))),
+            ]
+        }
         _ => crate::rules::code(p, rule, symbol),
     }
 }

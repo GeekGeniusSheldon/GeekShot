@@ -5,6 +5,7 @@ use guest::{GameFn, call_own_thread};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub mod dpad;
+pub mod lock_on;
 
 // Toggle HUD collapses the gameplay screen's projection, but the game still traverses its panes.
 static TOGGLED_OFF: AtomicBool = AtomicBool::new(false);
@@ -32,6 +33,8 @@ pub enum Element {
     Minimap,
     /// The shortcut's picture beside the native D-pad.
     Dpad(dpad::Direction),
+    /// The lock-on cursor: the four arrows round the target and its 2D screen ([`lock_on`]).
+    LockOn,
 }
 
 // The controller publishes its preference. Only the main thread touches screens.
