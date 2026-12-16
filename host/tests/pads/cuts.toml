@@ -8,6 +8,18 @@ between = ["        if (!pads[i].gc || !pads[i].motion) continue;\n        any =
 name = "a sensor left on after a failed enable is never turned off"
 replace = [["(pads[i].motion_on != want || (!want && pads[i].motion_enabled))", "(pads[i].motion_on != want)"]]
 
+[[pads_motion_policy.mutant]]
+name = "the next enable clears the frozen-sensor cooldown"
+replace = [["now >= pads[i].motion_rearm_ns", "1"]]
+
+[[pads_motion_policy.mutant]]
+name = "one pad's frozen-sensor cooldown blocks every pad"
+replace = [["now >= pads[i].motion_rearm_ns", "now >= pads[0].motion_rearm_ns"]]
+
+[[pads_motion_policy.mutant]]
+name = "the frozen-sensor cooldown also blocks turning the sensors off"
+replace = [["(want == 0 || now >= pads[i].motion_rearm_ns)", "now >= pads[i].motion_rearm_ns"]]
+
 [pads_touchpad]
 source = "gpu/vk/vk_api.h"
 between = ["enum { HOS_PAD_TOUCHPAD", "\n"]

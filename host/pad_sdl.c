@@ -57,6 +57,7 @@ static SRWLOCK pad_poll_lock = SRWLOCK_INIT;
 static volatile LONG pads_stopped;
 
 #define MAX_PADS 8
+#define MOTION_STARTUP_GRACE_NS 10000000000LL   /* (a fresh pad's sensor read is all zeros until its first report) */
 #define MOTION_SRC_HEADSET (-3)   /* (longshot) motion_pad's value while a headset's controller is the source (host/headset_pad.c) */
 int hos_headset_motion(int64_t now, float accel[3], float gyro[3], float *dt, int64_t *used_ns, int *hand,
                        int64_t *pose_ns);   /* host/headset_pad.c */
@@ -83,6 +84,9 @@ static struct {
     int64_t hd_ns;
     int motion, motion_on, motion_enabled;
     int64_t motion_retry_ns, used_ns;
+    int64_t motion_on_ns;   /* (longshot) when its sensors were last turned on: SDL reads all zeros until the first report */
+    int64_t motion_rearm_ns; /* (longshot) earliest next enable after the frozen-sensor watchdog turned them off */
+    int motion_live;        /* (longshot) a nonzero sensor reading has arrived since they were turned on */
     uint64_t input_sig;
     unsigned rested;   /* (longshot) the sticks' axes seen at rest since it was opened, a bit each (AX_LX ... AX_RY):
                           only those steer; and its triggers seen let go (AX_LT, AX_RT): only those press */
@@ -360,7 +364,8 @@ static void motion_poll(int64_t now, int count) {
     for (int i = 0; i < MAX_PADS; i++) {
         if (!pads[i].gc || !pads[i].motion) continue;
         any = 1;
-        if ((pads[i].motion_on != want || (!want && pads[i].motion_enabled)) && now >= pads[i].motion_retry_ns) {
+        if ((pads[i].motion_on != want || (!want && pads[i].motion_enabled)) && now >= pads[i].motion_retry_ns &&
+            (want == 0 || now >= pads[i].motion_rearm_ns)) {
             int ok = 1;
             for (int t = 1; t <= 2; t++) {
                 const int bit = 1 << (t - 1);
@@ -378,6 +383,7 @@ static void motion_poll(int64_t now, int count) {
                             hos_sdl_pad_name(pads[i].gc));
                 pads[i].motion_retry_ns = now + 2000000000LL;
             } else if (ok) {
+                if (want && !pads[i].motion_on) pads[i].motion_on_ns = now, pads[i].motion_live = 0;
                 pads[i].motion_on = want;
                 pads[i].motion_retry_ns = 0;
             } else {
@@ -445,19 +451,33 @@ static void motion_poll(int64_t now, int count) {
     /* (a gyroscope reading the very same values for over a second has stopped when its accelerometer does too: a real
        accelerometer always moves a little, while a gyroscope may read exactly 0 at rest, as a Steam Deck's in its dock
        does. Seen with a Steam Controller under Steam after Alt+Tab, when Steam's layout switch left its sensors off while
-       SDL still had them on. Off and on again, as the menu's Motion controls row does, brings it back) */
+       SDL still had them on. Off and on again, as the menu's Motion controls row does, brings it back. A fresh pad's SDL
+       sensor read is all zeros until its first report arrives: a Bluetooth Switch Pro takes about five seconds, so do
+       not count all-zero readings as frozen for 10 s while no nonzero reading has arrived; its toggle drops the pad) */
     {
         static float last_a[3], last_g[3];
-        static int64_t same_since, rearm_ns;
-        if (read && !memcmp(g, last_g, sizeof g) && !memcmp(a, last_a, sizeof a)) {
+        static int64_t same_since, same_on_ns;
+        static int same_pick = -1;
+        if (pick >= 0 && (pick != same_pick || pads[pick].motion_on_ns != same_on_ns)) {
+            same_pick = pick, same_on_ns = pads[pick].motion_on_ns;
+            same_since = 0;
+            memset(last_a, 0, sizeof last_a), memset(last_g, 0, sizeof last_g);
+        }
+        const int all_zero = read && !a[0] && !a[1] && !a[2] && !g[0] && !g[1] && !g[2];
+        if (read && !all_zero) pads[pick].motion_live = 1;   /* (any real sample, even one identical to the last) */
+        if (all_zero && !pads[pick].motion_live && now - pads[pick].motion_on_ns < MOTION_STARTUP_GRACE_NS) {
+            same_since = 0;   /* (waiting for the first IMU report) */
+        } else if (read && !memcmp(g, last_g, sizeof g) && !memcmp(a, last_a, sizeof a)) {
             if (!same_since) same_since = now;
-            else if (now - same_since > 1200000000LL && now >= rearm_ns) {
+            else if (now - same_since > 1200000000LL && now >= pads[pick].motion_rearm_ns) {
                 for (int t = 1; t <= 2; t++)
                     if (hos_sdl_pad_sensor_enable(pads[pick].gc, t, 0)) pads[pick].motion_enabled &= ~(1 << (t - 1));
                 pads[pick].motion_on = 0;   /* (turned on again by the loop above on the next poll) */
+                pads[pick].motion_live = 0;
                 hos_log("hid: \"%s\": its gyroscope and accelerometer stopped changing: motion sensors turned off "
                         "and on again", hos_sdl_pad_name(pads[pick].gc));
-                same_since = 0, rearm_ns = now + 3000000000LL;
+                same_since = 0;
+                pads[pick].motion_rearm_ns = hos_now_ns() + 3000000000LL;
             }
         } else {
             if (read) memcpy(last_a, a, sizeof a), memcpy(last_g, g, sizeof g);
@@ -922,6 +942,8 @@ static void pads_poll(void) {
                     pads[i].rumble_lo = pads[i].rumble_hi = 0;
                     pads[i].rumble_ns = 0;
                     pads[i].motion = pads[i].motion_on = pads[i].motion_enabled = 0;
+                    pads[i].motion_retry_ns = pads[i].motion_on_ns = pads[i].motion_rearm_ns = 0;
+                    pads[i].motion_live = 0;
                 }
             int32_t ids[32];
             int opens[32];
@@ -960,6 +982,8 @@ static void pads_poll(void) {
                 pads[slot].motion = hos_sdl_pad_has_sensor(gc, HOS_SDL_SENSOR_GYRO) && hos_sdl_pad_has_sensor(gc, HOS_SDL_SENSOR_ACCEL);
                 pads[slot].motion_on = pads[slot].motion_enabled = 0;
                 pads[slot].motion_retry_ns = 0;
+                pads[slot].motion_on_ns = pads[slot].motion_rearm_ns = 0;
+                pads[slot].motion_live = 0;
                 pads[slot].used_ns = now, pads[slot].input_sig = 0;   /* (just connected: the one about to be used) */
                 pads[slot].rested = 0;
                 memset(pads[slot].held, 0, sizeof pads[slot].held);

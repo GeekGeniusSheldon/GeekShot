@@ -326,6 +326,26 @@ parts = [{block = "int hos_sdl_pad_has_effect(void) {"}, {block = "int hos_sdl_p
 source = "host/pad_sdl.c"
 between = ["    /* (a gyroscope reading the very same values for over a second has stopped", "            same_since = 0;\n        }\n    }\n"]
 
+[[input_gyro_rearm.mutant]]
+name = "a fresh pad's all-zero startup readings re-arm"
+replace = [["all_zero && !pads[pick].motion_live && now - pads[pick].motion_on_ns < MOTION_STARTUP_GRACE_NS", "0"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the frozen-sensor timer carries across a pad change"
+replace = [["pick != same_pick || pads[pick].motion_on_ns != same_on_ns", "pads[pick].motion_on_ns != same_on_ns"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the frozen-sensor timer carries across an enable session"
+replace = [["pick != same_pick || pads[pick].motion_on_ns != same_on_ns", "pick != same_pick"]]
+
+[[input_gyro_rearm.mutant]]
+name = "a fresh pad's first nonzero reading leaves it waiting for a real report"
+replace = [["if (read && !all_zero) pads[pick].motion_live = 1;", "if (0) pads[pick].motion_live = 1;"]]
+
+[[input_gyro_rearm.mutant]]
+name = "the re-arm cooldown starts at the poll's entry time, before the sensor calls finish"
+replace = [["hos_now_ns() + 3000000000LL", "now + 3000000000LL"]]
+
 # (hid_bias: the learned biases kept by device)
 [input_hid_bias]
 source = "host/pad_sdl.c"
