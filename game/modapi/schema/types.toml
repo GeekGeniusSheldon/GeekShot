@@ -1675,7 +1675,7 @@ fields = [
 [[record]]
 name = "ShapeHit"
 since = "0.1"
-doc = "Where a swept or placed shape touched the game's collision, and what (`world.sphereCast` and the other shape casts and overlaps). Frozen."
+doc = "Where a swept or placed shape touched the game's collision, and what (`world.cast`, `world.overlap`). Frozen."
 fields = [
   { name = "hit", type = "bool", doc = "True when the shape touched something." },
   { name = "position", type = "Vec3", doc = "Where it touched, on the surface of what it touched, in metres; the sweep's end when it touched nothing." },
@@ -1703,7 +1703,7 @@ values = [
 name = "RayOptions"
 since = "0.1"
 options = true
-doc = "What a ray or a shape hits (`world.ray`, `world.rayAll`, the shape casts and overlaps): each kind on or off, and an actor whose bodies it passes through."
+doc = "What a ray or a shape hits (`world.ray`, `world.rayAll`, `world.overlap`): each kind on or off, and an actor whose bodies it passes through."
 fields = [
   { name = "ground", type = "bool", doc = "The ground, floors, walls, trees; left out, true." },
   { name = "objects", type = "bool", doc = "Doors, chests, pots, rocks; left out, true." },
@@ -1711,6 +1711,21 @@ fields = [
   { name = "water", type = "bool", doc = "Water's surface; left out, true." },
   { name = "player", type = "bool", doc = "Link; left out, false (a ray cast from him would stop on him at once)." },
   { name = "ignore", type = "string", doc = "An actor's key (`ActorInfo.key`): the ray passes through its bodies, as through the actor it is cast from. A key of no listed actor passes through nothing." },
+]
+
+[[record]]
+name = "CastOptions"
+since = "0.1"
+options = true
+doc = "What a swept shape hits (`world.cast`), as `RayOptions`, and whether it gives every touch or the first."
+fields = [
+  { name = "ground", type = "bool", doc = "As `RayOptions.ground`." },
+  { name = "objects", type = "bool", doc = "As `RayOptions.objects`." },
+  { name = "characters", type = "bool", doc = "As `RayOptions.characters`." },
+  { name = "water", type = "bool", doc = "As `RayOptions.water`." },
+  { name = "player", type = "bool", doc = "As `RayOptions.player`." },
+  { name = "ignore", type = "string", doc = "As `RayOptions.ignore`." },
+  { name = "all", type = "bool", doc = "Every touch on the way, nearest first (a list); left out, false: the first." },
 ]
 
 [[record]]

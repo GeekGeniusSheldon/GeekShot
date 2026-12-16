@@ -149,12 +149,12 @@ actors) and water (Lake Hylia's surface) too.
 
 ## Shapes
 
-`world.sphereCast`, `capsuleCast` and `boxCast` sweep a shape from one place to another, each with an `All` for every
-thing it touches on the way; `overlapSphere`, `overlapCapsule` and `overlapBox` give what one touches where it is. Each
-settles a Promise with `ShapeHit`s: the contact on what it touched, its normal, the shape's `center` when it touched
-(where it can go and no further), the `distance` the centre went, the `kind`, the `actorKey`, and `inside`. Capsules
-stand upright (along the world's up, as Link's body); boxes lie along the world's axes. They are asked and cast as the
-rays are, in the same slots, on the physics step's thread (`game_core::rays`: an `Ask` with a `Shape`).
+`world.cast(shape, from, to, options?)` sweeps a shape (a sphere, a capsule or a box, by its `kind`) from one place
+to another, with `all` for every thing it touches on the way; `world.overlap(shape, at, options?)` gives what one
+touches where it is. Each settles a Promise with `ShapeHit`s: the contact on what it touched, its normal, the shape's
+`center` when it touched (where it can go and no further), the `distance` the centre went, the `kind`, the `actorKey`,
+and `inside`. Capsules stand upright (along the world's up, as Link's body); boxes lie along the world's axes. They are
+asked and cast as the rays are, in the same slots, on the physics step's thread (`game_core::rays`: an `Ask` with a `Shape`).
 
 The game has its own shape query: its AI's `QueryPhysicsCastShapeEntitySphere` (f_82ac68d0) and about 90 other places
 build one on their stack, so the step builds it the same way (`shape_query`, the offsets in `layout/rays.rs`, the
@@ -173,7 +173,7 @@ functions as named locations `shapes.*`):
    as a ray's (its own layer `+0x128`, the group passed through `+0x12c`, the entity layers by kind `+0x130`), the
    group passed through added to the query's own list as the game's f_8387ad90 adds one (`+0x8c`, its count
    `+0x10c`), the game's sphere query's flags (`0xc` at `+0x110`), and for an overlap the flag `0x80`: Havok's closest
-   points within `+0x11c` (0) in place of a sweep. Mode 0, the nearest hit; 2, every hit (the `All`s and the overlaps).
+   points within `+0x11c` (0) in place of a sweep. Mode 0, the nearest hit; 2, every hit (`all` and the overlaps).
 4. **The run**: `shapes.execute` (f_805efbc0): the class's `+0x48`, which takes the world's lock shared (the stepping
    thread's own, as a ray's executor) and calls Havok's `castShape` or its closest points.
 5. **The hits**: the collector at `+0x70`, its count at `+8` and its entries at `+0x28` (16 bytes: a contact and a
@@ -195,7 +195,7 @@ A sweep that touches something where it starts gives distance 0 and `inside`. A 
 A probe mod through `dev.py game-tests` (`kokiri-start`, in Link's house, 2026-11-27): a sphere of 0.3 m swept down
 onto his floor stopped with its centre 0.30 m above it, a capsule 1 m tall 0.50 m above it, a box of half extents
 0.2 m 0.20 m above it, each `ground`; with `player: true`, a sphere stopped 0.30 m above his head with his key;
-`sphereCastAll`, him once then the floor; `overlapSphere` at his chest, him with his key and `inside`; a small box
+a sphere's sweep with `all`, him once then the floor; a sphere's overlap at his chest, him with his key and `inside`; a small box
 overlap above his head, nothing. Characters, objects and water are still to be touched in this port, as for the rays.
 
 ## Destinations and travel

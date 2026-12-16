@@ -23,7 +23,7 @@
 //!     mesh fallback's topology and stage numbering; converted to version 2 when merged with any version 2 list
 //! ```
 
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,6 @@ pub const KIND_AT: usize = SIZE2 - 8;
 pub const COMPUTE: u32 = 1;
 /// The compute programs a shipped list may name (`scripts/pipeline_states.py` has the measurements behind it).
 pub const COMPUTE_MOST: usize = 3584;
-/// The compute programs one list someone sent may name: twice the game's.
-pub const SENT_COMPUTE_MOST: usize = 8192;
 /// The bytes of one list someone sent, packed or unpacked.
 pub const SENT_MOST: usize = 256 << 20;
 /// The shipped list, in the game folder.
@@ -216,68 +214,6 @@ pub fn compute_record(key: u64) -> Vec<u8> {
     r[..8].copy_from_slice(&key.to_le_bytes());
     r[KIND_AT..KIND_AT + 4].copy_from_slice(&COMPUTE.to_le_bytes());
     r
-}
-
-/// The compute programs records name, each once, in the order first seen.
-pub fn compute_keys<R: AsRef<[u8]>>(recs: &[R]) -> Vec<u64> {
-    let mut seen = HashSet::new();
-    recs.iter()
-        .map(AsRef::as_ref)
-        .filter(|r| kind(r) == COMPUTE)
-        .map(|r| u64_at(r, 0))
-        .filter(|k| seen.insert(*k))
-        .collect()
-}
-
-/// Each record of a kind this build knows, a compute program's exactly as the game writes it.
-pub fn check_kinds<R: AsRef<[u8]>>(recs: &[R], what: &str) -> Result<()> {
-    for (i, r) in recs.iter().map(AsRef::as_ref).enumerate() {
-        match kind(r) {
-            0 => {}
-            COMPUTE => {
-                let key = u64_at(r, 0);
-                if key == 0 || r != compute_record(key).as_slice() {
-                    return Err(Error::format(
-                        what,
-                        format!(
-                            "record {i} names a compute program but holds more than its key (or no key): not one the game wrote"
-                        ),
-                    ));
-                }
-            }
-            k => {
-                return Err(Error::format(
-                    what,
-                    format!(
-                        "record {i} is of kind {k}, which this build does not know: make the list again with this build"
-                    ),
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-/// The records of a list someone sent (the "Submit your pipelines" issue's zips): taken only when it is exactly a list
-/// (this build's magic and record size, whole records, every record of a known kind, no more compute programs than the
-/// game could have, no more than [`SENT_MOST`] bytes packed or unpacked).
-pub fn read_sent(data: &[u8], what: &str) -> Result<Vec<Vec<u8>>> {
-    let body = unpack(data, what, Some(SENT_MOST))?;
-    let recs: Vec<Vec<u8>> = parse(&body, what, true)?.into_iter().map(<[u8]>::to_vec).collect();
-    if recs.is_empty() {
-        return Err(Error::format(what, "holds no pipelines"));
-    }
-    check_kinds(&recs, what)?;
-    let computes = compute_keys(&recs).len();
-    if computes > SENT_COMPUTE_MOST {
-        return Err(Error::format(
-            what,
-            format!(
-                "names {computes} compute programs, more than the game has (at most {SENT_COMPUTE_MOST}): not a list the game wrote"
-            ),
-        ));
-    }
-    Ok(recs)
 }
 
 /// `Program::variant` of packed answers (`vk_shader.cpp answers_hash`).
@@ -539,6 +475,17 @@ pub fn seed_into(seed: &Path, cache: &Path, game: Option<&Path>) -> Result<bool>
 mod tests {
     use super::*;
 
+    /// The compute programs records name, each once, in the order first seen.
+    fn compute_keys<R: AsRef<[u8]>>(recs: &[R]) -> Vec<u64> {
+        let mut seen = HashSet::new();
+        recs.iter()
+            .map(AsRef::as_ref)
+            .filter(|r| kind(r) == COMPUTE)
+            .map(|r| u64_at(r, 0))
+            .filter(|k| seen.insert(*k))
+            .collect()
+    }
+
     fn v1(code: u64, mesh: u32, topo: u32, colour: u32, answers: &[u32]) -> Vec<u8> {
         let mut r = vec![0u8; SIZE1];
         r[..8].copy_from_slice(&code.to_le_bytes());
@@ -572,7 +519,7 @@ mod tests {
     fn a_merge_keeps_each_record_once_and_packs_as_version_2() {
         let a = v1(1, 0, 3, 37, &[]);
         let c = compute_record(5);
-        let (lists, lost) = as_v2(vec![vec![a.clone(), a.clone()], vec![c.clone(), v1(2, 0, 3, 1, &[])]], false);
+        let (lists, lost) = as_v2(vec![vec![a.clone(), a.clone()], vec![c, v1(2, 0, 3, 1, &[])]], false);
         assert_eq!(lost, 1);
         let recs = unique(lists);
         assert_eq!(recs.len(), 2);
@@ -581,10 +528,6 @@ mod tests {
         assert_eq!(back.len(), 2);
         assert!(bytes.starts_with(MAGIC2));
         assert_eq!(compute_keys(&back), [5]);
-        assert!(check_kinds(&back, "t").is_ok());
-        let mut bad = c.clone();
-        bad[100] = 1;
-        assert!(check_kinds(&[bad], "t").is_err());
         assert_eq!(describe(&back), "2 pipelines (compute 1, graphics 1) of 2 programs, version 2");
         // (cut short: left out, or refused when strict)
         let cut = &bytes[..bytes.len() - 3];

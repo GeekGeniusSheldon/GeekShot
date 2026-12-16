@@ -7,7 +7,7 @@ pub mod res;
 pub mod shader_stamp;
 pub mod version;
 
-use build_core::{Error, IoContext, Result, fsx};
+use build_base::{Error, IoContext, Result, fsx};
 use std::fmt::Write as _;
 use std::path::Path;
 

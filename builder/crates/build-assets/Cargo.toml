@@ -10,6 +10,7 @@ rust-version.workspace = true
 re_rav1d.workspace = true
 matroska-demuxer.workspace = true
 ab_glyph_rasterizer.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 crc32fast.workspace = true
 flate2.workspace = true

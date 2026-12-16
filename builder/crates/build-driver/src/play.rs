@@ -28,7 +28,7 @@
 
 use crate::folder::{Record, Stamp};
 use crate::{BuildOptions, GameSource, Upscaler};
-use build_core::lock::SaveLock;
+use build_base::lock::SaveLock;
 use build_core::{Error, Result};
 use game_files::code_mods::Scan;
 use std::path::{Path, PathBuf};
@@ -387,7 +387,7 @@ impl Profile {
         let game = self.game_in(dir).map(|g| stable_path(&g)).unwrap_or_default();
         let mut ups: Vec<&str> = self.upscalers.iter().map(|u| u.name()).collect();
         ups.sort();
-        let mut k = build_core::key::Key::new();
+        let mut k = build_base::key::Key::new();
         k.text("game", &game.to_string_lossy()).text("upscalers", &ups.join(","));
         // (only when wanted: the key of every other profile is the one an earlier builder wrote)
         if self.streamline_wanted_on(windows) {
@@ -635,8 +635,8 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
     // (a former RecompLauncher profile, `{config}/Longshot/saves`: its save lock held while the snapshot is taken, as an
     // older release's game holds it; busy, the import waits for the next start)
     let former = (old.file_name().is_some_and(|n| n == "saves")).then(|| old.parent()).flatten();
-    let _hold = match former.filter(|f| f.join(build_core::lock::SAVE_FILE).exists()) {
-        Some(f) => match SaveLock::take_within(f, build_core::lock::SAVE_WAIT) {
+    let _hold = match former.filter(|f| f.join(build_base::lock::SAVE_FILE).exists()) {
+        Some(f) => match SaveLock::take_within(f, build_base::lock::SAVE_WAIT) {
             Ok(Some(l)) => Some(l),
             // (a distinct outcome, not "nothing to import": the game must not start and save into the profile, which
             // would end the import for good)
@@ -651,7 +651,7 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
         None => None,
     };
     std::fs::create_dir_all(profile)?;
-    let part = build_core::fsx::temporary(&profile.join(".saves-copying"));
+    let part = build_base::fsx::temporary(&profile.join(".saves-copying"));
     std::fs::create_dir(&part)?;
     fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
@@ -688,7 +688,7 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
                 if let Some(dir) = to.parent() {
                     std::fs::create_dir_all(dir)?;
                 }
-                build_core::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+                build_base::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
             }
         }
         let (from, to) = (old.join(OPTIONS_FILE), settings_old(profile));
@@ -697,7 +697,7 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
             if let Some(dir) = to.parent() {
                 std::fs::create_dir_all(dir)?; // (the profile's settings/ folder)
             }
-            build_core::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+            build_base::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
         }
         Ok(())
     });
@@ -787,10 +787,10 @@ pub fn game_stamp(game: &Path) -> String {
         return std::fs::metadata(game).ok().and_then(|m| of(&m)).unwrap_or_default();
     }
     let dump = || -> Option<String> {
-        let mut key = build_core::key::Key::new();
+        let mut key = build_base::key::Key::new();
         key.text("exefs/main", &of(&std::fs::metadata(game.join("exefs/main")).ok()?)?);
         // (the sizes and times of the listing, not a `metadata` of each file: the same text, with no file opened)
-        for (path, meta) in build_core::fsx::files_under_with_metadata(&game.join("romfs")).ok()? {
+        for (path, meta) in build_base::fsx::files_under_with_metadata(&game.join("romfs")).ok()? {
             key.part("path", path.as_os_str().as_encoded_bytes()).text("metadata", &of(&meta)?);
         }
         Some(key.hex())
@@ -1076,9 +1076,9 @@ pub trait Host {
     /// again.
     fn too_many_restarts(&mut self);
     /// How long a start waits for the profile's saves (the launcher's save lock) before [`Played::SavesBusy`]:
-    /// [`build_core::lock::SAVE_WAIT`] (a test's host waits less).
+    /// [`build_base::lock::SAVE_WAIT`] (a test's host waits less).
     fn save_wait(&self) -> std::time::Duration {
-        build_core::lock::SAVE_WAIT
+        build_base::lock::SAVE_WAIT
     }
 }
 
@@ -1130,7 +1130,7 @@ pub enum Played {
     StartFailed(String),
     /// A folder of the profile the game writes in can't be used (`profile_unwritable`): its text.
     ProfileUnusable(String),
-    /// The profile's saves still held by another program after [`build_core::lock::SAVE_WAIT`] (`saves_busy`: the
+    /// The profile's saves still held by another program after [`build_base::lock::SAVE_WAIT`] (`saves_busy`: the
     /// launcher changing a save): its text. The game is not started.
     SavesBusy(String),
 }
@@ -1149,7 +1149,7 @@ fn saves_busy(profile: &Path) -> String {
 /// game keeps its saves in `<profile>/saves` and its settings in `<profile>/settings/settings.toml`; the player's earlier saves
 /// copied in first, [`carry_saves`]);
 /// each game's run with the profile's saves held ([`SaveLock`], the launcher's save lock, waited for at most
-/// [`Host::save_wait`], [`build_core::lock::SAVE_WAIT`]: [`Played::SavesBusy`] when it stays held);
+/// [`Host::save_wait`], [`build_base::lock::SAVE_WAIT`]: [`Played::SavesBusy`] when it stays held);
 /// after the game asked to be started again (`restart`) and exited normally (0), the game again with the same
 /// arguments, through the fast check as any start, and built first when it asked for a build (at most
 /// [`MAX_RESTARTS`] builds in a row). `get`: the environment, for the shaders' key and the earlier saves. `checked`: told
@@ -1820,7 +1820,7 @@ mod tests {
         p.upscalers = vec![Upscaler::Dlss];
         // (the key an earlier builder wrote: the copy and the upscalers alone)
         let game = p.game_in(&prof).unwrap();
-        let mut k = build_core::key::Key::new();
+        let mut k = build_base::key::Key::new();
         k.text("game", &stable_path(&game).to_string_lossy()).text("upscalers", "dlss");
         let before = k.hex();
         assert_eq!(p.key(&prof), before);
@@ -2026,9 +2026,9 @@ mod tests {
             let t = m.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
             format!("{} {t}", m.len())
         };
-        let mut key = build_core::key::Key::new();
+        let mut key = build_base::key::Key::new();
         key.text("exefs/main", &one(&dump.join("exefs/main")));
-        for path in build_core::fsx::files_under(&dump.join("romfs")).unwrap() {
+        for path in build_base::fsx::files_under(&dump.join("romfs")).unwrap() {
             key.part("path", path.as_os_str().as_encoded_bytes())
                 .text("metadata", &one(&dump.join("romfs").join(path)));
         }
@@ -2229,7 +2229,7 @@ mod tests {
         saves_held: Vec<bool>,
         fail_update: bool,
         too_many: bool,
-        /// How long a start waits for the saves: the product's ([`build_core::lock::SAVE_WAIT`]) when None.
+        /// How long a start waits for the saves: the product's ([`build_base::lock::SAVE_WAIT`]) when None.
         save_wait: Option<std::time::Duration>,
     }
 
@@ -2261,7 +2261,7 @@ mod tests {
             self.too_many = true;
         }
         fn save_wait(&self) -> std::time::Duration {
-            self.save_wait.unwrap_or(build_core::lock::SAVE_WAIT)
+            self.save_wait.unwrap_or(build_base::lock::SAVE_WAIT)
         }
     }
 

@@ -667,7 +667,7 @@ pub fn vk_sources(gpu: &Path) -> Vec<PathBuf> {
     for sub in ["eden", "sirit/src"] {
         let base = vk.join(sub);
         out.extend(
-            build_core::fsx::files_under(&base)
+            build_base::fsx::files_under(&base)
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|r| r.extension().is_some_and(|e| e == "cpp"))

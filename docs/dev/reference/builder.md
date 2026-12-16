@@ -28,7 +28,9 @@ and writes the game folder and its assets.
 | `crates/profile` | The [guest profile](#the-guest-profile) |
 | `crates/launcher-profile` | A player's profile folder: `profile.json` read and written, every key it does not know kept, and the folder's paths ([profiles](profiles.md)); play reads and writes the file through it alone, and the game may link it (serde and serde_json only) |
 | `crates/game-files` | The read stage: the .nup (listed, verified, its exefs unpacked, its romfs indexed for the game to read in place: `longshot_romfs.idx`, format in `src/romfs.rs`), the code modules (LZ4 and ZBIC, `src/zstd.rs`), the dump's checks, the mods' ExeFS patches, the game's title, the disk |
-| `crates/build-core` | What every stage shares: errors with their codes, the events (`report.rs`), the worker count (`jobs.rs`), the memory gate (`memory.rs`), the work folder's lock, keys, file writes by rename |
+| `crates/build-base` | What the builder and the game's Rust share: errors with their codes, file writes by rename (`fsx.rs`), keys, the work folder's and the game folder's locks; nothing that starts or confines a program, so a change to those rebuilds none of the game |
+| `crates/wire` | What the builder and the game both write on the game's connections to its builder (the frames, the pads' requests, the file requests): one codec for both ends, plain std, which the game links too |
+| `crates/build-core` | What every stage shares: the events (`report.rs`), the worker count (`jobs.rs`), the memory gate (`memory.rs`), the programs a build starts, the game's start (its command line, sandbox, channel and controllers) |
 | `crates/build-compile` | The compile: every unit and its flags, keys by content, the object store, the scheduler under the memory gate, the links ([below](#the-compile)) |
 | `crates/build-assets` | The finish's assets, from the romfs (the index or a folder): the texts reworded for a PC, the button prompts (the icon font, the textures in ASTC and BC4, the ring and hint places), the shader list, the shipped pipeline lists, the window's icon and the exe's name, the pipeline list's zip for `share`; each output cached by exactly its inputs |
 | `crates/build-driver` | The driver: the stages in order with their caches, the work folder and the stores, the game folder's files ([below](#a-build)) |
@@ -792,7 +794,7 @@ python -I tests/py/test_lifter_semantics.py --cargo cargo --cxx clang++
 - `mise run rust` (CI's `rust` job) runs rustfmt's check, clippy with warnings as errors, and `cargo test`. The workspace lints
   deny `unsafe` and ask for docs on every public item. A module or function that reaches the system itself (a call
   into the system or a C library, or a raw handle or descriptor taken, a file mapped into memory) allows it
-  (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `vulkan.rs` (the Vulkan loader asked
+  (`#[allow(unsafe_code)]`): `build-core/src/sys.rs`'s Windows module (Win32), `build-base`'s files (`sys.rs`, a link count), `vulkan.rs` (the Vulkan loader asked
   for its GPUs, `doctor`'s), `game-files/src/disk.rs` (`statvfs`, the Windows volume queries), the sandboxes' and the
   game's file service (`sandbox_windows.rs`, `sandbox_linux.rs`, `files_windows.rs`, `files_linux.rs`), the pads and
   the controller drivers (`pads.rs`'s SDL3, `switch2.rs`'s WinUSB and HID), the game's log and crash record

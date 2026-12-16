@@ -1352,6 +1352,33 @@ update.on(() => { throw new RangeError("out of range"); });"#,
     assert_eq!(status_of(&r, "a start refused").status, Status::Passed, "{r:#?}");
 }
 
+/// A mod the game's loader does not start, the fake game does not start either: one that asks for a permission only
+/// Longshot's own mods may hold, and one whose setting is kept under a line of the options file that is Longshot's own.
+#[test]
+fn a_mod_the_game_refuses_does_not_start() {
+    let own_line = r#"{ "id": "memory_budget", "type": "toggle", "label": "M", "default": false, "store": "options" }"#;
+    for (name, fields, refusal) in [
+        ("system-only", r#""permissions": ["state.read", "mods.inspect"]"#.to_owned(), "only Longshot's built-in mods"),
+        ("own-line", format!(r#""permissions": ["state.read"], "settings": [{own_line}]"#), "a key of Longshot's own"),
+    ] {
+        let s = Scratch::new(name);
+        let manifest = format!(
+            r#"{{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", {fields} }}"#
+        );
+        s.write("mod.toml", crate::testing::toml_of(&manifest));
+        s.write("src/main.js", "");
+        let test = format!(
+            r#"export default {{ "refused": async (game, assert) => {{
+  await assert.rejects(game.start(), /{refusal}/);
+}} }};"#
+        );
+        s.write("test/t.test.js", &test);
+        let r = run_dir(&s, None);
+        assert_eq!(status_of(&r, "refused").status, Status::Passed, "{name}: {r:#?}");
+    }
+}
+
 #[test]
 fn changed_on_ids_hears_only_those_settings() {
     let s = Scratch::new("changed-ids");
@@ -6578,6 +6605,26 @@ parent.message.on(() => { read.version(); });"#,
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "refused").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn a_build_made_without_the_pause_after_the_start_has_no_pause() {
+    let s = a_mod(
+        "nopause",
+        "",
+        r#"import { has } from "longshot";
+export default {
+  "no pause": async (game, assert) => {
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(has("game.pause"), true, "the fake game can pause");
+    game.allowPause(false);
+    assert.equal(has("game.pause"), false, "a build that cannot, asked again");
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "no pause").status, Status::Passed, "{r:#?}");
 }
 
 /// `setHudVisibility("lockOn", false)`: the fake game's lock-on cursor hidden while the mod holds it and given back when

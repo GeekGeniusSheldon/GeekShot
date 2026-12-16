@@ -73,77 +73,49 @@ pub enum PadRead {
 /// read them. Any thread.
 #[must_use]
 pub fn buttons_given() -> u64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a host global read atomically.
-        unsafe { crate::ffi::hos_hid_given.load(core::sync::atomic::Ordering::Relaxed) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::buttons_given()
-    }
+    // SAFETY: a host global read atomically.
+    unsafe { crate::host::hos_hid_given.load(core::sync::atomic::Ordering::Relaxed) }
 }
 
 /// Presses for the game, as the input movie writes them (`"0:A/200"`: pad 0's A held 200 ms).
 pub fn tap(presses: &str) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let p = crate::c_string(presses);
-        // SAFETY: a NUL-terminated string the host parses and copies.
-        unsafe { crate::ffi::hos_hid_tap(p.as_ptr()) }
-    }
-    #[cfg(feature = "fake")]
-    crate::fake::tap(presses);
+    let p = crate::c_string(presses);
+    // SAFETY: a NUL-terminated string the host parses and copies.
+    unsafe { crate::host::hos_hid_tap(p.as_ptr()) }
 }
 
 /// Reserve native item triggers until the custom selection ends and the player releases them.
 pub fn pad_item_use(selected: bool) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host updates an atomic flag.
     unsafe {
-        crate::ffi::hos_pad_item_use(i32::from(selected));
+        crate::host::hos_pad_item_use(i32::from(selected));
     }
-    #[cfg(feature = "fake")]
-    crate::fake::set_item_use(selected);
 }
 
 /// Where the pause menu's cursor is among the mods' buttons (`hos_pad_menu_button`): on button `slot` (1 up), on none
 /// (0), or there are no buttons (-1). While it is on one, the game does not see A, and each press of it is counted for
 /// that button ([`pad_menu_presses`]).
 pub fn pad_menu_button(slot: i32) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host stores atomics.
     unsafe {
-        crate::ffi::hos_pad_menu_button(slot);
+        crate::host::hos_pad_menu_button(slot);
     }
-    #[cfg(feature = "fake")]
-    crate::fake::set_menu_button(slot);
 }
 
 /// The presses of A button `slot` (1 up) has taken since the start (`hos_pad_menu_presses`).
 #[must_use]
 pub fn pad_menu_presses(slot: i32) -> u32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a value call; the host reads one atomic.
-        unsafe { crate::ffi::hos_pad_menu_presses(slot) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::menu_presses(slot)
-    }
+    // SAFETY: a value call; the host reads one atomic.
+    unsafe { crate::host::hos_pad_menu_presses(slot) }
 }
 
 /// Starts or stops recording what the player holds each time the game reads the controller (`hos_pad_watch`).
 /// Stopping forgets the last read.
 pub fn pad_watch(on: bool) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host stores atomics.
     unsafe {
-        crate::ffi::hos_pad_watch(i32::from(on));
+        crate::host::hos_pad_watch(i32::from(on));
     }
-    #[cfg(feature = "fake")]
-    crate::fake::pad_watch(on);
 }
 
 /// The player's controller as the game last read it, before any mod (`hos_pad_last`), in the API's button order
@@ -151,11 +123,8 @@ pub fn pad_watch(on: bool) {
 #[must_use]
 pub fn pad_read() -> PadRead {
     let mut raw = HosPad::default();
-    #[cfg(not(feature = "fake"))]
     // SAFETY: raw is a local the host writes whole.
-    let r = unsafe { crate::ffi::hos_pad_last(&raw mut raw) };
-    #[cfg(feature = "fake")]
-    let r = crate::fake::pad_last(&mut raw);
+    let r = unsafe { crate::host::hos_pad_last(&mut raw) };
     match r {
         1 => PadRead::Read(pad_from_host(&raw)),
         0 => PadRead::NotYet,
@@ -169,14 +138,9 @@ pub fn pad_read() -> PadRead {
 pub fn pad_publish(pad: Option<&Pad>, consume: u32) {
     let raw = pad.map(pad_to_host);
     let consume = hid_from_api(consume);
-    #[cfg(not(feature = "fake"))]
-    {
-        let at = raw.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
-        // SAFETY: at is null or points to a local the host copies before it returns.
-        unsafe { crate::ffi::hos_pad_set(i32::from(raw.is_some()), at, consume) }
-    }
-    #[cfg(feature = "fake")]
-    crate::fake::pad_set(raw, consume);
+    let at = raw.as_ref().map_or(core::ptr::null(), core::ptr::from_ref);
+    // SAFETY: at is null or points to a local the host copies before it returns.
+    unsafe { crate::host::hos_pad_set(i32::from(raw.is_some()), at, consume) }
 }
 
 /// The motion the game is handed now (`hos_pad_motion`): `None` while it is handed a controller lying still
@@ -184,11 +148,8 @@ pub fn pad_publish(pad: Option<&Pad>, consume: u32) {
 #[must_use]
 pub fn pad_motion() -> Option<Motion> {
     let (mut accel, mut gyro) = ([0f32; 3], [0f32; 3]);
-    #[cfg(not(feature = "fake"))]
     // SAFETY: two local arrays of three floats the host writes.
-    let r = unsafe { crate::ffi::hos_pad_motion(accel.as_mut_ptr(), gyro.as_mut_ptr()) };
-    #[cfg(feature = "fake")]
-    let r = crate::fake::pad_motion(&mut accel, &mut gyro);
+    let r = unsafe { crate::host::hos_pad_motion(accel.as_mut_ptr(), gyro.as_mut_ptr()) };
     (r == 1).then_some(Motion { accel, gyro })
 }
 
@@ -196,27 +157,15 @@ pub fn pad_motion() -> Option<Motion> {
 /// none, 0 no controller, -1 not known (the stand-in host: not known).
 #[must_use]
 pub fn gyro_status() -> i32 {
-    let status: i32;
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a value call; the host reads its own state.
-        status = unsafe { crate::ffi::hos_sdl_gyro_status() };
-    }
-    #[cfg(feature = "fake")]
-    {
-        status = -1;
-    }
-    status
+    // SAFETY: a value call; the host reads its own state.
+    unsafe { crate::host::hos_sdl_gyro_status() }
 }
 
 /// The kind of controller the player plays with (`hos_pad_device`), as Auto's button prompts tell it.
 #[must_use]
 pub fn pad_device() -> Device {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host reads its own records under their locks.
-    let r = unsafe { crate::ffi::hos_pad_device() };
-    #[cfg(feature = "fake")]
-    let r = crate::fake::pad_device();
+    let r = unsafe { crate::host::hos_pad_device() };
     Device::from_host(r)
 }
 
@@ -269,19 +218,16 @@ impl Device {
 pub fn pad_press(button: u32, until_ns: i64, exact: bool) {
     let Some(&bit) = HID_BITS.get(button as usize) else { return };
     let until_ns = if exact { until_ns.max(0) } else { until_ns };
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host checks the bit and stores atomics.
     unsafe {
         #[allow(clippy::cast_possible_wrap)] // (a bit number, 0 to 15)
         let bit = bit as i32;
         if exact {
-            crate::ffi::hos_pad_press_set(bit, until_ns);
+            crate::host::hos_pad_press_set(bit, until_ns);
         } else {
-            crate::ffi::hos_pad_press(bit, until_ns);
+            crate::host::hos_pad_press(bit, until_ns);
         }
     }
-    #[cfg(feature = "fake")]
-    crate::fake::pad_press(bit, until_ns, exact);
 }
 
 /// The Windows virtual key of a key's name as a keybind gives it (`"F6"`, `"A"`, `"Num1"`, `"Space"`, `"PageUp"`,
@@ -295,32 +241,17 @@ pub fn key_vk(name: &str) -> Option<u32> {
 /// none. Every key reads up while the player's input is not the game's ([`input_taken`]).
 #[must_use]
 pub fn key_down(name: &str) -> Option<bool> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let vk = key_vk(name)?;
-        // SAFETY: a value call; the host reads its keyboard's state.
-        Some(unsafe { crate::ffi::hos_key_down(vk as i32) } != 0)
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::key_down(name)
-    }
+    let vk = key_vk(name)?;
+    // SAFETY: a value call; the host reads its keyboard's state.
+    Some(unsafe { crate::host::hos_key_down(vk as i32) } != 0)
 }
 
 /// Whether a key is down, the player's input the game's or not (an action's key closing its mod's focused window).
 #[must_use]
 pub fn key_held(name: &str) -> Option<bool> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let vk = key_vk(name)?;
-        // SAFETY: a value call; the host reads its keyboard's state.
-        Some(unsafe { crate::ffi::hos_key_held(vk as i32) } != 0)
-    }
-    #[cfg(feature = "fake")]
-    {
-        key_vk(name)?;
-        Some(crate::fake::key_held(name).unwrap_or(false))
-    }
+    let vk = key_vk(name)?;
+    // SAFETY: a value call; the host reads its keyboard's state.
+    Some(unsafe { crate::host::hos_key_held(vk as i32) } != 0)
 }
 
 /// Every key's presses since the last take, all taken at once (held or let go since: a tap shorter than a game frame,
@@ -329,16 +260,9 @@ pub fn key_held(name: &str) -> Option<bool> {
 #[must_use]
 pub fn key_take_presses() -> KeyPresses {
     let mut out = [0u8; 32];
-    #[cfg(not(feature = "fake"))]
     // SAFETY: out is the 32 bytes the host writes.
     unsafe {
-        crate::ffi::hos_key_take_presses(out.as_mut_ptr());
-    }
-    #[cfg(feature = "fake")]
-    for name in crate::fake::key_take_presses() {
-        if let Some(vk) = key_vk(&name).filter(|v| *v < 256) {
-            out[(vk >> 3) as usize] |= 1 << (vk & 7);
-        }
+        crate::host::hos_key_take_presses(out.as_mut_ptr());
     }
     KeyPresses(out)
 }
@@ -358,15 +282,8 @@ impl KeyPresses {
 /// Whether the player's input is not the game's now (the Insert menu has it, or another window is in front).
 #[must_use]
 pub fn input_taken() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads the host's flags.
-        unsafe { crate::ffi::hos_input_taken() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::input_taken()
-    }
+    // SAFETY: reads the host's flags.
+    unsafe { crate::host::hos_input_taken() != 0 }
 }
 
 /// A rumble on the player's controller, strength 0 to 1 (held there; a value that is no number is none), for
@@ -374,13 +291,10 @@ pub fn input_taken() -> bool {
 pub fn rumble(strength: f64, ms: i32) {
     let strength = if strength.is_nan() { 0.0 } else { strength.clamp(0.0, 1.0) };
     let ms = ms.max(0);
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host stores one atomic word.
     unsafe {
-        crate::ffi::hos_rumble_mod(strength, ms);
+        crate::host::hos_rumble_mod(strength, ms);
     }
-    #[cfg(feature = "fake")]
-    crate::fake::rumble(strength, ms);
 }
 
 /// The mouse's movement since the last call, the menu's sensitivity applied, while the window captures the mouse
@@ -388,105 +302,68 @@ pub fn rumble(strength: f64, ms: i32) {
 #[must_use]
 pub fn pointer_take() -> Option<(f64, f64)> {
     let (mut dx, mut dy) = (0.0, 0.0);
-    #[cfg(not(feature = "fake"))]
     // SAFETY: dx and dy are locals.
-    let captured = unsafe { crate::ffi::hos_pointer_motion(&raw mut dx, &raw mut dy) } != 0;
-    #[cfg(feature = "fake")]
-    let captured = crate::fake::pointer_take(&mut dx, &mut dy);
+    let captured = unsafe { crate::host::hos_pointer_motion(&mut dx, &mut dy) } != 0;
     captured.then_some((dx, dy))
 }
 
 /// The Debug tools' flight input: its axes as signed 16-bit fields, right from bit 0, forward from 16, up from 32.
 #[must_use]
 pub fn flight_axes() -> u64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads the host's word.
-        unsafe { crate::ffi::hos_flight_input() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::input_state().flight
-    }
+    // SAFETY: reads the host's word.
+    unsafe { crate::host::hos_flight_input() }
 }
 
 /// The free camera's input: its axes as signed 16-bit fields (as [`flight_axes`]; turning from bit 32 and 48), and
 /// its height keys (-1, 0 or 1).
 #[must_use]
 pub fn free_camera_axes() -> (u64, i32) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut height = 0;
-        // SAFETY: height is a local.
-        let axes = unsafe { crate::ffi::hos_free_camera_input(&raw mut height) };
-        (axes, height)
-    }
-    #[cfg(feature = "fake")]
-    {
-        let s = crate::fake::input_state();
-        (s.free_camera, s.free_camera_height)
-    }
+    let mut height = 0;
+    // SAFETY: height is a local.
+    let axes = unsafe { crate::host::hos_free_camera_input(&mut height) };
+    (axes, height)
 }
 
 /// Whether the left stick, as the game got it, is pushed (the player steers Link, not a scene's walk).
 #[must_use]
 pub fn move_stick_held() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads the host's flag.
-        unsafe { crate::ffi::hos_move_stick_held() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::input_state().move_stick_held
-    }
+    // SAFETY: reads the host's flag.
+    unsafe { crate::host::hos_move_stick_held() != 0 }
 }
 
 /// Sticks for the game from the host (left x, y, right x, y; each -32767 to 32767), held for `hold_ms`: the latest
 /// call's.
 pub fn stick(lx: i32, ly: i32, rx: i32, ry: i32, hold_ms: i32) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
-        crate::ffi::hos_hid_stick(lx, ly, rx, ry, hold_ms);
+        crate::host::hos_hid_stick(lx, ly, rx, ry, hold_ms);
     }
-    #[cfg(feature = "fake")]
-    crate::fake::input_event(crate::fake::InputEvent::Stick([lx, ly, rx, ry], hold_ms));
 }
 
 /// A drag of the mouse in screen pixels for the game, as the camera's mouse turns a stick: the right stick when
 /// `right`, else the left.
 pub fn drag(dx: i32, dy: i32, right: bool) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call.
     unsafe {
-        crate::ffi::hos_hid_drag(dx, dy, i32::from(right));
+        crate::host::hos_hid_drag(dx, dy, i32::from(right));
     }
-    #[cfg(feature = "fake")]
-    crate::fake::input_event(crate::fake::InputEvent::Drag(dx, dy, right));
 }
 
 /// Every held toggle (a button the player set to stay held) let go.
 pub fn clear_toggles() {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: sets the host's flag.
     unsafe {
-        crate::ffi::hos_input_clear_toggles();
+        crate::host::hos_input_clear_toggles();
     }
-    #[cfg(feature = "fake")]
-    crate::fake::input_event(crate::fake::InputEvent::ClearToggles);
 }
 
 /// A mod's pointer capture holds the mouse (`true`): the game's mouse look leaves its movement, for
 /// [`pointer_take`]; or gives it back (`hos_pointer_hold`).
 pub fn pointer_hold(on: bool) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call; the host stores a flag.
     unsafe {
-        crate::ffi::hos_pointer_hold(i32::from(on));
+        crate::host::hos_pointer_hold(i32::from(on));
     }
-    #[cfg(feature = "fake")]
-    crate::fake::pointer_hold(on);
 }
 #[cfg(test)]
 mod tests {

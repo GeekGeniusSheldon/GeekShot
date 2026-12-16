@@ -32,7 +32,7 @@ pub fn local(net: &dyn Net, cache: &Path, url: &str, watch: &Watch<'_>) -> Optio
         return None;
     }
     let p = dir.join(format!("{stem}.{ext}"));
-    build_core::fsx::write_atomic(&p, &bytes).ok()?;
+    build_base::fsx::write_atomic(&p, &bytes).ok()?;
     Some(p)
 }
 

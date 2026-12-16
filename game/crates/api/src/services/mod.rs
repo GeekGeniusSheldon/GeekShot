@@ -189,7 +189,8 @@ pub struct Services {
     mods_host: RefCell<mods_host::ModsHostService>,
     memory: RefCell<memory::MemoryService>,
     hooks: RefCell<hooks::HooksService>,
-    hosts: RefCell<host::Hosts>,
+    /// The host's parts, given once at start ([`Services::set_hosts`]): shared, so a service takes one for a count.
+    hosts: RefCell<Rc<host::Hosts>>,
     gfx: RefCell<gfx::GfxService>,
     programs: RefCell<gfx_programs::ProgramsService>,
     pad: RefCell<pad_routes::PadRoutesService>,
@@ -218,6 +219,8 @@ pub struct Services {
     removed_features: RefCell<Vec<String>>,
     /// Preview features a fake game has ([`Services::set_previews_on`]).
     previews_on: RefCell<Vec<String>>,
+    /// [`Services::feature`]'s answers, kept until one of their inputs changes.
+    features_here: RefCell<Option<features::FeatureBits>>,
     disk: Arc<dyn Disk>,
 }
 
@@ -309,6 +312,7 @@ impl Services {
             saves: RefCell::default(),
             removed_features: RefCell::default(),
             previews_on: RefCell::default(),
+            features_here: RefCell::default(),
             disk: Arc::clone(&cfg.disk),
         }
     }
@@ -579,12 +583,69 @@ impl Services {
         what: String,
         undo: impl FnOnce(&Services, &MainThread) + Send + 'static,
     ) -> LiveKey {
-        self.journal.borrow_mut().live(main, id, Live { what, undo: Box::new(undo) })
+        let key = self.live_key();
+        self.live_hold(main, id, key, what, undo);
+        key
     }
 
-    /// A live effect the mod took down itself: its entry ends, its undo dropped unrun.
-    pub(crate) fn live_end(&self, key: LiveKey) {
+    /// The key of the live effect a service sets up next: kept with its handle from the start, and held with
+    /// [`Services::live_hold`] once the handle is there.
+    pub(crate) fn live_key(&self) -> LiveKey {
+        self.journal.borrow_mut().live_key()
+    }
+
+    /// [`Services::live_add`] under a key of [`Services::live_key`].
+    pub(crate) fn live_hold(
+        &self,
+        main: &MainThread,
+        id: &ModId,
+        key: LiveKey,
+        what: String,
+        undo: impl FnOnce(&Services, &MainThread) + Send + 'static,
+    ) {
+        self.journal.borrow_mut().live_at(main, id, key, Live { what, undo: Box::new(undo) });
+    }
+
+    /// A live effect the mod took down itself: its entry ends, its undo dropped unrun. Takes what a service's give
+    /// handed back (`None`: nothing was held), and says whether there was one.
+    pub(crate) fn live_end(&self, key: impl Into<Option<LiveKey>>) -> bool {
+        let Some(key) = key.into() else { return false };
         drop(self.journal.borrow_mut().live_done(key));
+        true
+    }
+
+    /// A service's live handle taken down each way, for its tests: given back, its mod stopped, and given back then its
+    /// mod stopped. `make` sets one up for the mod, `give` gives it back, `held` counts the mod's in the service's
+    /// table. Once given back, nothing of it is left for the stop to undo.
+    #[cfg(test)]
+    pub(crate) fn live_handle_ends(
+        &mut self,
+        make: impl Fn(&Services, &mut crate::call::CallCx<'_>) -> crate::value::Handle,
+        give: impl Fn(&Services, &mut crate::call::CallCx<'_>, crate::value::Handle),
+        held: impl Fn(&Services, &ModId) -> usize,
+    ) {
+        use crate::call::CallCx;
+        let main = MainThread::for_tests();
+        let id = ModId::new("test/live");
+        let mut host = together::tests::Host::new();
+        let mut cx = CallCx::on_main(&main, &id, &mut host);
+        let h = make(&*self, &mut cx);
+        assert_eq!(held(&*self, &id), 1, "made");
+        give(&*self, &mut cx, h);
+        assert_eq!(held(&*self, &id), 0, "given back");
+        assert!(self.journal.get_mut().take_live(&id).is_empty(), "given back: nothing left to undo");
+        give(&*self, &mut cx, h);
+        assert_eq!(held(&*self, &id), 0, "given back twice");
+
+        make(&*self, &mut cx);
+        self.mod_stopped(&main, &id);
+        assert_eq!(held(&*self, &id), 0, "its mod stopped");
+
+        let h = make(&*self, &mut cx);
+        give(&*self, &mut cx, h);
+        self.mod_stopped(&main, &id);
+        assert_eq!(held(&*self, &id), 0, "given back, then its mod stopped");
+        assert!(self.journal.get_mut().take_live(&id).is_empty());
     }
 
     /// What a native mod is given each time it is called.
@@ -618,12 +679,6 @@ impl ModApi<'_> {
     /// `PermissionError` unless it holds `permission`.
     pub fn require(&self, permission: Permission) -> ApiResult<()> {
         if self.grants.holds(permission) { Ok(()) } else { Err(ApiError::permission(permission.name())) }
-    }
-
-    /// Whether it holds `permission` now.
-    #[must_use]
-    pub fn has_permission(&self, permission: Permission) -> bool {
-        self.grants.holds(permission)
     }
 
     /// A short message on screen (`ui.hud`): [`notices`]' bounds, `key` replacing the mod's notice of that key.
@@ -696,30 +751,12 @@ impl ModSettings<'_> {
         let s = &mut *self.services;
         s.settings.get_mut().published(s.storage.get_mut(), self.id.as_str(), key)
     }
-    /// Another system mod's setting, for a system mod (`"system/cheats"`, `"debug_tools"`): a row that only works
-    /// while another mod's switch is on reads it here.
-    pub fn get_of(&self, mod_id: &str, key: &str) -> ApiResult<SettingValue> {
-        self.check_other(mod_id)?;
-        self.services.settings.borrow().native_get(self.main, &self.services.storage.borrow(), mod_id, key)
-    }
-
     /// Another system mod's setting set, for a system mod (the cheats' Debug tools turn the developer area's Autosave
     /// off), as that mod's own change.
     pub fn set_of(&mut self, mod_id: &str, key: &str, value: &SettingValue) -> ApiResult<()> {
         self.check_other(mod_id)?;
         let s = &mut *self.services;
         s.settings.get_mut().native_set(self.main, s.storage.get_mut(), mod_id, key, value)
-    }
-
-    /// Another system mod's setting published, as [`Self::published`] (a system mod's only).
-    pub fn published_of<T: Publish + Send + Sync + 'static>(
-        &mut self,
-        mod_id: &str,
-        key: &str,
-    ) -> ApiResult<Arc<Published<T>>> {
-        self.check_other(mod_id)?;
-        let s = &mut *self.services;
-        s.settings.get_mut().published(s.storage.get_mut(), mod_id, key)
     }
 
     fn check_other(&self, mod_id: &str) -> ApiResult<()> {
@@ -806,6 +843,32 @@ mod tests {
     use crate::disk::MemDisk;
     use crate::manifest::{Reader, parse};
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn a_live_effect_ends_once_given_back_or_undone() {
+        let main = MainThread::for_tests();
+        let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+        let id = ModId::new("test/live");
+        let undone = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let undo = |n: &Arc<std::sync::atomic::AtomicUsize>| {
+            let n = Arc::clone(n);
+            move |_: &Services, _: &MainThread| {
+                n.fetch_add(1, Ordering::Relaxed);
+            }
+        };
+        assert!(!s.live_end(None::<LiveKey>), "nothing held");
+        let first = s.live_key();
+        let given = s.live_add(&main, &id, "given back".into(), undo(&undone));
+        s.live_hold(&main, &id, first, "held".into(), undo(&undone));
+        assert!(first < given, "a key is the effect's from before it is held");
+        assert!(s.live_end(Some(given)));
+        // (again: its entry is gone already)
+        s.live_end(given);
+        s.mod_stopped(&main, &id);
+        assert_eq!(undone.load(Ordering::Relaxed), 1, "only the one still held is undone");
+        s.mod_stopped(&main, &id);
+        assert_eq!(undone.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn a_flags_only_mods_write_is_kept_once_a_save_takes_it() {

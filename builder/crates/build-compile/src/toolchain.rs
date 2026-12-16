@@ -194,7 +194,7 @@ fn probe(cc: &Path, flags: &[String]) -> Option<(String, String, Vec<String>)> {
 fn native_name(cpu: &str, tune: &str, feats: &[String]) -> String {
     let mut f = feats.to_vec();
     f.sort();
-    let h = build_core::key::sha1_hex(f.join(" ").as_bytes());
+    let h = build_base::key::sha1_hex(f.join(" ").as_bytes());
     format!("{cpu}_{}_{}", if tune.is_empty() { cpu } else { tune }, &h[..10])
 }
 /// The features of [`V3`] a CPU lacks, by the names a player is told: `has` answers for clang's names (`cpuinfo`
@@ -431,11 +431,11 @@ fn place_lld_link(lld: &Path, dir: &Path) -> Result<()> {
     let path = dir.join("lld-link.exe");
     // (a hard link of lld is lld: nothing to hash)
     if path.is_file()
-        && (build_core::fsx::same_file(&path, lld) || crate::key::file_sha1(&path)? == crate::key::file_sha1(lld)?)
+        && (build_base::fsx::same_file(&path, lld) || crate::key::file_sha1(&path)? == crate::key::file_sha1(lld)?)
     {
         return Ok(());
     }
-    build_core::fsx::link_or_copy(lld, &path)?;
+    build_base::fsx::link_or_copy(lld, &path)?;
     Ok(())
 }
 
@@ -745,7 +745,7 @@ mod tests {
     #[test]
     fn native_s_name_is_the_cpu_and_the_features_hash() {
         let n = native_name("znver4", "", &["+b".into(), "+a".into()]);
-        assert_eq!(n, format!("znver4_znver4_{}", &build_core::key::sha1_hex(b"+a +b")[..10]));
+        assert_eq!(n, format!("znver4_znver4_{}", &build_base::key::sha1_hex(b"+a +b")[..10]));
     }
 
     #[test]

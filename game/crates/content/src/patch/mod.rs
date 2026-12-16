@@ -68,8 +68,8 @@
 //! flags and flows: the number keeps its type (an integer rounded, as [`Relative::change`] says; changed by a whole `x`
 //! exactly as written, [`Operand`]).
 //!
-//! **JSON.** The file is checked by [`strict_json`] (the C's rules, limits and wording, by
-//! [`strict_json::Rules::CONTENT`]), then read once more to keep how each number was written (the `value` module).
+//! **JSON.** The file is read by [`strict_json`] (the C's rules, limits and wording, by
+//! [`strict_json::Rules::CONTENT`]), each number keeping how it was written (the `value` module).
 //! The C's reader refused a number written with 512 characters or more (taken here); a whole number past 64 bits, or `-0`, reads as
 //! a float here where the C took it for a whole number (and then refused it as not fitting).
 
@@ -343,19 +343,6 @@ pub enum PatchError {
         /// What is wrong.
         why: String,
     },
-}
-
-impl PatchError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            PatchError::TooLarge { .. } => "patch.too_large",
-            PatchError::Json { .. } => "patch.json",
-            PatchError::File { .. } => "patch.file",
-            PatchError::Op { .. } => "patch.op",
-        }
-    }
 }
 
 impl Patch {

@@ -322,22 +322,21 @@ of which one answers. A Rust callback is a `fn(&mut SiteCx) -> i32` (or a shared
 grace below); the host's own C features on sites are `Handler::C` (the zstd decodes, `host/hos_zstd.c`: they wrap the
 native libzstd). The renderer's sites (Native HDR's `render.sceneFormat`, the dynamic resolution's `dynres.*`, the
 fixed scale's `render.fixedScale*`) are Rust too, `game_core::render`, over the renderer's state the host sets at each
-present (`host_sys::render`). The C functions below (`hos_site_set`,
-`hos_site_add`, `hos_site_next` ...) stay, over the same runtime, for that C. Handlers chain
-around the core with `chain::add(site, priority, handler)` (`hos_site_add(name, fn, priority)` from C), as MixinExtras'
-wrap handlers do where a replacement would shut every other out:
+present (`host_sys::render`). Handlers chain around the core with `chain::add(site, priority, handler)`, as
+MixinExtras' wrap handlers do where a replacement would shut every other out:
 
 - they run lowest `priority` first, the earlier added first among equal priorities, and the site's own callback last,
   innermost;
-- each runs the rest with `cx.next()` (`hos_site_next(c)` in C), which returns their answer, and returns the site's answer itself. A wrap
-  of a call (a `replace` site on a `bl`, whose own callback makes the call) or of a return value does its work before
-  and after `hos_site_next`, and a condition (`allow`) is `return ok(c) && hos_site_next(c);`. A handler that does not
-  call `hos_site_next` stops the chain there;
-- `hos_site_remove(handle)` takes one off (`hos_site_add` returns the handle, or 0 for no such site, no handler, a
-  site that changes the outcome on a worker thread ([below](#who-may-change-the-outcome)), or a site that already
-  holds `HOS_SITE_HANDLERS`, 8). With none left, the site's own callback is in its slot itself again.
-  A hook already in the site's chain on another thread may still run the removed handler; `hos_site_remove_then(handle,
-  done, user)` calls `done(user)` once no hook that was in the chain at the removal is left (the site's readers, below), at the acquire phase's reclaim: where what the handler used may go.
+- each runs the rest with `cx.next()`, which returns their answer, and returns the site's answer itself. A wrap of a
+  call (a `replace` site on a `bl`, whose own callback makes the call) or of a return value does its work before and
+  after `cx.next()`, and a condition (`allow`) answers `ok(cx) && cx.next() != 0`. A handler that does not call
+  `next` stops the chain there;
+- `chain::remove(handle)` takes one off (`chain::add` returns the handle, or an error for a site that changes the
+  outcome on a worker thread ([below](#who-may-change-the-outcome)) or one that already holds `chain::HANDLERS`, 8).
+  With none left, the site's own callback is in its slot itself again. A hook already in the site's chain on another
+  thread may still run the removed handler; `chain::remove_retired(handle)` gives a guard that says when no hook that
+  was in the chain at the removal is left (the site's readers, below), at the acquire phase's reclaim: where what the
+  handler used may go.
 
 While no handler is added, nothing changes: the hook calls the site's own callback, and a dormant site costs its flag's
 load and a predicted branch (a C owner sits in the slot itself, a Rust owner behind the site's plain trampoline). One
@@ -370,12 +369,11 @@ does the work in its place), is one of two things:
   retries' replaced calls); or
 - **an inline data rule** (below): the lifter's own code over a host value, no callback at all.
 
-Never a callback set at run time (a site with no `engine`, off until `hos_site_set()`): nothing orders its answer with
+Never a callback set at run time (a site with no `engine`, off until `chain::set_owner`): nothing orders its answer with
 the game's other threads. The reader checks it (`sites::check_site`, with the engine sites, the rows with `engine`,
 when it reads a build's table): a site with one of those forms on a worker thread that is neither stops the lift,
 naming the site. Each such site is an outcome site, read from its row's keys (`site_table::row_decides_on_worker`;
-game-sites' `build.rs` marks it in the site table), and the runtime refuses it an owner, a handler or a subscriber at run time (`SiteError::Outcome`; `hos_site_add`,
-`hos_site_set` answer 0). The other forms
+game-sites' `build.rs` marks it in the site table), and the runtime refuses it an owner, a handler or a subscriber at run time (`SiteError::Outcome`). The other forms
 (`entry` without `can_return`, `return`, `after`, `before`) leave the game's own instructions and branches in place
 (their callbacks may still change the registers the game reads next), and are not checked here; on the `serial` thread
 any form may be any site's.
@@ -425,11 +423,11 @@ below.
 How the game side fills a rule, with no lock on the game's side (`game_sites::rules`):
 
 - a **value** is one word (a `[[value]]`: its name, C type and symbol, the symbol the feature already owns): the host
-  stores it with one atomic store (`hos_value_set`, or the feature's own store), the hook reads it with one load and sees a
+  stores it with one atomic store (`rules::set_value`, or the feature's own store), the hook reads it with one load and sees a
   whole value, old or new;
 - a **table** (a `[[table]]`: its name and symbol, for rules over many keys: rewards, damage by source) is built
   whole by the host, never written again, and published with one atomic exchange of the pointer
-  (`hos_table_publish`); a hook that loaded the old pointer finishes with the old table, so the old one is retired and
+  (`rules::publish`); a hook that loaded the old pointer finishes with the old table, so the old one is retired and
   freed only once no hook can still hold it (below). The rules over a table read it as `hos_table_enter` /
   `hos_table_leave` do, written out in the lifter's own code: the count's sequentially consistent add, the pointer's
   sequentially consistent load, the call, the count's release. The pointer is loaded once inside the count and its
@@ -453,7 +451,7 @@ const T *t = (const T *)hos_table_enter(&hos_table_readers_<ident>, &<symbol>); 
 hos_table_leave(&hos_table_readers_<ident>);                                     /* count - 1 */
 ```
 
-`hos_table_publish` exchanges the pointer and retires the old table with its table's counter; `hos_tables_reclaim` frees
+`rules::publish` exchanges the pointer and retires the old table with its table's counter; `retire::reclaim` frees
 each retired table whose counter it sees at 0, and keeps the others for its next call. Why that is safe: the enter's add
 and load, the publisher's exchange and the reclaim's load of the counter are all sequentially consistent, and the
 publisher's exchange comes before the reclaim (the same thread, or ordered by the retirement's lock). When the reclaim
@@ -461,11 +459,10 @@ reads 0, either it came before a reader's add in that order, so the exchange did
 table, or it read the 0 that reader's leave (a release) wrote, after the reader's last read of the old one. A reader can
 never be left holding a freed table, and no reader waits for anything.
 
-When it runs: `hos_table_publish` calls it, and the first table ever retired adds it to the acquire phase at order 20 (the
+When it runs: `rules::publish` calls it, and the first table ever retired adds it to the acquire phase at order 20 (the
 engine's range, 0 to 99), so a retired table goes within a frame of its last reader leaving. With no table replaced,
-nothing is added to the phase (parity gate 5). Publishing the live table again retires nothing. The game side's tables
-are Rust values (`rules::publish`, a `#[repr(C)]` type in the layout the template reads); a table the host's C publishes
-(`hos_table_publish`) is freed with the host's `free`.
+nothing is added to the phase (parity gate 5). Publishing the live table again retires nothing. The tables are Rust
+values (`rules::publish`, a `#[repr(C)]` type in the layout the template reads).
 
 The cost is on the readers: two atomic adds on a counter all of the table's readers share. A template that reads a table
 on a path many threads run at once is measured before it lands, and moves to a per-thread scheme if the shared counter

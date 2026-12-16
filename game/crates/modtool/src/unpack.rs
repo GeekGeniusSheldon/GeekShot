@@ -106,7 +106,7 @@ pub fn zip_limits() -> content::archive::Limits {
 pub fn unpack(path: &Path, scratch: &Path, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, OpError> {
     let format = Format::of(path).ok_or_else(|| bad(path, "not a ZIP, RAR or 7z archive"))?;
     fs::create_dir_all(scratch).map_err(|e| bad(path, e))?;
-    let into = build_core::fsx::temporary(&scratch.join("unpacked"));
+    let into = build_base::fsx::temporary(&scratch.join("unpacked"));
     fs::create_dir(&into).map_err(|e| bad(path, e))?;
     let mut out = Output { source: path, into: into.clone(), spelled: BTreeMap::new(), cancelled };
     let done = match format {
@@ -117,7 +117,7 @@ pub fn unpack(path: &Path, scratch: &Path, cancelled: &dyn Fn() -> bool) -> Resu
     match done {
         Ok(()) => Ok(into),
         Err(e) => {
-            let _ = build_core::fsx::remove_tree(&into);
+            let _ = build_base::fsx::remove_tree(&into);
             Err(e)
         }
     }

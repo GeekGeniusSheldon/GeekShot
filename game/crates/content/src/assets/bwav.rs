@@ -66,20 +66,6 @@ pub enum BwavError {
     Rate,
 }
 
-impl BwavError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            BwavError::Channels(_) => "bwav.channels",
-            BwavError::Empty => "bwav.empty",
-            BwavError::TooLong { .. } => "bwav.too_long",
-            BwavError::LoopPastEnd(_) => "bwav.loop_past_end",
-            BwavError::Rate => "bwav.rate",
-        }
-    }
-}
-
 fn clamp16(v: f64) -> i16 {
     if v >= 32767.0 {
         32767

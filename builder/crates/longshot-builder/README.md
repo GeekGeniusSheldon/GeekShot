@@ -57,7 +57,7 @@ with. It parses the command line and hands the work to `build-driver`.
 ## Used by / uses
 
 Used by nothing in the workspace (it is the program); `tests/py/test_lifter_semantics.py` runs `dev words`; CI, tools-check.yml and Release's Longshot tools workflow run `dev tools`. Uses `build-driver`,
-`build-core`, `build-assets` (`dev share`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
+`build-base`, `build-core`, `build-assets` (`dev share`) and `game-files` (`doctor`'s disk); `dev` uses `a64`, `cfg`, `edits`, `image`, `lift`, `llvm`, `mir`, `passes`,
 `profile` and `sites`.
 
 ## Rules it keeps

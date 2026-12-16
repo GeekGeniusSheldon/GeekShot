@@ -166,7 +166,7 @@ impl Services {
             )));
         }
         let (a, n) = (address as u64, length as u64);
-        let part = self.hosts().memory.map_or(MemPart::Unmapped, |m| m.part(a, n));
+        let part = self.hosts().memory.as_ref().map_or(MemPart::Unmapped, |m| m.part(a, n));
         match part {
             MemPart::Unmapped => Err(refuse(
                 a,
@@ -191,7 +191,7 @@ impl Services {
     pub fn memory_write_now(&self, main: &MainThread, id: &ModId, address: u64, data: &[u8]) -> ApiResult<()> {
         let len = i64::try_from(data.len()).unwrap_or(i64::MAX);
         self.memory_check(i64::try_from(address).unwrap_or(-1), len, true)?;
-        let Some(m) = self.hosts().memory else {
+        let Some(m) = self.hosts().memory.clone() else {
             return Err(refuse(address, data.len() as u64, "unmapped", "is not mapped"));
         };
         let mut was = vec![0; data.len()];
@@ -208,7 +208,7 @@ impl Services {
     /// A live override and its undo both recheck the mapping and the value they mean to replace.
     pub(super) fn memory_replace_byte(&self, address: u64, before: u8, after: u8) -> ApiResult<()> {
         self.memory_check(i64::try_from(address).unwrap_or(-1), 1, true)?;
-        let Some(m) = self.hosts().memory else {
+        let Some(m) = self.hosts().memory.clone() else {
             return Err(refuse(address, 1, "unmapped", "is not mapped"));
         };
         let mut current = [0];
@@ -225,7 +225,7 @@ impl Services {
     pub fn memory_read_now(&self, address: u64, out: &mut [u8]) -> ApiResult<()> {
         let len = i64::try_from(out.len()).unwrap_or(i64::MAX);
         self.memory_check(i64::try_from(address).unwrap_or(-1), len, false)?;
-        let ok = self.hosts().memory.is_some_and(|m| m.copy_out(address, out));
+        let ok = self.hosts().memory.as_ref().is_some_and(|m| m.copy_out(address, out));
         if ok {
             Ok(())
         } else {
@@ -250,7 +250,7 @@ impl Services {
     /// again.
     pub(crate) fn memory_step(&mut self, main: &MainThread) {
         let queue = std::mem::take(&mut self.memory.get_mut().queue);
-        let mem = self.hosts().memory;
+        let mem = self.hosts().memory.clone();
         for q in queue {
             if !self.runs(q.owner()) {
                 continue;
@@ -307,7 +307,7 @@ impl Services {
 
     /// The file the game is served for a RomFS path, read from `offset`, at most `want` bytes; `Ok(None)` for none.
     fn romfs_bytes(&self, path: &str, offset: u64, want: Option<usize>) -> ApiResult<Option<Vec<u8>>> {
-        if let Some(host) = self.hosts().files.and_then(|f| f.served(path)) {
+        if let Some(host) = self.hosts().files.as_ref().and_then(|f| f.served(path)) {
             use std::io::{Read, Seek, SeekFrom};
             let Ok(mut f) = std::fs::File::open(&host) else { return Ok(None) };
             let size = f.metadata().map_or(0, |m| m.len());
@@ -361,7 +361,7 @@ impl Services {
                 )));
             }
         }
-        let layer = self.hosts().files.and_then(|f| f.served(path));
+        let layer = self.hosts().files.as_ref().and_then(|f| f.served(path));
         let size = match &layer {
             Some(host) => std::fs::metadata(host).ok().map(|m| m.len()),
             None => host_sys::romfs::stat(path),
@@ -436,7 +436,7 @@ impl MemoryApi for Services {
     fn read(&self, _cx: &mut CallCx<'_>, address: i64, length: i64) -> ApiResult<Vec<u8>> {
         self.memory_check(address, length, false)?;
         let mut buf = vec![0; length as usize];
-        let ok = self.hosts().memory.is_some_and(|m| m.copy_out(address as u64, &mut buf));
+        let ok = self.hosts().memory.as_ref().is_some_and(|m| m.copy_out(address as u64, &mut buf));
         if !ok {
             return Err(refuse(
                 address as u64,
@@ -466,7 +466,7 @@ impl MemoryApi for Services {
     }
 
     fn regions(&self, _cx: &mut CallCx<'_>) -> ApiResult<Vec<MemoryRegion>> {
-        let Some(m) = self.hosts().memory else { return Ok(Vec::new()) };
+        let Some(m) = self.hosts().memory.clone() else { return Ok(Vec::new()) };
         let max = INT_MAX as u64;
         Ok(m.parts()
             .into_iter()
@@ -524,7 +524,7 @@ impl RomfsApi for Services {
                 "{path:?} is not a RomFS path (folders joined by '/', no leading '/', no '.' or '..')"
             )));
         }
-        if let Some(host) = self.hosts().files.and_then(|f| f.served(path)) {
+        if let Some(host) = self.hosts().files.as_ref().and_then(|f| f.served(path)) {
             return Ok(std::fs::metadata(host).ok().map(|m| i64::try_from(m.len()).unwrap_or(i64::MAX)));
         }
         Ok(host_sys::romfs::stat(path).map(|s| i64::try_from(s).unwrap_or(i64::MAX)))

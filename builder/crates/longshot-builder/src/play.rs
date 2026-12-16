@@ -668,13 +668,7 @@ impl Host for Player<'_> {
         // (a benchmark start's result and stopped lines, from this child's own stream: the log file it shares with any
         // other start of the folder (another profile's) may be another run's by the time it is read)
         let benchmark_lines = stderr_tee.as_ref().filter(|_| benchmark).map(|t| t.keep_lines(crate::benchmark::TAG));
-        // (the crash block: a crashing game writes its numbers there and waits; the builder reads the game from outside
-        // and writes the record after the run, build_core::crash_block, crash::record)
-        let block = build_core::crash_block::Block::new()
-            .map_err(|e| {
-                crate::output::log(format!("the crash block could not be made ({e}): a crash is not recorded"))
-            })
-            .ok();
+        let block = crash_block(crate::output::log);
         // (the channel to the builder: its game ends given to this one child, the builder's served on a thread)
         let mut channel = self.open_channel(&mut c, profile);
         let mut run = None;
@@ -701,11 +695,9 @@ impl Host for Player<'_> {
                 if foreground {
                     build_core::allow_game_foreground(pid);
                 }
-                // (started: the builder's copies of the game's ends close first, before the watch starts anything, so the
-                // game's closing is the end of the stream)
+                // (before the watch starts anything)
                 if let Some(ch) = &mut channel {
-                    ch.child = None;
-                    ch.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+                    ch.started(pid);
                 }
                 reporter.send(build_core::report::Event::GameStarted);
                 run = Some((pid, crate::after::watch(pid)));
@@ -765,6 +757,15 @@ impl Host for Player<'_> {
             true,
         );
     }
+}
+
+/// The crash block of one start: a crashing game writes its numbers there and waits; the builder reads the game from
+/// outside and writes the record after the run (build_core::crash_block, crash::record). None when it can't be made,
+/// said through `say`: a crash is then not recorded.
+pub(crate) fn crash_block(say: impl FnOnce(String)) -> Option<build_core::crash_block::Block> {
+    build_core::crash_block::Block::new()
+        .map_err(|e| say(format!("the crash block could not be made ({e}): a crash is not recorded")))
+        .ok()
 }
 
 /// The game's standard error relayed through the builder until dropped, each line without the player's home folder and
@@ -893,6 +894,13 @@ pub(crate) struct GameChannel {
 }
 
 impl GameChannel {
+    /// The game is started as `pid`: the builder's copies of its ends closed, so that the game's closing is the end of
+    /// the stream, and its process id passed on.
+    pub(crate) fn started(&mut self, pid: u32) {
+        self.child = None;
+        self.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+    }
+
     /// The game ended: nothing more is served. What it asked of its next start (`restart`).
     pub(crate) fn end(self) -> build_driver::channel::RestartRequest {
         self.end_settled().0

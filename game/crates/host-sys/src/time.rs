@@ -15,30 +15,16 @@ pub const OS_CLOCK_IS_THREAD_CLOCK: bool = !cfg!(windows) && !cfg!(feature = "fa
 /// The host's monotonic clock, in nanoseconds.
 #[must_use]
 pub fn now_ns() -> i64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads a clock.
-        unsafe { crate::ffi::hos_now_ns() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::now_ns()
-    }
+    // SAFETY: reads a clock.
+    unsafe { crate::host::hos_now_ns() }
 }
 
 /// The calling thread's CPU time, in nanoseconds, user and kernel (the mods' budgets count the user part:
 /// [`thread_user_ns`]).
 #[must_use]
 pub fn thread_cpu_ns() -> i64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads a clock.
-        unsafe { crate::ffi::hos_thread_cpu_ns() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::cpu_ns()
-    }
+    // SAFETY: reads a clock.
+    unsafe { crate::host::hos_thread_cpu_ns() }
 }
 
 /// The calling thread's user-mode CPU time, in nanoseconds: what the mods' time budgets count. The kernel's time
@@ -46,15 +32,8 @@ pub fn thread_cpu_ns() -> i64 {
 /// Windows the two are the thread's whole CPU time, the kernel's in it.
 #[must_use]
 pub fn thread_user_ns() -> i64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads a clock.
-        unsafe { crate::ffi::hos_thread_user_ns() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::user_ns()
-    }
+    // SAFETY: reads a clock.
+    unsafe { crate::host::hos_thread_user_ns() }
 }
 
 /// The calling thread's clocks read at once: what a script call's start and end read.
@@ -72,45 +51,23 @@ pub struct ThreadUsage {
 /// the three cost one each, so a script call's bookkeeping takes two instead of eight.
 #[must_use]
 pub fn thread_usage() -> ThreadUsage {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut out = [0i64; 3];
-        // SAFETY: out has the three slots the call writes.
-        unsafe { crate::ffi::hos_thread_usage(out.as_mut_ptr()) };
-        ThreadUsage { user_ns: out[0], cpu_ns: out[1], major_faults: (out[2] >= 0).then_some(out[2]) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let (user_ns, cpu_ns) = crate::fake::usage_ns();
-        ThreadUsage { user_ns, cpu_ns, major_faults: None }
-    }
+    let mut out = [0i64; 3];
+    // SAFETY: out has the three slots the call writes.
+    unsafe { crate::host::hos_thread_usage(out.as_mut_ptr()) };
+    ThreadUsage { user_ns: out[0], cpu_ns: out[1], major_faults: (out[2] >= 0).then_some(out[2]) }
 }
 
 /// The calling thread's major page faults so far (swapping), `None` where they are not counted.
 #[must_use]
 pub fn major_faults() -> Option<i64> {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: reads a counter.
-        let n = unsafe { crate::ffi::hos_thread_major_faults() };
-        (n >= 0).then_some(n)
-    }
-    #[cfg(feature = "fake")]
-    {
-        None
-    }
+    // SAFETY: reads a counter.
+    let n = unsafe { crate::host::hos_thread_major_faults() };
+    (n >= 0).then_some(n)
 }
 
 /// The game's presents so far: the frame number the log's lines name.
 #[must_use]
 pub fn present_count() -> i64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: an atomic read of the host's counter (a volatile int64_t it writes).
-        unsafe { crate::ffi::hos_present_count.load(core::sync::atomic::Ordering::Relaxed) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::present_count()
-    }
+    // SAFETY: an atomic read of the host's counter (a volatile int64_t it writes).
+    unsafe { crate::host::hos_present_count.load(core::sync::atomic::Ordering::Relaxed) }
 }

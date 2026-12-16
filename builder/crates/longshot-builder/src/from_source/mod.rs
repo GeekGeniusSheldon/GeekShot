@@ -215,7 +215,7 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
         "made": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()),
     });
     let text = serde_json::to_string_pretty(&note).unwrap_or_default() + "\n";
-    build_core::fsx::write_atomic(&out.join(NOTE), text.as_bytes())?;
+    build_base::fsx::write_atomic(&out.join(NOTE), text.as_bytes())?;
     r.progress(1.0);
     let mut keep = in_use(&fs, &ready);
     keep.push(fs.join("target"));
@@ -225,14 +225,14 @@ pub fn run(asked: &Asked, r: &Reporter) -> Result<()> {
 
 /// The cache folder held by this build. The builder another one started (`--self`) has its starter's lock to come, let
 /// go as it starts: waited for a moment, so it is never the one refused.
-fn hold(fs: &Path, started_by_another: bool) -> Result<build_core::lock::WorkLock> {
+fn hold(fs: &Path, started_by_another: bool) -> Result<build_base::lock::WorkLock> {
     for _ in 0..if started_by_another { 300 } else { 0 } {
-        if let Ok(lock) = build_core::lock::WorkLock::take(fs) {
+        if let Ok(lock) = build_base::lock::WorkLock::take(fs) {
             return Ok(lock);
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
-    build_core::lock::WorkLock::take(fs)
+    build_base::lock::WorkLock::take(fs)
 }
 
 fn unreadable(text: String) -> Error {
@@ -311,7 +311,7 @@ fn ready(
     tools.dirs.extend(more.dirs);
     for t in mine.iter().filter(|t| t.carried()) {
         let (dir, dest) = (&tools.dirs[&t.name], src.join(&t.dest));
-        build_core::fsx::remove_tree(&dest)?;
+        build_base::fsx::remove_tree(&dest)?;
         build_driver::sources::link_dir(dir, &dest)?;
     }
     let toolchain = Toolchain::of(&tools, fs).map_err(|e| Error::player("tools_download_failed", e))?;
@@ -463,7 +463,7 @@ fn built_already(out: &Path, commit: &str, archive_sha256: &str, version: &str, 
 /// compiler, the flags, the sources), so any the source's own compile would key otherwise it compiles itself.
 fn third_party_objects(src: &Path, fs: &Path, cache: &Path, jobs: usize, r: &Reporter) -> Result<PathBuf> {
     let set = fs.join("third-party-objects");
-    let _ = build_core::fsx::remove_tree(&set);
+    let _ = build_base::fsx::remove_tree(&set);
     let exe = std::env::current_exe().map_err(|e| Error::io("longshot-builder", e))?;
     let mut c = build_core::child::command(&exe);
     c.args(third_party_args(src, fs, cache, jobs, &set))
@@ -756,8 +756,8 @@ fn put(built: &Path, program: &Path) -> Result<String> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| Error::io(&new, e))?;
     }
-    build_core::fsx::rename(&new, program).map_err(|e| Error::io(program, e))?;
-    Ok(build_core::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
+    build_base::fsx::rename(&new, program).map_err(|e| Error::io(program, e))?;
+    Ok(build_base::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(&bytes)))
 }
 
 #[cfg(test)]

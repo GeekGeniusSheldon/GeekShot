@@ -60,3 +60,16 @@ re-exports them.
 
 The declarations above the line are the host's own, which host files share through the header and the game does not
 bind.
+
+The few game exports host-sys calls back (the controls' bindings) are taken from `game.h` by name (`host_rs.rs`'s
+`GAME_EXPORTS`) into a last section of `ffi.rs`, so host-sys holds no `extern` block of its own.
+
+After the declarations, `ffi.rs` has a `stub` module for the feature `fake`: for each function, one of the same
+signature that does nothing and gives 0 or null back. host-sys's wrappers call `crate::host::*`, which is `ffi` in the
+game's build and `fake::host` in a test's: `fake::host` takes `stub`'s functions and puts its own in place of those the
+stand-in host plays, so each wrapper has one body, the same checks in both.
+
+## The other files it makes
+
+- `game/crates/cloth/src/ffi/kernels.rs`: every `cloth_*` declaration of `game/crates/cloth/kernels/cloth_*.h`, each
+  with the comment above it as its doc, its records named as cloth's Rust names them (`ClothBendPass` `BendPass`).

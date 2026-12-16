@@ -8,7 +8,7 @@
 use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 
-use crate::retire::{self, Gone};
+use crate::retire;
 use crate::table::{TABLES, VALUES, ValueCell};
 
 /// A data rule's value, by its index in the core's `[[value]]`s (`game/sites/sites.toml`).
@@ -79,17 +79,26 @@ impl<T: Send + Sync + 'static> RuleTable for T {}
 pub fn publish<T: RuleTable>(id: TableId, table: Option<Box<T>>) {
     let t = &TABLES[id.0];
     let ptr = table.as_ref().map_or(core::ptr::null_mut(), |b| core::ptr::from_ref::<T>(b).cast_mut().cast::<c_void>());
-    let old = t.at.swap(ptr, Ordering::SeqCst);
-    if old == ptr {
-        // (the same table again: the box the caller handed is the live one already, so it must not be dropped)
-        core::mem::forget(table);
-        return;
+    let old = {
+        // (the swap and the keeping under one lock: a publish racing this one finds the table it replaces kept)
+        let mut list = OWNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = t.at.swap(ptr, Ordering::SeqCst);
+        if old == ptr {
+            // (the same table again: the box the caller handed is the live one already, so it must not be dropped)
+            core::mem::forget(table);
+            return;
+        }
+        // (the box's allocation does not move with the box: the pointer the hooks read stays valid while it is kept)
+        if let Some(b) = table {
+            list.push((id.0, ptr as usize, b));
+        }
+        let at = list.iter().position(|(i, p, _)| *i == id.0 && *p == old as usize);
+        at.map(|at| list.swap_remove(at).2)
+    };
+    if let Some(old) = old {
+        retire::retire(old, t.readers, None);
+        retire::reclaim();
     }
-    // (the box's allocation does not move with the box: the pointer the hooks read stays valid while it is kept)
-    if let Some(b) = table {
-        OWNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((id.0, ptr as usize, b));
-    }
-    retire_old(id.0, old);
 }
 
 /// A table the game side published: its table's index, its pointer's address and the table itself.
@@ -97,23 +106,6 @@ type OwnedTable = (usize, usize, Box<dyn Send + Sync>);
 
 /// The tables the game side published, kept with their pointers until they are replaced.
 static OWNED: std::sync::Mutex<Vec<OwnedTable>> = std::sync::Mutex::new(Vec::new());
-
-fn retire_old(i: usize, old: *mut c_void) {
-    if old.is_null() {
-        return;
-    }
-    let owned = {
-        let mut list = OWNED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        list.iter().position(|(t, p, _)| *t == i && *p == old as usize).map(|at| list.swap_remove(at).2)
-    };
-    let gone = match owned {
-        Some(b) => Gone::Owned(Box::new(b)),
-        // (not one of ours: a table the host's C published through hos_table_publish, from its malloc)
-        None => Gone::Host(old),
-    };
-    retire::retire(gone, TABLES[i].readers, None);
-    retire::reclaim();
-}
 
 /// The table published for a rule now, lent to `f` (`None`: the rule off), read as a rule's C reads it, on any
 /// thread: its reader count entered (a sequentially consistent add, then a sequentially consistent load of the
@@ -139,16 +131,6 @@ pub fn with_published<T: RuleTable, R>(id: TableId, f: impl FnOnce(Option<&T>) -
     // SAFETY: the table was published as a `T` (the caller's contract) and stays alive while it is the live one: it is
     // retired only when replaced, and a fake game publishes and reads on one thread, so nothing replaces it during `f`.
     f(unsafe { p.cast::<T>().as_ref() })
-}
-
-/// A table the host's C allocated (`hos_table_publish`): published as `publish` does, freed with the host's free.
-pub(crate) fn publish_host(id: TableId, table: *const c_void) {
-    let t = &TABLES[id.0];
-    let ptr = table.cast_mut();
-    let old = t.at.swap(ptr, Ordering::SeqCst);
-    if old != ptr {
-        retire_old(id.0, old);
-    }
 }
 
 #[cfg(test)]

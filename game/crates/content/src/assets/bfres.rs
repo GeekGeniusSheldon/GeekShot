@@ -136,43 +136,6 @@ pub enum BfresError {
     ShapesTooMany,
 }
 
-impl BfresError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            BfresError::NotBfres => "bfres.not_bfres",
-            BfresError::Version { .. } => "bfres.version",
-            BfresError::NotLittleEndian => "bfres.not_little_endian",
-            BfresError::SizePastEnd => "bfres.size_past_end",
-            BfresError::Models { .. } => "bfres.models",
-            BfresError::ModelPastEnd => "bfres.model_past_end",
-            BfresError::MaterialsPastEnd => "bfres.materials_past_end",
-            BfresError::MaterialNotOne { .. } => "bfres.material_not_one",
-            BfresError::NoSkeleton => "bfres.no_skeleton",
-            BfresError::BonesPastEnd => "bfres.bones_past_end",
-            BfresError::NoStringPool => "bfres.no_string_pool",
-            BfresError::NoRelocationTable => "bfres.no_relocation_table",
-            BfresError::ModelNoName => "bfres.model_no_name",
-            BfresError::TextureNamesPastEnd => "bfres.texture_names_past_end",
-            BfresError::BoneNamesPastEnd => "bfres.bone_names_past_end",
-            BfresError::TooManyRenamed { .. } => "bfres.too_many_renamed",
-            BfresError::NewName { .. } => "bfres.new_name",
-            BfresError::MaterialTexturesPastEnd => "bfres.material_textures_past_end",
-            BfresError::NoSuchTexture { .. } => "bfres.no_such_texture",
-            BfresError::RelocationsPastEnd => "bfres.relocations_past_end",
-            BfresError::FirstSection => "bfres.first_section",
-            BfresError::EntriesPastEnd => "bfres.entries_past_end",
-            BfresError::PointersPastEnd => "bfres.pointers_past_end",
-            BfresError::TooManyPointers => "bfres.too_many_pointers",
-            BfresError::TextureNotRelocated => "bfres.texture_not_relocated",
-            BfresError::FileNameNotRelocated => "bfres.file_name_not_relocated",
-            BfresError::ShapesPastEnd => "bfres.shapes_past_end",
-            BfresError::ShapesTooMany => "bfres.shapes_too_many",
-        }
-    }
-}
-
 /// A model file's facts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Info {

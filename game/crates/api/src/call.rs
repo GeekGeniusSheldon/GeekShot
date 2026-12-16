@@ -406,6 +406,52 @@ impl<'a> CallCx<'a> {
     }
 }
 
+/// The services' tests' call host: each promise numbered from 1 in settlements of its own, no callback called now, a
+/// heap of 1 MiB for each charge, faults dropped.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestHost {
+    settlements: Arc<Settlements>,
+    made: u64,
+}
+
+#[cfg(test)]
+impl CallHost for TestHost {
+    fn promise(&mut self) -> Promise {
+        self.made += 1;
+        self.settlements.promise(self.made)
+    }
+    fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
+        Err(ApiError::host("none"))
+    }
+    fn keep(&mut self, _cb: CallbackId) {}
+    fn release(&mut self, _cb: CallbackId) {}
+    fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
+        HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
+    }
+    fn fault(&mut self, _at: &str, _what: &str) {}
+}
+
+/// A call host for a call that asks it nothing: it makes no promise, calls nothing back and refuses every charge.
+#[cfg(test)]
+pub(crate) struct Unasked;
+
+#[cfg(test)]
+impl CallHost for Unasked {
+    fn promise(&mut self) -> Promise {
+        unreachable!()
+    }
+    fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
+        unreachable!()
+    }
+    fn keep(&mut self, _cb: CallbackId) {}
+    fn release(&mut self, _cb: CallbackId) {}
+    fn charge(&mut self, _bytes: usize) -> Option<HeapCharge> {
+        None
+    }
+    fn fault(&mut self, _at: &str, _what: &str) {}
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicUsize;

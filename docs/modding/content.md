@@ -238,7 +238,7 @@ actor({
   `<actor>_<file>` for the others. A name is taken by another copy, by a
   file your actor's other changes and adds put in, or by a file your actor already has; one too long for the pack (255
   bytes with its folder and type) or not ASCII is passed over too. With none free the pack is refused
-  (`pack.made_twice`), never merged. A path the file lacks but its parent file has is added to the copy.
+  ("would be made twice"), never merged. A path the file lacks but its parent file has is added to the copy.
 - **Relative values**: `{ $add: x }` or `{ $mul: x }` in place of a value changes the number the game's file has (an
   integer stays one, rounded and clamped to its type's range; a float past its range is refused): your change follows
   the player's game and the other mods' changes of it.
@@ -512,7 +512,7 @@ played. The game counts a wait in frames, 30 to a second.
 
 **Not every character can run.** A run plays the actor's own run animation, and many of the game's people have
 none: of the five Hylian bodies looked at (`ML`, `MN`, `MO`, `WN`, `WX`) only `MN` has one; the dogs and cuccos do.
-A `gait: "run"` for an actor without one is refused when the game starts (`plan.patrol`: "has no run"), since the
+A `gait: "run"` for an actor without one is refused when the game starts ("has no run"), since the
 character would stand where it is instead. An actor of your own that brings animations is not checked: its run is
 yours to bring.
 

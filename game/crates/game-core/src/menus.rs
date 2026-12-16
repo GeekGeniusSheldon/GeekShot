@@ -26,13 +26,15 @@
 //! take, right after its own call into the game returns or at its next update.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
+use std::sync::{Mutex, OnceLock, TryLockError};
 
 use game_sites::{SiteCx, SiteFn};
+use host_sys::paths::switch_on;
 
 use crate::call::{Caller, menus as call};
-use crate::fixes::high_fps::{hex, switch_on};
+use crate::fixes::high_fps::hex;
 use crate::layout::menus as layout;
+use crate::lock;
 use crate::mem;
 
 /// The stock pause pages and their native layouts and tabs.
@@ -355,7 +357,7 @@ static GUIDE_KEYS: Mutex<Vec<(u64, u32, u32, u32)>> = Mutex::new(Vec::new());
 
 /// Notes a guide's key (any thread).
 fn note_guide(overlay: u64, guide: u32, key: u32, label: u32) {
-    let mut keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = lock(&GUIDE_KEYS);
     keys.retain(|&(o, g, _, _)| (o, g) != (overlay, guide));
     if keys.len() >= 64 {
         keys.remove(0);
@@ -401,7 +403,7 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 /// units, the window showing the picture fit; the system overlay's across in its own ([`set_system_overlay_units`]: the
 /// Widescreen mod keeps it over the whole picture of another shape).
 fn prompt_at(x: f32, y: f32) -> Option<u32> {
-    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let keys = lock(&GUIDE_KEYS).clone();
     keys.into_iter().find_map(|(overlay, guide, key, _)| {
         let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
             layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
@@ -449,7 +451,7 @@ fn overlay_is_system(overlay: u64) -> bool {
 /// With the menus' trace (`HOS_MENU_TRACE=1`), the shown prompts' boxes and keys, logged when they change.
 fn trace_prompts() {
     static LAST: Mutex<String> = Mutex::new(String::new());
-    let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let keys = lock(&GUIDE_KEYS).clone();
     let mut line = String::new();
     for (overlay, guide, key, _) in keys {
         let r = (|| {
@@ -486,7 +488,7 @@ fn trace_prompts() {
             f64::from(r.y1)
         ));
     }
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut last = lock(&LAST);
     if *last != line {
         host_sys::log::info(&format!("menu: the prompts shown:{}", if line.is_empty() { " none" } else { &line }));
         *last = line;
@@ -1583,10 +1585,6 @@ impl Mouse {
             ));
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The mouse's state.

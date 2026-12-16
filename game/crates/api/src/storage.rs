@@ -359,11 +359,7 @@ impl StorageConfig {
             None => ("default".into(), "default".into()),
             Some(l) => {
                 let label = l.replace('\\', "/");
-                let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-                for b in label.bytes() {
-                    h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-                }
-                (format!("list-{h:016x}"), label)
+                (format!("list-{:016x}", content::fnv::hash(label.as_bytes())), label)
             }
         }
     }
@@ -1600,6 +1596,19 @@ mod tests {
     }
 
     const SECOND: i64 = 1_000_000_000;
+
+    #[test]
+    fn a_lists_profile_folder_is_its_paths_fnv_1a() {
+        let cfg = StorageConfig {
+            disk: Arc::new(MemDisk::new()) as Arc<dyn Disk>,
+            root: "/u/modstore".into(),
+            save_root: None,
+            save_profile: None,
+            mods_list: Some("C:\\p\\profile.json".into()),
+            save_user: Box::new(|| None),
+        };
+        assert_eq!(cfg.profile(), (String::from("list-692f7c7c8f3f675f"), String::from("C:/p/profile.json")));
+    }
 
     #[test]
     fn a_profiles_save_folder_holds_the_per_save_stores() {

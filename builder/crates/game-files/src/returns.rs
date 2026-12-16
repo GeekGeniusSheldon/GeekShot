@@ -9,7 +9,7 @@ use crate::le::{i32_at, le32, u64_at};
 use crate::nso::{DT_FINI, DT_INIT, Nso, RelocKind};
 use crate::patches::PatchFile;
 use a64::{Flow, Insn};
-use build_core::Result;
+use build_base::Result;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 

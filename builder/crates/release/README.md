@@ -9,7 +9,7 @@ Longshot's releases as a player's builder installs them: `longshot-builder fetch
 
 ## Used by / uses
 
-Used by `longshot-builder` and `longshot-packager`. Uses `build-core`.
+Used by `longshot-builder` and `longshot-packager`. Uses `build-base` and `build-core`.
 
 ## Tests
 

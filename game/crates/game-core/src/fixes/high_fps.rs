@@ -101,40 +101,20 @@
 //! state shared between them is atomics, the few rules that read and write several words at once taking a
 //! [`SpinCell`] for a handful of loads and stores (the C's SRW locks).
 //!
-//! This module also holds what every core fix shares: the switches' rule ([`switch_on`]), [`SpinCell`] and
-//! [`MovieTime`].
+//! This module also holds what every core fix shares: [`SpinCell`] and [`MovieTime`].
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 use game_sites::{SiteCx, SiteFn, ValueId, rules};
 use guest::GuestCtx;
+use host_sys::paths::switch_on;
 
 use crate::layout::fixes::high_fps as layout;
 use crate::locations::Location;
 use crate::mem;
 
 // ---- shared by the core fixes ----
-
-/// Whether a switch's text means off, by the switches' one rule (gpu/vk/compat/longshot_env.h `env_value_off`): empty
-/// once spaces and tabs are trimmed (and line ends at its end), or `0`, `false`, `off`, `no` in any case.
-#[must_use]
-pub(crate) fn value_off(v: &str) -> bool {
-    let t = v.trim_start_matches([' ', '\t']).trim_end_matches([' ', '\t', '\r', '\n']);
-    t.is_empty() || ["0", "false", "off", "no"].iter().any(|w| t.eq_ignore_ascii_case(w))
-}
-
-/// A switch that is on when set to anything but off (`env_on`).
-#[must_use]
-pub(crate) fn switch_on(name: &str) -> bool {
-    host_sys::paths::switch(name).is_some_and(|v| !value_off(&v))
-}
-
-/// A switch that is `default` while unset, else on unless off (`env_on_or`).
-#[must_use]
-pub(crate) fn switch_on_or(name: &str, default: bool) -> bool {
-    host_sys::paths::switch(name).map_or(default, |v| !value_off(&v))
-}
 
 /// A number as the C's `%#llx` writes it: `0` for zero, `0x...` otherwise.
 #[must_use]
@@ -1583,7 +1563,7 @@ mod tests {
     static LIVE: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn live() -> std::sync::MutexGuard<'static, ()> {
-        let guard = LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let guard = crate::lock(&LIVE);
         // (whatever a test before it left: no timed step, no multiplier, the gate clean)
         crate::video::publish_step(0, crate::video::CAP_CONSOLE, 100);
         sound_gate(0);
@@ -1591,13 +1571,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_rule_reads_off_in_any_case_and_trimmed() {
-        for v in ["", "  ", "0", "false", "OFF", " no\r\n", "\tFalse "] {
-            assert!(value_off(v), "{v:?}");
-        }
-        for v in ["1", "on", "yes", "00", "offf", "2000"] {
-            assert!(!value_off(v), "{v:?}");
-        }
+    fn hex_writes_zero_bare() {
         assert_eq!(hex(0), "0");
         assert_eq!(hex(0x8045_6da4), "0x80456da4");
     }

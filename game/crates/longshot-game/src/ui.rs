@@ -301,7 +301,7 @@ pub unsafe extern "C" fn game_ui_present(
     let (unit, safe, share) =
         if input.is_null() { (0.0, 0.0, 1.0) } else { crate::menu_input::input(&mut inp, width, height) };
     let settings = host_sys::settings_link::now();
-    let compact = settings.as_ref().is_some_and(|s| s.compact_menu != 0);
+    let compact = settings.is_some_and(|s| s.compact_menu != 0);
     // (the Insert menu's frame while the menu hosts its page: its help from the last tick's asks)
     let open = inp.host.as_ref().is_some_and(|h| h.surface == 1 && unit > 0.0);
     let pointer = p.asked.flags & game_ui::input::out::POINTER != 0;
@@ -326,9 +326,9 @@ pub unsafe extern "C" fn game_ui_present(
             lang: text(startup.as_ref().map(|v| &v.menu_lang[..])),
             keys,
             compact,
-            theme: settings.as_ref().map_or(0, |s| s.menu_theme),
+            theme: settings.map_or(0, |s| s.menu_theme),
             card_radius: Some(
-                api::themes::get(settings.as_ref().map_or(0, |s| i64::from(s.menu_theme))).size(SizeToken::RadiusCard),
+                api::themes::get(settings.map_or(0, |s| i64::from(s.menu_theme))).size(SizeToken::RadiusCard),
             ),
             // (the key bound as the Controls grid names it; a code with no name of its own as its name; none: 0)
             compact_key: settings

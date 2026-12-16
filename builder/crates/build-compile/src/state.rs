@@ -7,7 +7,7 @@
 //! entries), so such a file is read again. The record is taken under the time its build started, before any file was
 //! looked at. A record that cannot be read is no record: it costs a read of everything, never a wrong object.
 
-use build_core::{IoContext, Result, fsx};
+use build_base::{IoContext, Result, fsx};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

@@ -150,7 +150,7 @@ impl Services {
 
     /// The routes published whole to the host.
     fn pad_publish(&self) {
-        let Some(sink) = self.hosts().pad else { return };
+        let Some(sink) = self.hosts().pad.clone() else { return };
         let routes = self.pad.borrow().routes.clone();
         sink.publish(&routes);
     }
@@ -173,6 +173,7 @@ impl Services {
             .filter(|r| *r <= 100)
             .ok_or_else(|| ApiError::argument(format!("options.rumble is from 0 to 100 percent, given {rumble}")))?;
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut p = self.pad.borrow_mut();
             if p.handles.count_of(&id) >= ROUTES_PER_MOD {
@@ -185,21 +186,20 @@ impl Services {
                     "{ROUTES} controller speaker routes stand already (every mod's): release one first"
                 ))
             })?;
-            let h = p
-                .handles
-                .insert(&id, (slot, LiveKey::default()))
-                .ok_or_else(|| ApiError::limit("the routes are full"))?;
+            let h = p.handles.insert(&id, (slot, live)).ok_or_else(|| ApiError::limit("the routes are full"))?;
             p.routes.push(PadRoute { slot, owner: id.as_str().to_owned(), archive, asset, mode, rumble });
             h
         };
         let owner = id.clone();
-        let live =
-            self.live_add(main, &id, "a route of the game's sounds to the controller's speaker".into(), move |s, _| {
+        self.live_hold(
+            main,
+            &id,
+            live,
+            "a route of the game's sounds to the controller's speaker".into(),
+            move |s, _| {
                 s.pad_drop(&owner, h);
-            });
-        if let Some(x) = self.pad.borrow_mut().handles.get_mut(&id, h) {
-            x.1 = live;
-        }
+            },
+        );
         self.pad_publish();
         Ok(h)
     }
@@ -238,9 +238,7 @@ impl PadRouteApi for Services {
     }
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.pad_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.pad_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -265,27 +263,9 @@ mod tests {
 
     use super::*;
     use crate::bindings::AudioApi;
-    use crate::call::{CallHost, HeapCharge, HeapCounter, Promise, Settlements};
+    use crate::call::TestHost;
     use crate::disk::MemDisk;
     use crate::services::host::Hosts;
-    use crate::value::{CallbackId, Value};
-
-    struct Host(Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
-    }
 
     fn pattern(p: &str) -> Pattern {
         Pattern::parse("p", p).unwrap()
@@ -346,7 +326,7 @@ mod tests {
         let main = MainThread::for_tests();
         let (s, kept) = services();
         let id = ModId::new("a/x");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let both = PadRouteOptions { mode: Some(PadMode::Both), rumble: Some(50) };
         let a = AudioApi::route_to_pad(&s, &mut cx, "Npc_Fox", "*", &PadRouteOptions::default()).unwrap();
@@ -373,7 +353,7 @@ mod tests {
         let (mut s, kept) = services();
         let id = ModId::new("a/x");
         {
-            let mut h = Host(Arc::default());
+            let mut h = TestHost::default();
             let mut cx = CallCx::on_main(&main, &id, &mut h);
             AudioApi::route_to_pad(&s, &mut cx, "Npc_Fox", "*", &PadRouteOptions::default()).unwrap();
         }
@@ -388,7 +368,7 @@ mod tests {
         let main = MainThread::for_tests();
         let (s, _) = services();
         let id = ModId::new("a/x");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let loud = PadRouteOptions { mode: None, rumble: Some(101) };
         assert!(AudioApi::route_to_pad(&s, &mut cx, "A", "*", &loud).is_err());
@@ -398,13 +378,13 @@ mod tests {
         }
         assert!(AudioApi::route_to_pad(&s, &mut cx, "A", "*", &PadRouteOptions::default()).is_err(), "32 a mod");
         let other = ModId::new("b/y");
-        let mut h2 = Host(Arc::default());
+        let mut h2 = TestHost::default();
         let mut cx2 = CallCx::on_main(&main, &other, &mut h2);
         for _ in 0..ROUTES - ROUTES_PER_MOD {
             AudioApi::route_to_pad(&s, &mut cx2, "B", "*", &PadRouteOptions::default()).unwrap();
         }
         let third = ModId::new("c/z");
-        let mut h3 = Host(Arc::default());
+        let mut h3 = TestHost::default();
         let mut cx3 = CallCx::on_main(&main, &third, &mut h3);
         assert!(AudioApi::route_to_pad(&s, &mut cx3, "C", "*", &PadRouteOptions::default()).is_err(), "64 in all");
     }

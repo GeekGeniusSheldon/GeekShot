@@ -268,6 +268,10 @@ pub fn to_json(v: &SettingValue) -> J {
 pub fn from_json(s: &SettingSpec, v: &J) -> SettingValue {
     match &s.kind {
         SettingType::Toggle | SettingType::Binding { .. } => SettingValue::Bool(v.as_bool().unwrap_or(false)),
+        // (a slider of a step that is not whole is a number, as its declaration's kind: decl::decl_of)
+        SettingType::Slider { min, max, step, .. } if !decl::whole_slider(*min, *max, *step) => {
+            SettingValue::Number(v.as_f64().unwrap_or(0.0))
+        }
         SettingType::Choice { .. } | SettingType::Slider { .. } => SettingValue::Int(v.as_f64().unwrap_or(0.0) as i64),
         SettingType::Number { .. } => SettingValue::Number(v.as_f64().unwrap_or(0.0)),
         SettingType::Text { .. } | SettingType::Color => SettingValue::Text(v.as_str().unwrap_or("").to_owned()),
@@ -284,8 +288,10 @@ pub fn from_json(s: &SettingSpec, v: &J) -> SettingValue {
 pub fn options_text(s: &SettingSpec, v: &J) -> String {
     match &s.kind {
         SettingType::Toggle | SettingType::Binding { .. } => if v.as_bool() == Some(true) { "1" } else { "0" }.into(),
+        // (a number that is not whole in its shortest form, `0.3`, which reads back the same)
         SettingType::Choice { .. } | SettingType::Slider { .. } | SettingType::Number { .. } => {
-            json::number(v.as_f64().unwrap_or(0.0))
+            let n = v.as_f64().unwrap_or(0.0);
+            if n.fract() == 0.0 { json::number(n) } else { n.to_string() }
         }
         SettingType::Text { .. } | SettingType::Color => v.as_str().unwrap_or("").to_owned(),
         SettingType::Keybind => {
@@ -1137,6 +1143,7 @@ impl Settings {
     /// `game.fresh()`, its next session.)
     pub fn run_end(&mut self) {
         self.run.clear();
+        self.menu_dirty = true;
     }
 
     /// A script mod that stopped: its settings are no rows of the menu any more (their values stay where they are kept).

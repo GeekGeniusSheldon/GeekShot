@@ -20,14 +20,14 @@
 //! every hook that could have loaded it has left ([`SiteReaders`]), so a handler that was removed is let go only after
 //! no hook can still run it, and a site that is never idle still lets go.
 
-use core::ffi::{c_int, c_void};
+use core::ffi::c_int;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use guest::GuestCtx;
 use host_sys::Ctx;
 
-use crate::retire::{self, Gone, SiteReaders};
+use crate::retire::{self, SiteReaders};
 use crate::table::{CSiteFn, SITE_COUNT, SITES};
 use crate::{SiteError, SiteId};
 
@@ -193,19 +193,12 @@ impl<'g> SiteCx<'g, '_> {
         answer
     }
 
-    /// Calls a C callback with the raw context, its place in the chain kept for its `hos_site_next`.
+    /// Calls a C callback with the raw context (the host's C features never call on along the chain).
     fn call_c(&mut self, f: CSiteFn) -> i32 {
         let raw = self.guest.as_raw();
-        let me = core::ptr::from_mut(self).cast::<c_void>();
-        let place = places::claim(raw);
-        let saved = place.map(|p| p.swap(me, Ordering::AcqRel));
-        // SAFETY: raw is this hook's own context, which the guest borrow above came from; nothing touches self
-        // through its reference while the C runs (a hos_site_next it makes reaches self through `me`, below).
-        let r = unsafe { f(raw) };
-        if let (Some(p), Some(s)) = (place, saved) {
-            p.store(s, Ordering::Release);
-        }
-        r
+        // SAFETY: raw is this hook's own context, which the guest borrow came from; nothing else uses it while the C
+        // runs.
+        unsafe { f(raw) }
     }
 }
 
@@ -295,72 +288,6 @@ fn plain_call(i: usize, p: *mut (), c: *mut Ctx) -> c_int {
         return r;
     }
     f(&mut cx)
-}
-
-/// The places of the guest contexts that run a C handler now, so that its `hos_site_next(c)` finds its chain. The
-/// context's, not the OS thread's: a guest fiber can resume on another OS thread in the middle of a handler, and its
-/// chain goes on there. A context claims a place at its first C handler and keeps it (contexts live as long as their
-/// guest threads, and an address used again is the same key). Past `PLACES` contexts, a C handler still runs, but its
-/// `hos_site_next` answers 0.
-mod places {
-    use super::{AtomicPtr, Ctx, Ordering, c_void};
-
-    const PLACES: usize = 1024;
-
-    struct Place {
-        ctx: AtomicPtr<Ctx>,
-        at: AtomicPtr<c_void>,
-    }
-
-    static TABLE: [Place; PLACES] =
-        [const { Place { ctx: AtomicPtr::new(core::ptr::null_mut()), at: AtomicPtr::new(core::ptr::null_mut()) } };
-            PLACES];
-
-    fn start(c: *mut Ctx) -> usize {
-        // (Fibonacci hashing of the address, 10 bits: PLACES)
-        ((c as usize as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54) as usize % PLACES
-    }
-
-    /// The context's place, claimed when it has none.
-    pub(super) fn claim(c: *mut Ctx) -> Option<&'static AtomicPtr<c_void>> {
-        find(c, true)
-    }
-
-    /// The context's place, `None` when it has none.
-    pub(super) fn find(c: *mut Ctx, claim: bool) -> Option<&'static AtomicPtr<c_void>> {
-        let mut i = start(c);
-        for _ in 0..PLACES {
-            let p = &TABLE[i];
-            let at = p.ctx.load(Ordering::Acquire);
-            if at == c {
-                return Some(&p.at);
-            }
-            if at.is_null() {
-                if !claim {
-                    return None; // (an empty place ends the probe: places are never given back)
-                }
-                match p.ctx.compare_exchange(core::ptr::null_mut(), c, Ordering::AcqRel, Ordering::Acquire) {
-                    Ok(_) => return Some(&p.at),
-                    Err(now) if now == c => return Some(&p.at),
-                    Err(_) => {}
-                }
-            }
-            i = (i + 1) % PLACES;
-        }
-        None
-    }
-}
-
-/// `hos_site_next` for a C handler: the rest of its chain.
-pub(crate) fn next_for_c(c: *mut Ctx) -> c_int {
-    let Some(place) = places::find(c, false) else { return 0 };
-    let p = place.load(Ordering::Acquire).cast::<SiteCx<'static, 'static>>();
-    // SAFETY: a non-null place holds the SiteCx of the chain that called this context's C handler, which is on that
-    // chain's stack and alive until the handler returns; nothing else uses it meanwhile (its owner waits in call_c).
-    match unsafe { p.as_mut() } {
-        Some(cx) => cx.next(),
-        None => 0,
-    }
 }
 
 // ---- the writers' side: what each site has, under one lock (a hook never takes it) ----
@@ -532,7 +459,7 @@ fn publish(reg: &mut Registry, i: usize) {
         // SAFETY: old came from Box::into_raw in an earlier publish and was just taken out of CHAINS; this is its
         // only owner. Hooks that loaded it before the swap still read it: it is kept until they have left.
         let old = unsafe { Box::from_raw(old) };
-        retire::retire_site(Gone::Owned(old), &READERS[i], None);
+        retire::retire_site(old, &READERS[i], None);
     }
 }
 
@@ -591,15 +518,9 @@ pub fn add(site: SiteId, priority: i32, handler: Handler) -> Result<HandlerHandl
 }
 
 /// Removes a handler: `true` when there was one. A hook already in the site's chain on another thread may still
-/// run it after this returns; [`remove_then`] says when none can.
+/// run it after this returns; [`remove_retired`] says when none can.
 pub fn remove(handle: HandlerHandle) -> bool {
     remove_inner(handle, None)
-}
-
-/// [`remove`], and `then` once no hook can be in the site's chain any more (its readers seen at zero after the
-/// removal, at the next reclaim): where what the handler uses may go.
-pub fn remove_then(handle: HandlerHandle, then: Box<dyn FnOnce() + Send>) -> bool {
-    remove_inner(handle, Some(then))
 }
 
 /// What a removed handler leaves behind until no hook can be in its site's chain any more: the readers seen at zero
@@ -636,7 +557,7 @@ fn remove_inner(handle: HandlerHandle, then: Option<Box<dyn FnOnce() + Send>>) -
     drop(g);
     if let Some(then) = then {
         // (a marker with nothing to drop: retired with the site's readers, so `then` runs after the grace)
-        retire::retire_site(Gone::Owned(Box::new(())), &READERS[i], Some(then));
+        retire::retire_site(Box::new(()), &READERS[i], Some(then));
     }
     true
 }
@@ -959,22 +880,16 @@ mod tests {
     #[test]
     fn a_removed_handler_is_let_go_after_the_grace() {
         let _turn = crate::turn();
-        static GONE: AtomicI32 = AtomicI32::new(0);
         let s = site("menu.focus");
         let h = add(s, 0, Handler::Fn(answer_one)).unwrap();
         // (a hook counted in before the removal, as one that loaded the old chain: a later one holds nothing back)
         let e = READERS[s.0].enter();
-        assert!(remove_then(
-            h,
-            Box::new(|| {
-                GONE.fetch_add(1, Ordering::SeqCst);
-            })
-        ));
+        let gone = remove_retired(h).expect("the handler");
         retire::reclaim();
-        assert_eq!(GONE.load(Ordering::SeqCst), 0, "a hook is still in the chain");
+        assert!(!gone.passed(), "a hook is still in the chain");
         READERS[s.0].leave(e);
         retire::reclaim();
         retire::reclaim();
-        assert_eq!(GONE.load(Ordering::SeqCst), 1);
+        assert!(gone.passed());
     }
 }

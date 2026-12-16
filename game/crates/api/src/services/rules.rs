@@ -299,11 +299,12 @@ impl Services {
         if first && let Some(c) = claim {
             self.claims.borrow_mut().take(main, id.as_str(), c)?;
         }
+        let live = self.live_key();
         let h = {
             let mut r = self.rules.borrow_mut();
             r.added += 1;
             let order = r.added;
-            let h = r.rules.insert(&id, Entry { rule, order, live: LiveKey::default() });
+            let h = r.rules.insert(&id, Entry { rule, order, live });
             if h.is_some() {
                 r.mark(kind);
             }
@@ -316,12 +317,9 @@ impl Services {
             return Err(ApiError::limit("no room for another rule now"));
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, format!("a rule ({kind:?})"), move |s, main| {
+        self.live_hold(main, &id, live, format!("a rule ({kind:?})"), move |s, main| {
             s.rule_drop(main, &owner, h);
         });
-        if let Some(e) = self.rules.borrow_mut().rules.get_mut(&id, h) {
-            e.live = live;
-        }
         Ok(h)
     }
 
@@ -498,13 +496,7 @@ impl Services {
 impl RulesApi for Services {
     fn remove(&self, cx: &mut CallCx<'_>, rule: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
-        match self.rule_drop(main, cx.mod_id, rule) {
-            Some(live) => {
-                self.live_end(live);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        Ok(self.live_end(self.rule_drop(main, cx.mod_id, rule)))
     }
 }
 
@@ -848,28 +840,10 @@ impl RulesBottlesApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::call::{CallHost, HeapCharge, HeapCounter, Settlements};
+    use crate::call::TestHost;
     use crate::disk::MemDisk;
     use crate::error::ErrorClass;
-    use crate::value::{CallbackId, Value};
     use std::sync::Arc;
-
-    struct Host(Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> crate::call::Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
-    }
 
     /// A reward of `item` for the place `id`.
     fn reward(id: &str, item: &str) -> RewardRule {
@@ -894,7 +868,7 @@ mod tests {
         let main = MainThread::for_tests();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
         let id = ModId::new("a/rando");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let add = |cx: &mut CallCx<'_>, item: &str| RulesRewardsApi::add(&s, cx, &reward("00a1b2c3d4e5f607", item));
         assert!(add(&mut cx, "Item_Boomerang").is_ok());
@@ -930,7 +904,7 @@ mod tests {
         host_sys::fake::reset();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
         let id = ModId::new("a/other");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let r = RulesRewardsApi::add(&s, &mut cx, &reward("00a1b2c3d4e5f607", "Item_NoSuchThing"));
         assert!(r.is_ok(), "no actor table to read: nothing refused");
@@ -945,7 +919,7 @@ mod tests {
         let main = MainThread::for_tests();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
         let id = ModId::new("a/rando");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let gift = |text: Option<&str>| RewardRule {
             r#where: Some(crate::bindings::RewardWhere { gives: Some("Item_Bomb".into()), ..Default::default() }),
@@ -998,7 +972,7 @@ mod tests {
         let main = MainThread::for_tests();
         let s = Services::for_tests(Arc::new(MemDisk::new()));
         let id = ModId::new("a/rando");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let gift = |gives: &str, item: &str, count: Option<i64>| RewardRule {
             r#where: Some(crate::bindings::RewardWhere {
@@ -1051,7 +1025,7 @@ mod tests {
         let rupee = c.declare("item", br#"{"id":"Rupee7","from":"Obj_Rupee_Blue"}"#).expect("an item");
         s.content_added(&ModId::new("me/items"), c);
         let id = ModId::new("a/rando");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let r = RulesRewardsApi::add(&s, &mut cx, &reward("00a1b2c3d4e5f607", &rupee));
         assert!(r.is_ok(), "{rupee}, another mod's item: {r:?}");

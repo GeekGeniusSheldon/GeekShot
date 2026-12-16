@@ -145,7 +145,7 @@ pub unsafe extern "C" fn game_mod_tool(argc: c_int, argv: *const *mut c_char) ->
         })
         .collect();
     // (the game's own start: dev mode is `--mod-dev` on its command line, which `Longshot.exe mod run` passes)
-    if args.iter().skip(1).any(|a| a == "--mod-dev") {
+    if build_base::game_args::GameArgs::read(args.get(1..).unwrap_or_default()).mod_dev {
         crate::runtime::set_dev_mode(true);
     }
     let _ = RUN_SETTINGS.set(run_settings_of(&args));

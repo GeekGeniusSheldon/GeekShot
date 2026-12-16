@@ -229,7 +229,7 @@ pub fn commit_ok(s: &str) -> bool {
 /// Whether `p` is a folder inside a repository: relative, `/`-separated, no `.` or `..`.
 #[must_use]
 pub fn sub_path_ok(p: &str) -> bool {
-    build_core::fsx::relative_ok(p)
+    build_base::fsx::relative_ok(p)
 }
 
 /// Whether `v` is a mod's version as `mod.toml` has it.

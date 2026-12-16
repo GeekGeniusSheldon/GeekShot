@@ -1331,8 +1331,7 @@ fn game_cmd(args: &[String]) -> ExitCode {
                 if foreground {
                     build_core::allow_game_foreground(pid);
                 }
-                channel.child = None;
-                channel.passed.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+                channel.started(pid);
                 if wait {
                     eprintln!("longshot-builder: the game is process {pid}, waiting for a debugger to attach");
                 }
@@ -1357,15 +1356,7 @@ fn game_start(
     on_start: &mut dyn FnMut(u32),
     start: Option<&build_core::channel::SharedStart>,
 ) -> (std::io::Result<std::process::ExitStatus>, Option<String>) {
-    let block = if wait {
-        None
-    } else {
-        build_core::crash_block::Block::new()
-            .map_err(|e| {
-                eprintln!("longshot-builder: the crash block could not be made ({e}): a crash is not recorded")
-            })
-            .ok()
-    };
+    let block = if wait { None } else { crate::play::crash_block(|why| eprintln!("longshot-builder: {why}")) };
     let started = crash::store::now();
     let mut game_pid = 0;
     let status = build_core::run_game_with(
@@ -1459,7 +1450,7 @@ fn game_record(
 /// builder's game taken. Why not, when there is no profile or no channel.
 fn game_channel(
     cmd: &mut std::process::Command,
-    pack_saves: &mut Option<build_core::lock::SaveLock>,
+    pack_saves: &mut Option<build_base::lock::SaveLock>,
 ) -> Result<play::GameChannel, String> {
     let profile = game_profile(cmd)
         .ok_or("game: LONGSHOT_PROFILE must name the profile the game plays (its channel serves that profile)")?;
@@ -1479,7 +1470,7 @@ fn game_channel(
         }
         if pack_saves.is_none() {
             *pack_saves = Some(
-                build_core::lock::SaveLock::take_existing(&active)
+                build_base::lock::SaveLock::take_existing(&active)
                     .map_err(|e| e.to_string())?
                     .ok_or("pack saves in use")?,
             );
@@ -1743,7 +1734,7 @@ mod tests {
     /// The ops a served channel's `hello` (with `stamp`) names, sorted; `Err` its refusal.
     #[cfg(unix)]
     fn hello_ops(ch: &mut play::GameChannel, stamp: &str) -> std::result::Result<Vec<String>, String> {
-        use build_core::frame;
+        use wire::frame;
         let (r, mut w) = ch.child.take().unwrap().into_files().unwrap();
         let hello = serde_json::json!({"id": 1, "op": "hello", "v": build_core::channel::VERSION, "stamp": stamp});
         frame::write_message(&mut w, frame::BUILDER_JSON, hello.to_string().as_bytes()).unwrap();
@@ -1774,10 +1765,10 @@ mod tests {
             let channel = game_channel(&mut game, &mut lock).unwrap();
             assert!(matches!(game_channel(&mut game,&mut None),Err(e) if e.contains("saves in use")));
             let _ = channel.end();
-            assert!(build_core::lock::SaveLock::take(&pack).unwrap().is_none());
+            assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_none());
         }
         drop(lock);
-        assert!(build_core::lock::SaveLock::take(&pack).unwrap().is_some());
+        assert!(build_base::lock::SaveLock::take(&pack).unwrap().is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

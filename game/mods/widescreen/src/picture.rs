@@ -2,8 +2,8 @@
 //! exact sizes, the host's and the Insert menu's too), and the values every widescreen site reads (`hos_wide_out`,
 //! `hos_wide_scene`, `hos_wide_ratio`, `hos_wide_squeeze`, `hos_wide_margin`, `hos_wide_keep_mask`).
 //!
-//! The host decides the shape the screen asks for (the monitor's, `HOS_ASPECT`, the Aspect ratio row: `game-core`'s
-//! `aspect_on`) and the Output resolution; [`Picture::for_screen`] makes the picture of it, and the host's start sets
+//! The host decides the shape the screen asks for (the monitor's, `HOS_ASPECT`, the Aspect ratio row) and the Output
+//! resolution; [`Picture::for_screen`] makes the picture of it, and the host's start sets
 //! it ([`set_picture`]) before the game makes its render targets. At 16:9 there is none, and every site leaves the
 //! game as it shipped.
 //!

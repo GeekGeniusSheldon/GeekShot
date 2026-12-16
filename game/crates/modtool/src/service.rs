@@ -1190,7 +1190,7 @@ fn fetch_release(env: &Env<'_, '_>, id: &str, r: &Release, scratch: &Path) -> Re
 /// other files, takes no room from the next one.
 fn drop_unless_wanted(got: &Result<ModBundle, OpError>, sha256: &str, dir: &Path) {
     if !got.as_ref().is_ok_and(|m| m.sha256 == sha256) {
-        let _ = build_core::fsx::remove_tree(dir);
+        let _ = build_base::fsx::remove_tree(dir);
     }
 }
 
@@ -1734,7 +1734,7 @@ pub(crate) fn write_files(files: &[(String, mod_store::Data)], to: &Path, sha256
 /// [`write_files`]' folder beside `to`, written and checked, not yet in place.
 pub(crate) fn stage_files(files: &[(String, mod_store::Data)], to: &Path, sha256: &str) -> Result<Staged, OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
-    let tmp = build_core::fsx::temporary(to);
+    let tmp = build_base::fsx::temporary(to);
     let staged = Staged::new(tmp.clone(), to);
     (|| -> Result<(), OpError> {
         for (rel, data) in files {
@@ -1794,7 +1794,7 @@ impl Staged {
     /// The files put in their place: what was there moved aside, then removed once they are in.
     pub(crate) fn put(mut self) -> Result<(), OpError> {
         let Some(tmp) = self.tmp.take() else { return Ok(()) };
-        let r = swap_in(&tmp, &self.to, &|a, b| build_core::fsx::rename(a, b));
+        let r = swap_in(&tmp, &self.to, &|a, b| build_base::fsx::rename(a, b));
         if r.is_err() {
             remove_staged(&tmp);
         }
@@ -1812,7 +1812,7 @@ impl Drop for Staged {
 
 fn remove_staged(p: &Path) {
     writable(p);
-    let _ = build_core::fsx::remove_tree(p);
+    let _ = build_base::fsx::remove_tree(p);
     let _ = std::fs::remove_file(p);
 }
 
@@ -1821,7 +1821,7 @@ fn remove_staged(p: &Path) {
 /// error said: the profile keeps the mod it had. `rename` is the renaming (a test's, to fail it).
 fn swap_in(new: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), OpError> {
     let fail = |p: &Path, e: &dyn std::fmt::Display| OpError::new("failed", format!("{}: {e}", p.display()));
-    let aside = std::fs::symlink_metadata(to).is_ok().then(|| build_core::fsx::temporary(to));
+    let aside = std::fs::symlink_metadata(to).is_ok().then(|| build_base::fsx::temporary(to));
     if let Some(old) = &aside {
         rename(to, old).map_err(|e| fail(to, &e))?;
     }
@@ -1835,7 +1835,7 @@ fn swap_in(new: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::io::Resu
     }
     if let Some(old) = &aside {
         writable(old);
-        let _ = build_core::fsx::remove_tree(old);
+        let _ = build_base::fsx::remove_tree(old);
         let _ = std::fs::remove_file(old);
     }
     Ok(())
@@ -2139,7 +2139,7 @@ fn stage_package(from: &Path, to: &Path) -> Result<Staged, OpError> {
     std::fs::create_dir_all(dir).map_err(|e| fail(dir, &e))?;
     let len = std::fs::metadata(from).map_err(|e| fail(from, &e))?.len();
     room_for(dir, len)?;
-    let tmp = build_core::fsx::temporary(to);
+    let tmp = build_base::fsx::temporary(to);
     let staged = Staged::new(tmp.clone(), to);
     (|| -> std::io::Result<()> {
         let mut src = std::fs::File::open(from)?;

@@ -220,7 +220,7 @@ pub fn files(vk: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = DIRS
         .iter()
         .flat_map(|d| {
-            build_core::fsx::files_under(&vk.join(d)).unwrap_or_default().into_iter().map(move |r| vk.join(d).join(r))
+            build_base::fsx::files_under(&vk.join(d)).unwrap_or_default().into_iter().map(move |r| vk.join(d).join(r))
         })
         .collect();
     found.sort();

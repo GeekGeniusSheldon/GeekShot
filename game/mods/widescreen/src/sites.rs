@@ -15,7 +15,7 @@ use crate::wide;
 use game_sites::{SiteCx, SiteFn};
 
 use crate::panes::{GameMem, PaneMem};
-use crate::state::{RUNNING, forced, ui_scales, with_ui};
+use crate::state::{PANES_PLANNED, RUNNING, forced, ui_scales, with_ui};
 use crate::{bg, picture, screen, title};
 
 thread_local! {
@@ -157,10 +157,15 @@ pub(crate) fn pane_placed(cx: &mut SiteCx<'_, '_>) -> i32 {
         if let Some(half) = scope.pause_half_height() {
             fit_guide(wide::Pane(pane), half);
         }
-        with_ui(|ui| {
-            ui.placed(&mut GameMem, pane, parent, scope);
-            ui.shape.mex
-        })
+        if PANES_PLANNED.load(Ordering::Acquire) {
+            with_ui(|ui| {
+                ui.placed(&mut GameMem, pane, parent, scope);
+                ui.shape.mex
+            })
+        } else {
+            // (nothing moved, nothing to put back: no lock on this hot site, and a plan that is off moves nothing out)
+            0.0
+        }
     } else {
         0.0
     };
@@ -172,6 +177,9 @@ pub(crate) fn pane_placed(cx: &mut SiteCx<'_, '_>) -> i32 {
 
 /// `ui.paneSize`: a pane the plan widens drawn the screen's width.
 fn pane_size(cx: &mut SiteCx<'_, '_>) -> i32 {
+    if !PANES_PLANNED.load(Ordering::Acquire) {
+        return cx.next(); // (the plan off: every pane at the game's size)
+    }
     let (pane, _, _) = wide::site_size(cx.guest());
     let (w, h) = with_ui(|ui| ui.size(pane.0));
     if w.is_some() || h.is_some() {

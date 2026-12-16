@@ -170,7 +170,7 @@ impl SystemNet {
     ) -> Result<Downloaded, (NetError, Option<Duration>)> {
         let failed = |why: String| (NetError::Failed(why), None);
         std::fs::create_dir_all(dir).map_err(|e| failed(format!("{}: {e}", dir.display())))?;
-        let heads = build_core::fsx::temporary(&dir.join("headers"));
+        let heads = build_base::fsx::temporary(&dir.join("headers"));
         let mut cmd = build_core::child::command(Self::curl().map_err(|e| (e, None))?);
         cmd.args(download_args(url, cap, &heads)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = build_core::child::spawn(&mut cmd).map_err(|e| failed(format!("curl did not start: {e}")))?;
@@ -317,7 +317,7 @@ impl Net for SystemNet {
         }
         std::fs::create_dir_all(&self.scratch)
             .map_err(|e| NetError::Failed(format!("{}: {e}", self.scratch.display())))?;
-        let part = build_core::fsx::temporary(&self.scratch.join("download"));
+        let part = build_base::fsx::temporary(&self.scratch.join("download"));
         let mut cmd = build_core::child::command(Self::curl()?);
         cmd.args(build_core::curl::CURL)
             .args(build_core::curl::proxy_args(url))

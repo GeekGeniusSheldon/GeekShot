@@ -49,7 +49,7 @@ impl ResSwitch {
     #[must_use]
     pub fn parse(v: Option<&str>) -> Self {
         let Some(e) = v.filter(|e| !e.is_empty()) else { return ResSwitch::Menu };
-        if matches!(e, "0" | "off" | "false" | "no") {
+        if host_sys::paths::switch_value_off(e) {
             return ResSwitch::Off;
         }
         match e.parse::<u32>() {
@@ -142,6 +142,7 @@ mod tests {
         assert_eq!(ResSwitch::parse(Some("")), ResSwitch::Menu);
         assert_eq!(ResSwitch::parse(Some("off")), ResSwitch::Off);
         assert_eq!(ResSwitch::parse(Some("0")), ResSwitch::Off);
+        assert_eq!(ResSwitch::parse(Some(" OFF ")), ResSwitch::Off, "the switches' one rule");
         assert_eq!(ResSwitch::parse(Some("4100")), ResSwitch::Forced(4104));
         assert_eq!(ResSwitch::parse(Some("64")), ResSwitch::Forced(64));
         assert_eq!(ResSwitch::parse(Some("8192")), ResSwitch::Forced(8192));

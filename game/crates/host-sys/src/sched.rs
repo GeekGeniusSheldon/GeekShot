@@ -13,48 +13,32 @@ pub enum Chain {
 /// held one, and then takes it back with [`vcore_back`] after the block.
 #[must_use]
 pub fn vcore_away() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a call on the calling thread's own state.
-        unsafe { crate::ffi::hos_vcore_away() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        false
-    }
+    // SAFETY: a call on the calling thread's own state.
+    unsafe { crate::host::hos_vcore_away() != 0 }
 }
 
 /// The calling guest thread takes a virtual core back after [`vcore_away`] said it gave one up (this may wait).
 pub fn vcore_back() {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a call on the calling thread's own state.
     unsafe {
-        crate::ffi::hos_vcore_back();
+        crate::host::hos_vcore_back();
     }
 }
 
 /// An event of the scheduling trace, by its key (the word or block waited on); nothing unless `HOS_CHAIN` records.
 pub fn chain(kind: Chain, key: u64) {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's int flag, read atomically.
-        if unsafe { crate::ffi::hos_chain_on.load(core::sync::atomic::Ordering::Relaxed) } != 0 {
-            // SAFETY: a value call.
-            unsafe { crate::ffi::hos_chain_note(kind as i32, key, 0) };
-        }
+    // SAFETY: the host's int flag, read atomically.
+    if unsafe { crate::host::hos_chain_on.load(core::sync::atomic::Ordering::Relaxed) } != 0 {
+        // SAFETY: a value call.
+        unsafe { crate::host::hos_chain_note(kind as i32, key, 0) };
     }
-    #[cfg(feature = "fake")]
-    let _ = (kind, key);
 }
 
 /// A sleep of the calling guest thread the host did not make (the game side's own wait), for the FPS counter's
 /// Breakdown of where the frame's time went.
 pub fn note_slept(ns: i64) {
-    #[cfg(not(feature = "fake"))]
     // SAFETY: a value call on the calling thread's counter.
     unsafe {
-        crate::ffi::hos_note_slept(ns);
+        crate::host::hos_note_slept(ns);
     }
-    #[cfg(feature = "fake")]
-    let _ = ns;
 }

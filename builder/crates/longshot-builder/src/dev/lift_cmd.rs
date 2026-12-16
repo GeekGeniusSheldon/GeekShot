@@ -173,7 +173,7 @@ pub fn run(args: &[String]) -> ExitCode {
 
 /// The lift, the work folder of its gen/ held as a build holds it: a compile checks the lift's runtime header against its
 /// tree under that lock and then reads the units, so a lift here waits for no one but may not replace them in between
-/// ([`build_core::lock::WorkLock`]; another build there: refused). Only a work folder's gen/ (the one `dev compile --work`
+/// ([`build_base::lock::WorkLock`]; another build there: refused). Only a work folder's gen/ (the one `dev compile --work`
 /// reads): a lift into another folder holds no one off. A lift whose image is not there answers so first, with no lift
 /// run and no folder or lock made; the lift checks the image again under the lock. A gen/ named through a file is
 /// refused at once (gen_not_a_folder), as is one whose path ends in `..` (gen_path_ends_in_parent: on Linux and macOS a
@@ -204,7 +204,7 @@ fn lift(o: &LiftOptions, r: &Reporter) -> build_core::Result<()> {
             ),
         ));
     }
-    let _lock = match work_of(&o.gen_dir).map(|w| build_core::lock::WorkLock::take(&w)) {
+    let _lock = match work_of(&o.gen_dir).map(|w| build_base::lock::WorkLock::take(&w)) {
         Some(Err(e)) if e.code() == "work_folder_busy" => return Err(e),
         Some(Ok(lock)) => Some(lock),
         Some(Err(_)) | None => None,
@@ -253,7 +253,7 @@ mod tests {
         };
         let s = |p: std::path::PathBuf| p.to_str().unwrap().to_string();
         let (w, image, gen_dir, other) = (s(d.clone()), s(d.join("image")), s(d.join("gen")), s(d.join("gen-a")));
-        let held = build_core::lock::WorkLock::take(&d).unwrap();
+        let held = build_base::lock::WorkLock::take(&d).unwrap();
         let busy = (code(&["--work", &w]), code(&["--image", &image, "--gen", &gen_dir]));
         let elsewhere = code(&["--image", &image, "--gen", &other]);
         // (a gen/ named through a file: Windows takes `..` off by name, so it is the work folder's gen/ and held off; on
@@ -284,7 +284,7 @@ mod tests {
         let made = d.join("gen").exists();
         drop(held);
         // (a test of this process that starts a program at that moment holds a copy of the lock's file between its fork
-        // and its exec: a few tries, as build-core's lock test allows)
+        // and its exec: a few tries, as build-base's lock test allows)
         let mut free = code(&["--work", &w]);
         for _ in 0..50 {
             if free != "work_folder_busy" {

@@ -856,28 +856,6 @@ impl Input {
         self.wheel != [0.0, 0.0] && earlier.wheel != [0.0, 0.0] && self.wheel_point() != earlier.wheel_point()
     }
 
-    /// Nothing at all happened: no tick is needed for it.
-    #[must_use]
-    pub fn is_idle(&self, last: &Input) -> bool {
-        self.pressed == 0
-            && self.released == 0
-            && !self.has_keys()
-            && !self.has_pause_navigation()
-            && self.wheel == [0.0, 0.0]
-            && self.compose == last.compose
-            && self.pointer == last.pointer
-            && self.buttons == last.buttons
-            && self.pad == last.pad
-            && self.pad_trail.is_empty()
-            && self.pad_lost == last.pad_lost
-            && self.flags == last.flags
-            && self.host == last.host
-            && self.pause_overlay == last.pause_overlay
-            && self.popouts == last.popouts
-            && self.pointer_in == last.pointer_in
-            && self.focus_in == last.focus_in
-    }
-
     /// Held: a [`flag`].
     #[must_use]
     pub fn has(&self, f: u32) -> bool {

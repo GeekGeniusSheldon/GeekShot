@@ -33,7 +33,7 @@ pub struct ScratchDir(PathBuf);
 impl ScratchDir {
     /// The folder `path`, made (emptied first when something was left there).
     pub fn new(path: PathBuf) -> Result<Self, OpError> {
-        let _ = build_core::fsx::remove_tree(&path);
+        let _ = build_base::fsx::remove_tree(&path);
         std::fs::create_dir_all(&path).map_err(|e| OpError::new("failed", format!("{}: {e}", path.display())))?;
         Ok(Self(path))
     }
@@ -49,7 +49,7 @@ impl Drop for ScratchDir {
     fn drop(&mut self) {
         // (a git checkout's read-only files, on Windows, would refuse the removal)
         crate::service::writable(&self.0);
-        let _ = build_core::fsx::remove_tree(&self.0);
+        let _ = build_base::fsx::remove_tree(&self.0);
     }
 }
 
@@ -103,7 +103,7 @@ pub(crate) fn to_file_with(
     {
         return Err(NetError::NoSpace(url.into(), d, f));
     }
-    let path = build_core::fsx::temporary(&dir.join("download"));
+    let path = build_base::fsx::temporary(&dir.join("download"));
     let mut file =
         std::fs::File::create_new(&path).map_err(|e| NetError::Failed(format!("{}: {e}", path.display())))?;
     let copied = copy(body, &mut file, declared, cap, free, url, watch).and_then(|got| {

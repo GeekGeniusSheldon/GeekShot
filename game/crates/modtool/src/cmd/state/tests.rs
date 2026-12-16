@@ -410,10 +410,10 @@ fn settings_refuse_while_the_game_runs_for_the_profile() {
     let (s, b) = fixture("state-settings-running");
     let user = s.path().join("user").to_string_lossy().into_owned();
     let profile = s.path().join("profile");
-    let _held = build_core::lock::ProfileLock::take(&profile).unwrap().expect("held");
+    let _held = build_base::lock::ProfileLock::take(&profile).unwrap().expect("held");
     // (a lock this process holds reads as held to a second open of it on Linux and Windows alike: flock is per file
     // description)
-    if build_core::lock::ProfileLock::held(&profile) {
+    if build_base::lock::ProfileLock::held(&profile) {
         let (r, text) = b.run(&["settings", "me/good", "--user", &user, "--set", "speed=5"]);
         assert!(r.is_err(), "{text}");
         assert!(text.contains("game_running"), "{text}");

@@ -440,7 +440,7 @@ it again), and gives that start `LONGSHOT_BENCHMARK=menu` and the rest the same 
 Play holds its profile while it builds and while the game runs, `build --profile` while it builds (a build and a
 play of one profile never run together), and `mod settings` for the few seconds it changes a profile's settings (a Play
 then is told the profile is in use): an OS file lock on `<profile>/.longshot.lock`
-(`build_core::lock::ProfileLock`), which goes with the builder however it ends (a crash too), and the builder's pid in
+(`build_base::lock::ProfileLock`), which goes with the builder however it ends (a crash too), and the builder's pid in
 `<profile>/.longshot.pid` beside it (Windows keeps a locked file's bytes from every other program). A second start for
 the same profile (a second click on the icon, Steam's Play again, the game started by itself while one runs) starts no
 second game writing the same saves (`longshot-builder/src/single.rs`):
@@ -457,12 +457,12 @@ said on stderr and played without one. `longshot-builder doctor` says whether a 
 ### The saves held while the game runs
 
 Each run of the game, a restart's too, holds the profile's saves: an OS file lock on
-`<profile>/.longshot-save-transfer.lock` (`build_core::lock::SaveLock`), the launcher's own save lock, the same file and
+`<profile>/.longshot-save-transfer.lock` (`build_base::lock::SaveLock`), the launcher's own save lock, the same file and
 the same lock (exclusive; on Windows opened shared with no one; made when missing, never cut short; a link or a folder
 there refused, `save_lock_invalid`). The launcher holds it while it changes a save (an import, a copy, an edit of its
 progress) until the file is replaced, so no edit replaces a save under a running game, even one started without the
 launcher. The launcher also holds it from just before it starts the builder until the builder runs, then lets it go:
-play tries again every 25 ms for at most five seconds (`build_core::lock::SAVE_WAIT`). Still held after that, the game
+play tries again every 25 ms for at most five seconds (`build_base::lock::SAVE_WAIT`). Still held after that, the game
 is not started (`saves_busy`, said as `profile_unwritable` is; exit status 121). It is taken after the update, not
 across it, so an edit can run while the game is built, and let go as the game ends.
 
@@ -623,8 +623,8 @@ fetching a URL, no adding a source), and trust is never granted over it: an op t
 window of the builder's own (`ui::Ui::confirm`, `BuilderCx::confirm`: Enter, Escape, closing it and any key in its first
 0.4 s decline; only a click on Accept accepts; with no window possible it says so, `confirm_declined`, and declines).
 
-Every message is a frame of `build_core::frame`'s format (the game's side builds the same file: `builder_link.rs`'s
-`frame`): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
+Every message is a frame of `wire::frame`'s format (a crate both sides take, as its pads' and files' records:
+`builder/crates/wire`): an 8-byte header (`u16` type, `u16` flags, `u32` the payload's length,
 little-endian), then at most 16 KiB. The channel takes one type, `BUILDER_JSON` (14; outside the types of the builder's
 other connections, 1 to 13 and 15, which refuse it): the game's requests plain, the builder's replies and events with the reply bit (`0x8000`). Its
 payload is one JSON message (a line's text, with no newline). A message over 16 KiB goes as a run of frames, each but
@@ -1413,7 +1413,7 @@ the build log, `build.log` in the work folder.
 | `disk_full`, `drive_error` | No room, or the drive could not read its own files | Free room; repair the drive (`chkdsk <drive> /f` on Windows) |
 | `not_built_here` | `verify` of a folder this builder did not build (no `longshot_build.json`) | `build` into it once |
 | `profile_unreadable` | A profile's `profile.json` that is not a JSON object or is of a newer format, or a profile with no copy where `--profile` needs one | Set the game up again from the launcher, update Longshot, or give `--game` |
-| `tools_incomplete`, `stage_not_ready` | The program carries no pack (a developer's build) and is not in a checkout, or a build tool is missing | `--root <checkout>`, or a release's `longshot-builder` |
+| `tools_incomplete` | The program carries no pack (a developer's build) and is not in a checkout, or a build tool is missing | `--root <checkout>`, or a release's `longshot-builder` |
 | `tool_failed` | A tool the build ran failed | Read `build.log` |
 | `license_not_accepted`, `bad_license` | An upscaler's vendor files are needed without its license in `--accept-licenses`, or a name there is not `nvidia`, `amd` or `intel` | Accept the license, or build without that upscaler |
 | `download_failed` | A vendor's runtime could not be downloaded, or its SHA-256 did not match | Check the connection and build again |

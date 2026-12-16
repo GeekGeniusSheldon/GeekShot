@@ -49,7 +49,7 @@ pub fn fingerprint(root: &Path) -> String {
     let mut h = sha1_smol::Sha1::new();
     for top in SOURCES {
         let base = root.join(top);
-        let Ok(files) = build_core::fsx::files_under(&base) else { continue };
+        let Ok(files) = build_base::fsx::files_under(&base) else { continue };
         for rel in files {
             let skip = rel.components().any(|c| matches!(c.as_os_str().to_str(), Some("__pycache__" | "target")));
             let ext = rel.extension().and_then(|e| e.to_str()).unwrap_or("");

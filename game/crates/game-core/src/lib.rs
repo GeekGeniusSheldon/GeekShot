@@ -16,7 +16,9 @@
 pub mod call;
 pub mod layout;
 pub mod locations;
+pub mod log_lines;
 pub mod mem;
+mod note_ring;
 
 pub mod flag_exp;
 pub mod flags;
@@ -76,3 +78,8 @@ pub mod engine;
 pub mod equipment;
 pub mod fixes;
 pub mod gear;
+
+/// A mutex's lock, taken whether or not a holder panicked (the game build aborts on a panic; tests go on).
+pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}

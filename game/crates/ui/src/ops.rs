@@ -127,21 +127,6 @@ impl Kind {
                 | Kind::Compare
         )
     }
-
-    /// It takes the input props (`disabled`, `help`, `focusKey`, `autoFocus`, `onFocus`, `onBlur`, `onReset`).
-    #[must_use]
-    pub fn is_input(self) -> bool {
-        matches!(
-            self,
-            Kind::Pressable
-                | Kind::Slider
-                | Kind::Choice
-                | Kind::Keybind
-                | Kind::TextInput
-                | Kind::List
-                | Kind::Compare
-        )
-    }
 }
 
 /// The events a node asked for (its `on*` props): `MKW_UI_WANT_*`.
@@ -296,12 +281,7 @@ impl Dock {
     /// Its name in the wire format.
     #[must_use]
     pub fn name(self) -> &'static str {
-        match self {
-            Self::Top => "top",
-            Self::Bottom => "bottom",
-            Self::Start => "start",
-            Self::End => "end",
-        }
+        DOCKS.iter().find(|(_, d)| *d == self).map_or("", |(n, _)| n)
     }
 }
 
@@ -329,15 +309,7 @@ impl Action {
     /// Its name in a batch and a test.
     #[must_use]
     pub fn name(self) -> &'static str {
-        match self {
-            Action::Confirm => "confirm",
-            Action::Back => "back",
-            Action::UpDown => "updown",
-            Action::LeftRight => "leftright",
-            Action::Tabs => "tabs",
-            Action::Key => "key",
-            Action::Compact => "compact",
-        }
+        ACTIONS.iter().find(|(_, a)| *a == self).map_or("", |(n, _)| n)
     }
 }
 
@@ -367,19 +339,7 @@ fn hints(v: &Value, what: &str) -> R<Arc<[Hint]>> {
         .enumerate()
         .map(|(i, x)| {
             let at = format!("{what}[{i}]");
-            let action = match word(
-                x.get("action").unwrap_or(&Value::Null),
-                &format!("{at}.action"),
-                &["confirm", "back", "updown", "leftright", "tabs", "key", "compact", "grab"],
-            )? {
-                "back" => Action::Back,
-                "updown" => Action::UpDown,
-                "leftright" => Action::LeftRight,
-                "tabs" => Action::Tabs,
-                "compact" => Action::Compact,
-                "key" | "grab" => Action::Key,
-                _ => Action::Confirm,
-            };
+            let action = pick(x.get("action").unwrap_or(&Value::Null), &format!("{at}.action"), &ACTIONS)?;
             let grab = x.get("action").and_then(Value::as_str) == Some("grab");
             let label = text(x.get("label").unwrap_or(&Value::Null), &format!("{at}.label"), 64)?;
             let key_name = match x.get("keyName") {
@@ -556,17 +516,22 @@ pub fn number(v: &Value, what: &str, lo: f64, hi: f64) -> R<f64> {
         .ok_or_else(|| format!("{what} is a number from {lo} to {hi}"))
 }
 
-/// The decimals a Slider's `scale` writes its value with: as many as it has (`0.1` one, `10` none), at most 4; `None`
-/// for one with more.
+/// The decimals a Slider's `displayScale` may have, at most: a setting's own 4, and 4 more for the Insert menu's whole
+/// numbers of a setting of fractional steps (api's `settings_host::per_unit`).
+pub const SCALE_DECIMALS: i32 = 8;
+
+/// The decimals a Slider's `scale` writes its value with: as many as it has (`0.1` one, `10` none), at most
+/// [`SCALE_DECIMALS`]; `None` for one with more.
 #[must_use]
 pub fn decimals(scale: f64) -> Option<usize> {
     if !(scale.is_finite() && scale > 0.0) {
         return None;
     }
-    (0..=4).find(|&d| {
-        let k = scale * [1.0, 10.0, 100.0, 1000.0, 10000.0][d];
-        (k - k.round()).abs() < 1e-9 * k.max(1.0)
-    })
+    let d = (0..=SCALE_DECIMALS).find(|&d| {
+        let k = scale * 10f64.powi(d);
+        k > 0.5 && (k - k.round()).abs() < 1e-9 * k
+    })?;
+    usize::try_from(d).ok()
 }
 
 fn boolean(v: &Value, what: &str) -> R<bool> {
@@ -589,13 +554,23 @@ fn texts(v: &Value, what: &str, most: usize) -> R<Arc<[Arc<str>]>> {
     a.iter().enumerate().map(|(i, x)| text(x, &format!("{what}[{i}]"), caps::OPTION_BYTES)).collect()
 }
 
-fn word<'a>(v: &'a Value, what: &str, words: &[&str]) -> R<&'a str> {
-    match v.as_str() {
-        Some(s) if words.contains(&s) => Ok(s),
-        _ => {
-            Err(format!("{what} is one of {}", words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(", ")))
-        }
-    }
+pub(crate) fn word<'a>(v: &'a Value, what: &str, words: &[&str]) -> R<&'a str> {
+    v.as_str().filter(|s| words.contains(s)).ok_or_else(|| one_of(what, words.iter().copied()))
+}
+
+/// The value of one of `words` (a word and its value each), by its word.
+pub(crate) fn pick<T: Copy>(v: &Value, what: &str, words: &[(&str, T)]) -> R<T> {
+    let found = v.as_str().and_then(|s| words.iter().find(|(w, _)| *w == s));
+    found.map(|(_, t)| *t).ok_or_else(|| one_of(what, words.iter().map(|(w, _)| *w)))
+}
+
+fn one_of<'a>(what: &str, words: impl Iterator<Item = &'a str>) -> String {
+    format!("{what} is one of {}", words.map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(", "))
+}
+
+/// `read`'s value when `on` (a prop given, not null), else none.
+fn given<T>(on: bool, read: impl FnOnce() -> R<T>) -> R<Option<T>> {
+    if on { read().map(Some) } else { Ok(None) }
 }
 
 /// A style list: an id, or an array of them.
@@ -757,10 +732,42 @@ fn xz(v: &Value, what: &str) -> R<[f32; 2]> {
     pair(v, what, -1e7, 1e7)
 }
 
+/// The kinds that take the input props (`disabled`, `help`, `focusKey`, `autoFocus`, `onFocus`, `onBlur`, `onReset`).
+const INPUTS: &[Kind] =
+    &[Kind::Pressable, Kind::Slider, Kind::Choice, Kind::Keybind, Kind::TextInput, Kind::List, Kind::Compare];
+
+// (the props that are one of some words: each word and its value, in the order a refusal names them)
+const PARTS: [(&str, Part); 6] = [
+    ("track", Part::Track),
+    ("thumb", Part::Thumb),
+    ("fill", Part::Fill),
+    ("value", Part::Value),
+    ("step", Part::Step),
+    ("handle", Part::Handle),
+];
+const FITS: [(&str, Fit); 4] =
+    [("contain", Fit::Contain), ("cover", Fit::Cover), ("fill", Fit::Fill), ("none", Fit::None)];
+const OCCLUDES: [(&str, u8); 4] =
+    [("hide", occlude::HIDE), ("fade", occlude::FADE), ("none", occlude::NONE), ("depth", occlude::DEPTH)];
+const SIDES: [(&str, u8); 2] = [("right", crate::map::side::RIGHT), ("left", crate::map::side::LEFT)];
+const AXES: [(&str, Axis); 3] = [("block", Axis::Block), ("inline", Axis::Inline), ("both", Axis::Both)];
+const DOCKS: [(&str, Dock); 4] =
+    [("top", Dock::Top), ("bottom", Dock::Bottom), ("start", Dock::Start), ("end", Dock::End)];
+/// A ButtonPrompt's `action`s, then a hint's own `"grab"` (a `Key`).
+const ACTIONS: [(&str, Action); 8] = [
+    ("confirm", Action::Confirm),
+    ("back", Action::Back),
+    ("updown", Action::UpDown),
+    ("leftright", Action::LeftRight),
+    ("tabs", Action::Tabs),
+    ("key", Action::Key),
+    ("compact", Action::Compact),
+    ("grab", Action::Key),
+];
+
 /// Each `on*` prop's [`want`] bit and the kinds that take it (`None`: every kind).
 fn handler(k: &str) -> Option<(u32, Option<&'static [Kind]>)> {
     use Kind as K;
-    const INPUTS: &[Kind] = &[K::Pressable, K::Slider, K::Choice, K::Keybind, K::TextInput, K::List, K::Compare];
     Some(match k {
         "onLayout" => (want::LAYOUT, None),
         "onPress" => (want::PRESS, Some(&[K::Pressable, K::List])),
@@ -804,18 +811,29 @@ impl NodeProps {
 
     /// `obj`'s props over these, for a node of `kind`: a prop set to null is taken off. `src` checks an Image's path
     /// (the caller's rule: a path of the mod's folder).
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, clippy::cast_possible_truncation)]
     pub fn apply(&mut self, kind: Kind, obj: &Map<String, Value>, src: &dyn Fn(&str) -> R) -> R {
         use Kind as K;
+        // (what the pointer finds: the inputs, Tabs, Canvas, Scroll; the rest take no pointer)
+        const POINTED: &[Kind] = &[
+            K::Pressable,
+            K::Slider,
+            K::Choice,
+            K::Keybind,
+            K::TextInput,
+            K::List,
+            K::Compare,
+            K::Tabs,
+            K::Canvas,
+            K::Scroll,
+        ];
         for (k, v) in obj {
             let k = k.as_str();
             let off = v.is_null();
-            let only = |kinds: &[Kind]| -> R {
-                if kinds.contains(&kind) { Ok(()) } else { Err(format!("a {} takes no \"{k}\"", kind.name())) }
-            };
+            let not_taken = || format!("a {} takes no \"{k}\"", kind.name());
             if let Some((bit, kinds)) = handler(k) {
-                if let Some(kinds) = kinds {
-                    only(kinds)?;
+                if kinds.is_some_and(|kinds| !kinds.contains(&kind)) {
+                    return Err(not_taken());
                 }
                 if off || v == &Value::Bool(false) {
                     self.want &= !bit;
@@ -825,139 +843,48 @@ impl NodeProps {
                 }
                 continue;
             }
-            let input = || if kind.is_input() { Ok(()) } else { Err(format!("a {} takes no \"{k}\"", kind.name())) };
+            // (each prop below: the kinds that take it, then its value read and checked when given, not null)
+            let on = |kinds: &[Kind]| -> R<bool> { if kinds.contains(&kind) { Ok(!off) } else { Err(not_taken()) } };
+            let flag = |kinds: &[Kind]| -> R<bool> { Ok(on(kinds)? && boolean(v, k)?) };
+            let text_of = |kinds: &[Kind], max: usize| -> R<Option<Arc<str>>> { given(on(kinds)?, || text(v, k, max)) };
+            let int_of =
+                |kinds: &[Kind], lo: u32, hi: u32| -> R<Option<u32>> { given(on(kinds)?, || int(v, k, lo, hi)) };
+            let number_of =
+                |kinds: &[Kind], lo: f64, hi: f64| -> R<Option<f64>> { given(on(kinds)?, || number(v, k, lo, hi)) };
+            let f32_of = |kinds: &[Kind], lo: f64, hi: f64| -> R<Option<f32>> {
+                Ok(number_of(kinds, lo, hi)?.map(|n| n as f32))
+            };
+            let check = |s: Arc<str>| -> R<Arc<str>> { src(&s).map(|()| s).map_err(|e| format!("{k}: {e}")) };
+            // (a path of the mod's folder, or the game's picture of a name after its prefix)
+            let source = |kinds: &[Kind], prefix: &str, max: usize| -> R<Option<Arc<str>>> {
+                let s = text_of(kinds, max)?;
+                s.map(|s| check(if prefix.is_empty() { s } else { Arc::from(format!("{prefix}{s}")) })).transpose()
+            };
             match k {
-                "style" => self.style = if off { None } else { Some(style_list(v)?) },
-                "disabled" => {
-                    input()?;
-                    self.disabled = !off && boolean(v, k)?;
-                }
-                "help" => {
-                    input()?;
-                    self.help = if off { None } else { Some(text(v, k, 1024)?) };
-                }
-                "label" => {
-                    input()?;
-                    self.label = if off { None } else { Some(text(v, k, 256)?) };
-                }
-                "focusKey" => {
-                    input()?;
-                    self.focus_key = if off { None } else { Some(text(v, k, 128)?) };
-                }
-                "autoFocus" => {
-                    input()?;
-                    self.auto_focus = !off && boolean(v, k)?;
-                }
-                "hints" => {
-                    self.hints = if off { None } else { Some(hints(v, k)?) };
-                }
-                "banner" => {
-                    only(&[K::Choice, K::Box])?;
-                    self.banner = !off && boolean(v, k)?;
-                }
-                "density" => {
-                    only(&[K::Window, K::Box])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let n = if off { None } else { Some(number(v, k, 0.5, 1.0)? as f32) };
-                    self.density = n;
-                }
-                "page" => {
-                    only(&[K::Box, K::Scroll])?;
-                    self.page = if off { None } else { Some(text(v, k, 128)?) };
-                }
-                "cursor" => {
-                    // (what the pointer finds: the inputs, Tabs, Canvas, Scroll; the rest take no pointer)
-                    only(&[
-                        K::Pressable,
-                        K::Slider,
-                        K::Choice,
-                        K::Keybind,
-                        K::TextInput,
-                        K::List,
-                        K::Compare,
-                        K::Tabs,
-                        K::Canvas,
-                        K::Scroll,
-                    ])?;
-                    self.cursor = if off {
-                        None
-                    } else {
-                        let names = crate::input::cursor::NAMES;
-                        let w = word(v, k, &names.map(|(n, _)| n))?;
-                        names.iter().find(|(n, _)| *n == w).map(|(_, c)| *c)
-                    };
-                }
-                "part" => {
-                    only(&[K::Box, K::Text])?;
-                    self.part = if off {
-                        None
-                    } else {
-                        Some(match word(v, k, &["track", "thumb", "fill", "value", "step", "handle"])? {
-                            "track" => Part::Track,
-                            "thumb" => Part::Thumb,
-                            "step" => Part::Step,
-                            "fill" => Part::Fill,
-                            "handle" => Part::Handle,
-                            _ => Part::Value,
-                        })
-                    };
-                }
-                "inert" => {
-                    only(&[K::Box])?;
-                    self.inert = !off && boolean(v, k)?;
-                }
-                "builtinTheme" => {
-                    only(&[K::Box])?;
-                    self.builtin_theme = !off && boolean(v, k)?;
-                }
-                "focusRow" => {
-                    // (a Pressable that is its own row: no edge under the pointer)
-                    only(&[K::Box, K::Pressable])?;
-                    self.focus_row = !off && boolean(v, k)?;
-                }
-                "focusEnter" => {
-                    only(&[K::Box])?;
-                    self.focus_enter = !off && boolean(v, k)?;
-                }
-                "selected" => {
-                    only(&[K::Pressable, K::List, K::Tabs, K::Scroll])?;
-                    if kind == K::Pressable {
-                        self.selected = !off && boolean(v, k)?;
-                    } else {
-                        self.selected_index = if off { None } else { Some(int(v, k, 0, caps::LIST_ITEMS)?) };
-                    }
-                }
-                "maxLines" => {
-                    only(&[K::Text])?;
-                    self.max_lines = if off { None } else { Some(int(v, k, 1, 1000)?) };
-                }
-                "src" => {
-                    only(&[K::Image])?;
-                    let s = if off {
-                        None
-                    } else {
-                        let s = text(v, k, 256)?;
-                        src(&s).map_err(|e| format!("src: {e}"))?;
-                        Some(s)
-                    };
-                    self.set_src("src", s);
-                }
-                "fit" => {
-                    only(&[K::Image])?;
-                    self.fit = if off {
-                        Fit::Contain
-                    } else {
-                        match word(v, k, &["contain", "cover", "fill", "none"])? {
-                            "cover" => Fit::Cover,
-                            "fill" => Fit::Fill,
-                            "none" => Fit::None,
-                            _ => Fit::Contain,
-                        }
-                    };
-                }
+                "style" => self.style = given(!off, || style_list(v))?,
+                "disabled" => self.disabled = flag(INPUTS)?,
+                "help" => self.help = text_of(INPUTS, 1024)?,
+                "label" => self.label = text_of(INPUTS, 256)?,
+                "focusKey" => self.focus_key = text_of(INPUTS, 128)?,
+                "autoFocus" => self.auto_focus = flag(INPUTS)?,
+                "hints" => self.hints = given(!off, || hints(v, k))?,
+                "banner" => self.banner = flag(&[K::Choice, K::Box])?,
+                "density" => self.density = f32_of(&[K::Window, K::Box], 0.5, 1.0)?,
+                "page" => self.page = text_of(&[K::Box, K::Scroll], 128)?,
+                "cursor" => self.cursor = given(on(POINTED)?, || pick(v, k, &crate::input::cursor::NAMES))?,
+                "part" => self.part = given(on(&[K::Box, K::Text])?, || pick(v, k, &PARTS))?,
+                "inert" => self.inert = flag(&[K::Box])?,
+                "builtinTheme" => self.builtin_theme = flag(&[K::Box])?,
+                // (a Pressable that is its own row: no edge under the pointer)
+                "focusRow" => self.focus_row = flag(&[K::Box, K::Pressable])?,
+                "focusEnter" => self.focus_enter = flag(&[K::Box])?,
+                "selected" if kind == K::Pressable => self.selected = flag(&[K::Pressable])?,
+                "selected" => self.selected_index = int_of(&[K::List, K::Tabs, K::Scroll], 0, caps::LIST_ITEMS)?,
+                "maxLines" => self.max_lines = int_of(&[K::Text], 1, 1000)?,
+                "src" => self.set_src("src", source(&[K::Image], "", 256)?),
+                "fit" => self.fit = given(on(&[K::Image])?, || pick(v, k, &FITS))?.unwrap_or_default(),
                 "at" => {
-                    only(&[K::World])?;
-                    self.world.at = if off {
+                    self.world.at = if !on(&[K::World])? {
                         None
                     } else if let Some(a) = v.get("actor") {
                         let id = a.get("id").map_or(Err("at's actor is { id, generation }".to_string()), |x| {
@@ -973,202 +900,87 @@ impl NodeProps {
                     };
                 }
                 "offset" => {
-                    only(&[K::World])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let o = if off { [0.0; 3] } else { vec3(v, "offset")?.map(|x| x as f32) };
-                    self.world.offset = o;
+                    self.world.offset =
+                        given(on(&[K::World])?, || vec3(v, k))?.map_or([0.0; 3], |o| o.map(|x| x as f32))
                 }
-                "maxDistance" => {
-                    only(&[K::World])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let d = if off { 30.0 } else { number(v, k, 0.0, 1000.0)? as f32 };
-                    self.world.max_distance = d;
-                }
-                "fade" => {
-                    only(&[K::World])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let f = if off { None } else { Some(number(v, k, 0.0, 1000.0)? as f32) };
-                    self.world.fade = f;
-                }
+                "maxDistance" => self.world.max_distance = f32_of(&[K::World], 0.0, 1000.0)?.unwrap_or(30.0),
+                "fade" => self.world.fade = f32_of(&[K::World], 0.0, 1000.0)?,
                 "occlude" => {
-                    only(&[K::World])?;
+                    on(&[K::World])?;
                     self.world.occlude = match v {
                         Value::Null | Value::Bool(true) => occlude::HIDE,
                         Value::Bool(false) => occlude::NONE,
-                        _ => match word(v, k, &["hide", "fade", "none", "depth"])? {
-                            "fade" => occlude::FADE,
-                            "none" => occlude::NONE,
-                            "depth" => occlude::DEPTH,
-                            _ => occlude::HIDE,
-                        },
+                        _ => pick(v, k, &OCCLUDES)?,
                     };
                 }
-                "metres" => {
-                    only(&[K::World])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let m = if off { 0.0 } else { number(v, k, 0.05, 100.0)? as f32 };
-                    self.world.metres = m;
-                }
-                "mapPage" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.page = if off { None } else { Some(text(v, k, 64)?) };
-                }
-                "mapXz" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.xz = if off { None } else { Some(xz(v, k)?) };
-                }
-                "mapPos" => {
-                    only(&[K::MapAnchor])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let p = if off { None } else { Some(vec3(v, k)?.map(|x| x as f32)) };
-                    self.map.pos = p;
-                }
+                "metres" => self.world.metres = f32_of(&[K::World], 0.05, 100.0)?.unwrap_or(0.0),
+                "mapPage" => self.map.page = text_of(&[K::MapAnchor], 64)?,
+                "mapXz" => self.map.xz = given(on(&[K::MapAnchor])?, || xz(v, k))?,
+                "mapPos" => self.map.pos = given(on(&[K::MapAnchor])?, || vec3(v, k))?.map(|p| p.map(|x| x as f32)),
                 "mapFloor" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.floor = if off {
-                        None
-                    } else {
-                        let f = number(v, k, -64.0, 64.0)?;
-                        if f.fract() != 0.0 {
-                            return Err(format!("{k} is a whole number from -64 to 64"));
-                        }
-                        #[allow(clippy::cast_possible_truncation)]
-                        Some(f as i32)
-                    };
+                    let f = number_of(&[K::MapAnchor], -64.0, 64.0)?;
+                    if f.is_some_and(|f| f.fract() != 0.0) {
+                        return Err(format!("{k} is a whole number from -64 to 64"));
+                    }
+                    self.map.floor = f.map(|f| f as i32);
                 }
-                "mapLayer" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.layer = if off { None } else { Some(text(v, k, 64)?) };
-                }
-                "mapMarker" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.marker = if off { None } else { Some(text(v, k, 128)?) };
-                }
+                "mapLayer" => self.map.layer = text_of(&[K::MapAnchor], 64)?,
+                "mapMarker" => self.map.marker = text_of(&[K::MapAnchor], 128)?,
                 "mapOffset" => {
-                    only(&[K::MapAnchor])?;
-                    self.map.offset = if off { [0.0; 2] } else { pair(v, k, -4096.0, 4096.0)? };
+                    self.map.offset = given(on(&[K::MapAnchor])?, || pair(v, k, -4096.0, 4096.0))?.unwrap_or_default();
                 }
                 "side" => {
-                    only(&[K::MapSide])?;
-                    self.map.side = if off || word(v, k, &["right", "left"])? == "right" {
-                        crate::map::side::RIGHT
-                    } else {
-                        crate::map::side::LEFT
-                    };
+                    self.map.side = given(on(&[K::MapSide])?, || pick(v, k, &SIDES))?.unwrap_or(crate::map::side::RIGHT)
                 }
-                "gap" => {
-                    only(&[K::MapSide])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let g = if off { None } else { Some(number(v, k, 0.0, 512.0)? as f32) };
-                    self.map.gap = g;
-                }
-                "name" if kind == K::Slot => {
-                    self.slot = if off { None } else { Some(text(v, k, 64)?) };
-                }
-                "reorderSplit" => {
-                    only(&[K::Box])?;
-                    self.reorder_split = if off { None } else { Some(int(v, k, 0, u32::MAX)?) };
-                }
-                "epoch" => {
-                    only(&[K::Slot])?;
-                    self.epoch = if off { 0 } else { int(v, k, 0, u32::MAX)? };
-                }
-                "of" => {
-                    only(&[K::Slot])?;
-                    self.slot_of = if off { None } else { Some(text(v, k, 128)?) };
-                }
-                "item" => {
-                    // (the game's own icon of an item, an image the main thread reads: its src is "item:" and the name)
-                    only(&[K::Icon])?;
-                    let s = if off {
-                        None
-                    } else {
-                        let s: Arc<str> = Arc::from(format!("{ITEM_PREFIX}{}", text(v, k, 63)?));
-                        src(&s).map_err(|e| format!("item: {e}"))?;
-                        Some(s)
-                    };
-                    self.set_src("item", s);
-                }
-                "map" => {
-                    // (the game's map picture of an area, read as an item's icon is: its src is "map:" and the name)
-                    only(&[K::Image])?;
-                    let s = if off {
-                        None
-                    } else {
-                        let s: Arc<str> = Arc::from(format!("{MAP_PREFIX}{}", text(v, k, 63)?));
-                        src(&s).map_err(|e| format!("map: {e}"))?;
-                        Some(s)
-                    };
-                    self.set_src("map", s);
-                }
+                "gap" => self.map.gap = f32_of(&[K::MapSide], 0.0, 512.0)?,
+                "name" if kind == K::Slot => self.slot = text_of(&[K::Slot], 64)?,
+                "reorderSplit" => self.reorder_split = int_of(&[K::Box], 0, u32::MAX)?,
+                "epoch" => self.epoch = int_of(&[K::Slot], 0, u32::MAX)?.unwrap_or(0),
+                "of" => self.slot_of = text_of(&[K::Slot], 128)?,
+                // (the game's own icon of an item, an image the main thread reads: its src is "item:" and the name)
+                "item" => self.set_src("item", source(&[K::Icon], ITEM_PREFIX, 63)?),
+                // (the game's map picture of an area, read as an item's icon is: its src is "map:" and the name)
+                "map" => self.set_src("map", source(&[K::Image], MAP_PREFIX, 63)?),
                 "mapIcon" => {
                     // (one of the game's map icons, read as an item's icon is: its src is "mapIcon:" and the name,
                     // then "/" and its mapIconFrame's when it has one)
-                    only(&[K::Icon])?;
-                    let s = if off {
-                        None
-                    } else {
-                        let s = map_icon_src(&text(v, k, 63)?, self.map_icon_frame.as_deref(), self.map_icon_grey);
-                        src(&s).map_err(|e| format!("mapIcon: {e}"))?;
-                        Some(s)
-                    };
-                    self.set_src("mapIcon", s);
+                    let icon = text_of(&[K::Icon], 63)?;
+                    let s = icon.map(|i| check(map_icon_src(&i, self.map_icon_frame.as_deref(), self.map_icon_grey)));
+                    self.set_src("mapIcon", s.transpose()?);
                 }
                 "mapIconFrame" => {
                     // (kept, and put in the src of the mapIcon given before or after it, in this batch or a later one)
-                    only(&[K::Icon])?;
-                    let frame = if off { None } else { Some(text(v, k, 63)?) };
+                    let frame = text_of(&[K::Icon], 63)?;
                     if let Some(icon) = self.map_icon() {
-                        let s = map_icon_src(icon, frame.as_deref(), self.map_icon_grey);
-                        src(&s).map_err(|e| format!("mapIconFrame: {e}"))?;
-                        self.src = Some(s);
+                        self.src = Some(check(map_icon_src(icon, frame.as_deref(), self.map_icon_grey))?);
                     }
                     self.map_icon_frame = frame;
                 }
                 "grey" => {
                     // (kept as mapIconFrame is: the mapIcon's src then ends "?grey", an image of its own)
-                    only(&[K::Icon])?;
-                    let grey = !off && boolean(v, k)?;
+                    let grey = flag(&[K::Icon])?;
                     if let Some(icon) = self.map_icon() {
-                        let s = map_icon_src(icon, self.map_icon_frame.as_deref(), grey);
-                        src(&s).map_err(|e| format!("grey: {e}"))?;
-                        self.src = Some(s);
+                        self.src = Some(check(map_icon_src(icon, self.map_icon_frame.as_deref(), grey))?);
                     }
                     self.map_icon_grey = grey;
                 }
                 "tint" => {
-                    only(&[K::Image, K::Icon])?;
-                    self.tint = if off {
-                        None
-                    } else {
-                        let t = v.as_str().ok_or("tint is a colour: \"#rrggbb\", \"#rrggbbaa\" or a token")?;
-                        Some(crate::style::parse_color(t)?)
-                    };
+                    self.tint = given(on(&[K::Image, K::Icon])?, || {
+                        crate::style::parse_color(
+                            v.as_str().ok_or("tint is a colour: \"#rrggbb\", \"#rrggbbaa\" or a token")?,
+                        )
+                    })?;
                 }
                 "name" => {
-                    only(&[K::Icon, K::Choice])?;
-                    self.icon = if off {
-                        None
-                    } else {
+                    self.icon = given(on(&[K::Icon, K::Choice])?, || {
                         let n = v.as_str().unwrap_or("");
                         let i = crate::icons::icon(n).ok_or_else(|| format!("\"{n}\" is no built-in icon"))?;
-                        Some(u16::try_from(i).unwrap_or(0))
-                    };
+                        Ok(u16::try_from(i).unwrap_or(0))
+                    })?;
                 }
-                "count" => {
-                    only(&[K::List])?;
-                    self.count = if off { 0 } else { int(v, k, 0, caps::LIST_ITEMS)? };
-                }
-                "itemSize" => {
-                    only(&[K::List])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let n = if off { 0.0 } else { number(v, k, 1.0, 4096.0)? as f32 };
-                    self.item_size = n;
-                }
-                "first" => {
-                    only(&[K::List])?;
-                    self.first = if off { 0 } else { int(v, k, 0, caps::LIST_ITEMS)? };
-                }
+                "count" => self.count = int_of(&[K::List], 0, caps::LIST_ITEMS)?.unwrap_or(0),
+                "itemSize" => self.item_size = f32_of(&[K::List], 1.0, 4096.0)?.unwrap_or(0.0),
+                "first" => self.first = int_of(&[K::List], 0, caps::LIST_ITEMS)?.unwrap_or(0),
                 "value" => match kind {
                     K::Slider => self.value = if off { 0.0 } else { number(v, k, -1e12, 1e12)? },
                     K::Compare => self.value = if off { 0.5 } else { number(v, k, 0.0, 1.0)? },
@@ -1182,157 +994,58 @@ impl NodeProps {
                             f64::from(int(v, k, 0, 63)?)
                         };
                     }
-                    K::Keybind => self.text = if off { None } else { Some(text(v, k, 64)?) },
-                    K::TextInput => self.text = if off { None } else { Some(text(v, k, caps::TEXT_BYTES)?) },
-                    _ => return Err(format!("a {} takes no \"value\"", kind.name())),
+                    K::Keybind => self.text = text_of(&[K::Keybind], 64)?,
+                    K::TextInput => self.text = text_of(&[K::TextInput], caps::TEXT_BYTES)?,
+                    _ => return Err(not_taken()),
                 },
-                "min" | "max" | "step" => {
-                    only(&[K::Slider])?;
-                    let n = if off { 0.0 } else { number(v, k, -1e12, 1e12)? };
-                    match k {
-                        "min" => self.min = n,
-                        "max" => self.max = n,
-                        _ => self.step = n.max(0.0),
-                    }
+                "min" => self.min = number_of(&[K::Slider], -1e12, 1e12)?.unwrap_or(0.0),
+                "max" => self.max = number_of(&[K::Slider], -1e12, 1e12)?.unwrap_or(0.0),
+                "step" => self.step = number_of(&[K::Slider], -1e12, 1e12)?.unwrap_or(0.0).max(0.0),
+                "commitOnRelease" => self.commit_on_release = flag(&[K::Slider])?,
+                "options" => {
+                    self.options =
+                        given(on(&[K::Choice, K::Slider])?, || texts(v, k, caps::OPTIONS))?.unwrap_or_default()
                 }
-                "commitOnRelease" => {
-                    only(&[K::Slider])?;
-                    self.commit_on_release = !off && boolean(v, k)?;
-                }
-                "options" | "titles" => {
-                    only(if k == "options" { &[K::Choice, K::Slider] } else { &[K::Tabs] })?;
-                    let most = if k == "options" { caps::OPTIONS } else { caps::TITLES };
-                    self.options = if off { Arc::from([]) } else { texts(v, k, most)? };
-                }
+                "titles" => self.options = given(on(&[K::Tabs])?, || texts(v, k, caps::TITLES))?.unwrap_or_default(),
                 "pad" => {
-                    only(&[K::Keybind])?;
-                    self.pad_one = !off && v.as_str() == Some("one");
-                    self.pad = self.pad_one
-                        || (!off && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
+                    let on = on(&[K::Keybind])?;
+                    self.pad_one = on && v.as_str() == Some("one");
+                    self.pad =
+                        self.pad_one || (on && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
                 }
-                "placeholder" => {
-                    only(&[K::TextInput])?;
-                    self.placeholder = if off { None } else { Some(text(v, k, 1024)?) };
-                }
-                "maxLength" => {
-                    only(&[K::TextInput])?;
-                    #[allow(clippy::cast_possible_truncation)]
-                    let most = caps::TEXT_BYTES as u32;
-                    self.max_length = if off { None } else { Some(int(v, k, 1, most)?) };
-                }
-                "multiline" => {
-                    only(&[K::TextInput])?;
-                    self.multiline = !off && boolean(v, k)?;
-                }
-                "axis" => {
-                    only(&[K::Scroll])?;
-                    self.axis = if off {
-                        Axis::Block
-                    } else {
-                        match word(v, k, &["block", "inline", "both"])? {
-                            "inline" => Axis::Inline,
-                            "both" => Axis::Both,
-                            _ => Axis::Block,
-                        }
-                    };
-                }
-                "unit" => {
-                    only(&[K::Slider])?;
-                    self.unit = if off { None } else { Some(text(v, k, 32)?) };
-                }
+                "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
+                "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
+                "multiline" => self.multiline = flag(&[K::TextInput])?,
+                "axis" => self.axis = given(on(&[K::Scroll])?, || pick(v, k, &AXES))?.unwrap_or_default(),
+                "unit" => self.unit = text_of(&[K::Slider], 32)?,
                 "displayScale" => {
-                    only(&[K::Slider])?;
-                    self.scale = if off {
-                        None
-                    } else {
-                        let n = number(v, k, 1e-4, 1e6)?;
-                        if decimals(n).is_none() {
-                            return Err(format!("{k}: a number with at most 4 decimals"));
-                        }
-                        Some(n)
-                    };
+                    let n = number_of(&[K::Slider], 1e-8, 1e6)?;
+                    if n.is_some_and(|n| decimals(n).is_none()) {
+                        return Err(format!("{k}: a number with at most {SCALE_DECIMALS} decimals"));
+                    }
+                    self.scale = n;
                 }
-                "fullscreen" => {
-                    only(&[K::Window])?;
-                    self.fullscreen = !off && boolean(v, k)?;
-                }
-                "follow" => {
-                    only(&[K::Scroll, K::List])?;
-                    self.follow_end = !off && word(v, k, &["none", "end"])? == "end";
-                }
+                "fullscreen" => self.fullscreen = flag(&[K::Window])?,
+                "follow" => self.follow_end = on(&[K::Scroll, K::List])? && word(v, k, &["none", "end"])? == "end",
                 "action" => {
-                    only(&[K::ButtonPrompt])?;
-                    self.action = if off {
-                        Action::Confirm
-                    } else {
-                        match word(v, k, &["confirm", "back", "updown", "leftright", "tabs", "key", "compact"])? {
-                            "back" => Action::Back,
-                            "updown" => Action::UpDown,
-                            "leftright" => Action::LeftRight,
-                            "tabs" => Action::Tabs,
-                            "compact" => Action::Compact,
-                            "key" => Action::Key,
-                            _ => Action::Confirm,
-                        }
-                    };
+                    self.action = given(on(&[K::ButtonPrompt])?, || pick(v, k, &ACTIONS[..7]))?.unwrap_or_default()
                 }
-                "keyName" => {
-                    only(&[K::ButtonPrompt])?;
-                    self.key_name = if off { None } else { Some(text(v, k, 32)?) };
-                }
-                "title" => {
-                    only(&[K::Window])?;
-                    self.title = if off { None } else { Some(text(v, k, 256)?) };
-                }
-                "x" | "y" | "width" | "height" => {
-                    only(&[K::Window])?;
-                    let [lo, hi] = if matches!(k, "x" | "y") { [0.0, 8192.0] } else { WINDOW_SIZE.map(f64::from) };
-                    #[allow(clippy::cast_possible_truncation)]
-                    let n = if off { None } else { Some(number(v, k, lo, hi)? as f32) };
-                    match k {
-                        "x" => self.x = n,
-                        "y" => self.y = n,
-                        "width" => self.width = n,
-                        _ => self.height = n,
-                    }
-                }
-                "resizable" | "passInput" | "popOutOnTop" => {
-                    only(&[K::Window])?;
-                    let b = !off && boolean(v, k)?;
-                    match k {
-                        "resizable" => self.resizable = b,
-                        "passInput" => self.pass_input = b,
-                        _ => self.pop_out_on_top = b,
-                    }
-                }
-                "titleBar" => {
-                    only(&[K::Window])?;
-                    // (on unless given false: a window has its title bar by default)
-                    self.no_title_bar = !off && !boolean(v, k)?;
-                }
-                "popOut" => {
-                    only(&[K::Window])?;
-                    // (off unless given true: a window pops out only when its mod opts in)
-                    self.pop_out = !off && boolean(v, k)?;
-                }
-                "closeOn" => {
-                    only(&[K::Window])?;
-                    self.close_on = if off { None } else { Some(text(v, k, 64)?) };
-                }
-                "dock" => {
-                    only(&[K::Window])?;
-                    self.dock = if off {
-                        None
-                    } else {
-                        Some(match word(v, k, &["top", "bottom", "start", "end"])? {
-                            "top" => Dock::Top,
-                            "bottom" => Dock::Bottom,
-                            "start" => Dock::Start,
-                            _ => Dock::End,
-                        })
-                    };
-                }
-                _ => return Err(format!("a {} takes no \"{k}\"", kind.name())),
+                "keyName" => self.key_name = text_of(&[K::ButtonPrompt], 32)?,
+                "title" => self.title = text_of(&[K::Window], 256)?,
+                "x" => self.x = f32_of(&[K::Window], 0.0, 8192.0)?,
+                "y" => self.y = f32_of(&[K::Window], 0.0, 8192.0)?,
+                "width" => self.width = f32_of(&[K::Window], WINDOW_SIZE[0].into(), WINDOW_SIZE[1].into())?,
+                "height" => self.height = f32_of(&[K::Window], WINDOW_SIZE[0].into(), WINDOW_SIZE[1].into())?,
+                "resizable" => self.resizable = flag(&[K::Window])?,
+                "passInput" => self.pass_input = flag(&[K::Window])?,
+                "popOutOnTop" => self.pop_out_on_top = flag(&[K::Window])?,
+                // (on unless given false: a window has its title bar by default)
+                "titleBar" => self.no_title_bar = on(&[K::Window])? && !boolean(v, k)?,
+                // (off unless given true: a window pops out only when its mod opts in)
+                "popOut" => self.pop_out = flag(&[K::Window])?,
+                "closeOn" => self.close_on = text_of(&[K::Window], 64)?,
+                "dock" => self.dock = given(on(&[K::Window])?, || pick(v, k, &DOCKS))?,
+                _ => return Err(not_taken()),
             }
         }
         if kind == Kind::Slider && self.max < self.min {
@@ -1477,11 +1190,7 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
             alone: get("hideWithGame").map(|v| boolean(v, "hideWithGame")).transpose()? == Some(false),
             anchor: match get("anchor") {
                 None | Some(Value::Null) => None,
-                Some(a) => Some(match word(a, "anchor", &["start", "center", "end"])? {
-                    "start" => 0,
-                    "center" => 1,
-                    _ => 2,
-                }),
+                Some(a) => Some(pick(a, "anchor", &[("start", 0), ("center", 1), ("end", 2)])?),
             },
             stack: get("stack").map(|v| boolean(v, "stack")).transpose()?.unwrap_or(true),
             margin: match get("margin") {
@@ -1493,11 +1202,10 @@ fn surface(name: &Value, opts: Option<&Value>) -> R<Surface> {
         Some("map") => Surface::Map {
             maps: match get("map") {
                 None | Some(Value::Null) => crate::map::maps::PAUSE,
-                Some(m) => match word(m, "map", &["pause", "minimap", "both"])? {
-                    "pause" => crate::map::maps::PAUSE,
-                    "minimap" => crate::map::maps::MINIMAP,
-                    _ => crate::map::maps::BOTH,
-                },
+                Some(m) => {
+                    use crate::map::maps;
+                    pick(m, "map", &[("pause", maps::PAUSE), ("minimap", maps::MINIMAP), ("both", maps::BOTH)])?
+                }
             },
         },
         Some("slot") => Surface::Slot {

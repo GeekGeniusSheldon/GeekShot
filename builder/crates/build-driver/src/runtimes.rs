@@ -26,8 +26,8 @@
 //! upscaler.
 
 use crate::options::Upscaler;
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::Reporter;
-use build_core::{Error, IoContext, Result, fsx};
 use std::path::{Path, PathBuf};
 
 /// A vendor whose license a download needs.
@@ -1007,7 +1007,7 @@ pub fn import(from: &Path, cache: &Path, windows: bool) -> Result<Imported> {
                 sha2::Digest::update(&mut hash, &buf[..n]);
                 std::io::Write::write_all(&mut file, &buf[..n]).at(&part)?;
             }
-            Ok(Some(build_core::key::to_hex(&sha2::Digest::finalize(hash))))
+            Ok(Some(build_base::key::to_hex(&sha2::Digest::finalize(hash))))
         })();
         let pinned = match written {
             Ok(Some(sha)) => wanted.into_iter().find(|f| f.sha256 == sha),
@@ -1206,7 +1206,7 @@ mod tests {
     /// A stand-in for a vendor's pinned files: `files` with their SHA-256s made to match `bytes`, as an import tests
     /// them (the real pins name the vendors' bytes, which no test has).
     fn pin_like(f: &File, bytes: &[u8]) -> bool {
-        build_core::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes)) == f.sha256
+        build_base::key::to_hex(&<sha2::Sha256 as sha2::Digest>::digest(bytes)) == f.sha256
     }
 
     #[test]
@@ -1564,7 +1564,7 @@ mod tests {
     fn stand_in_runtime() -> (&'static [File], Vec<(&'static str, &'static [u8])>, (&'static str, &'static str)) {
         use sha2::Digest;
         let hex = |b: &[u8]| -> &'static str {
-            Box::leak(build_core::key::to_hex(&sha2::Sha256::digest(b)).into_boxed_str())
+            Box::leak(build_base::key::to_hex(&sha2::Sha256::digest(b)).into_boxed_str())
         };
         let bytes: Vec<(&'static str, &'static [u8])> =
             vec![("bin/x64/sl.interposer.dll", &b"interposer"[..]), ("bin/x64/reflex.license.txt", &b"terms"[..])];

@@ -483,7 +483,7 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 name = "blobstore"
 version = "0.1.0"
 dependencies = [
- "build-core",
+ "build-base",
  "sha2",
  "thiserror 2.0.21",
 ]
@@ -558,6 +558,7 @@ name = "build-assets"
 version = "0.1.0"
 dependencies = [
  "ab_glyph_rasterizer",
+ "build-base",
  "build-core",
  "crc32fast",
  "flate2",
@@ -577,9 +578,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "build-base"
+version = "0.1.0"
+dependencies = [
+ "build-tools",
+ "libc",
+ "sha1_smol",
+ "sha2",
+ "thiserror 2.0.21",
+ "windows-sys 0.59.0",
+]
+
+[[package]]
 name = "build-compile"
 version = "0.1.0"
 dependencies = [
+ "build-base",
  "build-core",
  "lzma-rs",
  "serde",
@@ -594,18 +608,17 @@ dependencies = [
 name = "build-core"
 version = "0.1.0"
 dependencies = [
- "build-tools",
+ "build-base",
  "launcher-profile",
  "libc",
  "serde",
  "serde_json",
- "sha1_smol",
- "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
  "tracing",
  "tracing-subscriber",
  "windows",
  "windows-sys 0.59.0",
+ "wire",
 ]
 
 [[package]]
@@ -614,6 +627,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "build-assets",
+ "build-base",
  "build-compile",
  "build-core",
  "build-tools",
@@ -641,6 +655,7 @@ dependencies = [
  "toml 1.2.2+spec-1.1.0",
  "tracing",
  "windows-sys 0.59.0",
+ "wire",
  "zip",
 ]
 
@@ -1130,6 +1145,7 @@ name = "crash"
 version = "0.1.0"
 dependencies = [
  "api",
+ "build-base",
  "build-core",
  "crc32fast",
  "flate2",
@@ -2024,7 +2040,7 @@ name = "game-files"
 version = "0.1.0"
 dependencies = [
  "a64",
- "build-core",
+ "build-base",
  "code-mods",
  "crc",
  "host-sys",
@@ -2908,7 +2924,7 @@ dependencies = [
 name = "image"
 version = "0.1.0"
 dependencies = [
- "build-core",
+ "build-base",
  "game-files",
  "host-sys",
  "serde",
@@ -3198,6 +3214,7 @@ name = "lift"
 version = "0.1.0"
 dependencies = [
  "a64",
+ "build-base",
  "build-core",
  "cfg",
  "edits",
@@ -3286,6 +3303,7 @@ dependencies = [
  "a64",
  "api",
  "build-assets",
+ "build-base",
  "build-compile",
  "build-core",
  "build-driver",
@@ -3314,6 +3332,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ui",
+ "wire",
 ]
 
 [[package]]
@@ -3322,6 +3341,7 @@ version = "0.1.0"
 dependencies = [
  "api",
  "binds",
+ "build-base",
  "build-core",
  "build-driver",
  "cloth",
@@ -3357,12 +3377,14 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
  "wide-size",
+ "wire",
 ]
 
 [[package]]
 name = "longshot-packager"
 version = "0.1.0"
 dependencies = [
+ "build-base",
  "build-compile",
  "build-core",
  "build-driver",
@@ -3570,7 +3592,7 @@ name = "mod-store"
 version = "0.1.0"
 dependencies = [
  "blobstore",
- "build-core",
+ "build-base",
  "content",
  "host-sys",
  "mods-stamp",
@@ -3596,6 +3618,7 @@ dependencies = [
  "base64 0.23.1",
  "binds",
  "build-assets",
+ "build-base",
  "build-core",
  "cfg",
  "code-mods",
@@ -5502,12 +5525,12 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 name = "release"
 version = "0.1.0"
 dependencies = [
+ "build-base",
  "build-core",
  "p256",
  "regex",
  "ruzstd 0.8.3",
  "serde_json",
- "sha2",
 ]
 
 [[package]]
@@ -6747,7 +6770,6 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -6770,7 +6792,6 @@ dependencies = [
  "game-sites",
  "guest",
  "host-sys",
- "thiserror 2.0.21",
  "wide-size",
 ]
 
@@ -8137,6 +8158,10 @@ checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
 ]
+
+[[package]]
+name = "wire"
+version = "0.1.0"
 
 [[package]]
 name = "write-fonts"

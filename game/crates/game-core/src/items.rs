@@ -29,7 +29,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::cell::RefCell;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, OnceLock};
 
 use game_sites::chain::{self, Handler};
 use game_sites::{MainCell, MainThread, SiteCx, SiteId};
@@ -40,6 +40,7 @@ use crate::flags::{self, FlagKind, GameData};
 use crate::layout::flags as flag_layout;
 use crate::layout::items as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 use crate::rewards::guest_text;
 
@@ -114,12 +115,6 @@ impl Reason {
     pub fn index(self) -> usize {
         self as usize
     }
-}
-
-/// The reason of the game's reason number (`game_item_reason_of`).
-#[must_use]
-pub fn reason_of(game: u32) -> Reason {
-    Reason::of_game(game)
 }
 
 /// The game's number of a reason (`game_item_reason_value`).
@@ -473,7 +468,7 @@ pub fn observation() -> u64 {
 }
 
 fn record(g: Grant, epoch: u32) {
-    let mut r = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut r = lock(&RECORDED);
     if epoch & 1 == 0 || WATCH_EPOCH.load(Ordering::Acquire) != epoch {
         return;
     }
@@ -999,7 +994,7 @@ pub fn watch(main: &MainThread, on: bool) {
         p.armed = false;
         p.load_unread = false;
         p.buf = Vec::new();
-        let mut recorded = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut recorded = lock(&RECORDED);
         recorded.grants.clear();
         recorded.dropped = 0;
     }
@@ -1178,7 +1173,7 @@ fn poll_report(main: &MainThread, songs: &Songs) -> Report {
     out.reloaded = reloaded.then_some(certain);
 
     // the adds, in their order
-    let mut rec = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut rec = lock(&RECORDED);
     out.grants = core::mem::take(&mut rec.grants);
     out.lost = core::mem::take(&mut rec.dropped);
     out
@@ -1547,7 +1542,7 @@ fn cut_recorded(tag: u32, item: &str, count: i32) {
     if tag == 0 {
         return;
     }
-    let mut r = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut r = lock(&RECORDED);
     for g in r.grants.iter_mut().filter(|g| g.tag == tag && g.item == item) {
         g.count = g.count.min(count);
     }
@@ -1805,7 +1800,7 @@ pub(crate) mod tests {
     /// pass's baseline is told, for the tracker to read its places again.
     #[test]
     fn a_watch_turned_on_again_tells_its_new_baseline() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const HOLDER: u64 = 0x8e00_0000;
         const MGR: u64 = 0x8e10_0000;
         const ENTRIES: u64 = 0x8e20_0000;
@@ -1940,7 +1935,7 @@ pub(crate) mod tests {
     /// made up.
     #[test]
     fn a_chest_opened_is_a_check_and_one_a_load_gives_is_not() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
         const CHEST_C: u64 = 0x1357_9bdf_0246_8ace;
@@ -1993,7 +1988,7 @@ pub(crate) mod tests {
     /// again. Only a load (a save's, a map's) takes the values as they are. The ids are made up.
     #[test]
     fn a_chest_opened_while_link_reads_stopped_is_told_when_he_plays() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         let save = FakeSave::new(&[CHEST_A], &[chest(CHEST_A)], 16);
         let main = MainThread::for_tests();
@@ -2013,7 +2008,7 @@ pub(crate) mod tests {
     /// that come are still the load's: a reset, no check. The ids are made up.
     #[test]
     fn a_chest_opened_before_the_watchs_first_poll_is_told() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
         const HEART: u64 = 0x2468_ace0_1357_9bdf;
@@ -2042,7 +2037,7 @@ pub(crate) mod tests {
     /// open is not an opening); a chest the game resets by itself back to 0 is only noted. The ids are made up.
     #[test]
     fn a_lasting_chest_back_to_0_is_a_load_a_reset_and_no_check() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
         const AGAIN: u64 = 0x1357_9bdf_0246_8ace;
@@ -2075,7 +2070,7 @@ pub(crate) mod tests {
     /// chest) is no check. The ids are made up.
     #[test]
     fn a_load_seen_while_the_places_are_not_read_is_told_once_they_are() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
         const HEART: u64 = 0x2468_ace0_1357_9bdf;
@@ -2112,7 +2107,7 @@ pub(crate) mod tests {
                 self.0.push((check.id, check.resets));
             }
         }
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const AGAIN: u64 = 0x1357_9bdf_0246_8ace;
         let save = FakeSave::new(&[CHEST_A, AGAIN], &[chest(CHEST_A), chest(AGAIN)], 16);
@@ -2143,7 +2138,7 @@ pub(crate) mod tests {
     /// play keeps each chest's last value, so a chest opened in that frame is still told. The ids are made up.
     #[test]
     fn the_chests_list_follows_a_rewritten_container_and_a_grown_table() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_C: u64 = 0x1357_9bdf_0246_8ace;
         const CHEST_D: u64 = 0x5a5a_0f0f_3c3c_9696;
@@ -2173,7 +2168,7 @@ pub(crate) mod tests {
     /// chests it has open are told by another reset once they are read. The ids are made up.
     #[test]
     fn a_chest_opened_while_the_bool_table_is_not_read_is_told_once_it_is() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const CHEST_B: u64 = 0xf7e6_d5c4_b3a2_9180;
         let save = FakeSave::new(&[CHEST_A, CHEST_B], &[chest(CHEST_A), chest(CHEST_B)], 16);
@@ -2207,7 +2202,7 @@ pub(crate) mod tests {
     /// past it, no check is told, only the reset (as `checksReset` says). The ids are made up.
     #[test]
     fn the_bulk_limit_holds_for_the_chests_and_the_container_together() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         let max = layout::SCAN_MAX as usize;
         let chests: Vec<u64> = (0..=max as u64).map(|i| 0x7000_0000_0000_0000 + i).collect();
         let others: Vec<u64> = (0..max as u64).map(|i| 0x6000_0000_0000_0000 + i).collect();
@@ -2248,7 +2243,7 @@ pub(crate) mod tests {
                 self.0.push((check.id, check.resets));
             }
         }
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         const CHEST_A: u64 = 0x0a1b_2c3d_4e5f_6071;
         const SHOP_A: u64 = 0x1234_5678_9abc_def0;
         const SHOP_B: u64 = 0x0fed_cba9_8765_4321;
@@ -2413,7 +2408,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_give_or_take_inside_the_pouchs_own_add_is_not_now() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         // (Q5: a mod's listener of items.pouchAdd calling items.remove or items.give: the game's add would run inside
         // itself and the outer add's tag be lost; it is refused before the game is called)
         let main = MainThread::for_tests();
@@ -2431,7 +2426,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_add_is_matched_to_its_return_on_its_thread() {
-        let _one = WATCHING.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock(&WATCHING);
         let mut raw = guest::Ctx::zeroed();
         let mut g = GuestCtx::new(&mut raw);
         ADDS.with_borrow_mut(|a| (a.tag, a.giving) = (7, true));

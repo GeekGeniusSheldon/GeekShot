@@ -270,7 +270,7 @@ impl Got {
 fn own_copy(kept: &Path, scratch: &Path) -> Result<PathBuf, OpError> {
     let fail = |e: std::io::Error| OpError::new("failed", format!("{}: {e}", kept.display()));
     std::fs::create_dir_all(scratch).map_err(fail)?;
-    let own = build_core::fsx::temporary(&scratch.join("kept"));
+    let own = build_base::fsx::temporary(&scratch.join("kept"));
     if std::fs::hard_link(kept, &own).is_err() {
         std::fs::copy(kept, &own).map_err(fail)?;
     }
@@ -306,7 +306,7 @@ fn fetch(
             // (kept as a second link to this op's download: its own stays this op's)
             let kept = kept.filter(|k| {
                 keep && got.size == file.size && std::fs::create_dir_all(kept_dir(env)).is_ok() && {
-                    let tmp = build_core::fsx::temporary(k);
+                    let tmp = build_base::fsx::temporary(k);
                     let linked = std::fs::hard_link(&got.path, &tmp).is_ok() || std::fs::copy(&got.path, &tmp).is_ok();
                     linked && std::fs::rename(&tmp, k).is_ok()
                 }
@@ -609,7 +609,7 @@ pub(crate) fn pinned_files(
         (_, None) => unreachable!("a Longshot mod is read"),
     }
     // (only the mod's folder kept until it is copied: the file's unpacked files go now)
-    let _ = build_core::fsx::remove_tree(&scratch.path().join("unpacked"));
+    let _ = build_base::fsx::remove_tree(&scratch.path().join("unpacked"));
     Ok(Pinned { dir, _scratch: scratch })
 }
 

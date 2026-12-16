@@ -1,6 +1,6 @@
 //! Lifts kept for other work folders: `<store>/<key>/` holds a gen/ folder's files, hard-linked (or copied where links
 //! cannot be made), and `complete` last, so a lift that stopped half way is never taken. The lift writes every file
-//! by a rename ([`build_core::fsx::write_atomic`]), so a link shared with the store is never changed in place.
+//! by a rename ([`build_base::fsx::write_atomic`]), so a link shared with the store is never changed in place.
 //!
 //! The store marks each lift's last use (`complete`'s time, made new when a lift is taken); the builder's cache budget
 //! (build_driver::storage) lets the least recently used go ([`listed`], [`let_go`]) with the rest of the cache, never
@@ -13,7 +13,7 @@
 //! writing one) goes at the next save. A build holds `<store>/<key>.use` (shared) for the lift it takes or makes, from
 //! its key on, so another build's prune between its look and its take leaves it.
 
-use build_core::{IoContext, Result, fsx};
+use build_base::{IoContext, Result, fsx};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -89,8 +89,9 @@ pub fn restore(store: &Path, key: &str, gen_dir: &Path) -> Result<bool> {
     for rel in last.iter().filter(|r| files.contains(*r)) {
         fsx::link_or_copy(&dir.join(rel), &gen_dir.join(rel))?;
     }
-    // (touched: kept by last use)
-    fsx::write_atomic(&dir.join(COMPLETE), key.as_bytes())?;
+    // (touched: kept by last use. The lift is in gen/ whole by now: a mark that cannot be written only leaves it older
+    // in the store)
+    let _ = fsx::write_atomic(&dir.join(COMPLETE), key.as_bytes());
     Ok(true)
 }
 
@@ -113,7 +114,8 @@ pub fn save(store: &Path, key: &str, gen_dir: &Path) -> Result<()> {
     fsx::link_tree(gen_dir, &part)?;
     fsx::write_atomic(&part.join(COMPLETE), key.as_bytes())?;
     fsx::remove_tree(&dir)?;
-    std::fs::rename(&part, &dir).at(&dir)?;
+    // (a save cut here leaves the .part alone, which restore never reads and the next save removes)
+    fsx::rename(&part, &dir).at(&dir)?;
     Ok(())
 }
 
@@ -271,6 +273,30 @@ mod tests {
         assert!(restore(&store, "k1", &gen_dir).unwrap());
         assert_eq!(std::fs::read(gen_dir.join(super::super::KEY_FILE)).unwrap(), b"k1\n");
         assert_eq!(std::fs::read(gen_dir.join("rt").join("a64.h")).unwrap(), b"#define A64_MODULE_ABI 3\n");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A restore whose mark of use cannot be written (here its lift's folder read only) has given the lift all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_cannot_mark_its_use_still_gives_the_lift() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = scratch("no-mark");
+        let (store, gen_dir) = (d.join("store"), d.join("gen"));
+        std::fs::create_dir_all(&gen_dir).unwrap();
+        std::fs::write(gen_dir.join("lifted_0.ll"), b"a").unwrap();
+        save(&store, "k1", &gen_dir).unwrap();
+        std::fs::remove_file(gen_dir.join("lifted_0.ll")).unwrap();
+        let mode = |m| std::fs::set_permissions(store.join("k1"), std::fs::Permissions::from_mode(m)).unwrap();
+        mode(0o555);
+        // (root writes there whatever its mode: nothing to see then)
+        let refused = fsx::write_atomic(&store.join("k1").join("probe"), b"x").is_err();
+        let given = restore(&store, "k1", &gen_dir);
+        mode(0o755);
+        if refused {
+            assert!(given.unwrap());
+        }
+        assert_eq!(std::fs::read(gen_dir.join("lifted_0.ll")).unwrap(), b"a");
         let _ = std::fs::remove_dir_all(&d);
     }
 

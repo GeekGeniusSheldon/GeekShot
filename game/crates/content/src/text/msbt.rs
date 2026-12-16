@@ -108,32 +108,6 @@ pub enum MsbtError {
     TooLarge,
 }
 
-impl MsbtError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            MsbtError::NotMsbt => "msbt.not_msbt",
-            MsbtError::BigEndian => "msbt.big_endian",
-            MsbtError::Encoding => "msbt.encoding",
-            MsbtError::SectionPastEnd => "msbt.section_past_end",
-            MsbtError::NoTexts => "msbt.no_texts",
-            MsbtError::TextsTable => "msbt.texts_table",
-            MsbtError::TextOutside => "msbt.text_outside",
-            MsbtError::LabelsCut => "msbt.labels_cut",
-            MsbtError::LabelsTable => "msbt.labels_table",
-            MsbtError::TooManyLabels => "msbt.too_many_labels",
-            MsbtError::LabelOutside => "msbt.label_outside",
-            MsbtError::LabelIndex => "msbt.label_index",
-            MsbtError::LabelNul => "msbt.label_nul",
-            MsbtError::Full => "msbt.full",
-            MsbtError::Tag(e) => e.code(),
-            MsbtError::Other => "msbt.other",
-            MsbtError::TooLarge => "msbt.too_large",
-        }
-    }
-}
-
 /// The hash slot of a label (LBL1's rule).
 #[must_use]
 pub fn slot(label: &[u8], slots: u32) -> u32 {
@@ -427,7 +401,7 @@ mod tests {
     #[test]
     fn a_wrong_tag_fails_the_set() {
         let mut m = Msbt::new(Encoding::Utf16);
-        assert_eq!(m.set("L", "{bold}", Tags::game()).unwrap_err().code(), "text.tag_unknown");
+        assert!(matches!(m.set("L", "{bold}", Tags::game()), Err(MsbtError::Tag(TagError::Unknown { .. }))));
         assert!(m.entries.is_empty());
     }
 }

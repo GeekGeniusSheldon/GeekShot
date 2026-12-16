@@ -336,7 +336,7 @@ impl Disk for Overlay {
     }
 }
 
-/// The system's files, a whole-file write made on the disk itself (`build_core::fsx::write_atomic`): the tools run on
+/// The system's files, a whole-file write made on the disk itself (`build_base::fsx::write_atomic`): the tools run on
 /// the stand-in host (`host-sys`'s `fake`), whose own whole-file write keeps the bytes in memory.
 pub(crate) struct FileDisk(pub(crate) Arc<dyn Disk>);
 
@@ -363,7 +363,7 @@ impl Disk for FileDisk {
         self.0.pin_source(path)
     }
     fn write_atomic(&self, path: &Path, data: &[u8]) -> bool {
-        build_core::fsx::write_atomic(path, data).is_ok()
+        build_base::fsx::write_atomic(path, data).is_ok()
     }
     fn write_in_place(&self, path: &Path, data: &[u8]) -> bool {
         self.0.write_in_place(path, data)

@@ -66,6 +66,10 @@ pub enum Decoded {
 pub trait Game {
     /// Every `.bntx.zs` file of the game's own RomFS (no mod's), its path there and its stored size, in path order.
     fn texture_files(&self) -> Vec<(String, u64)>;
+    /// The game's build: a game update changes it, whatever sizes its files keep. Empty by default (one game only).
+    fn build(&self) -> String {
+        String::new()
+    }
     /// The first `want` bytes of a game's own `.bntx.zs`, decompressed (fewer when it is shorter), and the size it
     /// decompresses to (0 when its frame does not say).
     fn head(&self, rel: &str, want: usize) -> Option<(Vec<u8>, u64)>;
@@ -164,7 +168,7 @@ fn is_dir(disk: &dyn Disk, p: &Path) -> bool {
 fn read_index(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, log: &mut Log) -> Option<Index> {
     let path = cache_dir.join(INDEX_NAME);
     let files = game.texture_files();
-    let key = rules::index_key(&files);
+    let key = rules::index_key(&game.build(), &files);
     let old = disk.read(&path, 256 << 20).ok();
     if let Some(ix) = old.as_deref().map(String::from_utf8_lossy).and_then(|t| Index::parse(&t, &key)) {
         return Some(ix);
@@ -368,9 +372,15 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack]) 
         }
     }
     // (each picked texture's numbers, from the file the game is served for it: a file at a time)
+    // (kept for one build of the game: the game's own files have no time, and an update may keep their sizes)
     let hashes_path = cache_dir.join(HASHES_NAME);
-    let mut known: Vec<Known> =
-        disk.read(&hashes_path, 64 << 20).map(|t| rules::known_parse(&String::from_utf8_lossy(&t))).unwrap_or_default();
+    let head = format!("# game {}\n", game.build());
+    let mut known: Vec<Known> = disk
+        .read(&hashes_path, 64 << 20)
+        .ok()
+        .filter(|t| t.starts_with(head.as_bytes()))
+        .map(|t| rules::known_parse(&String::from_utf8_lossy(&t)))
+        .unwrap_or_default();
     let read_count = known.len();
     let mut used = vec![false; known.len()];
     let lookup: HashMap<(String, String), usize> =
@@ -438,7 +448,8 @@ pub fn start(disk: &dyn Disk, game: &dyn Game, cache_dir: &Path, mods: &[Pack]) 
     // (what was worked out, kept for the next start: this run's alone)
     if known.len() > read_count || used.iter().any(|u| !u) {
         let keep: Vec<Known> = known.into_iter().zip(used).filter_map(|(k, u)| u.then_some(k)).collect();
-        let _ = disk.make_dirs(cache_dir) && disk.write_atomic(&hashes_path, rules::known_text(&keep).as_bytes());
+        let _ = disk.make_dirs(cache_dir)
+            && disk.write_atomic(&hashes_path, format!("{head}{}", rules::known_text(&keep)).as_bytes());
     }
     log.info(format!(
         "texture packs: {} textures replaced ({from_cache} known from the last start)",

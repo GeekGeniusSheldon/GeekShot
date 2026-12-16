@@ -26,7 +26,7 @@ pub(super) fn copy_from(user: &Path, profile: &Path, stage: &Path, ids: impl Ite
                 Err(e) => return Err(Error::Failed(format!("{path}: {e}"))),
             };
             let dest = stage.join("modstore").join(to).join(&name);
-            build_core::fsx::write_atomic(&dest, &bytes).map_err(|e| Error::Failed(e.to_string()))?;
+            build_base::fsx::write_atomic(&dest, &bytes).map_err(|e| Error::Failed(e.to_string()))?;
         }
     }
     Ok(())

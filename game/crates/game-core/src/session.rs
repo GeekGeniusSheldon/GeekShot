@@ -290,15 +290,7 @@ pub(crate) fn on_event_skip(cx: &mut SiteCx<'_, '_>) -> i32 {
 /// Whether `HOS_GAME_TRACE_SAVES` is on: each save request logged, read once.
 fn trace_saves() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| host_sys::paths::switch("HOS_GAME_TRACE_SAVES").is_some_and(|v| switch_on(&v)))
-}
-
-/// A switch's value read as the switches' one rule (`env_on`): "", "0", "false", "off" or "no" (any case, spaces
-/// around it not counted) is off; anything else on.
-#[must_use]
-pub fn switch_on(value: &str) -> bool {
-    let v = value.trim_matches([' ', '\t']).to_ascii_lowercase();
-    !matches!(v.as_str(), "" | "0" | "false" | "off" | "no")
+    *ON.get_or_init(|| host_sys::paths::switch_on("HOS_GAME_TRACE_SAVES"))
 }
 
 /// Whether a save request is the Transition autosave's, which the setting may drop: asked through the save manager's
@@ -430,16 +422,6 @@ mod tests {
         assert!(!transition_autosave(), "Autosave: Off");
         apply(with(1), with(1));
         assert!(transition_autosave());
-    }
-
-    #[test]
-    fn switches_read_as_env_on() {
-        for off in ["", "0", " off ", "FALSE", "No"] {
-            assert!(!switch_on(off), "{off:?}");
-        }
-        for on in ["1", "yes", "anything"] {
-            assert!(switch_on(on), "{on:?}");
-        }
     }
 
     #[test]

@@ -653,7 +653,7 @@ pub fn read_package_file(
             continue;
         }
         let name = a.name(i).unwrap_or_default().to_owned();
-        if !build_core::fsx::relative_ok(&name) {
+        if !build_base::fsx::relative_ok(&name) {
             return Err(bad(&format!("an entry named {name}")));
         }
         entries.push((name, i));
@@ -751,7 +751,7 @@ impl Place {
     /// A scratch folder for a fetch.
     #[must_use]
     pub fn scratch(&self) -> PathBuf {
-        build_core::fsx::temporary(&self.root.join("tmp").join("fetch"))
+        build_base::fsx::temporary(&self.root.join("tmp").join("fetch"))
     }
 
     fn defaults_file(&self) -> PathBuf {
@@ -856,7 +856,7 @@ impl Place {
     pub fn write(&self, f: &SourcesFile) -> Result<(), OpError> {
         let mut text = serde_json::to_vec_pretty(f).map_err(|e| OpError::new("failed", e.to_string()))?;
         text.push(b'\n');
-        build_core::fsx::write_atomic(&self.file(), &text).map_err(|e| OpError::new("failed", e.to_string()))?;
+        build_base::fsx::write_atomic(&self.file(), &text).map_err(|e| OpError::new("failed", e.to_string()))?;
         // (as recorded, a former URL kept: a builder from before the move, run again, still finds the repo added, and
         // a removed one stays removed for it too)
         // (and every default repo by its URL now as well, written out, not only through a former one)
@@ -873,7 +873,7 @@ impl Place {
         let mut text = serde_json::to_vec_pretty(&DefaultsFile { v: 1, added })
             .map_err(|e| OpError::new("failed", e.to_string()))?;
         text.push(b'\n');
-        build_core::fsx::write_atomic(&self.defaults_file(), &text).map_err(|e| OpError::new("failed", e.to_string()))
+        build_base::fsx::write_atomic(&self.defaults_file(), &text).map_err(|e| OpError::new("failed", e.to_string()))
     }
 
     /// A source's last listing (an empty one when it has none).
@@ -914,7 +914,7 @@ impl Place {
     /// A source's listing written.
     pub fn write_listing(&self, s: &Source, l: &Listing) -> Result<(), OpError> {
         let text = serde_json::to_vec(l).map_err(|e| OpError::new("failed", e.to_string()))?;
-        build_core::fsx::write_atomic(&self.dir_of(s).join(LISTING), &text)
+        build_base::fsx::write_atomic(&self.dir_of(s).join(LISTING), &text)
             .map_err(|e| OpError::new("failed", e.to_string()))
     }
 }
@@ -932,7 +932,7 @@ fn put_new_with(dir: &Path, bytes: &[u8], link: impl Fn(&Path, &Path) -> std::io
     if to.exists() || std::fs::create_dir_all(dir).is_err() {
         return;
     }
-    let tmp = build_core::fsx::temporary(&to);
+    let tmp = build_base::fsx::temporary(&to);
     if std::fs::write(&tmp, bytes).is_ok() {
         let _ = link(&tmp, &to);
     }

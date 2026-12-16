@@ -9,10 +9,12 @@
 //! feature report, keyboard or mouse crosses it. The game keeps host/pad_sdl.c's mapping, dead zones, motion
 //! filtering, input merge and vibration choice.
 //!
-//! The Windows pads' service: [`Request`] and [`State`] are its wire
+//! The Windows pads' service: [`State`] and the request (`wire::pads`, which the game's side shares) are its wire
 //! structures (fixed width, little-endian), [`Session`] its one session (the devices it opened, closed when the
 //! session ends), over [`Devices`]: [`Sdl`], SDL3 loaded at run time (`SDL3.dll` beside the builder, else beside the
 //! game's program; no SDL video, only gamepads, joysticks and their events), or a test's fakes.
+
+use wire::pads::{OUT_DATA_MAX, OUT_HEADER, OUT_VERSION, PADS_MAX, Request, STATE_BYTES, op};
 
 /// The tracing target of the `pads:` lines, this module's and those said elsewhere about the pads (the sandboxes'
 /// connections, the Steam Deck's sensors): written into the game's log ([`crate::report::console::PLAY`]).
@@ -29,109 +31,10 @@ pub fn greeted(available: bool) {
         );
     }
 }
-/// The most pads a snapshot holds.
-pub const PADS_MAX: usize = 8;
-/// A pad's state on the wire (the game's `builder_link::pads` state, 232 bytes).
-pub const STATE_BYTES: usize = 232;
-/// A request on the wire: the version (4), eight commands, then the motion read from a controller's HID device
-/// ([`crate::hid_imu`]): `u32` the families wanted (bit 0 the Deck, 1 the Steam Controller, 2 the DualSense; 0 none,
-/// the reader stopped), `u32` options (bit 0: a Steam Controller's sensors may be turned on), `u32` the Steam Input
-/// stand-in pad used last (`vendor << 16 | product`, 0 none).
-pub const REQUEST_BYTES: usize = 208;
-/// The request's version.
-pub const VERSION: u32 = 4;
-/// The snapshot's trailer: `u32` 1 when a controller's own sensors were read this poll ([`crate::hid_imu`]), its
-/// family, the reader's serial, the ms since its own buttons or sticks last changed (`u32::MAX` never), the device's id
-/// (the same while it stays plugged in, never 0: [`crate::hid_imu::device_id`]), the wire id of the pad SDL opened on
-/// the same node (the same controller, SDL reading it too; 0 none), then six `f32` (accelerometer, gyroscope); all 0
-/// when none was read.
-pub const MOTION_BYTES: usize = 48;
+
 /// A pad's buttons (SDL's gamepad buttons, 26) and axes (6).
 const BUTTONS: u32 = 26;
 const AXES: usize = 6;
-
-/// One pad's command on the wire: flags 1 the ordinary motors, 4 the accelerometer, 8 the gyroscope;
-/// `enabled` bit 0 the accelerometer, bit 1 the gyroscope, changed only when its flag is set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Command {
-    /// The pad's wire id (0: an empty slot).
-    pub id: u32,
-    /// What it asks.
-    pub flags: u32,
-    /// The motors' strengths, 0 to 65535.
-    pub low: u32,
-    /// As `low`.
-    pub high: u32,
-    /// For how long, at most 1000 ms.
-    pub ms: u32,
-    /// The sensors wanted on.
-    pub enabled: u32,
-}
-
-/// A poll's request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Request {
-    /// The commands, one a pad.
-    pub pads: [Command; PADS_MAX],
-    /// The motion read from a controller's HID device: the families wanted, the options, the stand-in pad's ids.
-    pub motion: crate::hid_imu::Want,
-}
-
-impl Request {
-    /// A request's bytes read and checked whole before anything is done (`broker_pad_request_valid`): `None` when
-    /// they are not one.
-    #[must_use]
-    pub fn parse(b: &[u8]) -> Option<Self> {
-        if b.len() != REQUEST_BYTES {
-            return None;
-        }
-        let u = |i: usize| u32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
-        if u(0) != VERSION
-            || u(196) & !crate::hid_imu::FAMILIES_ALL != 0
-            || u(200) & !crate::hid_imu::OPTION_TRITON_ON != 0
-        {
-            return None;
-        }
-        let mut r = Request::default();
-        for (i, c) in r.pads.iter_mut().enumerate() {
-            let at = 4 + i * 24;
-            *c = Command {
-                id: u(at),
-                flags: u(at + 4),
-                low: u(at + 8),
-                high: u(at + 12),
-                ms: u(at + 16),
-                enabled: u(at + 20),
-            };
-            if c.flags & !13 != 0
-                || c.enabled > 3
-                || (c.flags != 0 && c.id == 0)
-                || c.low > 65535
-                || c.high > 65535
-                || c.ms > 1000
-            {
-                return None;
-            }
-        }
-        r.motion = crate::hid_imu::Want { families: u(196), options: u(200), prefer: u(204) };
-        Some(r)
-    }
-
-    /// Its bytes (the game's side's form; for tests).
-    #[must_use]
-    pub fn put(&self) -> Vec<u8> {
-        let mut out = VERSION.to_le_bytes().to_vec();
-        for c in &self.pads {
-            for v in [c.id, c.flags, c.low, c.high, c.ms, c.enabled] {
-                out.extend_from_slice(&v.to_le_bytes());
-            }
-        }
-        for v in [self.motion.families, self.motion.options, self.motion.prefer] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        out
-    }
-}
 
 /// One pad's state.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -221,7 +124,7 @@ fn cut(s: &str, max: usize) -> &str {
 }
 
 /// A snapshot's bytes, the reply's data: the count, then the pads (its populated slots alone), then the motion read
-/// from a controller's HID device ([`MOTION_BYTES`]).
+/// from a controller's HID device ([`wire::pads::MOTION_BYTES`]).
 #[must_use]
 pub fn snapshot(pads: &[State], motion: Option<crate::hid_imu::Motion>) -> Vec<u8> {
     let n = pads.len().min(PADS_MAX);
@@ -237,38 +140,6 @@ pub fn snapshot(pads: &[State], motion: Option<crate::hid_imu::Motion>) -> Vec<u
         out.extend_from_slice(&v.to_le_bytes());
     }
     out
-}
-
-/// A pad output's header: `u32` [`OUT_VERSION`], the pad's wire id, the op ([`op`]), three arguments; its data
-/// follows, at most [`OUT_DATA_MAX`] bytes.
-pub const OUT_HEADER: usize = 24;
-/// The pad output's version.
-pub const OUT_VERSION: u32 = 1;
-/// The most bytes of an output's data: a DualSense's HD Haptics report over Bluetooth (0x36).
-pub const OUT_DATA_MAX: usize = 398;
-
-/// A pad output's ops.
-pub mod op {
-    /// SDL's effect call (`SDL_SendGamepadEffect`): a Switch pad's rumble packet (10 bytes, report 0x10) or a
-    /// DualSense's effects block (47 bytes), or a Switch 2 Pro's HD Rumble 2 report (0x02, 64 bytes; the builder's own
-    /// pad, crate::switch2). The result `OK` when SDL took it, `FAILED` when its driver refused.
-    pub const EFFECT: u32 = 1;
-    /// An Xbox One or Series pad's trigger motors: the left's and right's strengths (0 to 65535) and for how long (at
-    /// most 1000 ms). `OK` or `FAILED`.
-    pub const TRIGGERS: u32 = 2;
-    /// One output report written to the pad's HID device on the builder's own handle, off the connection's thread: a
-    /// DualSense's Bluetooth haptics (0x32, 142 bytes; 0x36, 398) or a Steam Controller (2026)'s grips (0x88, 64
-    /// bytes; its mode, 0x86, 4); a Switch Pro Controller's rumble (0x10, 49 or 64 bytes), `BUSY` too while its last
-    /// write is under way, so none waits behind another. `OK` with `u32`: how many of the pad's writes in a row have
-    /// failed so far; `BUSY`
-    /// when the builder's queue is full.
-    pub const HID_WRITE: u32 = 3;
-    /// The pad's HID handle closed (the next write opens it again). `OK`.
-    pub const HID_CLOSE: u32 = 4;
-    /// A DualSense's headphone jack, from its newest input report: `OK` with `i32` 1 in, 0 out, -1 not known.
-    pub const HEADPHONES: u32 = 5;
-    /// A DualSense's device container (Windows): `OK` with its 16 bytes, `FAILED` when there is none.
-    pub const CONTAINER: u32 = 6;
 }
 
 /// SDL3's gamepad types the outputs are for.
@@ -822,7 +693,7 @@ pub fn shared(fallback: Option<&std::path::Path>, switches: impl FnOnce() -> Vec
 }
 
 /// A pad output's message type ([`Out`]).
-pub const T_PAD_OUT: u16 = crate::frame::PAD_OUT;
+pub const T_PAD_OUT: u16 = wire::frame::PAD_OUT;
 
 /// One pads connection served until its peer goes (Linux's, a `SOCK_SEQPACKET` socket: one message a read and a
 /// write): its first message the pads' greeting (`HELLO` with `PADS`), every one after a `PADS` request, a pad
@@ -839,7 +710,7 @@ pub fn serve_connection_with<C: std::io::Read + std::io::Write, D: Devices>(
     asker: &mut crate::switch2::Asker,
 ) {
     use crate::files_rules::result;
-    use crate::frame;
+    use wire::frame;
     const HELLO: u16 = 1;
     const T_PADS: u16 = 12;
     let mut buf = vec![0u8; frame::RECV_CAP];
@@ -1719,6 +1590,75 @@ mod sdl {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use wire::pads::{Command, MOTION_BYTES, REQUEST_BYTES};
+
+    /// A request's bytes, as the game's side sends them.
+    trait Bytes {
+        fn bytes(&self) -> Vec<u8>;
+    }
+
+    impl Bytes for Request {
+        fn bytes(&self) -> Vec<u8> {
+            let mut b = vec![0; REQUEST_BYTES];
+            self.put(&mut b);
+            b
+        }
+    }
+
+    /// `parts`' hex digits as bytes (the wire's pinned bytes, written in rows).
+    fn unhex(parts: &[&str]) -> Vec<u8> {
+        let s: String = parts.concat();
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A request's bytes, as the game's side (game/crates/longshot-game/src/builder_link/pads.rs) pins them too.
+    const REQUEST_WIRE: &[&str] = &[
+        "040000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
+        "030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "0000000007000000010000000512de28",
+    ];
+
+    /// A snapshot of one pad and no motion, as the game's side pins it too.
+    const SNAPSHOT_WIRE: &[&str] = &[
+        "01000000010000000500000001000000feffffff03000000fcffffff05000000faffffff060000004c050000e60c0000",
+        "010000000200000001000000030000000100000003000000000000000000003f000080bf000000400000803e00000000",
+        "000000bf4475616c53656e73650000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    ];
+
+    /// The bytes of a request and of a snapshot, pinned: both sides of the wire hold the same.
+    #[test]
+    fn the_wire_s_bytes_are_pinned() {
+        let mut r = Request::default();
+        r.pads[0] = Command { id: 3, flags: 1, low: 1000, high: 2000, ms: 50, enabled: 0 };
+        r.pads[1] = Command { id: 9, flags: 12, low: 0, high: 0, ms: 0, enabled: 3 };
+        r.motion = crate::hid_imu::Want { families: 7, options: 1, prefer: 0x28de_1205 };
+        assert_eq!(r.bytes(), unhex(REQUEST_WIRE));
+        assert_eq!(Request::parse(&unhex(REQUEST_WIRE)), Some(r));
+        let pad = State {
+            id: 1,
+            buttons: 5,
+            axes: [1, -2, 3, -4, 5, -6],
+            ty: 6,
+            vendor: 0x54c,
+            product: 0xce6,
+            wireless: 1,
+            steam: 0x1_0000_0002,
+            sensors: 3,
+            valid: 1,
+            enabled: 3,
+            virtual_pad: false,
+            motion: [0.5, -1.0, 2.0, 0.25, 0.0, -0.5],
+            name: "DualSense".into(),
+            battery: 51,
+            touch: 0,
+        };
+        assert_eq!(snapshot(&[pad], None), unhex(SNAPSHOT_WIRE));
+    }
 
     /// The tests that hold the one session, one at a time.
     fn serial() -> std::sync::MutexGuard<'static, ()> {
@@ -1873,14 +1813,14 @@ mod tests {
 
     #[test]
     fn the_wire_sizes_are_the_c_structures() {
-        assert_eq!(Request::default().put().len(), REQUEST_BYTES);
+        assert_eq!(Request::default().bytes().len(), REQUEST_BYTES);
         assert_eq!(snapshot(&[State::default()], None).len(), 4 + STATE_BYTES + MOTION_BYTES);
         assert_eq!(snapshot(&[], None).len(), 4 + MOTION_BYTES);
     }
 
     #[test]
     fn a_request_is_refused_whole_before_any_device_is_touched() {
-        let ok = Request::default().put();
+        let ok = Request::default().bytes();
         assert!(Request::parse(&ok).is_some());
         assert!(Request::parse(&ok[..REQUEST_BYTES - 1]).is_none());
         let mut v2 = ok.clone();
@@ -1897,8 +1837,8 @@ mod tests {
             motion: crate::hid_imu::Want { families: 7, options: 1, prefer: 0xffff_ffff },
             ..Request::default()
         };
-        assert_eq!(Request::parse(&r.put()), Some(r), "every family, the option, any stand-in");
-        assert_eq!(&r.put()[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
+        assert_eq!(Request::parse(&r.bytes()), Some(r), "every family, the option, any stand-in");
+        assert_eq!(&r.bytes()[196..], &[7, 0, 0, 0, 1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff]);
         for bad in [
             Command { id: 1, flags: 2, ..Command::default() },
             Command { id: 0, flags: 1, ..Command::default() },
@@ -1908,7 +1848,7 @@ mod tests {
         ] {
             let mut r = Request::default();
             r.pads[7] = bad;
-            assert!(Request::parse(&r.put()).is_none(), "{bad:?}");
+            assert!(Request::parse(&r.bytes()).is_none(), "{bad:?}");
         }
         let fake = Fake::default();
         fake.present.borrow_mut().push(0);
@@ -1923,7 +1863,7 @@ mod tests {
         let fake = Fake::default();
         *fake.enable_ok.borrow_mut() = true;
         fake.present.borrow_mut().extend([0, 1]);
-        let req = Request::default().put();
+        let req = Request::default().bytes();
         {
             let mut s = Session::new(&fake);
             let (r, b) = s.serve(&req, 1);
@@ -1945,7 +1885,7 @@ mod tests {
             let mut r = Request::default();
             r.pads[0] = Command { id: 1, flags: 1 | 4, low: 123, high: 456, ms: 1000, enabled: 1 };
             r.pads[1] = Command { id: 2, flags: 8, enabled: 2, ..Command::default() };
-            let (_, b) = s.serve(&r.put(), 2);
+            let (_, b) = s.serve(&r.bytes(), 2);
             assert_eq!(*fake.rumbles.borrow(), [(123, 456, 1000)]);
             let a = pad_at(&b, 0);
             assert_eq!((u(a, 56), u(a, 60), u(a, 64)), (3, 1, 1), "sensors, valid, enabled");
@@ -1974,7 +1914,7 @@ mod tests {
         {
             let mut s = Session::new(&fake);
             let r = Request { motion: want, ..Request::default() };
-            let (code, b) = s.serve(&r.put(), 1);
+            let (code, b) = s.serve(&r.bytes(), 1);
             assert_eq!((code, count(&b), b.len()), (OK, 0, 4 + MOTION_BYTES));
             assert_eq!(
                 (u(&b, 4), u(&b, 8), u(&b, 12), u(&b, 16), u(&b, 20), u(&b, 24)),
@@ -1983,7 +1923,7 @@ mod tests {
             );
             assert_eq!(f32::from_le_bytes(b[28..32].try_into().unwrap()), 1.0);
             assert_eq!(f32::from_le_bytes(b[48..52].try_into().unwrap()), 6.0);
-            let (_, b) = s.serve(&Request::default().put(), 2);
+            let (_, b) = s.serve(&Request::default().bytes(), 2);
             assert_eq!(&b[4..], &[0u8; MOTION_BYTES][..], "not asked: none, all 0");
         }
         let none = crate::hid_imu::Want::default();
@@ -2000,11 +1940,11 @@ mod tests {
         let mut s = Session::new(&fake);
         let r = Request { motion: want, ..Request::default() };
         *fake.present.borrow_mut() = vec![4];
-        let (_, b) = s.serve(&r.put(), 1);
+        let (_, b) = s.serve(&r.bytes(), 1);
         let at = 4 + count(&b) as usize * STATE_BYTES;
         assert_eq!((count(&b), u(&b, at), u(&b, at + 20)), (1, 1, 0), "a pad on another node: none");
         *fake.present.borrow_mut() = vec![4, 3];
-        let (_, b) = s.serve(&r.put(), 2000);
+        let (_, b) = s.serve(&r.bytes(), 2000);
         let at = 4 + count(&b) as usize * STATE_BYTES;
         assert_eq!((count(&b), u(&b, at + 20)), (2, 4), "the pad on its node: SDL's 3, wire id 4");
     }
@@ -2130,7 +2070,7 @@ mod tests {
         {
             let mut s = Session::new(&fake);
             assert_eq!(ask(&mut s, out(pro, op::EFFECT, &report(0x10, 10))).0, FAILED, "before the first poll");
-            s.serve(&Request::default().put(), 1);
+            s.serve(&Request::default().bytes(), 1);
             assert_eq!(ask(&mut s, out(9, op::HEADPHONES, &[])).0, FAILED, "a pad it does not hold");
             assert_eq!(s.out(&[1, 0, 0]).0, FRAME);
             // (refused before any device is touched)
@@ -2172,7 +2112,7 @@ mod tests {
             fake.outs.borrow_mut().clear();
             // a pad unplugged: its handle and its jack's reader let go before the pad
             fake.present.borrow_mut().retain(|&i| i != 1);
-            s.serve(&Request::default().put(), 2);
+            s.serve(&Request::default().bytes(), 2);
             assert_eq!(
                 fake.outs.borrow().iter().map(|(p, w, _)| (*p, *w)).collect::<Vec<_>>(),
                 [(101, "hid close"), (101, "jack close")]
@@ -2194,7 +2134,7 @@ mod tests {
             (1, Kind { ty: 6, vendor: 0x054c, product: 0x0ce6 }),
         ]);
         let mut s = Session::new(&fake);
-        s.serve(&Request::default().put(), 1);
+        s.serve(&Request::default().bytes(), 1);
         assert_eq!(s.out(&out(1, op::EFFECT, &report(0x10, 10)).put()).0, FAILED, "the driver refused HD rumble");
         assert_eq!(s.out(&out(2, op::CONTAINER, &[]).put()).0, FAILED);
         let (r, d) = s.out(&out(2, op::HID_WRITE, &report(0x32, 142)).put());
@@ -2204,7 +2144,7 @@ mod tests {
         full.present.borrow_mut().push(0);
         full.kinds.borrow_mut().insert(0, Kind { ty: 6, vendor: 0x054c, product: 0x0ce6 });
         let mut s = Session::new(&full);
-        s.serve(&Request::default().put(), 1);
+        s.serve(&Request::default().bytes(), 1);
         assert_eq!(s.out(&out(1, op::HID_WRITE, &report(0x32, 142)).put()).0, BUSY);
     }
 
@@ -2246,12 +2186,12 @@ mod tests {
         let _one = serial();
         let fake = Fake::default();
         fake.present.borrow_mut().push(0);
-        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let msg = |ty: u16, p: &[u8]| wire::frame::put(ty, 0, p).unwrap();
         let mut hello = 1u32.to_le_bytes().to_vec();
         hello.extend_from_slice(&12u32.to_le_bytes());
         let result = |m: &Vec<u8>| i32::from_le_bytes(m[8..12].try_into().unwrap());
         let mut c = Messages {
-            to_read: [msg(1, &hello), msg(12, &Request::default().put()), msg(13, &[0; 4]), msg(12, &[])].into(),
+            to_read: [msg(1, &hello), msg(12, &Request::default().bytes()), msg(13, &[0; 4]), msg(12, &[])].into(),
             written: Vec::new(),
         };
         serve_connection(&mut c, &fake, std::time::Instant::now());
@@ -2263,7 +2203,7 @@ mod tests {
         let mut o = Messages {
             to_read: [
                 msg(1, &hello),
-                msg(12, &Request::default().put()),
+                msg(12, &Request::default().bytes()),
                 msg(T_PAD_OUT, &out(1, op::TRIGGERS, &[]).put()),
                 msg(T_PAD_OUT, &out(1, op::HEADPHONES, &[]).put()),
             ]
@@ -2280,13 +2220,13 @@ mod tests {
         assert_eq!(result(&c.written[2]), crate::files_rules::result::POLICY);
         assert_eq!(*fake.closes.borrow(), 1, "the session's pads closed at its end");
         // (a request before the greeting)
-        let mut c = Messages { to_read: [msg(12, &Request::default().put())].into(), written: Vec::new() };
+        let mut c = Messages { to_read: [msg(12, &Request::default().bytes())].into(), written: Vec::new() };
         serve_connection(&mut c, &fake, std::time::Instant::now());
         assert_eq!(result(&c.written[0]), crate::files_rules::result::POLICY);
         // (no SDL3 in the builder: greeted, no pads said served (the game reads its own), a pads request refused)
         let none = Fake { no_sdl: true, ..Fake::default() };
         let mut c =
-            Messages { to_read: [msg(1, &hello), msg(12, &Request::default().put())].into(), written: Vec::new() };
+            Messages { to_read: [msg(1, &hello), msg(12, &Request::default().bytes())].into(), written: Vec::new() };
         serve_connection(&mut c, &none, std::time::Instant::now());
         assert_eq!(result(&c.written[0]), OK);
         let caps = u32::from_le_bytes(c.written[0][16..20].try_into().unwrap());
@@ -2300,7 +2240,7 @@ mod tests {
         let _one = serial();
         let fake = Fake::default();
         fake.present.borrow_mut().push(0);
-        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let msg = |ty: u16, p: &[u8]| wire::frame::put(ty, 0, p).unwrap();
         let mut hello = 1u32.to_le_bytes().to_vec();
         hello.extend_from_slice(&12u32.to_le_bytes());
         let result = |m: &Vec<u8>| i32::from_le_bytes(m[8..12].try_into().unwrap());
@@ -2312,7 +2252,7 @@ mod tests {
             (OK, vec![9])
         });
         let mut c = Messages {
-            to_read: [msg(1, &hello), msg(t2, &state), msg(12, &Request::default().put()), msg(t2, &[])].into(),
+            to_read: [msg(1, &hello), msg(t2, &state), msg(12, &Request::default().bytes()), msg(t2, &[])].into(),
             written: Vec::new(),
         };
         let t = std::time::Instant::now();
@@ -2328,7 +2268,7 @@ mod tests {
     fn the_switch_2_reader_s_commands_are_answered_on_the_pads_connection_and_nothing_else() {
         let _one = serial();
         let fake = Fake::default();
-        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let msg = |ty: u16, p: &[u8]| wire::frame::put(ty, 0, p).unwrap();
         let mut hello = 1u32.to_le_bytes().to_vec();
         hello.extend_from_slice(&12u32.to_le_bytes());
         let result = |m: &Vec<u8>| i32::from_le_bytes(m[8..12].try_into().unwrap());
@@ -2342,7 +2282,7 @@ mod tests {
         serve_connection(&mut c, &fake, std::time::Instant::now());
         assert_eq!(c.written.len(), 3);
         let ty = u16::from_le_bytes(c.written[1][..2].try_into().unwrap());
-        assert_eq!(ty & !crate::frame::REPLY, crate::switch2::T_SWITCH2, "answered as the reader's");
+        assert_eq!(ty & !wire::frame::REPLY, crate::switch2::T_SWITCH2, "answered as the reader's");
         // (taken at once, to be worked out off this thread; a command not the reader's refused)
         assert_eq!((result(&c.written[1]), c.written[1].len()), (OK, 12));
         assert_eq!(result(&c.written[2]), crate::files_rules::result::POLICY);
@@ -2376,7 +2316,7 @@ mod tests {
         let fake = Fake::default();
         *fake.present.borrow_mut() = (1..=9).collect();
         *fake.fail_open.borrow_mut() = (1..=9).collect();
-        let request = Request::default().put();
+        let request = Request::default().bytes();
         let mut session = Session::new(&fake);
         let lines = pads_lines(|| {
             for now in [0, 1000, 2000, 30_000] {
@@ -2408,11 +2348,11 @@ mod tests {
     #[test]
     fn every_run_s_log_says_whether_the_builder_serves_its_pads() {
         let _one = serial();
-        let msg = |ty: u16, p: &[u8]| crate::frame::put(ty, 0, p).unwrap();
+        let msg = |ty: u16, p: &[u8]| wire::frame::put(ty, 0, p).unwrap();
         let mut hello = 1u32.to_le_bytes().to_vec();
         hello.extend_from_slice(&12u32.to_le_bytes());
         let run = |dev: &Fake| {
-            let req = Request::default().put();
+            let req = Request::default().bytes();
             let mut c =
                 Messages { to_read: [msg(1, &hello), msg(12, &req), msg(12, &req)].into(), written: Vec::new() };
             pads_lines(|| serve_connection(&mut c, dev, std::time::Instant::now()))

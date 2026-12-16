@@ -33,27 +33,6 @@ use guest::CallOpts;
 
 use crate::layout;
 
-// ---- the picture's size: game/crates/wide-size, the one the host's C and the Insert menu take too ----
-
-/// The Aspect ratio row as the game starts with it (`hos_aspect_on`): the monitor's shape (`true`) or the game's 16:9.
-/// `saved`: the options file's value, `None` without the line (the default: the monitor's shape); `version`: its
-/// `options_version`, 0 without one. A file from before version 6 wrote 16:9 whether chosen or not: on a screen
-/// narrower than 16:9 (more than 1% under, and wider than tall), where 16:9 only adds bars, that moves to the
-/// monitor's shape. An ultrawide keeps its 16:9, and a file from version 6 on keeps whichever it says.
-#[must_use]
-pub fn aspect_on(saved: Option<i32>, version: i32, screen_w: i32, screen_h: i32) -> bool {
-    let Some(saved) = saved else { return true };
-    if saved == 0
-        && version < 6
-        && screen_w > screen_h
-        && screen_h > 0
-        && f64::from(screen_w) / f64::from(screen_h) < 16.0 / 9.0 * 0.99
-    {
-        return true;
-    }
-    saved != 0
-}
-
 // ---- the HUD's scales (hos_wide_ui_tick) ----
 
 /// 16:9.
@@ -741,12 +720,6 @@ impl Pane {
         layout::PANE_YY.read(self.0)
     }
 
-    /// Its size on the canvas: its own width and height times its transform's scales.
-    #[must_use]
-    pub fn canvas_size(self) -> Option<(f32, f32)> {
-        Some((self.w()? * self.xx()?.abs(), self.h()? * self.yy()?.abs()))
-    }
-
     /// Its name's guest string, by its layout's file.
     #[must_use]
     pub fn name_ptr(self) -> Option<u64> {
@@ -1075,14 +1048,6 @@ mod tests {
         assert_eq!(game.area_edges(0.2, 0.2, [720.0, 720.0]), (384.0, 360.0));
         assert_eq!(game.in_area(0.5, 0.5, [720.0, 720.0]), game.in_area(0.5, 0.5, NO_REACH), "a half holds it");
         assert_eq!(game.area_edges(0.2, 0.2, [5000.0, 5000.0]), (layout::CANVAS_HALF, layout::CANVAS_HALF_Y));
-    }
-
-    #[test]
-    fn an_old_16_9_on_a_narrow_screen_takes_its_shape() {
-        assert!(aspect_on(None, 0, 1920, 1080));
-        assert!(aspect_on(Some(0), 5, 1280, 800), "16:10 from before version 6");
-        assert!(!aspect_on(Some(0), 6, 1280, 800));
-        assert!(!aspect_on(Some(0), 5, 3440, 1440), "an ultrawide keeps it");
     }
 
     #[test]

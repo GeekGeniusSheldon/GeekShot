@@ -72,6 +72,10 @@ impl Game for HostGame {
         out
     }
 
+    fn build(&self) -> String {
+        host_sys::info::build_id().to_ascii_lowercase()
+    }
+
     fn head(&self, rel: &str, want: usize) -> Option<(Vec<u8>, u64)> {
         let b = host_sys::romfs::zs_head(rel, want)?;
         Some((b, host_sys::romfs::zs_content_size(rel)))

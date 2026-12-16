@@ -43,7 +43,7 @@
 use crate::le::{le32, le64};
 use crate::nup::{Nup, Part, Title, nx, read_at};
 use crate::zstd::starts_as_zstd;
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 
@@ -364,7 +364,7 @@ pub fn index(nup: &Nup, t: &Title, game: &Path, progress: &mut dyn FnMut(f64)) -
     let bad = damaged(nup, &list, &mut |d, n| progress(0.5 + 0.5 * d as f64 / n.max(1) as f64))?;
     let found = stand_ins(nup, &mut list, &bad)?;
     let path = std::path::absolute(nup.path()).at(nup.path())?;
-    build_core::fsx::write_atomic(&game.join(INDEX_FILE), &encode(nup, &path, &list)?)?;
+    build_base::fsx::write_atomic(&game.join(INDEX_FILE), &encode(nup, &path, &list)?)?;
     Ok(Indexed { entries: list.len(), bytes: list.iter().map(|e| e.size).sum(), stand_ins: found })
 }
 
@@ -396,11 +396,11 @@ pub fn index_or_keep(nup: &Nup, t: &Title, game: &Path, progress: &mut dyn FnMut
     if let Some(made) = kept {
         return Ok((made, true));
     }
-    build_core::fsx::remove_file(&game.join(INDEX_NOTE))?;
+    build_base::fsx::remove_file(&game.join(INDEX_NOTE))?;
     let made = index(nup, t, game, progress)?;
     let note = serde_json::to_vec(&Note { recipe: RECIPE.into(), made: made.clone() })
         .map_err(|e| Error::format(INDEX_NOTE, e.to_string()))?;
-    build_core::fsx::write_atomic(&game.join(INDEX_NOTE), &note)?;
+    build_base::fsx::write_atomic(&game.join(INDEX_NOTE), &note)?;
     Ok((made, false))
 }
 
@@ -415,10 +415,10 @@ pub fn reuse(from: &Path, game: &Path, nup: &Nup) -> Result<bool> {
         return Ok(false);
     }
     if std::fs::canonicalize(from).ok() != std::fs::canonicalize(game).ok() {
-        build_core::fsx::remove_file(&game.join(INDEX_NOTE))?;
-        build_core::fsx::write_atomic(&game.join(INDEX_FILE), &std::fs::read(&theirs).at(&theirs)?)?;
+        build_base::fsx::remove_file(&game.join(INDEX_NOTE))?;
+        build_base::fsx::write_atomic(&game.join(INDEX_FILE), &std::fs::read(&theirs).at(&theirs)?)?;
         if let Ok(note) = std::fs::read(from.join(INDEX_NOTE)) {
-            build_core::fsx::write_atomic(&game.join(INDEX_NOTE), &note)?;
+            build_base::fsx::write_atomic(&game.join(INDEX_NOTE), &note)?;
         }
     }
     Ok(true)

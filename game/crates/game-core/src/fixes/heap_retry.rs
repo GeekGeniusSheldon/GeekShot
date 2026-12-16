@@ -83,10 +83,12 @@ use std::sync::{Mutex, OnceLock};
 
 use game_sites::{SiteCx, SiteFn};
 use guest::{GameFn, GuestCtx};
+use host_sys::paths::switch_on_or;
 
 use crate::call::fixes as call;
-use crate::fixes::high_fps::{hex, switch_on_or};
+use crate::fixes::high_fps::hex;
 use crate::layout::fixes::heap as layout;
+use crate::lock;
 use crate::mem;
 
 /// Which allocation a refusal or a move is of: which of `HOS_GPU_ALLOC_TEST_FAIL`'s numbers refuses it.
@@ -511,7 +513,7 @@ fn test_fill(g: &mut GuestCtx<'_>, heap: u64, holder: u64, lr: u64) {
         return;
     }
     {
-        let f = fill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let f = lock(fill);
         if f.left <= 0 || lr != f.at {
             return;
         }
@@ -526,7 +528,7 @@ fn test_fill(g: &mut GuestCtx<'_>, heap: u64, holder: u64, lr: u64) {
         return;
     }
     {
-        let mut st = fill.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut st = lock(fill);
         if st.left <= 0 || st.filled.contains(&heap) {
             return;
         }

@@ -6,8 +6,8 @@
 //! lock ([`CACHE`]) is held over the calls; only icon updates take it.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 use guest::{CallOpts, GameFn, GuestCtx};
 
@@ -15,6 +15,7 @@ use super::super::{MarkerState, Picture};
 use super::layers::Placed;
 use crate::layout::map as lm;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 /// A mod's PNG as a picture: the host's textures (its own file, beside this one's).
@@ -197,7 +198,7 @@ fn slot_is(icons: u64, slot: u64, part: u64) -> bool {
 /// A page loaded into `icons` (or new icons there): the slots' panes this changed put back (those still the icons'),
 /// and what was found for them let go. The game's thread, at the page load's site.
 pub fn forget(g: &mut GuestCtx<'_>, icons: u64) {
-    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut guard = lock(&CACHE);
     let Some(c) = guard.as_mut() else { return };
     let undone: Vec<((u64, u64), Touched)> =
         c.touched.iter().filter(|(k, _)| k.0 == icons).map(|(k, t)| (*k, *t)).collect();
@@ -316,7 +317,7 @@ pub fn bind(g: &mut GuestCtx<'_>, icons: u64, jobs: &[Job]) {
     let s = scratch(g);
     // (s0 to s2 carry the scale's arguments: the entry's own put back after)
     let saved = [g.vreg(0), g.vreg(1), g.vreg(2)];
-    let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut guard = lock(&CACHE);
     let c = guard.get_or_insert_with(Cache::default);
     let mut kept: Vec<(u64, u64)> = Vec::new();
     // (the markers drawn with the game's checked picture: their badges shrunk to nothing, the game's tick is there)

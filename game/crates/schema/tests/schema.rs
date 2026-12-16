@@ -455,7 +455,7 @@ fn a_thunk_checks_the_context_the_permission_the_feature_and_each_argument() {
     assert!(thunk.contains(
         "    let a0 = rt::arg(rt::string(&args[0]), \"argument 1 (name) of game.flag\", \"a string\", &args[0])?;\n"
     ));
-    assert!(thunk.contains("    let r = svc.game().flag(cx, a0).map_err(|e| rt::unknown(e, \"flags\", a0))?;\n"));
+    assert!(thunk.contains("    let r = GameApi::flag(svc, cx, a0).map_err(|e| rt::unknown(e, \"flags\", a0))?;\n"));
     assert!(
         thunk.contains("    if !(rt::int_ok(*(&r))) {\n        return Err(rt::bad_result(\"game.flag\"));\n    }\n")
     );
@@ -464,7 +464,7 @@ fn a_thunk_checks_the_context_the_permission_the_feature_and_each_argument() {
     assert!(near.contains(
         "    let a0 = <Vec3 as crate::value::FromValue>::from_value(&args[0], \"argument 1 (at) of game.near\")?;\n"
     ));
-    assert!(near.contains("    let r = svc.game().near(cx, &a0)?;\n"));
+    assert!(near.contains("    let r = GameApi::near(svc, cx, &a0)?;\n"));
     // (a plain record needs every field; an unknown one is refused)
     assert!(r.contains("needs every field of Vec3 (x, y, z)"));
     assert!(r.contains("that Vec3 does not have in API 0.1"));
@@ -473,7 +473,9 @@ fn a_thunk_checks_the_context_the_permission_the_feature_and_each_argument() {
     // (the api's error classes and contexts are checked against the schema's)
     assert!(r.contains("const _: () = assert!(crate::error::ErrorClass::Argument as u16 == 1);\n"));
     assert!(r.contains("        crate::call::Context::Worker => 2,\n"));
-    assert!(r.contains("    fn game(&self) -> &dyn GameApi;\n"));
+    // (the services are each namespace's trait at once: ApiServices' supertraits)
+    let supers = r.split("pub trait ApiServices: ").nth(1).unwrap().split('{').next().unwrap();
+    assert!(supers.split(" + ").any(|t| t.trim() == "GameApi"), "{supers}");
     assert!(r.contains("EventSpec { id: EventId::GameFrame, path: \"game.frame\", namespace: Some(Namespace::Game),"));
 }
 
@@ -544,7 +546,7 @@ fn a_list_of_records_parameter_reaches_the_service_whole() {
     assert!(r.contains("bones: &[BonePose]) -> crate::error::ApiResult<bool>;"));
     let thunk = r.split("fn call_actors_set_pose(").nth(1).unwrap().split("\n}\n").next().unwrap();
     assert!(thunk.contains("<Vec<BonePose> as crate::value::FromValue>::from_value(&args[1]"), "{thunk}");
-    assert!(thunk.contains("set_pose(cx, a0, &a1)"), "{thunk}");
+    assert!(thunk.contains("set_pose(svc, cx, a0, &a1)"), "{thunk}");
     let spec = r.split("path: \"actors.setPose\"").nth(1).unwrap().split('}').next().unwrap();
     assert!(spec.contains("record_args: 0x2,"), "{spec}");
     assert!(emit::dts(&s).unwrap().contains("setPose(actor: Actor, bones: readonly BonePose[]): boolean;"));

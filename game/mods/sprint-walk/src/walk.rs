@@ -11,6 +11,7 @@
 use std::sync::Mutex;
 
 use crate::settings::{WALK_SPEED_DEFAULT, WALK_SPEED_HI, WALK_SPEED_LO};
+use game_core::lock;
 
 /// The Walk key's state across reads (`walk_held`'s statics).
 #[derive(Debug)]
@@ -65,7 +66,7 @@ impl WalkKey {
     /// release, so the press that closed the menu, or the one Alt+Tab ended with, does not switch walking); `toggle`
     /// Walk mode is Toggle. Whether Link walks now, and what changed.
     pub fn read(&self, down: bool, readable: bool, toggle: bool) -> (bool, WalkChange) {
-        let mut s = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut s = lock(&self.state);
         if !toggle {
             // (also Hold chosen in the Insert menu)
             s.on = false;

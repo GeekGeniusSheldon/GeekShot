@@ -54,16 +54,10 @@ static END_MISSING: AtomicBool = AtomicBool::new(false);
 
 const SWITCH: &str = "HOS_NATIVE_OCC_RASTER";
 
-/// A value by the switches' one rule (`env_on`): "", "0", "false", "off" or "no" (any case) is off.
-fn value_on(v: &str) -> bool {
-    let t = v.trim_matches([' ', '\t']);
-    !(t.is_empty() || ["0", "false", "off", "no"].iter().any(|w| t.eq_ignore_ascii_case(w)))
-}
-
 fn read_mode() -> Mode {
     match host_sys::paths::switch(SWITCH) {
         None => Mode::On,
-        Some(v) if !value_on(&v) => Mode::Off,
+        Some(v) if host_sys::paths::switch_value_off(&v) => Mode::Off,
         Some(v) if v.trim_start().starts_with(['c', 'C']) => Mode::Check,
         Some(_) => Mode::On,
     }

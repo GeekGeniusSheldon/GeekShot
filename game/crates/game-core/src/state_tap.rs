@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 
 use crate::flags::{FlagKind, FlagTable, GameData, Slot};
 use crate::layout::state_tap as layout;
+use crate::lock;
 use crate::mem;
 
 /// A sample's longest, its NUL included (`HOS_CONTROL_GAME_JSON`): 64 watched strings, each at most 63 bytes escaped to
@@ -626,10 +627,6 @@ impl Shared {
         }
         due_at.store(due, Ordering::Release);
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl StateTap {

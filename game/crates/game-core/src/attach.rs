@@ -38,6 +38,7 @@ use crate::call;
 use crate::layout::actors as actor_layout;
 use crate::layout::attach as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 /// Binds at once, every user's together.
@@ -115,12 +116,6 @@ impl AttachMode {
     pub fn game_value(self) -> u32 {
         BINDS.iter().find(|(_, m)| *m == self).map_or(0, |(g, _)| *g)
     }
-}
-
-/// `game_attach_bind_value`: see [`AttachMode::game_value`].
-#[must_use]
-pub fn bind_value(mode: AttachMode) -> u32 {
-    mode.game_value()
 }
 
 /// Why a slot ended.
@@ -259,7 +254,7 @@ impl Slot {
     }
 
     fn data(&self) -> std::sync::MutexGuard<'_, SlotData> {
-        self.data.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.data)
     }
 
     fn state(&self) -> u32 {

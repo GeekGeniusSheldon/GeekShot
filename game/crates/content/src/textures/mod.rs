@@ -339,16 +339,14 @@ fn ci_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
 }
 
-/// The index's key: what it was made from (each texture file's RomFS path and size, in order). A changed RomFS has
-/// another key, and the index is made again.
+/// The index's key: what it was made from (the game's build, and each texture file's RomFS path and size, in order).
+/// A changed RomFS has another key, and the index is made again: an update that keeps the files' sizes has another
+/// build.
 #[must_use]
-pub fn index_key(files: &[(String, u64)]) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for (f, size) in files {
-        for b in f.bytes().chain(size.to_le_bytes()) {
-            h = (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
-        }
-    }
+pub fn index_key(build: &str, files: &[(String, u64)]) -> String {
+    let h = files.iter().fold(crate::fnv::mix_str(crate::fnv::SEED, build), |h, (f, size)| {
+        crate::fnv::mix(crate::fnv::mix(h, f.as_bytes()), &size.to_le_bytes())
+    });
     format!("{h:016x} {}", files.len())
 }
 
@@ -482,7 +480,8 @@ impl Index {
     }
 }
 
-// ---- the hashes kept from the last start: modcache/texture_hashes.txt, by the served file, its size and time ----
+// ---- the hashes kept from the last start: modcache/texture_hashes.txt, for one build of the game, by the served file,
+// its size and time ----
 
 /// A texture's numbers, as worked out from a served file.
 #[derive(Debug, Clone, PartialEq, Eq)]

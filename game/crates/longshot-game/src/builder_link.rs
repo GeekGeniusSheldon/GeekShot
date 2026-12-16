@@ -10,7 +10,7 @@
 //! list, never a URL or a source of its own, and an `install` or `update` only of a release (id, source, version,
 //! sha256) a `search` or `details` answer listed.
 //!
-//! Every message is a JSON text in `BUILDER_JSON` frames (build_core::frame's format, [`frame`]): one datagram each on
+//! Every message is a JSON text in `BUILDER_JSON` frames (wire::frame's format, [`frame`]): one datagram each on
 //! Linux's SOCK_SEQPACKET socket, a header then its payload on Windows' pipes, a run of them past 16 KiB. Without a channel ([`link`] is `None`: the game was not started by a
 //! builder) nothing can be installed, and the Mods tab writes the profile itself, as before.
 
@@ -28,10 +28,8 @@ pub const LINE_MAX: usize = frame::MESSAGE_MAX;
 
 /// (Windows) The confined game's files through the builder.
 pub mod files;
-/// The channel's frames: build-core's own module, the same file (it is plain std), so both ends frame alike.
-#[allow(dead_code)]
-#[path = "../../../../builder/crates/build-core/src/frame.rs"]
-pub(crate) mod frame;
+/// The channel's frames: the builder's own codec (the wire crate), so both ends frame alike.
+pub(crate) use wire::frame;
 /// The confined game's controllers through the builder.
 pub mod pads;
 /// The builder's connections beside the channel: the pads' and the files'.

@@ -25,8 +25,8 @@ const GROWING: [&str; 2] = ["longshot_programs.bin", "longshot_vk_pipelines.bin"
 
 /// Fingerprint the renderer's small completion record: its translator, seed hash and size, and driver warmup stamp.
 /// prepare_check updates the seed file time and the recording time when an identical seed is copied; those are left out.
-fn completion(cache: &Path) -> Option<build_core::key::Key> {
-    let mut key = build_core::key::Key::new();
+fn completion(cache: &Path) -> Option<build_base::key::Key> {
+    let mut key = build_base::key::Key::new();
     let prepared = cache.join("longshot_prepared.bin");
     let meta = fs::metadata(&prepared).ok()?;
     if meta.len() != 48 {
@@ -111,11 +111,11 @@ pub(super) fn matches(cache: &Path, key: &str, bounds: &StoreBounds) -> bool {
 pub(super) fn publish(cache: &Path, key: &str, bounds: &StoreBounds) {
     if let Some(proof) = artifacts(cache) {
         let snapshot = format!("{proof} {} {}\n", bounds.pack, bounds.index);
-        let _ = build_core::fsx::write_if_changed(&receipt(cache, key, bounds.revision), snapshot.as_bytes());
+        let _ = build_base::fsx::write_if_changed(&receipt(cache, key, bounds.revision), snapshot.as_bytes());
     }
     if let (Some(done), Some([programs, pipelines])) = (completion(cache), lengths(cache)) {
         let snapshot = format!("{} {} {} {programs} {pipelines}\n", done.hex(), bounds.pack, bounds.index);
-        let _ = build_core::fsx::write_if_changed(&grown_receipt(cache, key, bounds.revision), snapshot.as_bytes());
+        let _ = build_base::fsx::write_if_changed(&grown_receipt(cache, key, bounds.revision), snapshot.as_bytes());
     }
 }
 

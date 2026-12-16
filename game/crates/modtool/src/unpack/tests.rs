@@ -89,7 +89,7 @@ fn stage(s: &Scratch, name: &str, bytes: &[u8]) -> Result<PathBuf, OpError> {
 
 /// Every file under `dir`, by its path from it with `/`, sorted.
 fn files(dir: &Path) -> Vec<String> {
-    let mut found: Vec<String> = build_core::fsx::files_under(dir)
+    let mut found: Vec<String> = build_base::fsx::files_under(dir)
         .unwrap_or_default()
         .into_iter()
         .map(|p| p.to_string_lossy().replace('\\', "/"))

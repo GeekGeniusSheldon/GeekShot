@@ -41,7 +41,7 @@ pub use picture::{HudArea, Picture, hud_area, set_picture};
 pub use screen::{HudUpdate, hud_update_begin, hud_update_end, toggle_hud};
 pub use sides::Sides;
 pub use state::{movie_opened, present};
-pub use system_mod::{WideError, Widescreen};
+pub use system_mod::Widescreen;
 pub use ui::{MapMode, Node, Shape, TickIn, TickOut, Ui};
 
 api::native_mod!(

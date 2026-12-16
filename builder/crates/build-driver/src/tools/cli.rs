@@ -200,7 +200,7 @@ fn run_parsed(a: &Args) -> Result<bool, String> {
             t.parts.push(part);
             let text = std::fs::read_to_string(&lock_path).map_err(|e| format!("{}: {e}", lock_path.display()))?;
             let new = lock::with_tool(&text, &t)?;
-            build_core::fsx::write_atomic(&lock_path, new.as_bytes()).map_err(|e| e.to_string())?;
+            build_base::fsx::write_atomic(&lock_path, new.as_bytes()).map_err(|e| e.to_string())?;
             console::stdout(format_args!("tools.lock: {name} {version} {system} {sha256}"));
         }
         _ => unreachable!("parse takes no other"),

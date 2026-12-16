@@ -172,7 +172,7 @@ pub(crate) fn read_bounded(
         let name = String::from_utf8_lossy(&raw);
         let name = name.trim_end_matches('/');
         let (first, rest) = name.split_once('/').unwrap_or((name, ""));
-        if !build_core::fsx::relative_ok(first) || content::archive::check_file_name(first).is_err() {
+        if !build_base::fsx::relative_ok(first) || content::archive::check_file_name(first).is_err() {
             return Err(bad(format!("an entry named {name}")));
         }
         match &top {
@@ -183,7 +183,7 @@ pub(crate) fn read_bounded(
         if rest.is_empty() {
             continue;
         }
-        if !build_core::fsx::relative_ok(rest) {
+        if !build_base::fsx::relative_ok(rest) {
             return Err(bad(format!("an entry named {name}")));
         }
         // (the mod's own name for it; what is outside the mod's folder is read past)

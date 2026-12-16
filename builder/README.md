@@ -31,7 +31,9 @@ Each has a README: what it does, its main parts, what it uses, the rules it keep
 | [lift](crates/lift/README.md) | The function builder, and the whole lift to gen/ with its cache |
 | [gen-shaders](crates/gen-shaders/README.md) | Longshot's own shaders compiled with the pinned glslang, before every build |
 | [game-files](crates/game-files/README.md) | The read stage: the .nup, the romfs index, the code modules, the checks, the mods' ExeFS patches |
-| [build-core](crates/build-core/README.md) | What every stage shares: the events, errors, jobs, the memory gate, files, keys, the lock |
+| [build-base](crates/build-base/README.md) | What the builder and the game's Rust share: errors, safe file writes, keys, the locks |
+| [wire](crates/wire/README.md) | What the builder and the game both write on the game's connections: frames, pad requests, file requests |
+| [build-core](crates/build-core/README.md) | What every stage shares: the events, jobs, the memory gate, the programs it starts, the game's start |
 | [build-compile](crates/build-compile/README.md) | The compile: units, keys, the object store, the scheduler, the links |
 | [build-assets](crates/build-assets/README.md) | The finish's assets: texts, button prompts, shader list, pipeline lists, icons |
 | [build-driver](crates/build-driver/README.md) | The driver: the stages in order, the work folder, the stores, the game folder |
@@ -69,6 +71,8 @@ graph TD
         release
         net_broker[net-broker]
         build_core[build-core]
+        build_base[build-base]
+        wire
         build_tools[build-tools]
         launcher_profile[launcher-profile]
         blobstore
@@ -103,15 +107,19 @@ graph TD
     build_driver --> net_broker
     build_driver --> lift
     build_assets --> game_files
+    build_assets --> build_core
     build_compile --> build_core
     crash --> build_core
     ui --> crash
     release --> build_core
-    game_files --> build_core
-    blobstore --> build_core
-    build_core --> build_tools
+    game_files --> build_base
+    blobstore --> build_base
+    build_core --> build_base
+    build_core --> wire
     build_core --> launcher_profile
+    build_base --> build_tools
 
+    lift --> build_core
     lift --> edits
     lift --> sem
     lift --> passes

@@ -15,7 +15,7 @@ use api::services::Services;
 use crate::engine::{Limits, RuntimeHost};
 use crate::limits::ENTRY_NS;
 use crate::natives::NativeSpec;
-use crate::runtime::{ServiceHooks, Shared};
+use crate::runtime::Shared;
 
 /// The content stage's engine: each module run in a runtime of its own over the generated tables.
 pub struct ContentModules {
@@ -39,7 +39,7 @@ impl ContentModules {
 
 impl ContentRunner for ContentModules {
     fn run(&mut self, services: &Services, m: &ContentModule<'_>) -> Result<(), String> {
-        let shared = Shared::new(self.tables, self.natives, Box::new(ServiceHooks), Arc::new(Settlements::default()));
+        let shared = Shared::new(self.tables, self.natives, Arc::new(Settlements::default()));
         let host = RuntimeHost {
             id: m.id.clone(),
             label: format!("{} (content module {})", m.id, m.module),

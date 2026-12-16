@@ -114,7 +114,7 @@ pub fn turn_off_fast_frame_generation(path: &Path, found: impl FnOnce(i64)) -> R
     let Ok(text) = std::fs::read_to_string(path) else { return Reset::Kept };
     let Some((new, multiplier)) = without_fast_frame_generation(&text) else { return Reset::Kept };
     found(multiplier);
-    match build_core::fsx::write_atomic(path, new.as_bytes()) {
+    match build_base::fsx::write_atomic(path, new.as_bytes()) {
         Ok(()) => Reset::TurnedOff(multiplier),
         Err(_) => Reset::Failed(multiplier),
     }

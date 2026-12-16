@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::ops::{Kind, NodeProps};
+use crate::ops::NodeProps;
 
 /// A node's key: its mod's serial and its id.
 pub type Key = (u32, u32);
@@ -333,12 +333,6 @@ pub fn list_range(p: &NodeProps, offset: f32, view: f32, spare: u32) -> (u32, u3
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let last = ((offset.max(0.0) + view.max(0.0)) / p.item_size).ceil() as u32;
     (first.saturating_sub(spare), last.saturating_add(spare))
-}
-
-/// Whether a kind's state block applies by the focus being on it or inside it.
-#[must_use]
-pub fn takes_states(kind: Kind) -> bool {
-    kind.focusable() || kind == Kind::List
 }
 
 /// A key's name by its Windows virtual-key code, as a Keybind's value: `key_names::name`, the one table.

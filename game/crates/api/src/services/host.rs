@@ -971,10 +971,11 @@ impl super::Services {
     /// The host's parts, given once at start by `longshot-game`.
     pub fn set_hosts(&self, hosts: Hosts) {
         self.perms.borrow_mut().set_prompts_drawn(hosts.drawn.prompts);
-        *self.hosts.borrow_mut() = hosts;
+        *self.hosts.borrow_mut() = std::rc::Rc::new(hosts);
+        self.features_changed();
     }
 
-    pub(crate) fn hosts(&self) -> Hosts {
-        self.hosts.borrow().clone()
+    pub(crate) fn hosts(&self) -> std::rc::Rc<Hosts> {
+        std::rc::Rc::clone(&self.hosts.borrow())
     }
 }

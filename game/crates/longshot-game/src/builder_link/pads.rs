@@ -4,11 +4,12 @@
 //! host/pad_sdl.c's mapping, dead zones, motion filtering and input merge: host/hos_sdl.c's pad calls come here when
 //! [`game_builder_pads_remote`] says so.
 //!
-//! The wire (fixed width, little-endian, no padding; build_core::pads `Request`, `State`): a request is `u32 version`
-//! (4), eight commands of `u32 id, flags, low, high, ms, enabled` (flags: 1 the ordinary motors, 4 the
-//! accelerometer's enable, 8 the gyroscope's; `enabled` bit 0 accelerometer, bit 1 gyroscope), then the motion read
-//! from a controller's HID device ([`MotionWant`]): `u32 motion` the families wanted (bit 0 the Steam Deck, 1 the Steam
-//! Controller, 2 the DualSense; 0 none, the builder's reader stopped), `u32 options` (bit 0: a Steam Controller's
+//! The wire (fixed width, little-endian, no padding; the request's codec is wire::pads's, both sides', the state's
+//! build_core::pads `State`): a request is `u32 version` (4), eight commands of `u32 id, flags, low, high, ms,
+//! enabled` (flags: 1 the ordinary motors, 4 the accelerometer's enable, 8 the gyroscope's; `enabled` bit 0
+//! accelerometer, bit 1 gyroscope), then the motion read from a controller's HID device ([`MotionWant`]): `u32
+//! motion` the families wanted (bit 0 the Steam Deck, 1 the Steam Controller, 2 the DualSense; 0 none, the builder's
+//! reader stopped), `u32 options` (bit 0: a Steam Controller's
 //! sensors may be turned on), `u32 prefer` (the Steam Input stand-in pad used last, `vendor << 16 | product`, or 0),
 //! 208 bytes. A reply's data is `u32 count`, that many states of 232 bytes ([`STATE_BYTES`]): `u32 id, buttons`, six
 //! `i32` axes, `u32 type, vendor, product`, `i32 wireless`, the Steam handle's two `u32`, `u32 sensors, valid,
@@ -43,43 +44,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-/// The most pads in a session.
-pub const PADS_MAX: usize = 8;
-/// One pad's state on the wire.
-pub const STATE_BYTES: usize = 232;
-/// A request on the wire.
-pub const REQUEST_BYTES: usize = 208;
-/// The request's version.
-pub const VERSION: u32 = 4;
-/// The snapshot's trailer: a controller's own sensors, read from its HID device.
-pub const MOTION_BYTES: usize = 48;
-/// The families the builder reads ([`MotionWant::families`]).
-pub const FAMILIES_ALL: u32 = 7;
-/// The options it takes ([`MotionWant::options`]).
-pub const OPTIONS_ALL: u32 = 1;
-/// The name's bytes, its NUL included.
-pub const NAME_BYTES: usize = 128;
-/// A pad output's header (build_core::pads `OUT_HEADER`).
-pub const OUT_HEADER: usize = 24;
-/// The pad output's version.
-pub const OUT_VERSION: u32 = 1;
-/// The most bytes of a pad output's data.
-pub const OUT_DATA_MAX: usize = 398;
-/// A pad output's ops (build_core::pads `op`).
-pub mod op {
-    /// SDL's effect call.
-    pub const EFFECT: u32 = 1;
-    /// An Xbox pad's trigger motors.
-    pub const TRIGGERS: u32 = 2;
-    /// One output report to the pad's HID device.
-    pub const HID_WRITE: u32 = 3;
-    /// The pad's HID handle closed.
-    pub const HID_CLOSE: u32 = 4;
-    /// A DualSense's headphone jack.
-    pub const HEADPHONES: u32 = 5;
-    /// A DualSense's device container.
-    pub const CONTAINER: u32 = 6;
-}
+use wire::pads::{
+    Command, FAMILIES_ALL, MOTION_BYTES, MotionWant, NAME_BYTES, OPTIONS_ALL, OUT_DATA_MAX, OUT_HEADER, OUT_VERSION,
+    PADS_MAX, REQUEST_BYTES, Request, STATE_BYTES, op,
+};
 
 /// One pad's state (the wire's).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,17 +161,6 @@ pub struct Motion {
     pub m: [f32; 6],
 }
 
-/// What the game asks of the builder's HID reader (the request's motion words).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct MotionWant {
-    /// The families wanted, a bit each; 0 none, and the reader stops.
-    pub families: u32,
-    /// Bit 0: a Steam Controller's sensors may be turned on.
-    pub options: u32,
-    /// The Steam Input stand-in pad used last, `vendor << 16 | product`, or 0.
-    pub prefer: u32,
-}
-
 /// A snapshot: the pads the builder holds now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Snapshot {
@@ -271,56 +228,6 @@ impl Snapshot {
     }
 }
 
-/// One pad's command.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Command {
-    /// The pad.
-    pub id: u32,
-    /// 1 the motors, 4 the accelerometer's enable, 8 the gyroscope's.
-    pub flags: u32,
-    /// The low-frequency motor (0 to 65535).
-    pub low: u32,
-    /// The high-frequency motor.
-    pub high: u32,
-    /// How long, at most 1000 ms.
-    pub ms: u32,
-    /// The sensors to have on (bit 0 accelerometer, bit 1 gyroscope), where `flags` says.
-    pub enabled: u32,
-}
-
-/// A poll's request: the commands since the last.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Request {
-    /// [`VERSION`].
-    pub version: u32,
-    /// The commands, one a pad at most.
-    pub pads: [Command; PADS_MAX],
-    /// The motion read from a controller's HID device: what is wanted of it.
-    pub motion: MotionWant,
-}
-
-impl Request {
-    const NONE: Request = Request {
-        version: 0,
-        pads: [Command { id: 0, flags: 0, low: 0, high: 0, ms: 0, enabled: 0 }; PADS_MAX],
-        motion: MotionWant { families: 0, options: 0, prefer: 0 },
-    };
-
-    /// The request's bytes into `out` (at least [`REQUEST_BYTES`]).
-    pub fn put(&self, out: &mut [u8]) {
-        out[..4].copy_from_slice(&self.version.to_le_bytes());
-        for (i, c) in self.pads.iter().enumerate() {
-            for (k, v) in [c.id, c.flags, c.low, c.high, c.ms, c.enabled].into_iter().enumerate() {
-                let at = 4 + i * 24 + k * 4;
-                out[at..at + 4].copy_from_slice(&v.to_le_bytes());
-            }
-        }
-        for (k, v) in [self.motion.families, self.motion.options, self.motion.prefer].into_iter().enumerate() {
-            out[196 + 4 * k..200 + 4 * k].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-}
-
 /// Where a poll's request goes and its snapshot comes from: the builder's pads connection, or a test's script.
 pub trait Exchange {
     /// `req` sent and the snapshot it answered read into `out`: `false` when there was none (no connection, no
@@ -367,7 +274,6 @@ impl<X: Exchange> Client<X> {
     /// and the handles' input neutral; a new session can reuse SDL's ids, but not their sensors' state.
     pub fn update(&mut self) {
         let mut got = Snapshot::EMPTY;
-        self.pending.version = VERSION;
         self.pending.motion = self.motion_wanted;
         if !self.x.exchange(&self.pending, &mut got) {
             got = Snapshot::EMPTY;
@@ -1102,6 +1008,51 @@ pub unsafe extern "C" fn game_builder_hid_imu(
 mod tests {
     use super::*;
 
+    /// `parts`' hex digits as bytes (the wire's pinned bytes, written in rows).
+    fn unhex(parts: &[&str]) -> Vec<u8> {
+        let s: String = parts.concat();
+        (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
+    }
+
+    /// A request's bytes, as the builder's side (build_core::pads) pins them too.
+    const REQUEST_WIRE: &[&str] = &[
+        "040000000300000001000000e8030000d00700003200000000000000090000000c000000000000000000000000000000",
+        "030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "0000000007000000010000000512de28",
+    ];
+
+    /// A snapshot of one pad and no motion, as the builder's side pins it too.
+    const SNAPSHOT_WIRE: &[&str] = &[
+        "01000000010000000500000001000000feffffff03000000fcffffff05000000faffffff060000004c050000e60c0000",
+        "010000000200000001000000030000000100000003000000000000000000003f000080bf000000400000803e00000000",
+        "000000bf4475616c53656e73650000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000000000000000000000000000000330000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+    ];
+
+    /// The bytes of a request and of a snapshot, pinned: both sides of the wire hold the same.
+    #[test]
+    fn the_wire_s_bytes_are_pinned() {
+        let mut r = Request::default();
+        r.pads[0] = Command { id: 3, flags: 1, low: 1000, high: 2000, ms: 50, enabled: 0 };
+        r.pads[1] = Command { id: 9, flags: 12, low: 0, high: 0, ms: 0, enabled: 3 };
+        r.motion = MotionWant { families: 7, options: 1, prefer: 0x28de_1205 };
+        let mut out = [0u8; REQUEST_BYTES];
+        r.put(&mut out);
+        assert_eq!(out.to_vec(), unhex(REQUEST_WIRE));
+        let mut s = Snapshot::EMPTY;
+        assert!(s.read(&unhex(SNAPSHOT_WIRE)));
+        let p = &s.pads[0];
+        assert_eq!((s.count, s.motion, p.id, p.buttons, p.axes), (1, None, 1, 5, [1, -2, 3, -4, 5, -6]));
+        assert_eq!((p.ty, p.vendor, p.product, p.wireless, p.steam), (6, 0x54c, 0xce6, 1, 0x1_0000_0002));
+        assert_eq!((p.sensors, p.valid, p.enabled, p.virtual_pad), (3, 1, 3, false));
+        assert_eq!((p.motion, p.battery, p.touch), ([0.5, -1.0, 2.0, 0.25, 0.0, -0.5], 51, 0));
+        assert!(p.name.starts_with(b"DualSense\0"));
+    }
+
     /// The builder's side, scripted: the pads it shows, whether it answers and takes sensor commands, the motor
     /// commands it saw and the last request.
     #[derive(Default)]
@@ -1128,7 +1079,6 @@ mod tests {
         }
         fn exchange(&mut self, req: &Request, out: &mut Snapshot) -> bool {
             self.asked = *req;
-            assert_eq!(req.version, VERSION);
             if self.down {
                 return false;
             }
@@ -1300,7 +1250,7 @@ mod tests {
     #[test]
     fn a_request_is_208_bytes_in_order() {
         let motion = MotionWant { families: 7, options: 1, prefer: 0x28de_1302 };
-        let mut r = Request { version: VERSION, motion, ..Request::default() };
+        let mut r = Request { motion, ..Request::default() };
         r.pads[7] = Command { id: 9, flags: 1, low: 2, high: 3, ms: 4, enabled: 5 };
         let mut b = [0u8; REQUEST_BYTES];
         r.put(&mut b);
@@ -1454,9 +1404,9 @@ mod tests {
             }
         });
         let mut got = Snapshot::EMPTY;
-        assert!(x.exchange(&Request { version: 1, ..Request::default() }, &mut got));
+        assert!(x.exchange(&Request::default(), &mut got));
         assert_eq!((got.count, got.pads[7].id), (8, 8));
-        assert!(!x.exchange(&Request { version: 1, ..Request::default() }, &mut got));
+        assert!(!x.exchange(&Request::default(), &mut got));
         assert!(!x.conn.is_open() && x.retry.is_some(), "dropped, and not made again for a second");
         server.join().unwrap();
     }

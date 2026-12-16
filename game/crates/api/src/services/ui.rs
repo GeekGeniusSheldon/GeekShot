@@ -185,12 +185,6 @@ impl UiService {
             self.pause_resets.insert(u.serial);
         }
     }
-
-    /// A mod's UI, when it has one (tests).
-    #[must_use]
-    pub fn mod_ui(&self, id: &ModId) -> Option<&UiMod> {
-        self.mods.get(id)
-    }
 }
 
 fn payload(p: &Payload) -> Value {
@@ -250,7 +244,7 @@ impl Services {
     }
 
     fn ui_sink(&self) -> Option<Arc<dyn UiSink>> {
-        self.hosts().ui
+        self.hosts().ui.clone()
     }
 
     fn ui_grants(&self, id: &ModId) -> Grants {
@@ -866,7 +860,7 @@ impl Services {
         }
         self.ui_world_and_places(main, &sink);
         let disk = Arc::clone(&self.disk);
-        let icons = self.hosts().icons;
+        let icons = self.hosts().icons.clone();
         let ids: Vec<ModId> = self.ui.borrow().mods.keys().cloned().collect();
         for id in &ids {
             // (a mod whose images are all decoded and sent: nothing to do, its folder not even looked up)

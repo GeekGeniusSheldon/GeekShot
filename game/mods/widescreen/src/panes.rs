@@ -1444,9 +1444,9 @@ mod tests {
         mem
     }
 
-    /// A present at 21:9, with Ultrawide menus Extended or not: whether the shape changed.
-    fn wheel_tick(ui: &mut Ui, mem: &FakeMem, menus_extended: bool) -> bool {
-        let inp = TickIn {
+    /// A present at 21:9, with Ultrawide menus Extended or not.
+    fn wheel_in(menus_extended: bool) -> TickIn {
+        TickIn {
             ratio: 21.0 / 9.0,
             hud_layout: 0,
             menus_extended,
@@ -1454,8 +1454,12 @@ mod tests {
             keep_forced: false,
             placements: [DEFAULT_PLACEMENT; 3],
             hud_area: HudArea::WHOLE,
-        };
-        ui.tick(&inp, mem).changed
+        }
+    }
+
+    /// [`wheel_in`]'s present: whether the shape changed.
+    fn wheel_tick(ui: &mut Ui, mem: &FakeMem, menus_extended: bool) -> bool {
+        ui.tick(&wheel_in(menus_extended), mem).changed
     }
 
     #[test]
@@ -1493,6 +1497,25 @@ mod tests {
         assert_eq!(mem.get(ROOT).w, 1000.0, "its own width again, closed");
         ui.placed(&mut mem, ROOT, 0, Scope::default());
         assert_eq!(mem.get(ROOT).w, 1000.0);
+    }
+
+    #[test]
+    fn the_pane_sites_skip_the_planner_only_with_nothing_moved_and_nothing_to_put_back() {
+        let mut ui = Ui::new();
+        let mut mem = carousel();
+        assert!(!ui.panes_planned(), "nothing planned yet");
+        wheel_tick(&mut ui, &mem, true);
+        assert!(ui.panes_planned(), "the plan runs at 21:9");
+        ui.list_setup(&mut mem, HUD, ROOT);
+        assert!(mem.get(ROOT).w > 1000.0, "a list widened");
+        let at_16_9 = TickIn { ratio: 0.0, ..wheel_in(true) };
+        assert!(ui.tick(&at_16_9, &mem).changed);
+        assert!(!ui.shape().on, "16:9: nothing moved");
+        assert!(ui.panes_planned(), "its width still to be put back");
+        ui.remake_all(&mut mem);
+        ui.placed(&mut mem, ROOT, 0, Scope::default());
+        assert_eq!(mem.get(ROOT).w, 1000.0, "put back");
+        assert!(!ui.panes_planned());
     }
 
     #[test]

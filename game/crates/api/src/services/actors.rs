@@ -114,7 +114,7 @@ fn finite_within(v: f64, limit: f64) -> bool {
 struct Queued {
     owner: ModId,
     /// The permission the write needs when it is made: `actors.write`, or `state.write` for Link's own.
-    perm: &'static str,
+    perm: Permission,
     w: ActorWrite,
 }
 
@@ -416,7 +416,7 @@ impl Services {
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.life = Some(life.clamp(0, i64::from(i32::MAX)) as i32);
-        self.actors.borrow_mut().queued.push(Queued { owner: id.clone(), perm: "state.write", w });
+        self.actors.borrow_mut().queued.push(Queued { owner: id.clone(), perm: Permission::StateWrite, w });
         true
     }
 
@@ -454,7 +454,7 @@ impl Services {
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.pos = Some([p.x as f32, p.y as f32, p.z as f32]);
         w.exact = exact;
-        self.queue_write(main, cx.mod_id, "state.write", w)
+        self.queue_write(main, cx.mod_id, Permission::StateWrite, w)
     }
 
     /// `player.kill`: Link's own defeat, a deadly hit from himself through the game's damage path, queued for his next
@@ -483,7 +483,7 @@ impl Services {
             s.kill_tag = s.kill_tag.wrapping_add(1).max(1);
             s.kill_tag
         };
-        let taken = self.queue_write(main, id, "state.write", player_kill_write(link, tag))?;
+        let taken = self.queue_write(main, id, Permission::StateWrite, player_kill_write(link, tag))?;
         if taken {
             self.actors.borrow_mut().pending_kills.push(PlayerKill {
                 owner: id.clone(),
@@ -506,7 +506,7 @@ impl Services {
         }
         let mut w = ActorWrite::new(WriteTarget::Address(link));
         w.air_peak = true;
-        self.queue_write(main, cx.mod_id, "state.write", w)
+        self.queue_write(main, cx.mod_id, Permission::StateWrite, w)
     }
 
     /// `player.setSpeedRate`: one of Link's speed rates held by this mod (on every path, or for `gait`), multiplied
@@ -618,17 +618,14 @@ impl Services {
         };
         let mut any = false;
         for g in gaits {
-            if let Some(key) = self.speed_rate_drop(id, g) {
-                self.live_end(key);
-                any = true;
-            }
+            any |= self.live_end(self.speed_rate_drop(id, g));
         }
         any
     }
 
     /// A write queued for the frame, merged into one queued before for the same actor by the same mod (never a hit, an
     /// air peak reset or a sound: each a write of its own; a second reset of the frame is the first).
-    fn queue_write(&self, main: &MainThread, id: &ModId, perm: &'static str, w: ActorWrite) -> ApiResult<bool> {
+    fn queue_write(&self, main: &MainThread, id: &ModId, perm: Permission, w: ActorWrite) -> ApiResult<bool> {
         let mut s = self.actors.borrow_mut();
         let frame_max = game_core::actors::WRITES_MAX / 2;
         let mine = s.queued.iter().filter(|q| &q.owner == id).count();
@@ -664,11 +661,11 @@ impl Services {
 
     /// The common checks of a listed actor's write: in play, listed and able to take it now; then queued.
     fn queue_checked(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite) -> ApiResult<bool> {
-        self.queue_checked_as(cx, actor, w, "actors.write")
+        self.queue_checked_as(cx, actor, w, Permission::ActorsWrite)
     }
 
     /// [`Self::queue_checked`] under the permission `perm` (the queued write is made while the mod holds it).
-    fn queue_checked_as(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite, perm: &'static str) -> ApiResult<bool> {
+    fn queue_checked_as(&self, cx: &CallCx<'_>, actor: Handle, w: ActorWrite, perm: Permission) -> ApiResult<bool> {
         let main = cx.main()?;
         let h = game_handle(actor);
         if game_core::actors::find(main, h).is_none()
@@ -712,7 +709,7 @@ impl Services {
         };
         let mut w = ActorWrite::new(WriteTarget::Listed(game_handle(actor)));
         w.sound = Some(k);
-        let queued = self.queue_checked_as(cx, actor, w, "actors.sound")?;
+        let queued = self.queue_checked_as(cx, actor, w, Permission::ActorsSound)?;
         if queued {
             self.actors.borrow_mut().sound_asked.entry(cx.mod_id.clone()).or_default().push(now);
         }
@@ -893,7 +890,7 @@ impl Services {
         game_core::actors::lights_frame(main);
         let queued = std::mem::take(&mut self.actors.get_mut().queued);
         let w: Vec<ActorWrite> =
-            queued.into_iter().filter(|q| self.runs(&q.owner) && self.holds(&q.owner, q.perm)).map(|q| q.w).collect();
+            queued.into_iter().filter(|q| self.runs(&q.owner) && self.holds_p(&q.owner, q.perm)).map(|q| q.w).collect();
         let s = self.actors.get_mut();
         if !w.is_empty() && !s.told_writes {
             s.told_writes = true;
@@ -952,7 +949,7 @@ impl Services {
                     if game_core::actors::writes_room(main) > s.queued.len() {
                         s.queued.push(Queued {
                             owner: k.owner.clone(),
-                            perm: "state.write",
+                            perm: Permission::StateWrite,
                             w: player_kill_write(k.link, k.tag),
                         });
                         k.hits += 1;
@@ -1670,8 +1667,8 @@ impl ActorsApi for Services {
             AttachMode::Scaled => game_core::attach::AttachMode::Scaled,
             AttachMode::PositionScaled => game_core::attach::AttachMode::PositionScaled,
         };
-        if again && let Some(k) = self.attach_drop(main, &id, child) {
-            self.live_end(k);
+        if again {
+            self.live_end(self.attach_drop(main, &id, child));
         }
         let ask =
             game_core::attach::AttachAsk { child: c.address, parent: pa.address, bone: bone.to_owned(), mode, offset };
@@ -1706,13 +1703,7 @@ impl ActorsApi for Services {
 
     fn detach(&self, cx: &mut CallCx<'_>, child: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
-        match self.attach_drop(main, cx.mod_id, child) {
-            Some(k) => {
-                self.live_end(k);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        Ok(self.live_end(self.attach_drop(main, cx.mod_id, child)))
     }
 
     fn attached(&self, cx: &mut CallCx<'_>, child: Handle) -> ApiResult<bool> {

@@ -12,7 +12,7 @@
 //! A slot hooked costs each virtual call through it a host call's dispatch and one more indirect call, whether the
 //! site is on or not: a vslot site is for what is not reached often (an actor's update is, so measure it first).
 
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use std::sync::atomic::Ordering;
 
 use host_sys::Ctx;
@@ -70,28 +70,17 @@ pub fn install(locations: &[(String, u64)]) -> Vec<&'static str> {
     out
 }
 
+// (the host's: host_sys::ffi, from game_host.h)
 #[cfg(not(any(test, feature = "fake")))]
 mod host {
-    use super::{Ctx, c_char, c_void};
-
-    unsafe extern "C" {
-        /// `host/hos_hostcall.c`: the guest address of a host call (made on first request).
-        #[link_name = "hos_hostcall"]
-        pub(super) fn hostcall(
-            name: *const c_char,
-            f: unsafe extern "C" fn(*mut Ctx, *mut c_void),
-            user: *mut c_void,
-        ) -> u64;
-        /// The game module's indirect call (`rt/a64_rt.c`'s, through the module's table: `host/game_module.c`).
-        #[link_name = "hos_game_icall"]
-        pub(super) fn icall(c: *mut Ctx, target: u64);
-    }
+    pub(super) use host_sys::ffi::{hos_game_icall as icall, hos_hostcall as hostcall};
 }
 
 #[cfg(any(test, feature = "fake"))]
 mod host {
     //! Game-free stand-ins: a host call is an index into a list of (thunk, user); an indirect call is recorded.
-    use super::{Ctx, c_char, c_void};
+    use super::{Ctx, c_void};
+    use core::ffi::c_char;
     use std::sync::Mutex;
 
     pub(super) type Thunk = unsafe extern "C" fn(*mut Ctx, *mut c_void);

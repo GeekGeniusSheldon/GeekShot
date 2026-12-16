@@ -1934,7 +1934,9 @@ fn a_slider_shows_its_value_and_a_compare_moves_by_the_arrows() {
     assert_eq!(crate::paint::slider_text(&p, 40.0).as_deref(), Some("4.0 x"), "times its displayScale, one decimal");
     p.scale = Some(0.01);
     assert_eq!(crate::paint::slider_text(&p, 5.0).as_deref(), Some("0.05 x"));
-    assert_eq!(crate::ops::decimals(0.00001), None, "more decimals than a slider writes");
+    p.scale = Some(0.0001 / 10.0);
+    assert_eq!(crate::paint::slider_text(&p, 5.0).as_deref(), Some("0.00005 x"), "half of one shown times 0.0001");
+    assert_eq!(crate::ops::decimals(0.000_000_001), None, "more decimals than a slider writes");
     p.scale = None;
     p.unit = Some(Arc::from("%"));
     let mut u = Ui::new();

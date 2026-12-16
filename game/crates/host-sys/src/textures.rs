@@ -17,40 +17,32 @@ pub enum Decoded {
 /// made RGBA8. The stand-in host has no renderer: [`Decoded::Never`].
 #[must_use]
 pub fn decode(format: u32, width: u32, height: u32, gobs: u32, data: &[u8]) -> Decoded {
-    #[cfg(not(feature = "fake"))]
-    {
-        let Some(n) = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) else {
-            return Decoded::Bad;
-        };
-        if width > 16384 || height > 16384 {
-            return Decoded::Bad;
-        }
-        let mut rgba = vec![0u8; n];
-        // SAFETY: data and rgba are live buffers of the sizes given (rgba width * height * 4 bytes, as the
-        // decoder writes).
-        let r = unsafe {
-            crate::ffi::hos_texture_decode(
-                format,
-                width,
-                height,
-                gobs,
-                data.as_ptr().cast(),
-                data.len() as u64,
-                rgba.as_mut_ptr(),
-            )
-        };
-        match r {
-            1 => Decoded::Done(rgba),
-            0 => Decoded::NotTaken,
-            -2 => Decoded::Later,
-            -3 => Decoded::Never,
-            _ => Decoded::Bad,
-        }
+    let Some(n) = (width as usize).checked_mul(height as usize).and_then(|n| n.checked_mul(4)) else {
+        return Decoded::Bad;
+    };
+    if width > 16384 || height > 16384 {
+        return Decoded::Bad;
     }
-    #[cfg(feature = "fake")]
-    {
-        let _ = (format, width, height, gobs, data);
-        Decoded::Never
+    let mut rgba = vec![0u8; n];
+    // SAFETY: data and rgba are live buffers of the sizes given (rgba width * height * 4 bytes, as the
+    // decoder writes).
+    let r = unsafe {
+        crate::host::hos_texture_decode(
+            format,
+            width,
+            height,
+            gobs,
+            data.as_ptr().cast(),
+            data.len() as u64,
+            rgba.as_mut_ptr(),
+        )
+    };
+    match r {
+        1 => Decoded::Done(rgba),
+        0 => Decoded::NotTaken,
+        -2 => Decoded::Later,
+        -3 => Decoded::Never,
+        _ => Decoded::Bad,
     }
 }
 
@@ -85,19 +77,11 @@ pub fn ui_texture_make(slot: u32, format: UiFormat, width: u32, height: u32, pix
     {
         return None;
     }
-    #[cfg(not(feature = "fake"))]
-    {
-        let f = match format {
-            UiFormat::Rgba8Srgb => 0,
-            UiFormat::R8 => 1,
-        };
-        // SAFETY: `pixels` is a live buffer of width * height * bpp bytes, as the host reads for the format.
-        let id = unsafe { crate::ffi::hos_ui_texture_make(slot, f, width, height, pixels.as_ptr()) };
-        (id != 0).then_some(id)
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::ui_texture_put(slot, format, width, height, pixels);
-        Some(1_000_000 + slot)
-    }
+    let f = match format {
+        UiFormat::Rgba8Srgb => 0,
+        UiFormat::R8 => 1,
+    };
+    // SAFETY: `pixels` is a live buffer of width * height * bpp bytes, as the host reads for the format.
+    let id = unsafe { crate::host::hos_ui_texture_make(slot, f, width, height, pixels.as_ptr()) };
+    (id != 0).then_some(id)
 }

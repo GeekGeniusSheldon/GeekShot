@@ -130,7 +130,7 @@ fn link_maps(cmd: &[String]) -> Vec<PathBuf> {
 }
 
 fn link_key(cmd: &[String], output: &Path, compiler_id: &str) -> Option<String> {
-    let mut k = build_core::key::Key::new();
+    let mut k = build_base::key::Key::new();
     k.text("command", &cmd.join("\0")).text("compiler", compiler_id);
     let (objs, others) = link_inputs(cmd, output);
     for obj in objs {
@@ -258,7 +258,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
             return Ok(Linked { ok: true, skipped: true, said: String::new() });
         }
     }
-    build_core::fsx::remove_file(&record_path)?;
+    build_base::fsx::remove_file(&record_path)?;
     let trace = link_trace(cmd);
     let mut full = cmd.to_vec();
     full.extend(trace.iter().flatten().cloned());
@@ -288,7 +288,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
     {
         let rec = Record { record: RECORD, key, linker, outputs: outs, inputs: ins };
         if let Ok(bytes) = serde_json::to_vec(&rec) {
-            build_core::fsx::write_atomic(&record_path, &bytes)?;
+            build_base::fsx::write_atomic(&record_path, &bytes)?;
         }
     }
     Ok(Linked { ok: out.status.success(), skipped: false, said })
@@ -298,7 +298,7 @@ pub fn run(cmd: &[String], output: &Path, compiler_id: &str, log: &dyn Fn(&str))
 pub fn response_file(path: &Path, objects: &[PathBuf]) -> Result<()> {
     let text: Vec<String> =
         objects.iter().map(|o| format!("\"{}\"", o.display().to_string().replace('\\', "/"))).collect();
-    build_core::fsx::write_if_changed(path, text.join("\n").as_bytes()).map(|_| ())
+    build_base::fsx::write_if_changed(path, text.join("\n").as_bytes()).map(|_| ())
 }
 
 /// The game's code reaches its data RIP-relative, a signed 32-bit offset.
@@ -492,8 +492,8 @@ pub fn write_import_lists(script: &Path, list: &Path, imports: &Imports) -> Resu
         dl.push_str(&format!("  {n};\n"));
     }
     dl.push_str("};\n");
-    build_core::fsx::write_if_changed(script, ld.as_bytes())?;
-    build_core::fsx::write_if_changed(list, dl.as_bytes()).map(|_| ())
+    build_base::fsx::write_if_changed(script, ld.as_bytes())?;
+    build_base::fsx::write_if_changed(list, dl.as_bytes()).map(|_| ())
 }
 
 /// The export-list check: the strong imports of the game module that the runtime's executable `exe` does not
@@ -520,7 +520,7 @@ pub fn write_compdb(out: &Path, entries: &[(Vec<String>, PathBuf, PathBuf)]) {
         })
         .collect();
     if let Ok(bytes) = serde_json::to_vec_pretty(&list) {
-        let _ = build_core::fsx::write_if_changed(&out.join("compile_commands.json"), &bytes);
+        let _ = build_base::fsx::write_if_changed(&out.join("compile_commands.json"), &bytes);
     }
 }
 

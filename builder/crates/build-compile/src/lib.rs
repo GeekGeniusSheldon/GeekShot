@@ -1049,7 +1049,7 @@ fn beside(from: &Path, to: &Path) -> Result<()> {
         // (copied to a temporary name first and renamed over the old copy, so a failed copy leaves the installed one in place;
         // the rename also replaces a read-only copy (Homebrew's 0444 dylibs), which fs::copy keeps from its source)
         // (a fresh name for each copy (process id and a counter), so it is never a configured input sitting in the same folder)
-        let tmp = build_core::fsx::temporary(to);
+        let tmp = build_base::fsx::temporary(to);
         if let Err(e) = std::fs::copy(from, &tmp).at(&tmp).and_then(|_| std::fs::rename(&tmp, to).at(to)) {
             let _ = std::fs::remove_file(&tmp);
             return Err(e);
@@ -1424,7 +1424,7 @@ fn link_game_module(
     let rsp = l.out.join("game_objs.rsp");
     link::response_file(&rsp, &objs)?;
     let script = l.out.join("game.ver");
-    build_core::fsx::write_if_changed(&script, link::MODULE_VERSION_SCRIPT.as_bytes())?;
+    build_base::fsx::write_if_changed(&script, link::MODULE_VERSION_SCRIPT.as_bytes())?;
     let mut cmd = vec![tc.cc.display().to_string()];
     cmd.extend(tc.target.iter().cloned());
     cmd.extend(["-fuse-ld=lld".into(), "-shared".into(), "-o".into(), so.display().to_string()]);

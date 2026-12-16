@@ -186,10 +186,11 @@ pub fn hud_update_end(u: HudUpdate) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, PoisonError};
+    use std::sync::Mutex;
 
     use game_core::layout::pause as lp;
     use game_core::locations::{Location, fake as locations};
+    use game_core::lock;
     use game_sites::MainThread;
     use host_sys::fake;
 
@@ -266,7 +267,7 @@ mod tests {
     #[test]
     fn the_hud_a_mod_hides_takes_the_minimap_with_it() {
         const DRAWN: [f32; 4] = [0.5, 0.9, 0.5, -0.9];
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
@@ -327,7 +328,7 @@ mod tests {
         // (the system window asks about saves; the conversation log's screen has a test of its own: it draws the text
         // box's button guide while closed, undrawn, and the log, drawn, once the player opens it)
         const LEFT: [(&str, u64); 1] = [("UISystemWindowScreen", 0x84c0_fbf8)];
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
@@ -373,7 +374,7 @@ mod tests {
             fake::advance(16_000_000);
             (during == DRAWN, shown())
         };
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let main = MainThread::for_tests();
         for (i, running) in [false, true].into_iter().enumerate() {
             RUNNING.store(running, Ordering::Release);
@@ -435,7 +436,7 @@ mod tests {
             assert!(after, "the projection put back after the update");
             drawn
         };
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         for running in [false, true] {
             RUNNING.store(running, Ordering::Release);
             make_map_screen(true);
@@ -466,7 +467,7 @@ mod tests {
         use crate::ui::{TickIn, Ui};
         use game_core::layout::menus::{PAUSE_BODY_VTABLE, PAUSE_OVERLAY_VTABLE};
 
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         fake::reset();
         fake::map(MAP, 0x3000);
         let common = 0x9200_0000;
@@ -516,7 +517,7 @@ mod tests {
 
     #[test]
     fn while_the_mod_is_off_an_update_changes_nothing() {
-        let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
+        let _switch = lock(&MOD_SWITCH);
         let u = hud_update_begin(0x9000_0000);
         assert!(u.collapsed.is_none() && u.previous.is_none());
         hud_update_end(u);

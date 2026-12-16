@@ -5,7 +5,7 @@
 use crate::nso;
 use crate::nup::{Nup, Part};
 use crate::romfs::{self, Index};
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use std::path::Path;
 
 /// The build of the game the patches, the site tables and the profiles were made for (main's build id, its start).
@@ -32,7 +32,7 @@ pub fn check_modules(exefs: &Path) -> Result<()> {
                 format!(
                     "The file {name} in this dump is not a game module (it starts {}). Try another dump of the game, or send \
                      this message to the Longshot developers.",
-                    build_core::key::to_hex(&head[..n])
+                    build_base::key::to_hex(&head[..n])
                 ),
             ));
         }
@@ -98,7 +98,7 @@ pub fn check(nup: Option<&Path>, exefs: Option<&Path>) -> Result<(bool, String, 
             if head.len() < 0x60 || head[..4] != *b"NSO0" {
                 return Err(Error::player("not_a_module", "The package's exefs/main is not a game executable."));
             }
-            build_core::key::to_hex(&head[0x40..0x60])
+            build_base::key::to_hex(&head[0x40..0x60])
         }
         (None, Some(e)) => main_build_id(e)?,
         (None, None) => {

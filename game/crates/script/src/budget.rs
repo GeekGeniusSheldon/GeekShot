@@ -369,12 +369,6 @@ impl LogRate {
         }
         true
     }
-
-    /// The line the log says for `dropped` lines of mod `id`.
-    #[must_use]
-    pub fn dropped_line(id: &str, dropped: u32) -> String {
-        format!("script runtime: {id}: {dropped} log lines dropped (more than {LOG_LINES} in a second)")
-    }
 }
 
 /// After a collection that left `live` bytes in use of `limit`: the heap's size at which the frame's end runs the

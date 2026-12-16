@@ -16,11 +16,12 @@
 //! digits and `_`), so the pictures' bind finds them here and the game's own by its find.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use host_sys::textures::{self as tx, UiFormat};
 
 use super::{Found, Look};
+use crate::lock;
 
 /// A picture's side at most, in pixels: a larger PNG is made smaller to fit.
 pub const SIDE: u32 = tx::UI_TEXTURE_SIDE;
@@ -307,7 +308,7 @@ pub fn available() -> bool {
 /// Pixels given again for a key are made again. They are prepared on a thread of their own; until then (or past its
 /// mod's [`MAX_PICTURES_PER_MOD`]) its markers show the game's place icon.
 pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
-    let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut g = lock(&STORE);
     let s = g.get_or_insert_with(Store::default);
     let slots = s.entries.remove(&key).map_or([None; 3], |e| e.slots);
     let Some((w, h, px)) = pixels else {
@@ -332,7 +333,7 @@ pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
         if pic.is_none() {
             host_sys::log::warn(&format!("map: a mod's picture {key:#x} has no pixels ({w}x{h}, {} bytes)", px.len()));
         }
-        let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut g = lock(&STORE);
         let s = g.get_or_insert_with(Store::default);
         match (s.entries.get_mut(&key), pic) {
             (Some(e), Some(pic)) if e.serial == serial => e.pic = Some(Arc::new(pic)),
@@ -353,7 +354,7 @@ pub fn set(key: u64, pixels: Option<(u32, u32, &[u8])>) {
 pub(super) fn found(name: &str) -> Option<Option<Found>> {
     let (key, kind) = parse(name)?;
     let k = kind as usize;
-    let mut g = STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut g = lock(&STORE);
     let s = g.get_or_insert_with(Store::default);
     let Some(e) = s.entries.get(&key) else { return Some(None) };
     if let Some(made) = e.made[k] {
@@ -396,7 +397,7 @@ pub(super) fn found(name: &str) -> Option<Option<Found>> {
 /// Every picture let go (the tests').
 #[cfg(test)]
 pub(super) fn clear() {
-    *STORE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *lock(&STORE) = None;
 }
 
 #[cfg(test)]

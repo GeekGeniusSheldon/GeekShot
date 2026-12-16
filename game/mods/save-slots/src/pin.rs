@@ -23,6 +23,7 @@ use game_sites::SiteCx;
 use crate::config;
 use crate::layout as l;
 use crate::log;
+use game_core::lock;
 
 /// The panel pinned, 0 none.
 static PANE: AtomicU64 = AtomicU64::new(0);
@@ -81,7 +82,7 @@ fn find(screen: u64) {
         return;
     };
     {
-        let mut seen = SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut seen = lock(&SEEN);
         if *seen == (screen, table) {
             return;
         }

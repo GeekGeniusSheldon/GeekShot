@@ -3400,7 +3400,7 @@ import world from "longshot/world";
 
 The game's world: rays and shapes against its own collision, and travel to its maps. Since 0.1.
 
-Exports: `ray`, `rayAll`, `sphereCast`, `sphereCastAll`, `capsuleCast`, `capsuleCastAll`, `boxCast`, `boxCastAll`, `overlapSphere`, `overlapCapsule`, `overlapBox`, `destinations`, `travel`, `states`, `state`, `setState`, and `default`.
+Exports: `ray`, `rayAll`, `cast`, `overlap`, `destinations`, `travel`, `states`, `state`, `setState`, and `default`.
 
 ### ray()
 
@@ -3444,199 +3444,44 @@ As `ray`, every hit along the ray, through the game's own every-hit ray query (H
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
-### sphereCast()
+### cast()
 
 ```
-sphereCast(from: Vec3, to: Vec3, radius: number, options?: RayOptions) -> Promise<value>
+cast(shape: value, from: Vec3, to: Vec3, options?: CastOptions) -> Promise<value>
 ```
 
-Sweeps a sphere from `from` to `to` (its centre's path) against the game's own collision, as `ray` casts a ray, and settles with where it first touches something and what: a ray with a thickness, for a check that something as wide as Link (a thrown thing, a jump's landing) fits through. The same options and kinds as `ray`, cast the same way (after the next physics step; null as `ray` is). A sweep that touches nothing gives `hit` false with its centre at `to`. At most 64 rays and shapes a frame a mod: one past that is a LimitError.
+Sweeps a shape from `from` to `to` (its centre's path) against the game's own collision, as `ray` casts a ray, and settles with where it first touches something and what: a ray with a thickness, for a check that something as wide as Link (a thrown thing, a jump's landing) fits through, or that he can stand somewhere. The shape is a sphere, an upright capsule (a cylinder with round ends, standing along the world's up, as Link's own body is) or a box, its sides along the world's axes (a `CastShape`). The same options and kinds as `ray`, cast the same way (after the next physics step; null as `ray` is). A sweep that touches nothing gives `hit` false with its centre at `to`. With `all`, everything it touches on the way instead, nearest first, each thing once (an actor of several bodies, as Link, once), at most 16: empty when it touches nothing; one query, whatever the count. At most 64 rays and shapes a frame a mod: one past that is a LimitError.
 
 | | |
 |---|---|
 | Permission | `state.read` |
 | Context | `mod` |
 | Since | 0.1 |
-| Feature | `world.sphereCast` |
+| Feature | `world.cast` |
+| `shape` | [`value`](#values): The shape, a `CastShape`, in metres: `{ kind: "sphere", radius }` (more than 0, at most 50), `{ kind: "capsule", radius, height }` (its whole height, end to end, at most 100; one of twice the radius or less is a sphere) or `{ kind: "box", halfExtents }` (its centre to a face along each axis, each more than 0, at most 50). |
 | `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
 | `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames. |
+| `options` | [CastOptions](#castoptions-record): What it hits, an actor it passes through, and every touch or the first; left out, `ray`'s defaults and the first. |
+| Returns | a Promise of [`value`](#values): Where it first touched and what (a ShapeHit), with `all` every touch (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
-### sphereCastAll()
+### overlap()
 
 ```
-sphereCastAll(from: Vec3, to: Vec3, radius: number, options?: RayOptions) -> Promise<value>
+overlap(shape: value, at: Vec3, options?: RayOptions) -> Promise<value>
 ```
 
-The same sweep as `sphereCast`, giving everything it touches on the way, nearest first, each thing once (an actor of several bodies, as Link, once), at most 16. Empty when it touches nothing; null as `ray` is. One query, whatever the count.
+What a shape at `at` touches now (a `CastShape`, as `cast` takes it): everything of the options' kinds it overlaps, each thing once, at most 16, with no sweep (each hit's `distance` 0, `inside` true, `position` the nearest point of what it touches). Empty when it touches nothing: the place is clear (an upright capsule: whether Link would fit there). Null as `ray` is. It counts as `cast` does toward the 64 a frame.
 
 | | |
 |---|---|
 | Permission | `state.read` |
 | Context | `mod` |
 | Since | 0.1 |
-| Feature | `world.sphereCastAll` |
-| `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
-| `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### capsuleCast()
-
-```
-capsuleCast(from: Vec3, to: Vec3, radius: number, height: number, options?: RayOptions) -> Promise<value>
-```
-
-Sweeps an upright capsule (a cylinder with round ends, standing along the world's up, as Link's own body is) from `from` to `to` (its centre's path) and settles with where it first touches something and what: whether Link fits through a gap, or can stand somewhere. As `sphereCast` otherwise.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.capsuleCast` |
-| `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
-| `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `height` | `number`: Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### capsuleCastAll()
-
-```
-capsuleCastAll(from: Vec3, to: Vec3, radius: number, height: number, options?: RayOptions) -> Promise<value>
-```
-
-The same sweep as `capsuleCast`, giving everything it touches on the way, as `sphereCastAll` does.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.capsuleCastAll` |
-| `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
-| `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `height` | `number`: Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### boxCast()
-
-```
-boxCast(from: Vec3, to: Vec3, halfExtents: Vec3, options?: RayOptions) -> Promise<value>
-```
-
-Sweeps a box, its sides along the world's axes, from `from` to `to` (its centre's path) and settles with where it first touches something and what. As `sphereCast` otherwise.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.boxCast` |
-| `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
-| `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `halfExtents` | [Vec3](#vec3-record): Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Where it first touched and what (a ShapeHit), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### boxCastAll()
-
-```
-boxCastAll(from: Vec3, to: Vec3, halfExtents: Vec3, options?: RayOptions) -> Promise<value>
-```
-
-The same sweep as `boxCast`, giving everything it touches on the way, as `sphereCastAll` does.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.boxCastAll` |
-| `from` | [Vec3](#vec3-record): Where the shape's centre starts, in metres. |
-| `to` | [Vec3](#vec3-record): Where it ends, in metres. |
-| `halfExtents` | [Vec3](#vec3-record): Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): Every touch, nearest first (ShapeHits, each with `hit` true), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### overlapSphere()
-
-```
-overlapSphere(center: Vec3, radius: number, options?: RayOptions) -> Promise<value>
-```
-
-What a sphere at `center` touches now: everything of the options' kinds it overlaps, each thing once, at most 16, with no sweep (each hit's `distance` 0, `inside` true, `position` the nearest point of what it touches). Empty when it touches nothing: the place is clear. Null as `ray` is.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.overlapSphere` |
-| `center` | [Vec3](#vec3-record): The shape's centre, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### overlapCapsule()
-
-```
-overlapCapsule(center: Vec3, radius: number, height: number, options?: RayOptions) -> Promise<value>
-```
-
-What an upright capsule at `center` touches now, as `overlapSphere` does: whether Link would fit there.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.overlapCapsule` |
-| `center` | [Vec3](#vec3-record): The shape's centre, in metres. |
-| `radius` | `number`: Its radius, in metres: more than 0, at most 50. |
-| `height` | `number`: Its whole height, end to end, in metres: at most 100; one of twice the radius or less is a sphere. |
-| `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
-| Returns | a Promise of [`value`](#values): What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames. |
-| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
-
-### overlapBox()
-
-```
-overlapBox(center: Vec3, halfExtents: Vec3, options?: RayOptions) -> Promise<value>
-```
-
-What a box at `center`, its sides along the world's axes, touches now, as `overlapSphere` does.
-
-| | |
-|---|---|
-| Permission | `state.read` |
-| Context | `mod` |
-| Since | 0.1 |
-| Feature | `world.overlapBox` |
-| `center` | [Vec3](#vec3-record): The shape's centre, in metres. |
-| `halfExtents` | [Vec3](#vec3-record): Half its size along each axis (its centre to a face), in metres: each more than 0, at most 50. |
+| Feature | `world.overlap` |
+| `shape` | [`value`](#values): The shape, a `CastShape`, as `cast` takes it. |
+| `at` | [Vec3](#vec3-record): The shape's centre, in metres. |
 | `options` | [RayOptions](#rayoptions-record): What it hits, and an actor it passes through; left out, `ray`'s defaults. |
 | Returns | a Promise of [`value`](#values): What it touches (ShapeHits), or null: no world to ask, or not cast in 4 frames. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
@@ -9671,7 +9516,7 @@ A record. Where a ray against the game's collision hit (`world.ray`, `world.rayA
 
 ### ShapeHit (record)
 
-A record. Where a swept or placed shape touched the game's collision, and what (`world.sphereCast` and the other shape casts and overlaps). Frozen. Since 0.1.
+A record. Where a swept or placed shape touched the game's collision, and what (`world.cast`, `world.overlap`). Frozen. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
@@ -9686,7 +9531,7 @@ A record. Where a swept or placed shape touched the game's collision, and what (
 
 ### RayOptions (record)
 
-An options record: every field may be left out. What a ray or a shape hits (`world.ray`, `world.rayAll`, the shape casts and overlaps): each kind on or off, and an actor whose bodies it passes through. Since 0.1.
+An options record: every field may be left out. What a ray or a shape hits (`world.ray`, `world.rayAll`, `world.overlap`): each kind on or off, and an actor whose bodies it passes through. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
@@ -9696,6 +9541,20 @@ An options record: every field may be left out. What a ray or a shape hits (`wor
 | `water` | `bool` | Water's surface; left out, true. |  |
 | `player` | `bool` | Link; left out, false (a ray cast from him would stop on him at once). |  |
 | `ignore` | `string` | An actor's key (`ActorInfo.key`): the ray passes through its bodies, as through the actor it is cast from. A key of no listed actor passes through nothing. |  |
+
+### CastOptions (record)
+
+An options record: every field may be left out. What a swept shape hits (`world.cast`), as `RayOptions`, and whether it gives every touch or the first. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `ground` | `bool` | As `RayOptions.ground`. |  |
+| `objects` | `bool` | As `RayOptions.objects`. |  |
+| `characters` | `bool` | As `RayOptions.characters`. |  |
+| `water` | `bool` | As `RayOptions.water`. |  |
+| `player` | `bool` | As `RayOptions.player`. |  |
+| `ignore` | `string` | As `RayOptions.ignore`. |  |
+| `all` | `bool` | Every touch on the way, nearest first (a list); left out, false: the first. |  |
 
 ### NavPoint (record)
 
@@ -10828,19 +10687,12 @@ A field's feature is the path of the function returning its record, then the fie
 | `ui.surface.minimap` | function |
 | `worker` | module |
 | `world` | namespace |
-| `world.boxCast` | function |
-| `world.boxCastAll` | function |
-| `world.capsuleCast` | function |
-| `world.capsuleCastAll` | function |
+| `world.cast` | function |
 | `world.destinations` | function |
-| `world.overlapBox` | function |
-| `world.overlapCapsule` | function |
-| `world.overlapSphere` | function |
+| `world.overlap` | function |
 | `world.ray` | function |
 | `world.rayAll` | function |
 | `world.setState` | function |
-| `world.sphereCast` | function |
-| `world.sphereCastAll` | function |
 | `world.state` | function |
 | `world.states` | function |
 | `world.travel` | function |

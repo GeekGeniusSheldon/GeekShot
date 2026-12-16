@@ -52,6 +52,22 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
     Sha1::from(bytes).digest().to_string()
 }
 
+/// The SHA-256 of `bytes`, lower-case hex.
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    to_hex(&sha2::Sha256::digest(bytes))
+}
+
+/// A file's SHA-256 (lower-case hex) and size, streamed.
+pub fn sha256_file(path: &Path) -> std::io::Result<(String, u64)> {
+    use sha2::Digest;
+    let mut f = std::fs::File::open(path)?;
+    let mut h = sha2::Sha256::new();
+    let n = std::io::copy(&mut f, &mut h)?;
+    Ok((to_hex(&h.finalize()), n))
+}
+
 /// Bytes as lowercase hex digits (a SHA-256's 32 bytes as 64).
 pub fn to_hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;

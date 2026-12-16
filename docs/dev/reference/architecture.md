@@ -736,8 +736,9 @@ How a texture pack's image takes a game texture's place (the Modding API spec's 
    a pack is switched, added, removed or edited while the game runs (rule 8). The game side
    (`api::textures::start`, the rules in `content::textures`) names a pack's images from the texture index,
    `modcache/texture_index.txt`, made once from the player's own RomFS (each `.bntx.zs` file's header, made again when
-   the texture files or their sizes change), and keeps each replaced texture's numbers in `modcache/texture_hashes.txt` by
-   its served file's source, size and time, so a later start reads only what changed.
+   the game's build, the texture files or their sizes change), and keeps each replaced texture's numbers in
+   `modcache/texture_hashes.txt`, for the game's build, by its served file's source, size and time, so a later start
+   reads only what changed.
 2. **Two stages, and the second only on a candidate.** At a texture's first whole upload, for each replaced size equal to the
    storage's or up to `kSlack` (256 KB) below it, the shape-free `texture_ahead::signature` (eight runs of 64 bytes, read where
    they are); only when one matches, the full XXH64 over that size as `astc_reuse::Hasher` makes it. An ASTC texture's

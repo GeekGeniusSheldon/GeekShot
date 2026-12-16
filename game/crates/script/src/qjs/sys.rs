@@ -29,14 +29,11 @@ pub type JSClassID = u32;
 
 pub const JS_ATOM_NULL: JSAtom = 0;
 
-pub const JS_TAG_INT: c_int = 0;
-
 pub const JS_PROP_CONFIGURABLE: c_int = 1 << 0;
 pub const JS_PROP_WRITABLE: c_int = 1 << 1;
 pub const JS_PROP_ENUMERABLE: c_int = 1 << 2;
 pub const JS_PROP_C_W_E: c_int = JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE | JS_PROP_ENUMERABLE;
 pub const JS_PROP_GETSET: c_int = 1 << 4;
-pub const JS_PROP_THROW: c_int = 1 << 14;
 
 pub const JS_EVAL_TYPE_GLOBAL: c_int = 0;
 pub const JS_EVAL_TYPE_MODULE: c_int = 1;
@@ -95,13 +92,6 @@ pub type JSModuleNormalizeFunc = unsafe extern "C" fn(
     name: *const c_char,
     opaque: *mut c_void,
 ) -> *mut c_char;
-pub type JSModuleNormalizeFunc2 = unsafe extern "C" fn(
-    ctx: *mut JSContext,
-    base: *const c_char,
-    name: *const c_char,
-    attributes: JSValue,
-    opaque: *mut c_void,
-) -> *mut c_char;
 pub type JSModuleLoaderFunc2 = unsafe extern "C" fn(
     ctx: *mut JSContext,
     name: *const c_char,
@@ -117,16 +107,6 @@ pub type JSDynamicImportFunc = unsafe extern "C" fn(
     opaque: *mut c_void,
 );
 pub type JSModuleInitFunc = unsafe extern "C" fn(ctx: *mut JSContext, m: *mut JSModuleDef) -> c_int;
-pub type JSCFunctionMagic =
-    unsafe extern "C" fn(ctx: *mut JSContext, this: JSValue, argc: c_int, argv: *mut JSValue, magic: c_int) -> JSValue;
-pub type JSCFunctionData = unsafe extern "C" fn(
-    ctx: *mut JSContext,
-    this: JSValue,
-    argc: c_int,
-    argv: *mut JSValue,
-    magic: c_int,
-    data: *mut JSValue,
-) -> JSValue;
 pub type JSCClosure = unsafe extern "C" fn(
     ctx: *mut JSContext,
     this: JSValue,
@@ -160,7 +140,6 @@ unsafe extern "C" {
         opaque: *mut c_void,
     );
     pub fn JS_SetDynamicImportFunc(rt: *mut JSRuntime, func: Option<JSDynamicImportFunc>, opaque: *mut c_void);
-    pub fn JS_SetModuleNormalizeFunc2(rt: *mut JSRuntime, normalize: Option<JSModuleNormalizeFunc2>);
     pub fn JS_SetCanBlock(rt: *mut JSRuntime, can_block: bool);
     pub fn JS_RunGC(rt: *mut JSRuntime);
     pub fn JS_GetGCThreshold(rt: *mut JSRuntime) -> usize;
@@ -169,7 +148,6 @@ unsafe extern "C" {
     pub fn JS_NewClass(rt: *mut JSRuntime, class_id: JSClassID, def: *const JSClassDef) -> c_int;
     pub fn JS_IsJobPending(rt: *mut JSRuntime) -> bool;
     pub fn JS_ExecutePendingJob(rt: *mut JSRuntime, pctx: *mut *mut JSContext) -> c_int;
-    pub fn js_malloc_rt(rt: *mut JSRuntime, size: usize) -> *mut c_void;
     pub fn js_free_rt(rt: *mut JSRuntime, ptr: *mut c_void);
 
     // ---- the context
@@ -188,7 +166,6 @@ unsafe extern "C" {
     pub fn JS_AddIntrinsicTypedArrays(ctx: *mut JSContext) -> c_int;
     pub fn JS_AddIntrinsicPromise(ctx: *mut JSContext) -> c_int;
     pub fn JS_AddIntrinsicWeakRef(ctx: *mut JSContext) -> c_int;
-    pub fn JS_AddPerformance(ctx: *mut JSContext) -> c_int;
     pub fn JS_SetClassProto(ctx: *mut JSContext, class_id: JSClassID, obj: JSValue);
     pub fn JS_GetGlobalObject(ctx: *mut JSContext) -> JSValue;
     pub fn js_malloc(ctx: *mut JSContext, size: usize) -> *mut c_void;
@@ -215,13 +192,6 @@ unsafe extern "C" {
     pub fn JS_GetUint8Array(ctx: *mut JSContext, psize: *mut usize, obj: JSValue) -> *mut u8;
     pub fn JS_NewArrayBufferCopy(ctx: *mut JSContext, buf: *const u8, len: usize) -> JSValue;
     pub fn JS_NewUint8ArrayCopy(ctx: *mut JSContext, buf: *const u8, len: usize) -> JSValue;
-    pub fn JS_GetTypedArrayBuffer(
-        ctx: *mut JSContext,
-        obj: JSValue,
-        pbyte_offset: *mut usize,
-        pbyte_length: *mut usize,
-        pbytes_per_element: *mut usize,
-    ) -> JSValue;
 
     // ---- objects
     pub fn JS_NewObject(ctx: *mut JSContext) -> JSValue;
@@ -235,7 +205,6 @@ unsafe extern "C" {
     pub fn JS_SealObject(ctx: *mut JSContext, obj: JSValue) -> c_int;
     pub fn JS_GetProperty(ctx: *mut JSContext, obj: JSValue, prop: JSAtom) -> JSValue;
     pub fn JS_GetPropertyStr(ctx: *mut JSContext, obj: JSValue, prop: *const c_char) -> JSValue;
-    pub fn JS_GetPropertyUint32(ctx: *mut JSContext, obj: JSValue, idx: u32) -> JSValue;
     pub fn JS_GetPropertyInt64(ctx: *mut JSContext, obj: JSValue, idx: i64) -> JSValue;
     pub fn JS_SetPropertyUint32(ctx: *mut JSContext, obj: JSValue, idx: u32, val: JSValue) -> c_int;
     pub fn JS_HasProperty(ctx: *mut JSContext, obj: JSValue, prop: JSAtom) -> c_int;
@@ -291,7 +260,6 @@ unsafe extern "C" {
     pub fn JS_GetException(ctx: *mut JSContext) -> JSValue;
     pub fn JS_HasException(ctx: *mut JSContext) -> bool;
     pub fn JS_NewError(ctx: *mut JSContext) -> JSValue;
-    pub fn JS_ThrowOutOfMemory(ctx: *mut JSContext) -> JSValue;
     pub fn JS_ParseJSON(ctx: *mut JSContext, buf: *const c_char, len: usize, filename: *const c_char) -> JSValue;
     pub fn JS_JSONStringify(ctx: *mut JSContext, obj: JSValue, replacer: JSValue, space: JSValue) -> JSValue;
 
@@ -301,14 +269,6 @@ unsafe extern "C" {
     pub fn JS_PromiseResult(ctx: *mut JSContext, p: JSValue) -> JSValue;
 
     // ---- functions
-    pub fn JS_NewCFunctionData(
-        ctx: *mut JSContext,
-        f: JSCFunctionData,
-        length: c_int,
-        magic: c_int,
-        data_len: c_int,
-        data: *const JSValue,
-    ) -> JSValue;
     pub fn JS_NewCClosure(
         ctx: *mut JSContext,
         f: JSCClosure,
@@ -326,8 +286,6 @@ unsafe extern "C" {
     pub fn JS_GetModuleNamespace(ctx: *mut JSContext, m: *mut JSModuleDef) -> JSValue;
     pub fn JS_SetModulePrivateValue(ctx: *mut JSContext, m: *mut JSModuleDef, val: JSValue) -> c_int;
     pub fn JS_GetModulePrivateValue(ctx: *mut JSContext, m: *mut JSModuleDef) -> JSValue;
-    pub fn JS_ResolveModule(ctx: *mut JSContext, obj: JSValue) -> c_int;
-    pub fn JS_GetImportMeta(ctx: *mut JSContext, m: *mut JSModuleDef) -> JSValue;
     pub fn JS_FinishDynamicImport(ctx: *mut JSContext, token: JSValue, promise: JSValue, exception: JSValue) -> c_int;
 
     // ---- Longshot's (third_party/quickjs-ng/longshot_quickjs.c): the interrupt asked at the next step, any thread
@@ -360,17 +318,9 @@ unsafe extern "C" {
     pub fn lsq_get_ptr(v: JSValue) -> *mut c_void;
     pub fn lsq_same_ptr(a: JSValue, b: JSValue) -> c_int;
     pub fn lsq_value_size() -> usize;
-    pub fn lsq_new_cfunction_magic(
-        ctx: *mut JSContext,
-        f: JSCFunctionMagic,
-        name: *const c_char,
-        length: c_int,
-        magic: c_int,
-    ) -> JSValue;
     pub fn lsq_throw_type(ctx: *mut JSContext, msg: *const c_char) -> JSValue;
     pub fn lsq_throw_reference(ctx: *mut JSContext, msg: *const c_char) -> JSValue;
     pub fn lsq_throw_syntax(ctx: *mut JSContext, msg: *const c_char) -> JSValue;
-    pub fn lsq_throw_range(ctx: *mut JSContext, msg: *const c_char) -> JSValue;
     pub fn lsq_throw_internal(ctx: *mut JSContext, msg: *const c_char) -> JSValue;
 }
 

@@ -8,9 +8,10 @@
 //! - `game/game.h`, what the game side gives the host and the renderer: made by cbindgen from `longshot-game`'s
 //!   exports (its `extern "C"` functions, the `#[repr(C)]` types they name and its `pub const GAME_*`).
 //! - `game/crates/host-sys/src/ffi.rs`, what the host gives the game side: made from `host/game_host.h`'s declarations
-//!   (`host_rs`).
+//!   (`host_rs`), and the few of game.h's that host-sys calls back.
+//! - `game/crates/cloth/src/ffi/kernels.rs`, the cloth kernels' entry points, from their headers (`kernels/cloth_*.h`).
 //!
-//! Both are checked in, so neither a player's build nor the game's needs this tool. With `--check` it writes nothing
+//! All are checked in, so neither a player's build nor the game's needs this tool. With `--check` it writes nothing
 //! and exits 1 naming each file that differs (CI runs it, beside schema-gen's). Exit codes: 0 all written or all
 //! current; 1 something stale; 2 a source it reads is wrong.
 
@@ -58,7 +59,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
 
 /// Every generated file: its path in the repository and its text.
 fn outputs(root: &Path) -> Result<Vec<(&'static str, String)>, String> {
-    Ok(vec![(game_h::OUT, game_h::make(root)?), (host_rs::OUT, host_rs::make(root)?)])
+    let game_h = game_h::make(root)?;
+    let ffi_rs = host_rs::make(root, &game_h)?;
+    Ok(vec![(game_h::OUT, game_h), (host_rs::OUT, ffi_rs), (host_rs::CLOTH_OUT, host_rs::cloth(root)?)])
 }
 
 fn main() -> ExitCode {
@@ -105,7 +108,7 @@ fn main() -> ExitCode {
         return ExitCode::from(1);
     }
     if args.check {
-        println!("ffi-gen: {} and {} are current", game_h::OUT, host_rs::OUT);
+        println!("ffi-gen: {} files current", made.len());
     }
     ExitCode::SUCCESS
 }

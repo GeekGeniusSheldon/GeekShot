@@ -22,9 +22,9 @@
 //! **A text** (`Mals/<code>.Product.<n>.sarc.zs`, decompressed: a SARC of message files): the label's text as plain
 //! UTF-8, the game's control tags left out, up to its terminator; or with its tags as a text with tags.
 
-use std::fmt::Write as _;
-
 use crate::bin::utf8_at;
+use crate::byml;
+use crate::json::{self, fmt_g};
 use crate::text::{Encoding, Msbt, MsbtError, Tags, tags};
 
 /// Containers inside each other, at most, in a value made JSON.
@@ -114,36 +114,6 @@ fn doc_too_large(limited: &bool) -> &'static str {
     if *limited { "it is too large as JSON" } else { "it is over 256 KiB as JSON" }
 }
 
-impl ReadError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            ReadError::NotByml => "read.not_byml",
-            ReadError::Version => "read.version",
-            ReadError::Tables => "read.tables",
-            ReadError::NotRows => "read.not_rows",
-            ReadError::RowsDoNotFit => "read.rows_do_not_fit",
-            ReadError::RowTooLarge => "read.row_too_large",
-            ReadError::RowBroken => "read.row_broken",
-            ReadError::NoContainer => "read.no_container",
-            ReadError::DocTooLarge { .. } => "read.doc_too_large",
-            ReadError::DocBroken => "read.doc_broken",
-            ReadError::NoActors => "read.no_actors",
-            ReadError::ActorsBroken => "read.actors_broken",
-            ReadError::PlacementBroken => "read.placement_broken",
-            ReadError::PlacementTooLarge => "read.placement_too_large",
-            ReadError::PlacementsTooLarge => "read.placements_too_large",
-            ReadError::NoMapList => "read.no_map_list",
-            ReadError::NoMapPages => "read.no_map_pages",
-            ReadError::MapPageTooLong => "read.map_page_too_long",
-            ReadError::NotSarc => "read.not_sarc",
-            ReadError::ArchiveBroken => "read.archive_broken",
-            ReadError::Msbt(e) => e.code(),
-        }
-    }
-}
-
 // ---- a BYML document's bytes, read in place
 
 /// Where a document's tables are.
@@ -165,44 +135,24 @@ struct Doc<'a> {
 impl<'a> Doc<'a> {
     /// The document over `d`, and its root's offset (0: none).
     fn open(d: &'a [u8]) -> Result<(Doc<'a>, u32), ReadError> {
-        if d.len() < 16 || !(d.starts_with(b"BY") || d.starts_with(b"YB")) {
-            return Err(ReadError::NotByml);
-        }
-        let mut x = Doc { d, h: Header { be: d[0] == b'B', keys: 0, strs: 0, nkeys: 0, nstrs: 0 } };
-        let version = x.rd(2, 2);
-        if !(2..=7).contains(&version) {
+        let byml::Head { be, version, keys, strs, root } = byml::Head::of(d).ok_or(ReadError::NotByml)?;
+        if !byml::Head::VERSIONS.contains(&version) {
             return Err(ReadError::Version);
         }
-        let (keys, strs, root) = (x.rd(4, 4), x.rd(8, 4), x.rd(12, 4));
-        let nkeys = x.table_count(keys).ok_or(ReadError::Tables)?;
-        let nstrs = x.table_count(strs).ok_or(ReadError::Tables)?;
-        x.h = Header { keys, strs, nkeys, nstrs, ..x.h };
-        Ok((x, root))
+        let nkeys = byml::table_count(d, be, keys).map_err(|_| ReadError::Tables)?;
+        let nstrs = byml::table_count(d, be, strs).map_err(|_| ReadError::Tables)?;
+        Ok((Doc { d, h: Header { be, keys, strs, nkeys, nstrs } }, root))
     }
 
     /// `bytes` bytes at `o` in the document's byte order (the caller checked they are inside).
     fn rd(&self, o: usize, bytes: usize) -> u32 {
-        (0..bytes).fold(0u32, |v, i| v | u32::from(self.d[o + if self.h.be { bytes - 1 - i } else { i }]) << (8 * i))
+        byml::uint(self.d, self.h.be, o, bytes)
     }
     fn rd64(&self, o: usize) -> u64 {
-        let (lo, hi) = (u64::from(self.rd(o, 4)), u64::from(self.rd(o + 4, 4)));
-        if self.h.be { lo << 32 | hi } else { hi << 32 | lo }
+        byml::uint64(self.d, self.h.be, o)
     }
     fn fits(&self, o: usize, len: usize) -> bool {
         o <= self.d.len() && len <= self.d.len() - o
-    }
-
-    /// A string table's (type 0xC2) count, `None` when `off` is no table.
-    fn table_count(&self, off: u32) -> Option<u32> {
-        if off == 0 {
-            return Some(0);
-        }
-        let off = off as usize;
-        if !self.fits(off, 4) || self.d[off] != 0xC2 {
-            return None;
-        }
-        let c = self.rd(off + 1, 3);
-        self.fits(off + 4, (c as usize + 1) * 4).then_some(c)
     }
 
     /// Where string `i` of the table at `off` lies in the document, without looking for its end: its start and the
@@ -361,44 +311,7 @@ pub fn item_json(name: Option<&str>, icon: Option<&str>, alias: Option<&str>, bu
 /// sequence as the escape `\ufffd` (the C's `put_str`), everything else as it is.
 #[must_use]
 pub fn json_string(s: &[u8]) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    let mut i = 0;
-    while i < s.len() {
-        let c = s[i];
-        if c == b'"' || c == b'\\' {
-            out.push('\\');
-            out.push(c as char);
-            i += 1;
-        } else if c < 0x20 {
-            let _ = write!(out, "\\u{c:04x}");
-            i += 1;
-        } else if let Some((k, cp)) = utf8_at(&s[i..]) {
-            out.push(char::from_u32(cp).unwrap_or('\u{FFFD}'));
-            i += k;
-        } else {
-            out.push_str("\\ufffd");
-            i += 1;
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// A number as C's `%.<digits>g` writes it: `digits` significant digits, trailing zeros dropped, the exponent form
-/// (`e+05`, at least two digits) when the exponent is below -4 or at least `digits`. `v` is finite.
-fn fmt_g(v: f64, digits: usize) -> String {
-    let e = format!("{:.*e}", digits - 1, v);
-    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
-    let x: i32 = exp.parse().unwrap_or(0);
-    let trim = |s: &str| -> String {
-        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s.to_owned() }
-    };
-    if x < -4 || x >= digits as i32 {
-        format!("{}e{}{:02}", trim(mant), if x < 0 { '-' } else { '+' }, x.unsigned_abs())
-    } else {
-        trim(&format!("{:.*}", (digits as i32 - 1 - x) as usize, v))
-    }
+    json::string(s, json::Escapes::Unicode)
 }
 
 const TWO53: f64 = 9_007_199_254_740_992.0;
@@ -2824,7 +2737,6 @@ mod tests {
             file[a.vals + 4 * i..a.vals + 4 * i + 4].copy_from_slice(&big.to_le_bytes());
         }
         assert_eq!(map_param(&file, "Cave", &at), Err(ReadError::MapPageTooLong));
-        assert_eq!(ReadError::MapPageTooLong.code(), "read.map_page_too_long");
     }
 
     /// Where the entry of `key` in the dictionary at `dict` of `data` is.

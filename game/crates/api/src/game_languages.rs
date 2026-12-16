@@ -146,13 +146,6 @@ pub fn find(id: &str) -> Option<Added> {
         .cloned()
 }
 
-/// The game's language `code` is played in: itself when it is one of the game's ([`STOCK`]'s spelling), a mod's
-/// language's base when a loading mod adds it, `None` otherwise.
-#[must_use]
-pub fn played_in(code: &str) -> Option<String> {
-    stock(code).map(str::to_owned).or_else(|| find(code).map(|a| a.lang.base))
-}
-
 /// The game's language a language no loading mod adds falls back to: its code's first parts, while they are one of the
 /// game's (`en-US-x-retold`: `en-US`), else `None` (English (US), the host's own).
 #[must_use]
@@ -219,10 +212,10 @@ mod tests {
         ]);
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].0.mod_id, "b/two");
-        assert_eq!(played_in("en-us-x-RETOLD").as_deref(), Some("en-US"));
-        assert_eq!(played_in("sv").as_deref(), Some("en-GB"));
-        assert_eq!(played_in("ja").as_deref(), Some("ja"));
-        assert_eq!(played_in("xx"), None);
+        let base = |code| find(code).map(|a| a.lang.base);
+        assert_eq!(base("en-us-x-RETOLD").as_deref(), Some("en-US"));
+        assert_eq!(base("sv").as_deref(), Some("en-GB"));
+        assert_eq!(base("xx"), None);
         assert_eq!(row_value("ja"), 13);
         assert_eq!(row_value("sv"), 18);
         assert_eq!(row_value("xx"), 0);

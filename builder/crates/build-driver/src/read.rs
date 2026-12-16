@@ -3,9 +3,9 @@
 use crate::layout;
 use crate::options::GameSource;
 use crate::stages::{Check, Disk, GameFiles, GameRead, Patches, RomfsDir, RomfsPlaced};
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::game_layout::ROMFS_NOTE;
 use build_core::report::Reporter;
-use build_core::{Error, IoContext, Result, fsx};
 use game_files::nup::{self, Nup, Part};
 use game_files::{checks, disk, nso, patches, romfs, title};
 use std::collections::BTreeSet;
@@ -364,7 +364,7 @@ pub fn read_exefs_of(
             let part = exefs.with_extension("part");
             fsx::remove_tree(&part)?;
             nup::extract(&n, t, &part, Some(Part::Exefs), &mut |_| {})?;
-            std::fs::rename(part.join(Part::Exefs.name()), exefs).at(exefs)?;
+            fsx::rename(&part.join(Part::Exefs.name()), exefs).at(exefs)?;
             fsx::remove_tree(&part)?;
             // (the game's own name and icon: nothing here stops a build)
             match title::from_nup(&n) {

@@ -240,7 +240,7 @@ impl Betas {
         if changed {
             let mut text = serde_json::to_vec_pretty(&b).map_err(|e| OpError::new("failed", e.to_string()))?;
             text.push(b'\n');
-            build_core::fsx::write_atomic(&Self::path(place), &text)
+            build_base::fsx::write_atomic(&Self::path(place), &text)
                 .map_err(|e| OpError::new("failed", e.to_string()))?;
         }
         Ok(changed)

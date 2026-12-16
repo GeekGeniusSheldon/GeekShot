@@ -1,6 +1,6 @@
 //! Changes are staged beside a pack. Updating replaces only release-owned files and the list.
 use super::*;
-use build_core::lock::{ProfileLock, SaveLock};
+use build_base::lock::{ProfileLock, SaveLock};
 use content::archive::Archive;
 use std::collections::BTreeMap;
 
@@ -165,7 +165,7 @@ pub(super) fn remove(dir: &Path) -> Result<()> {
     // (take_existing's same_lock check). A writer that takes a new lock in between and still holds it keeps the move
     // below from going through: nothing is removed.
     #[cfg(windows)]
-    for lock in [build_core::lock::SAVE_FILE, profile::LOCK_FILE] {
+    for lock in [build_base::lock::SAVE_FILE, profile::LOCK_FILE] {
         fs::remove_file(dir.join(lock)).map_err(failed)?;
     }
     let gone = fsx::temporary(&dir.with_file_name(".removed"));

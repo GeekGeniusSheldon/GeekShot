@@ -16,9 +16,9 @@ use crate::stages::{self, LiftAsk, Stages};
 use crate::times::{self, BuildTime};
 use crate::tools::ToolVars;
 use crate::{env, runtimes, shaders};
+use build_base::{Error, IoContext, Result, fsx};
 use build_compile::{Failure, Outcome, Stopped};
 use build_core::report::{Event, Format, Reporter, Stage};
-use build_core::{Error, IoContext, Result, fsx};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -490,8 +490,8 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     // (the tree's host compiled against this builder's lift: one game module ABI)
     stages::check_tree_module_abi(&p.root)?;
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(&p.out)?;
     fsx::write_if_changed(&p.work.dir.join(layout::GAME_NOTE), p.out.display().to_string().as_bytes())?;
     // (`dev runtime`: its caches seeded before anything reads them, the early preparation's choice among them)
     let seeded = o.runtime.as_ref().map(|rt| rt.seed(&p.out, &p.root, o.profile.as_deref(), r));
@@ -1058,24 +1058,14 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
     Ok(Built { folder: p.out.clone(), exe, seconds: (total, compile_seconds, previous) })
 }
 
-/// The options of an update of game folder `out`: its record's game and upscalers.
-pub fn update_options(out: &Path) -> Result<BuildOptions> {
-    let out = layout::game_folder(out);
-    let rec = Record::read(&out)?;
-    let mut o = BuildOptions::new(rec.game, &out);
-    o.upscalers = rec.upscalers;
-    o.update = true;
-    Ok(o)
-}
-
 /// A built folder's shaders prepared again, and nothing else (BuildOptions::shaders_only: the fast check's
 /// RebuildReason::Shaders, a new driver or another GPU), under the work folder's and the game folder's locks as a
 /// build is. Its `done` event, as a build's.
 fn shaders_again(o: &BuildOptions, p: &Places, r: &Reporter) -> Result<Built> {
     let t = Instant::now();
     std::fs::create_dir_all(&p.work.dir).at(&p.work.dir)?;
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(&p.out)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(&p.out)?;
     let exe = crate::play::game_program(&p.out);
     let windows = exe.extension().is_some_and(|e| e == "exe");
     let level = o.compile_shaders.or_else(|| folder::folder_compile_shaders(&p.out)).unwrap_or(CompileShaders::Most);
@@ -1116,8 +1106,8 @@ pub fn read_only(
     r: &Reporter,
 ) -> Result<()> {
     folder::check_places(out, &work.dir, &[("work folder", &work.dir)], game)?;
-    let _lock = build_core::lock::WorkLock::take(&work.dir)?;
-    let _game_lock = build_core::lock::GameLock::take(out)?;
+    let _lock = build_base::lock::WorkLock::take(&work.dir)?;
+    let _game_lock = build_base::lock::GameLock::take(out)?;
     r.stage(Stage::Read, "Reading your game files");
     std::fs::create_dir_all(out).at(out)?;
     st.game.read_exefs(game, &work.exefs, &work.finish(), r)?;
@@ -1133,7 +1123,7 @@ pub fn read_only(
 /// folder's record names it, so `update` builds from it.
 pub fn index_only(game: &GameSource, out: &Path, st: &Stages, r: &Reporter) -> Result<()> {
     folder::check_places(out, out, &[], game)?;
-    let _game_lock = build_core::lock::GameLock::take(out)?;
+    let _game_lock = build_base::lock::GameLock::take(out)?;
     r.stage(Stage::Read, "Indexing the game's romfs");
     std::fs::create_dir_all(out).at(out)?;
     if let GameSource::Nup(nup) = game
@@ -1207,19 +1197,6 @@ fn game_name(game: &GameSource) -> String {
     }
 }
 
-/// The lift alone, in work folder `work` (its image read before).
-pub fn lift_only(
-    root: &Path,
-    work: &Work,
-    stores: &Stores,
-    jobs: usize,
-    st: &Stages,
-    r: &Reporter,
-) -> Result<stages::Lifted> {
-    let _lock = build_core::lock::WorkLock::take(&work.dir)?;
-    st.lift.lift(&alone_ask(root, work, stores, jobs), r)
-}
-
 /// The lift a stage run alone asks for (the tree's guest profile).
 fn alone_ask(root: &Path, work: &Work, stores: &Stores, jobs: usize) -> LiftAsk {
     LiftAsk {
@@ -1246,7 +1223,7 @@ pub fn compile_only(
     st: &Stages,
     r: &Reporter,
 ) -> Result<build_compile::Built> {
-    let _lock = build_core::lock::WorkLock::take(&p.work.dir)?;
+    let _lock = build_base::lock::WorkLock::take(&p.work.dir)?;
     r.stage(Stage::Compile, "Compiling the game");
     let mut c = compile_options(p, upscalers, None)?;
     c.settings.release = env("RX_RELEASE").as_deref() == Some("1");

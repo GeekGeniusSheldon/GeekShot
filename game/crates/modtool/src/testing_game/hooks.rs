@@ -271,6 +271,13 @@ fn pause_tab(tab: pause_menu::Page) -> J {
     }
 }
 
+/// What the fake build has changed (another version, or a site it lacks now): the features asked again.
+fn build_changed(services: Option<&Services>) {
+    if let Some(s) = services {
+        s.features_changed();
+    }
+}
+
 /// One call of the fake game's.
 fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op: &str, a: &J) -> Result<J, String> {
     if let Some(r) = super::beside::call(g, op, a) {
@@ -357,6 +364,7 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
             let longshot = a["longshot"].as_str().map_or_else(host_sys::info::version, str::to_owned);
             let build = a["gameBuild"].as_str().map_or_else(host_sys::info::build_id, str::to_owned);
             host_sys::fake::set_build(&longshot, &build);
+            build_changed(services);
             Ok(J::Null)
         }
         "toTitle" => {
@@ -971,25 +979,24 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "frameStatsAsked" => Ok(super::menu::stats_asked()),
         "modsTabPut" => super::menu::put(a),
         "modsTabEdits" => Ok(super::menu::edits()),
-        "allowPause" => {
-            if a.as_bool() == Some(false) {
-                World::lack(game_core::locations::Location::pause_request);
-                World::lack(game_core::locations::Location::pause_release);
+        "allowPause" | "allowHideHud" | "allowActionPrompt" => {
+            use game_core::locations::Location;
+            let lacking = a.as_bool() == Some(false);
+            match op {
+                "allowPause" if lacking => {
+                    World::lack(Location::pause_request);
+                    World::lack(Location::pause_release);
+                }
+                "allowHideHud" if lacking => World::lack(Location::pause_layerSetVisible),
+                "allowActionPrompt" => game_core::action_prompt::lack_for_tests(lacking),
+                _ => {}
             }
-            Ok(J::Null)
-        }
-        "allowHideHud" => {
-            if a.as_bool() == Some(false) {
-                World::lack(game_core::locations::Location::pause_layerSetVisible);
-            }
-            Ok(J::Null)
-        }
-        "allowActionPrompt" => {
-            game_core::action_prompt::lack_for_tests(a.as_bool() == Some(false));
+            build_changed(services);
             Ok(J::Null)
         }
         "allowHideLockOn" => {
             game_core::hud::lock_on::lack_for_tests(a.as_bool() == Some(false));
+            build_changed(services);
             Ok(J::Null)
         }
         "audio" => {

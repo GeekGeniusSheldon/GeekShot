@@ -28,7 +28,7 @@ pub mod switch;
 
 use api::journal::Live;
 use api::mods::{Mod, ModCx, ModError};
-use game_sites::{Handler, SiteId, chain};
+use game_sites::SiteId;
 
 pub use config::ID;
 
@@ -43,18 +43,12 @@ impl Mod for SaveSlots {
             if with_slots && !config::on() {
                 continue; // (the game's own slots this run: not on a hot site for nothing)
             }
-            let Some(id) = SiteId::by_name(site) else {
+            if SiteId::by_name(site).is_none() {
                 log::say(format!("save slots: this build has no hook site {site}: the save list stays the game's"));
                 continue;
-            };
-            let handle = chain::add(id, priority, Handler::Fn(f))
-                .map_err(|e| ModError::Refused(format!("the save slots' handler on {site}: {e}")))?;
-            cx.journal().live(Live {
-                what: format!("the save slots' handler on {site}"),
-                undo: Box::new(move |_, _| {
-                    chain::remove(handle);
-                }),
-            });
+            }
+            // (taken off when the mod stops)
+            let _ = cx.api.site_handler_fn(site, priority, f)?;
         }
         config::set_running(true);
         cx.journal().live(Live {

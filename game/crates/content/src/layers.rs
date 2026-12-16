@@ -72,13 +72,8 @@ fn under_or_at(key: &str, dir: &str) -> bool {
 
 /// [`Layers::fingerprint`] of one table: FNV-1a 64 over what it serves.
 fn table_print(table: &Table) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    let mut eat = |bytes: &[u8]| {
-        for b in bytes.iter().chain(&[0xff]) {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    };
+    let mut h = crate::fnv::SEED;
+    let mut eat = |bytes: &[u8]| h = crate::fnv::mix(crate::fnv::mix(h, bytes), &[0xff]);
     for (key, e) in table.iter() {
         eat(key.as_bytes());
         eat(&[u8::from(e.is_dir)]);
@@ -105,7 +100,7 @@ fn table_print(table: &Table) -> u64 {
 
 /// FNV-1a 64 of a key: the opened paths' hash.
 fn key_hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
+    crate::fnv::hash(s.as_bytes())
 }
 
 /// One layer's copy of a path.
@@ -259,17 +254,6 @@ pub enum LayersError {
     /// Another rebuild is under way.
     #[error("a rebuild of the layers is under way")]
     RebuildUnderWay,
-}
-
-impl LayersError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            LayersError::RebuildsOff => "layers.rebuilds_off",
-            LayersError::RebuildUnderWay => "layers.rebuild_under_way",
-        }
-    }
 }
 
 impl Table {
@@ -1010,6 +994,15 @@ mod tests {
 
     fn add(b: &mut Builder<'_>, rel: &str, host: &str, layer: usize) -> Option<usize> {
         b.add(&key(rel), Path::new(host), rel, 1, 0, false, layer)
+    }
+
+    #[test]
+    fn the_keys_and_the_fingerprint_hash_stay_fnv_1a() {
+        assert_eq!(key_hash("pack/actor/a.pack.zs"), 0x7e11_4e4b_a603_abb6);
+        let layers = Layers::new();
+        let mut b = layers.builder();
+        add(&mut b, "x", "/m/x", 1);
+        assert_eq!(table_print(b.table()), 0x9de1_79f4_b6e6_12f1);
     }
 
     #[test]

@@ -21,9 +21,9 @@ pub mod switches;
 pub mod units;
 
 use crate::{Program, Skip};
-use build_core::key::Key;
+use build_base::key::Key;
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::{Reporter, Stage};
-use build_core::{Error, IoContext, Result, fsx};
 use edits::Edits;
 use host::Host;
 use std::collections::{BTreeMap, BTreeSet};
@@ -593,7 +593,7 @@ impl Made {
             cost: units::compile_cost(&self.sizes),
             bytes: self.text.len() as u64,
             key: unit.key.clone(),
-            content: build_core::key::sha1_hex(self.text.as_bytes()),
+            content: build_base::key::sha1_hex(self.text.as_bytes()),
             functions: self.functions,
         }
     }
@@ -822,7 +822,7 @@ impl Session {
                 text.push_str("\nsummaries ");
                 text.push_str(texts.get(&entry).map_or("none", String::as_str));
             }
-            build_core::key::sha1_hex(text.as_bytes())
+            build_base::key::sha1_hex(text.as_bytes())
         };
         let list: Vec<(u64, u64)> = s.plan.functions.iter().map(|(&e, f)| (e, f.len() as u64)).collect();
         let cold: BTreeSet<u64> = list.iter().map(|&(e, _)| e).filter(|&e| s.runs(e).cold).collect();
@@ -1255,15 +1255,30 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         r.log(format!("lift: unchanged (key {}), {:.1} s", &key[..12], t0.elapsed().as_secs_f64()));
         return Ok((described(&o.gen_dir, key, How::Unchanged, t0), None));
     }
-    // (the lift of this key marked in use in the store until the lift is done: another build's prune leaves it)
-    let _in_use = o.store.as_deref().map(|s| store::in_use(s, &key)).transpose()?;
+    // (the lift of this key marked in use in the store until the lift is done: another build's prune leaves it. A
+    // store that cannot be used costs this build a lift, never the build)
+    let mut store = o.store.as_deref();
+    let _in_use = match store.map(|s| store::in_use(s, &key)).transpose() {
+        Ok(u) => u,
+        Err(e) => {
+            r.log(format!("lift: the store of lifts not used: {e}"));
+            store = None;
+            None
+        }
+    };
     if !o.force
-        && let Some(store) = &o.store
-        && store::restore(store, &key, &o.gen_dir)?
-        && unchanged(&o.gen_dir, &key, keep_text)
+        && let Some(s) = store
     {
-        r.log(format!("lift: taken from the store (key {})", &key[..12]));
-        return Ok((described(&o.gen_dir, key, How::Restored, t0), None));
+        match store::restore(s, &key, &o.gen_dir) {
+            Ok(true) if unchanged(&o.gen_dir, &key, keep_text) => {
+                r.log(format!("lift: taken from the store (key {})", &key[..12]));
+                return Ok((described(&o.gen_dir, key, How::Restored, t0), None));
+            }
+            Ok(_) => {}
+            // (a restore that stopped took the key file out first, so gen/ is not taken for this lift; the files it
+            // placed are this key's, which the lift keeps or writes again as it does the last lift's)
+            Err(e) => r.log(format!("lift: not taken from the store: {e}")),
+        }
     }
     // (written last again: a lift that stops leaves none. One that cannot be taken out stops the lift here, before the
     // header or a unit is touched: the last lift's key over this one's units would take them for the last lift's)
@@ -1461,8 +1476,11 @@ pub fn run_with(o: &LiftOptions, r: &Reporter) -> Result<(LiftOutcome, Option<Ar
         key_text.push_str(&format!("{HOT_SPLIT_LINE}{}\n", hot_split_words(skip)));
     }
     fsx::write_atomic(&o.gen_dir.join(KEY_FILE), key_text.as_bytes())?;
-    if let Some(store) = &o.store {
-        store::save(store, &key, &o.gen_dir)?;
+    // (the lift is whole in gen/ already: a store that cannot keep it costs another work folder a lift, not this one)
+    if let Some(store) = store
+        && let Err(e) = store::save(store, &key, &o.gen_dir)
+    {
+        r.log(format!("lift: not kept in the store for other work folders: {e}"));
     }
     let seconds = t0.elapsed().as_secs_f64();
     r.log(format!("lift: done in {seconds:.1} s ({units_lifted} units lifted, {units_written} written)"));

@@ -27,6 +27,7 @@ use crate::choose::{self, AutoReq, Now, Rec};
 use crate::config::{self, Boot};
 use crate::layout as l;
 use crate::log;
+use game_core::lock;
 
 // ---- the caption manager, made for N slots (engine callbacks: the game makes it as it boots)
 
@@ -341,7 +342,7 @@ fn caption_allocation() -> std::sync::MutexGuard<'static, ()> {
             Err(TryLockError::Poisoned(err)) => return err.into_inner(),
             Err(TryLockError::WouldBlock) => {
                 let away = host_sys::sched::vcore_away();
-                drop(LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+                drop(lock(&LOCK));
                 if away {
                     host_sys::sched::vcore_back();
                 }
@@ -1491,7 +1492,7 @@ mod tests {
             .unwrap()
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
             .unwrap();
-        let _guard = CAPTION_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _guard = lock(&CAPTION_RUN);
         host_sys::fake::reset();
         host_sys::fake::set_dir(host_sys::paths::Dir::Saves, &root);
         forget_caption_run();
@@ -1607,7 +1608,7 @@ mod tests {
     fn a_record_the_game_had_no_room_for_gets_its_heap_from_module_system() {
         use host_sys::call::CallResult;
         use std::sync::{Arc, Mutex};
-        let _run = CAPTION_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _run = lock(&CAPTION_RUN);
         host_sys::fake::reset();
         const BASE: u64 = 0x8700_0000;
         host_sys::fake::map(BASE, 0x4000);
@@ -1632,7 +1633,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
         host_sys::fake::add_function(create, move |a| {
-            seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(a[2]);
+            lock(&seen).push(a[2]);
             let name_ok = host_sys::fake::read(a[1], 8) == name_text.to_le_bytes().to_vec();
             let ok = a[0] == 0xCC000 + l::CAPTION_EXTRA && a[3] == 8 && a[4] == 1 && a[5] == 0 && name_ok;
             CallResult { x0: if ok && a[2] == module { new_heap } else { 0 }, ..CallResult::default() }
@@ -1648,11 +1649,7 @@ mod tests {
         raw.x[31] = stack;
         let mut g = GuestCtx::new(&mut raw);
         caption_heap(&mut g, create, 50);
-        assert_eq!(
-            *calls.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
-            [gameui, module],
-            "the game's create in GameUI, then the retry in ModuleSystem"
-        );
+        assert_eq!(*lock(&calls), [gameui, module], "the game's create in GameUI, then the retry in ModuleSystem");
         assert_eq!(g.x(0), new_heap, "the heap left in x0 for the game's `str x0, [x19, #0x20]`");
         assert_eq!(mem::read::<u64>(rec, l::REC_CAPTION_HEAP), Some(0), "the creation site leaves +0x20 to the game");
         // (what the load site reads: the create, the heap its records are made in, and the name's pointer)
@@ -1667,7 +1664,7 @@ mod tests {
     /// create would leave the load site with nothing if the records did not run after it.
     #[test]
     fn a_manager_made_again_starts_the_run_s_counts_over() {
-        let _run = CAPTION_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _run = lock(&CAPTION_RUN);
         MADE.store(7, Ordering::Relaxed);
         EXTRA_NORMAL.store(3, Ordering::Relaxed);
         EXTRA_MQ.store(1, Ordering::Relaxed);
@@ -1698,7 +1695,7 @@ mod tests {
         use host_sys::call::CallResult;
         use std::sync::Arc;
         use std::sync::atomic::AtomicUsize;
-        let _run = CAPTION_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _run = lock(&CAPTION_RUN);
         host_sys::fake::reset();
         const BASE: u64 = 0x8800_0000;
         host_sys::fake::map(BASE, 0x4000);
@@ -1782,7 +1779,7 @@ mod tests {
         use host_sys::call::CallResult;
         use std::sync::Arc;
         use std::sync::atomic::AtomicUsize;
-        let _run = CAPTION_RUN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _run = lock(&CAPTION_RUN);
         host_sys::fake::reset();
         const BASE: u64 = 0x8900_0000;
         const RECS2: u64 = BASE + 0x1_0000;

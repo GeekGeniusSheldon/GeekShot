@@ -6,7 +6,7 @@
 //!                                  Windows: %LOCALAPPDATA%\Longshot\cache\longshot-builder
 //!                                  Populated legacy caches are preserved.
 //!   work/<game folder's id>/       a game folder's work folder (--work names another)
-//!     longshot-builder.lock          one build at a time (build_core::lock)
+//!     longshot-builder.lock          one build at a time (build_base::lock)
 //!     exefs/                       the game's code modules as read (made again by every build)
 //!     image/                       image.bin, image.json: the read stage's
 //!     gen/                         the lift's (docs/dev/reference/builder.md, "The gen/ folder")
@@ -186,7 +186,7 @@ fn work_of(cache: &Path, out: &Path, windows: bool) -> PathBuf {
     if windows {
         text = text.to_lowercase(); // (one folder, however its case is typed)
     }
-    let id = build_core::key::fingerprint(text.trim_end_matches('/').as_bytes());
+    let id = build_base::key::fingerprint(text.trim_end_matches('/').as_bytes());
     let mut name: String = abs
         .file_name()
         .map(|n| n.to_string_lossy().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(24).collect())
@@ -209,22 +209,22 @@ pub const GAME_NOTE: &str = "game_folder.txt";
 pub fn remove_work(works: &Path, dir: &Path) -> bool {
     let Some(name) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else { return false };
     if name.starts_with(GONE) {
-        return build_core::fsx::remove_tree(dir).is_ok();
+        return build_base::fsx::remove_tree(dir).is_ok();
     }
     // (moved aside while it is held, so a build starting in it meanwhile is refused by the lock (try_lock:
     // `work_folder_busy`, never a wait), or, once it is moved, finds no folder and makes it again, never one being
     // removed under it; then removed at leisure. Windows refuses
     // to move a folder with the lock's file open in it: there it is emptied while held, and moved aside once let
     // go, which fails, so nothing is removed, if a build took it in the moment between)
-    let Ok(lock) = build_core::lock::WorkLock::take(dir) else { return false };
+    let Ok(lock) = build_base::lock::WorkLock::take(dir) else { return false };
     let aside = works.join(format!("{GONE}{name}-{}", std::process::id()));
     let moved = std::fs::rename(dir, &aside).is_ok();
     let emptied = moved
         || std::fs::read_dir(dir).is_ok_and(|entries| {
-            entries.flatten().filter(|e| e.file_name() != build_core::lock::FILE).all(|e| {
+            entries.flatten().filter(|e| e.file_name() != build_base::lock::FILE).all(|e| {
                 let p = e.path();
                 if p.is_dir() && !p.is_symlink() {
-                    build_core::fsx::remove_tree(&p).is_ok()
+                    build_base::fsx::remove_tree(&p).is_ok()
                 } else {
                     std::fs::remove_file(&p).is_ok()
                 }
@@ -232,7 +232,7 @@ pub fn remove_work(works: &Path, dir: &Path) -> bool {
         });
     drop(lock);
     let aside_now = moved || (emptied && std::fs::rename(dir, &aside).is_ok());
-    aside_now && build_core::fsx::remove_tree(&aside).is_ok()
+    aside_now && build_base::fsx::remove_tree(&aside).is_ok()
 }
 
 /// The start of a work folder's name while it is removed ([`remove_work`]).
@@ -252,7 +252,7 @@ pub fn sweep_old_builders(cache: &Path, get: impl Fn(&str) -> Option<std::ffi::O
         places.push(parent.join("longshot-builder-windows"));
     }
     let size = |p: &Path| {
-        build_core::fsx::files_under(p)
+        build_base::fsx::files_under(p)
             .map(|fs| fs.iter().filter_map(|f| std::fs::symlink_metadata(p.join(f)).ok()).map(|m| m.len()).sum())
             .unwrap_or(0)
     };
@@ -261,7 +261,7 @@ pub fn sweep_old_builders(cache: &Path, get: impl Fn(&str) -> Option<std::ffi::O
         .filter(|p| p.is_dir() && !p.is_symlink())
         .filter_map(|p| {
             let n = size(&p);
-            build_core::fsx::remove_tree(&p).ok().map(|()| (p, n))
+            build_base::fsx::remove_tree(&p).ok().map(|()| (p, n))
         })
         .collect()
 }
@@ -425,7 +425,7 @@ mod tests {
         let w = works.join("game-1");
         std::fs::create_dir_all(w.join("gen")).unwrap();
         std::fs::write(w.join("gen/lift.key"), b"k").unwrap();
-        let held = build_core::lock::WorkLock::take(&w).unwrap();
+        let held = build_base::lock::WorkLock::take(&w).unwrap();
         assert!(!remove_work(&works, &w), "a build holds it");
         assert!(w.join("gen/lift.key").is_file());
         drop(held);

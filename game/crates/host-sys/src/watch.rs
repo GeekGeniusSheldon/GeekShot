@@ -11,7 +11,6 @@ pub enum Notice {
     Overflow,
 }
 
-#[cfg(not(feature = "fake"))]
 fn c_path(p: &Path) -> std::ffi::CString {
     crate::c_string(&p.to_string_lossy())
 }
@@ -21,35 +20,17 @@ fn c_path(p: &Path) -> std::ffi::CString {
 /// the game loads what is built). At most `limit` files, 12 folders deep, never through a link. 0 in the stand-in.
 #[must_use]
 pub fn hash(dir: &Path, entry_top: Option<&str>, limit: usize) -> u64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        let dir = c_path(dir);
-        let top = entry_top.map(crate::c_string);
-        let limit = i32::try_from(limit).unwrap_or(i32::MAX);
-        // SAFETY: NUL-terminated strings, read during the call only.
-        unsafe {
-            crate::ffi::mod_watch_hash(dir.as_ptr(), top.as_ref().map_or(core::ptr::null(), |t| t.as_ptr()), limit)
-        }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = (dir, entry_top, limit);
-        0
-    }
+    let dir = c_path(dir);
+    let top = entry_top.map(crate::c_string);
+    let limit = i32::try_from(limit).unwrap_or(i32::MAX);
+    // SAFETY: NUL-terminated strings, read during the call only.
+    unsafe { crate::host::mod_watch_hash(dir.as_ptr(), top.as_ref().map_or(core::ptr::null(), |t| t.as_ptr()), limit) }
 }
 
 /// A file's size and time of writing as one number, 0 when it is not there (and in the stand-in).
 #[must_use]
 pub fn file_sig(path: &Path) -> u64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        let path = c_path(path);
-        // SAFETY: a NUL-terminated string, read during the call only.
-        unsafe { crate::ffi::mod_watch_file_sig(path.as_ptr()) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = path;
-        0
-    }
+    let path = c_path(path);
+    // SAFETY: a NUL-terminated string, read during the call only.
+    unsafe { crate::host::mod_watch_file_sig(path.as_ptr()) }
 }

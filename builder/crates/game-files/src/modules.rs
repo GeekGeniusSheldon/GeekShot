@@ -295,14 +295,14 @@ pub fn collect(mods: &[patches::Mod], log: &mut dyn FnMut(String)) -> Vec<Module
 }
 
 /// The modules the image takes, in order, each named for the image (`mod<n>.<file>`: no game module's name).
-pub fn load(files: &[ModuleFile]) -> build_core::Result<Vec<Nso>> {
+pub fn load(files: &[ModuleFile]) -> build_base::Result<Vec<Nso>> {
     files
         .iter()
         .filter(|f| f.built)
         .enumerate()
         .map(|(i, f)| {
             let raw = std::fs::read(&f.path)
-                .map_err(|e| build_core::Error::format(f.path.display().to_string(), e.to_string()))?;
+                .map_err(|e| build_base::Error::format(f.path.display().to_string(), e.to_string()))?;
             Nso::parse(format!("mod{i}.{}", f.file), &raw)
         })
         .collect()

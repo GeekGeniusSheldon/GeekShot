@@ -40,16 +40,9 @@ int lsq_same_ptr(JSValue a, JSValue b) { return JS_VALUE_GET_PTR(a) == JS_VALUE_
 /* (sizeof(JSValue), for the Rust side's check of its mirror) */
 size_t lsq_value_size(void) { return sizeof(JSValue); }
 
-/* ---- functions with a magic number (JS_NewCFunctionMagic's cast) ---- */
-
-JSValue lsq_new_cfunction_magic(JSContext *ctx, JSCFunctionMagic *fn, const char *name, int length, int magic) {
-    return JS_NewCFunctionMagic(ctx, fn, name, length, JS_CFUNC_generic_magic, magic);
-}
-
 /* ---- throws: a message that is text, never a format ---- */
 
 JSValue lsq_throw_type(JSContext *ctx, const char *msg) { return JS_ThrowTypeError(ctx, "%s", msg); }
 JSValue lsq_throw_reference(JSContext *ctx, const char *msg) { return JS_ThrowReferenceError(ctx, "%s", msg); }
 JSValue lsq_throw_syntax(JSContext *ctx, const char *msg) { return JS_ThrowSyntaxError(ctx, "%s", msg); }
-JSValue lsq_throw_range(JSContext *ctx, const char *msg) { return JS_ThrowRangeError(ctx, "%s", msg); }
 JSValue lsq_throw_internal(JSContext *ctx, const char *msg) { return JS_ThrowInternalError(ctx, "%s", msg); }

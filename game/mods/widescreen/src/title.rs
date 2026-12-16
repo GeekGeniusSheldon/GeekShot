@@ -20,6 +20,7 @@ use guest::GuestCtx;
 
 use crate::names::Rule;
 use crate::state::with_ui;
+use game_core::lock;
 
 /// A record's bytes, as the pack reads them.
 pub const RECORD: usize = 0x640;
@@ -189,7 +190,7 @@ static TABLE: Mutex<Table> = Mutex::new(Table {
 static TOLD: AtomicBool = AtomicBool::new(false);
 
 fn table() -> std::sync::MutexGuard<'static, Table> {
-    TABLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&TABLE)
 }
 
 /// A slot for `drawer`: its own, else a free one, else the oldest not being drawn.

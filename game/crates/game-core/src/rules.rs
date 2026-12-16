@@ -40,17 +40,19 @@
 //!
 //! What the damage path is, and how sure each part is: docs/dev/reference/actors.md.
 
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering, fence};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::cell::Cell;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
+use game_sites::MainThread;
 use game_sites::rules::{self as tables, TableId};
-use game_sites::{MainCell, MainThread};
 
 use crate::flags;
 use crate::layout::rules as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem::{self, Field};
+use crate::note_ring::{Full, NoteCell, NoteRing};
 
 // ---- the rules' types (the tables' entries) ----
 
@@ -786,7 +788,7 @@ fn publish_life(id: TableId, rules: &[LifeRule], record: bool) {
 pub fn life_set(rules: &[LifeRule]) -> Result<(), RulesError> {
     let life = table_id("rules.life")?;
     let spawn = table_id("rules.spawn")?;
-    let mut st = LIFE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut st = lock(&LIFE);
     publish_life(life, rules, st.recording);
     match SpawnTable::new(rules) {
         Some(t) => {
@@ -1308,10 +1310,8 @@ pub fn spawn_life(target: u64, cell: u64, value: u32) -> u32 {
 
 // ---- actors.damaged: the hits the site saw, noted on the game's threads, taken at the acquire phase ----
 //
-// A ring of RING notes, each written by the thread that reached the write as a sequence lock: its sequence odd while
-// it is written, 2 * (its ticket + 1) once whole. The taker reads a note's sequence, its fields, its sequence again:
-// the same and the ticket's, it is whole; older, not written yet (read at the next take); newer, written over by a
-// note RING later (lost, counted). No lock and no wait on either side.
+// A note ring (crate::note_ring) that loses the oldest, written by the thread that reached the write. No lock and no
+// wait on either side.
 
 /// One hit as the site saw it (the C's `GameDamage`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -1332,11 +1332,8 @@ pub struct Damage {
     pub damage_types: u32,
 }
 
-const RING: u64 = 256;
-
-/// One note of the ring: every field an atomic, so the taker's reads race the writer's only as the sequence allows.
+/// One hit's fields, as a slot of the ring holds them.
 struct Note {
-    seq: AtomicU64,
     target: AtomicU64,
     old: AtomicU32,
     life: AtomicU32,
@@ -1351,24 +1348,24 @@ struct Note {
     damage_types: AtomicU32,
 }
 
-impl Note {
-    const fn new() -> Self {
-        Self {
-            seq: AtomicU64::new(0),
-            target: AtomicU64::new(0),
-            old: AtomicU32::new(0),
-            life: AtomicU32::new(0),
-            hit: AtomicU32::new(0),
-            from: AtomicI32::new(0),
-            source: AtomicU64::new(0),
-            owner: AtomicU64::new(0),
-            source_serial: AtomicU32::new(0),
-            owner_serial: AtomicU32::new(0),
-            source_type: AtomicU32::new(0),
-            owner_type: AtomicU32::new(0),
-            damage_types: AtomicU32::new(0),
-        }
-    }
+impl NoteCell for Note {
+    type Note = Damage;
+
+    #[allow(clippy::declare_interior_mutable_const, reason = "only copied into a ring's slots")]
+    const EMPTY: Self = Self {
+        target: AtomicU64::new(0),
+        old: AtomicU32::new(0),
+        life: AtomicU32::new(0),
+        hit: AtomicU32::new(0),
+        from: AtomicI32::new(0),
+        source: AtomicU64::new(0),
+        owner: AtomicU64::new(0),
+        source_serial: AtomicU32::new(0),
+        owner_serial: AtomicU32::new(0),
+        source_type: AtomicU32::new(0),
+        owner_type: AtomicU32::new(0),
+        damage_types: AtomicU32::new(0),
+    };
 
     fn store(&self, d: &Damage) {
         let r = Ordering::Relaxed;
@@ -1407,21 +1404,9 @@ impl Note {
     }
 }
 
-static NOTES: [Note; RING as usize] = [const { Note::new() }; RING as usize];
-/// The next ticket: any thread.
-static HEAD: AtomicU64 = AtomicU64::new(0);
+static NOTES: NoteRing<Note> = NoteRing::new(Full::DropOldest);
 /// One more each take: a failed swap's second pass of one hit is noted once a take.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
-
-/// The taker's side of the ring (the main thread's).
-struct Taker {
-    /// The next ticket to take.
-    tail: u64,
-    /// Notes lost since the start.
-    lost: u32,
-}
-
-static TAKER: MainCell<Taker> = MainCell::new(Taker { tail: 0, lost: 0 });
 
 fn note_damage(d: Damage) {
     // (a failed compare-and-swap goes through the site again with the same hit: noted once a take, per thread)
@@ -1430,25 +1415,21 @@ fn note_damage(d: Damage) {
         return;
     }
     NOTED.set(Some((d.target, d.hit, epoch)));
-    let t = HEAD.fetch_add(1, Ordering::Relaxed);
-    let n = &NOTES[(t % RING) as usize];
-    n.seq.store(2 * t + 1, Ordering::Relaxed);
-    fence(Ordering::Release);
-    n.store(&d);
-    n.seq.store(2 * t + 2, Ordering::Release);
+    NOTES.note(&d);
 }
 
 /// The damage watch on or off (`game_rules_damage_watch`). On, the table is published even with no rule, so each
 /// lowering write is noted; off (no mod listens), the table is the rules' alone. Main thread.
 pub fn damage_watch(main: &MainThread, on: bool) -> Result<(), RulesError> {
     let id = table_id("rules.life")?;
-    let mut st = LIFE.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut st = lock(&LIFE);
     if on == st.recording {
         return Ok(());
     }
+    let _ = main;
     if on {
         // (nothing from before the watch)
-        TAKER.borrow(main).tail = HEAD.load(Ordering::Acquire);
+        NOTES.skip_all();
     }
     publish_life(id, &st.kept, on);
     st.recording = on;
@@ -1467,33 +1448,8 @@ pub fn damage_watching() -> bool {
 /// Main thread, the acquire phase.
 #[must_use]
 pub fn damage_take(main: &MainThread, cap: usize) -> Vec<Damage> {
-    let mut tk = TAKER.borrow(main);
-    let mut out = Vec::new();
-    let head = HEAD.load(Ordering::Acquire);
-    if head - tk.tail > RING {
-        // (more than the ring holds since the last take: the oldest are gone)
-        tk.lost = tk.lost.wrapping_add((head - tk.tail - RING) as u32);
-        tk.tail = head - RING;
-    }
-    while tk.tail < head && out.len() < cap {
-        let t = tk.tail;
-        let n = &NOTES[(t % RING) as usize];
-        let s1 = n.seq.load(Ordering::Acquire);
-        if s1 < 2 * t + 2 {
-            // (being written, or not yet: the next take reads it)
-            break;
-        }
-        let d = n.load();
-        fence(Ordering::Acquire);
-        let s2 = n.seq.load(Ordering::Relaxed);
-        tk.tail += 1;
-        if s1 != 2 * t + 2 || s2 != s1 {
-            // (written over by a later note)
-            tk.lost = tk.lost.wrapping_add(1);
-            continue;
-        }
-        out.push(d);
-    }
+    let _ = main;
+    let out = NOTES.take(cap);
     EPOCH.fetch_add(1, Ordering::Relaxed);
     out
 }
@@ -1501,7 +1457,8 @@ pub fn damage_take(main: &MainThread, cap: usize) -> Vec<Damage> {
 /// Notes lost since the start (`game_rules_damage_lost`).
 #[must_use]
 pub fn damage_lost(main: &MainThread) -> u32 {
-    TAKER.borrow(main).lost
+    let _ = main;
+    NOTES.lost()
 }
 
 #[cfg(test)]

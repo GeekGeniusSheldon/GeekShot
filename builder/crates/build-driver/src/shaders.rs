@@ -42,7 +42,7 @@ pub const SHADERS: &str = "shaders";
 /// that is not one (it names a folder).
 pub fn cache_dir(cache: &Path, translator: &str, driver: &str) -> Option<PathBuf> {
     let ok = !translator.is_empty() && translator.len() <= 128 && translator.bytes().all(|b| b.is_ascii_alphanumeric());
-    ok.then(|| cache.join(SHADERS).join(translator).join(&build_core::key::sha1_hex(driver.as_bytes())[..16]))
+    ok.then(|| cache.join(SHADERS).join(translator).join(&build_base::key::sha1_hex(driver.as_bytes())[..16]))
 }
 
 /// The translator stamp a build wrote in game folder `folder`'s `longshot_version.txt` (`translator_stamp=`).
@@ -735,7 +735,7 @@ impl Early {
             std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
         };
         if self.finish.is_dir() {
-            for rel in build_core::fsx::files_under(&self.finish).map_err(|e| std::io::Error::other(e.to_string()))? {
+            for rel in build_base::fsx::files_under(&self.finish).map_err(|e| std::io::Error::other(e.to_string()))? {
                 let (from, to) = (self.finish.join(&rel), self.staging.join(&rel));
                 if rel.starts_with("cache") {
                     // (copied: the preparation writes there, and the finish's own copy is the assets' cache)
@@ -908,7 +908,7 @@ impl Early {
 /// `from`), and only then renamed to its name (an old folder there renamed aside first, and removed once the new one is
 /// in). A failure leaves the old one where it was, never neither.
 pub fn move_into(from: &Path, to: &Path) -> std::io::Result<()> {
-    move_into_with(from, to, &|a, b| build_core::fsx::rename(a, b))
+    move_into_with(from, to, &|a, b| build_base::fsx::rename(a, b))
 }
 
 /// [`move_into`], its renames made by `rename` (a test's other drive).
@@ -917,7 +917,7 @@ fn move_into_with(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::
     for e in std::fs::read_dir(from)? {
         let e = e?;
         let (src, dst) = (e.path(), to.join(e.file_name()));
-        let beside = build_core::fsx::temporary(&dst);
+        let beside = build_base::fsx::temporary(&dst);
         let placed = match rename(&src, &beside) {
             Err(err) if err.kind() == std::io::ErrorKind::CrossesDevices => copy_any(&src, &beside),
             other => other,
@@ -958,7 +958,7 @@ fn move_into_with(from: &Path, to: &Path, rename: &dyn Fn(&Path, &Path) -> std::
 /// A file or a folder's tree copied to `to`.
 fn copy_any(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
-        build_core::fsx::copy_tree(from, to).map_err(|e| std::io::Error::other(e.to_string()))
+        build_base::fsx::copy_tree(from, to).map_err(|e| std::io::Error::other(e.to_string()))
     } else {
         std::fs::copy(from, to).map(|_| ())
     }
@@ -1124,7 +1124,7 @@ pub fn note_failed(
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = build_core::fsx::write_if_changed(&path, p.record.key.as_bytes());
+        let _ = build_base::fsx::write_if_changed(&path, p.record.key.as_bytes());
     }
 }
 
@@ -1306,7 +1306,7 @@ impl Record {
         last: &Record,
     ) -> Option<Record> {
         let mut rec = Record::default();
-        let mut k = build_core::key::Key::new();
+        let mut k = build_base::key::Key::new();
         // Invalidate enabled receipts made when the key could describe legacy settings the child did not read.
         k.text("level", level.name()).text("driver", driver).text("scene rgba16f", if scene { "on-v2" } else { "off" });
         for name in key_files(windows) {
@@ -1320,7 +1320,7 @@ impl Record {
             let size = meta.len();
             let sha = match last.files.iter().find(|f| f.0 == name && f.1 == size && f.2 == time) {
                 Some(f) => f.3.clone(),
-                None => build_core::key::file_sha1(&path).ok()?,
+                None => build_base::key::file_sha1(&path).ok()?,
             };
             k.text(name, &sha);
             rec.files.push((name.to_string(), size, time, sha));
@@ -1356,7 +1356,7 @@ impl Record {
         let mut text: String = self.files.iter().map(|f| format!("file {} {} {} {}\n", f.0, f.1, f.2, f.3)).collect();
         text.push_str(&format!("key {}\n", self.key));
         let path = folder.join(PREPARED_KEY);
-        let _ = build_core::fsx::write_if_changed(&path, text.as_bytes());
+        let _ = build_base::fsx::write_if_changed(&path, text.as_bytes());
         // (prepared: an earlier failure's note no longer stands)
         let _ = std::fs::remove_file(folder.join(FAILED_KEY));
     }

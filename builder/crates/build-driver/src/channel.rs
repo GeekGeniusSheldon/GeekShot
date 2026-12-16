@@ -1,5 +1,5 @@
 //! The game's channel to its builder, the builder's side (docs/dev/reference/build.md, "The game's channel to its
-//! builder"): JSON messages, each in `build_core::frame`'s `BUILDER_JSON` frames (a run of them past 16 KiB), over the
+//! builder"): JSON messages, each in `wire::frame`'s `BUILDER_JSON` frames (a run of them past 16 KiB), over the
 //! link `build_core::channel` gives the game it starts.
 //!
 //! Everything the game sends may be forged (it runs mod code, some of it native), so the channel does only what typed ops
@@ -32,7 +32,6 @@
 //! before the next reply.
 
 use crate::modhook::{BuilderCx, Confirmation, Output};
-use build_core::frame;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -42,6 +41,7 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+use wire::frame;
 
 /// The protocol's version.
 pub const VERSION: u64 = build_core::channel::VERSION;
@@ -860,7 +860,7 @@ fn settings_write(profile: &std::path::Path, args: &Value, file: &Arc<Coalesced>
         file.flush();
         let path = launcher_profile::Layout::new(profile).settings();
         let bytes = std::fs::read(&path).map_err(|e| OpError::new("failed", e.to_string()))?;
-        build_core::fsx::write_atomic(&path.with_extension("toml.unreadable"), &bytes)
+        build_base::fsx::write_atomic(&path.with_extension("toml.unreadable"), &bytes)
             .map_err(|e| OpError::new("failed", e.to_string()))?;
         return Ok(json!({}));
     }
@@ -881,7 +881,7 @@ fn settings_put(profile: &std::path::Path, text: &str) -> Result<(), OpError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| OpError::new("failed", e.to_string()))?;
     }
-    build_core::fsx::write_atomic(&path, text.as_bytes()).map_err(|e| OpError::new("failed", e.to_string()))
+    build_base::fsx::write_atomic(&path, text.as_bytes()).map_err(|e| OpError::new("failed", e.to_string()))
 }
 
 /// `reconnect`: a new connection for the game's pads (every start's) or files (a confined one's) (`args.slot`), whose last one dropped: Windows

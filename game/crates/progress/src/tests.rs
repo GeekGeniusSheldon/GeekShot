@@ -853,9 +853,7 @@ fn the_repaired_bridge_and_the_thawed_king_zora_open_their_trades() {
     let base: &[&[u8]] = &[b"IsGet.Weapon_Sword_Master", b"IsGet.Item_BrokenSword", b"IsGet.Item_PoacherSaw"];
     let (_, saw) = c.line("trade.gerudo_valley.trade_7_of_12_broken_goron_sword").unwrap();
     assert!(!saw.feasible(&with(base)), "no way over the broken bridge");
-    for way in [&b"IsGet.Item_Longshot"[..]] {
-        assert!(saw.feasible(&with(&[base, &[way]].concat())));
-    }
+    assert!(saw.feasible(&with(&[base, &[b"IsGet.Item_Longshot"]].concat())));
     let mut bridge = Save::read(&save(
         &[(hash(b"IsGet.Weapon_Sword_Master"), 1), (hash(b"IsGet.Item_PoacherSaw"), 1)],
         &[(hash(b"Step_SageOfSpirit"), hash(b"Step05"))],
@@ -932,7 +930,7 @@ fn each_mask_is_borrowed_then_sold_then_paid_for_before_the_next() {
         "Complete",
     ];
     let rank = |s: &str| steps.iter().position(|x| *x == s).unwrap();
-    // (Zelda's Letter, and what the Running Man waits for: the Zora's Sapphire, the Door of Time not yet opened)
+    // (the princess's letter, and what the Running Man waits for: the Zora's Sapphire, the Door of Time not yet opened)
     let flags = [
         (hash(b"IsGet.Item_ZeldaLetter"), 1),
         (hash(b"Npc_Hylia_Soldier_003_GateOpen"), 1),

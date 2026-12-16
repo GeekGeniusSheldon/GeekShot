@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 build-compile.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 build-driver.workspace = true
 crash.workspace = true

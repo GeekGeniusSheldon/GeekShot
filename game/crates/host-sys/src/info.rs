@@ -2,62 +2,36 @@
 /// until `fake::set_game_language`).
 #[must_use]
 pub fn game_language() -> String {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's static string, or null.
-        crate::host_str(unsafe { crate::ffi::hos_game_language() })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "en-US".to_owned())
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::game_language().unwrap_or_else(|| "en-US".to_owned())
-    }
+    // SAFETY: the host's static string, or null.
+    crate::host_str(unsafe { crate::host::hos_game_language() })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "en-US".to_owned())
 }
 
 /// The language the player chose, as the host read it at the start: the id of a game language a mod adds when it is
 /// one (`"en-US-x-retold"`), else [`game_language`]'s.
 #[must_use]
 pub fn game_language_id() -> String {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's static string, or null.
-        crate::host_str(unsafe { crate::ffi::hos_game_language_id() })
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "en-US".to_owned())
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::game_language_id().unwrap_or_else(game_language)
-    }
+    // SAFETY: the host's static string, or null.
+    crate::host_str(unsafe { crate::host::hos_game_language_id() })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "en-US".to_owned())
 }
 
 /// Every movie's totals this session (the performance summary's five numbers).
 #[must_use]
 pub fn movie_stats() -> [i64; 5] {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut out = [0i64; 5];
-        // SAFETY: out holds the five numbers the host writes.
-        unsafe { crate::ffi::hos_movie_stats(out.as_mut_ptr()) };
-        out
-    }
-    #[cfg(feature = "fake")]
-    {
-        [0; 5]
-    }
+    let mut out = [0i64; 5];
+    // SAFETY: out holds the five numbers the host writes.
+    unsafe { crate::host::hos_movie_stats(out.as_mut_ptr()) };
+    out
 }
 
 /// The widescreen picture's size as `(w, h)`, `(0, 0)` for none (16:9): the host's `hos_wide_out`, set at the start.
 #[must_use]
 pub fn wide_out() -> (u32, u32) {
-    #[cfg(not(feature = "fake"))]
-    let v = {
-        // SAFETY: a host global read atomically.
-        unsafe { crate::ffi::hos_wide_out.load(core::sync::atomic::Ordering::Relaxed) }
-    };
-    #[cfg(feature = "fake")]
-    let v = 0u64;
+    // SAFETY: a host global read atomically.
+    let v = unsafe { crate::host::hos_wide_out.load(core::sync::atomic::Ordering::Relaxed) };
     #[allow(clippy::cast_possible_truncation, reason = "the two words of h << 32 | w")]
     ((v & 0xffff_ffff) as u32, (v >> 32) as u32)
 }
@@ -66,29 +40,15 @@ pub fn wide_out() -> (u32, u32) {
 /// 0 for none.
 #[must_use]
 pub fn shadow_res_granted() -> u32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a host global read atomically.
-        unsafe { crate::ffi::hos_shadow_res_granted.load(core::sync::atomic::Ordering::Relaxed) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        0
-    }
+    // SAFETY: a host global read atomically.
+    unsafe { crate::host::hos_shadow_res_granted.load(core::sync::atomic::Ordering::Relaxed) }
 }
 
 /// `"<release> (source <fingerprint>)"`.
 #[must_use]
 pub fn version() -> String {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's static string.
-        crate::host_str(unsafe { crate::ffi::hos_version() }).unwrap_or_default()
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::version()
-    }
+    // SAFETY: the host's static string.
+    crate::host_str(unsafe { crate::host::hos_version() }).unwrap_or_default()
 }
 
 /// [`version`] as the host's own static C string, for a C caller (the renderer's performance summary); a static
@@ -110,15 +70,8 @@ pub fn version_c() -> *const core::ffi::c_char {
 /// and the builder that starts the game refuses another's. Empty with none (and in the fake host).
 #[must_use]
 pub fn build_stamp() -> String {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's static string.
-        crate::host_str(unsafe { crate::ffi::hos_build_stamp() }).unwrap_or_default()
-    }
-    #[cfg(feature = "fake")]
-    {
-        String::new()
-    }
+    // SAFETY: the host's static string.
+    crate::host_str(unsafe { crate::host::hos_build_stamp() }).unwrap_or_default()
 }
 
 /// Where the game's main module is in guest memory.
@@ -135,21 +88,14 @@ pub struct MainImage {
 /// The game's main module.
 #[must_use]
 pub fn main_image() -> MainImage {
-    #[cfg(not(feature = "fake"))]
-    {
-        use core::sync::atomic::Ordering::Relaxed;
-        // SAFETY: the host's globals, set when the game module loads (before the game side starts), read as atomics.
-        unsafe {
-            MainImage {
-                base: crate::ffi::hos_main_base.load(Relaxed),
-                size: crate::ffi::hos_main_size.load(Relaxed),
-                code_end: crate::ffi::hos_main_code_end.load(Relaxed),
-            }
+    use core::sync::atomic::Ordering::Relaxed;
+    // SAFETY: the host's globals, set when the game module loads (before the game side starts), read as atomics.
+    unsafe {
+        MainImage {
+            base: crate::host::hos_main_base.load(Relaxed),
+            size: crate::host::hos_main_size.load(Relaxed),
+            code_end: crate::host::hos_main_code_end.load(Relaxed),
         }
-    }
-    #[cfg(feature = "fake")]
-    {
-        crate::fake::main_image()
     }
 }
 

@@ -18,6 +18,8 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use crate::lock;
+
 // ---- the codes (vk_api.h's HOS_SW_*, HOS_PAD_*, HOS_PROMPT_*; builder/crates/build-assets/src/prompts) ----
 
 /// The Switch's buttons (`HOS_SW_N`).
@@ -390,10 +392,6 @@ struct LiveFont {
 // Serializes font installation, keyboard slot writes and the text changes that use them.
 static LIVE_FONT: Mutex<LiveFont> = Mutex::new(LiveFont { installed: None, slots: Vec::new() });
 static SLOTS_FULL_SAID: AtomicBool = AtomicBool::new(false);
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// The host: the build drew the keyboard face (or not).
 pub fn set_keyboard_built(on: bool) {

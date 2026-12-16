@@ -69,7 +69,7 @@ impl Family {
 }
 
 /// Every family's bit.
-pub const FAMILIES_ALL: u32 = 7;
+pub const FAMILIES_ALL: u32 = wire::pads::FAMILIES_ALL;
 
 /// The controllers by their USB ids, as SDL's usb_ids.h has them (host/hid_imu.h keeps the same table). Only the
 /// controller's own nodes: a Valve device's mouse and keyboard interfaces share its ids, so which node streams the
@@ -125,9 +125,8 @@ pub const FEATURE_BYTES: usize = DECK_REPORT_BYTES + 1;
 /// The Steam Controller's: report number 1 and the body, 64 in all.
 pub const TRITON_FEATURE_BYTES: usize = 64;
 
-/// [`Want::options`]: a Steam Controller whose reports carry no motion may have its sensors turned on
-/// (`HOS_STEAM_CONTROLLER_IMU_ON`).
-pub const OPTION_TRITON_ON: u32 = 1;
+/// [`Want::options`]: a Steam Controller whose reports carry no motion may have its sensors turned on.
+pub const OPTION_TRITON_ON: u32 = wire::pads::OPTION_TRITON_ON;
 
 const G: f32 = 9.80665;
 
@@ -275,18 +274,12 @@ pub fn parse(family: Family, pkt: &[u8]) -> Option<Reading> {
     }
 }
 
-/// What the game asks of the reader this poll (the request's motion words, [`crate::pads::Request`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Want {
-    /// The families wanted, a [`Family::bit`] each; 0 none, and the reader stops.
-    pub families: u32,
-    /// [`OPTION_TRITON_ON`].
-    pub options: u32,
-    /// The Steam Input stand-in pad used last, `vendor << 16 | product`, 0 for none: a hint only, read while no
-    /// watched controller's buttons or sticks have moved. One that doesn't name its controller (28de:11ff) stands for one
-    /// that isn't the Deck's built-in controls (those always come named).
-    pub prefer: u32,
-}
+/// What the game asks of the reader this poll (the request's motion words, `wire::pads::Request`): the families
+/// wanted, a [`Family::bit`] each (0 none, and the reader stops); [`OPTION_TRITON_ON`]; the Steam Input stand-in pad
+/// used last, `vendor << 16 | product`, 0 for none: a hint only, read while no watched controller's buttons or sticks
+/// have moved. One that doesn't name its controller (28de:11ff) stands for one that isn't the Deck's built-in controls
+/// (those always come named).
+pub use wire::pads::MotionWant as Want;
 
 /// A reading handed to the game.
 #[derive(Clone, Copy, Debug, PartialEq)]

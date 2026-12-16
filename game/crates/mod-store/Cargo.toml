@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 blobstore.workspace = true
-build-core.workspace = true
+build-base.workspace = true
 content.workspace = true
 mods-stamp.workspace = true
 serde.workspace = true

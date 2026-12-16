@@ -680,6 +680,7 @@ impl InputApi for Services {
         if consume && !self.holds_p(&id, Permission::InputWrite) {
             return Err(ApiError::permission("input.write").with_field(0, "input.write"));
         }
+        let live = self.live_key();
         let h = {
             let mut i = self.input.borrow_mut();
             if i.actions.count_of(&id) >= ACTIONS_A_MOD {
@@ -699,7 +700,7 @@ impl InputApi for Services {
                 pressed_once: false,
                 down: false,
                 setting: setting.to_owned(),
-                live: LiveKey::default(),
+                live,
             };
             i.actions
                 .insert(&id, a)
@@ -719,12 +720,9 @@ impl InputApi for Services {
             ));
         }
         let owner = id.clone();
-        let live = self.live_add(main, &id, format!("the action {setting}"), move |s, _| {
+        self.live_hold(main, &id, live, format!("the action {setting}"), move |s, _| {
             s.action_drop(&owner, h);
         });
-        if let Some(a) = self.input.borrow_mut().actions.get_mut(&id, h) {
-            a.live = live;
-        }
         Ok(h)
     }
 
@@ -798,22 +796,20 @@ impl InputPointerApi for Services {
     fn capture(&self, cx: &mut CallCx<'_>) -> ApiResult<Handle> {
         let main = cx.main()?;
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut i = self.input.borrow_mut();
             if i.captures.count_of(&id) > 0 {
                 return Err(ApiError::context("the mod has a pointer capture already: release it first"));
             }
             i.captures
-                .insert(&id, LiveKey::default())
+                .insert(&id, live)
                 .ok_or_else(|| ApiError::limit(format!("the mods have {CAPTURES} pointer captures at once already")))?
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "a pointer capture".into(), move |s, _| {
+        self.live_hold(main, &id, live, "a pointer capture".into(), move |s, _| {
             s.capture_drop(&owner, h);
         });
-        if let Some(k) = self.input.borrow_mut().captures.get_mut(&id, h) {
-            *k = live;
-        }
         Ok(h)
     }
 }
@@ -824,18 +820,14 @@ impl ActionApi for Services {
     }
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.action_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.action_drop(cx.mod_id, this));
         Ok(())
     }
 }
 
 impl PointerCaptureApi for Services {
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.capture_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.capture_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -856,6 +848,15 @@ fn log_first(a: &mut Action, owner: &ModId, by_key: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pointer_capture_ends_given_back_or_with_its_mod() {
+        services().live_handle_ends(
+            |s, cx| InputPointerApi::capture(s, cx).unwrap(),
+            |s, cx, h| PointerCaptureApi::release(s, cx, h).unwrap(),
+            |s, id| s.input.borrow().captures.count_of(id),
+        );
+    }
 
     #[test]
     fn chords_read_button_names_in_any_case() {

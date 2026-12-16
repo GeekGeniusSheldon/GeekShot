@@ -703,6 +703,7 @@ impl Services {
     fn shape_add(&self, cx: &CallCx<'_>, s: Shape) -> ApiResult<Handle> {
         let main = cx.main()?;
         let id = cx.mod_id.clone();
+        let live = self.live_key();
         let h = {
             let mut g = self.gfx.borrow_mut();
             let mine: Vec<&Shape> = g.shapes.iter().filter(|(_, o, _)| *o == &id).map(|(_, _, s)| s).collect();
@@ -724,17 +725,15 @@ impl Services {
                     "the mod's world shapes would come to {items} primitives, over the {WORLD_ITEMS_PER_MOD} a mod may have (a line is 1, a box 12, a circle {WORLD_CIRCLE_SEGMENTS}, a text 1 a byte)"
                 )));
             }
-            let h = g.shapes.insert(&id, s).ok_or_else(|| ApiError::limit("the world layer is full"))?;
+            let h =
+                g.shapes.insert(&id, Shape { live, ..s }).ok_or_else(|| ApiError::limit("the world layer is full"))?;
             g.world_dirty = true;
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, &id, "a world shape".into(), move |s, _| {
+        self.live_hold(main, &id, live, "a world shape".into(), move |s, _| {
             s.shape_drop(&owner, h);
         });
-        if let Some(s) = self.gfx.borrow_mut().shapes.get_mut(&id, h) {
-            s.live = live;
-        }
         Ok(h)
     }
 
@@ -1121,7 +1120,7 @@ impl Services {
     /// menu open. With no renderer, none of them.
     #[must_use]
     pub fn renderer_state(&self) -> RendererState {
-        let f = self.hosts().post.map(|p| p.renderer()).unwrap_or_default();
+        let f = self.hosts().post.as_ref().map(|p| p.renderer()).unwrap_or_default();
         RendererState { tier: f.tier.map(i64::from), hdr: f.hdr, native_hdr: f.native_hdr, menu_open: f.menu_open }
     }
 }
@@ -1150,7 +1149,7 @@ impl Services {
         rel: &str,
         files: ShaderFiles<'_>,
     ) -> ApiResult<(Arc<[u32]>, ShaderInfo, String)> {
-        let Some(post) = self.hosts().post else {
+        let Some(post) = self.hosts().post.clone() else {
             return Err(ApiError::not_available("gfx effects (no renderer takes effects)"));
         };
         let (words, source) = self.shader_compiled(id, rel, files)?;
@@ -1204,7 +1203,7 @@ impl Services {
                 spv.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
             }
             None => {
-                let Some(compiler) = self.hosts().shaders else {
+                let Some(compiler) = self.hosts().shaders.clone() else {
                     return Err(ApiError::not_available("a mod's screen effects (no shader compiler here)"));
                 };
                 let name = rel.rsplit('/').next().unwrap_or(rel);
@@ -1239,11 +1238,11 @@ impl Services {
         (order, hdr, when, nits32): (i32, bool, OutputWhen, bool),
     ) -> ApiResult<Handle> {
         let what = format!("a screen effect ({})", steps.first().map_or("", |s| s.path.as_str()));
+        let live = self.live_key();
         let h = {
             let mut g = self.gfx.borrow_mut();
             g.made += 1;
             let made = g.made;
-            let live = LiveKey::default();
             let e = Effect {
                 point,
                 enabled: true,
@@ -1263,12 +1262,9 @@ impl Services {
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, id, what, move |s, _| {
+        self.live_hold(main, id, live, what, move |s, _| {
             s.effect_drop(&owner, h);
         });
-        if let Some(e) = self.gfx.borrow_mut().effects.get_mut(id, h) {
-            e.live = live;
-        }
         Ok(h)
     }
 
@@ -1425,7 +1421,7 @@ impl Services {
             }
         };
         self.gfx.borrow_mut().reshade_split = split.map(|_| id.clone());
-        if let Some(p) = self.hosts().post {
+        if let Some(p) = self.hosts().post.clone() {
             p.reshade_split(split);
         }
         Ok(())
@@ -1436,7 +1432,7 @@ impl Services {
         let held = self.gfx.borrow().reshade_split.as_ref() == Some(id);
         if held {
             self.gfx.borrow_mut().reshade_split = None;
-            if let Some(p) = self.hosts().post {
+            if let Some(p) = self.hosts().post.clone() {
                 p.reshade_split(None);
             }
         }
@@ -1449,6 +1445,7 @@ impl Services {
         let report = self
             .hosts()
             .post
+            .as_ref()
             .and_then(|p| p.report(u64::from(this.id) << 32 | u64::from(this.generation)))
             .unwrap_or_default();
         let state = if report.unsupported {
@@ -1471,9 +1468,7 @@ impl Services {
 
     /// A mod's effect taken off (`Effect.release`; a second release does nothing).
     pub fn effect_release(&self, id: &ModId, this: Handle) {
-        if let Some(k) = self.effect_drop(id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.effect_drop(id, this));
     }
 }
 
@@ -1703,9 +1698,7 @@ impl WorldShapeApi for Services {
     }
 
     fn release(&self, cx: &mut CallCx<'_>, this: Handle) -> ApiResult<()> {
-        if let Some(k) = self.shape_drop(cx.mod_id, this) {
-            self.live_end(k);
-        }
+        self.live_end(self.shape_drop(cx.mod_id, this));
         Ok(())
     }
 }
@@ -1714,6 +1707,16 @@ impl WorldShapeApi for Services {
 mod tests {
     use super::super::host::{ShaderCompiler, ShaderParam};
     use super::*;
+
+    #[test]
+    fn a_world_shape_ends_given_back_or_with_its_mod() {
+        let at = |x| Vec3 { x, y: 0.0, z: 0.0 };
+        Services::for_tests(Arc::new(crate::disk::MemDisk::new())).live_handle_ends(
+            |s, cx| GfxWorldApi::line(s, cx, &at(0.0), &at(1.0), &WorldStyle::default()).unwrap(),
+            |s, cx, h| WorldShapeApi::release(s, cx, h).unwrap(),
+            |s, id| s.gfx.borrow().shapes.count_of(id),
+        );
+    }
 
     #[test]
     fn a_screenshot_goes_to_the_mods_folder_and_settles_with_its_path() {
@@ -1731,7 +1734,7 @@ mod tests {
         let m = Arc::new(parse(json, Reader::Player).unwrap());
         s.mod_starting(&main, &id, &m, &Grants::from_names(["gfx.capture"]), true);
         let to = Arc::new(Settlements::default());
-        let mut h = TestHost;
+        let mut h = crate::call::Unasked;
         let mut ask = |s: &Services, n: u64, name: Option<&str>| {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
             let o = ScreenshotOptions { name: name.map(str::to_owned) };
@@ -1804,22 +1807,6 @@ mod tests {
         let n = shot_time_name();
         assert!(shot_name_ok(&n) && n.len() == 19, "{n}");
         assert!(!shot_name_ok("") && !shot_name_ok("a/b") && !shot_name_ok(&"x".repeat(65)));
-    }
-
-    struct TestHost;
-    impl crate::call::CallHost for TestHost {
-        fn promise(&mut self) -> crate::call::Promise {
-            unreachable!()
-        }
-        fn call_now(&mut self, _cb: crate::value::CallbackId) -> crate::error::ApiResult<crate::value::Value> {
-            unreachable!()
-        }
-        fn keep(&mut self, _cb: crate::value::CallbackId) {}
-        fn release(&mut self, _cb: crate::value::CallbackId) {}
-        fn charge(&mut self, _bytes: usize) -> Option<crate::call::HeapCharge> {
-            None
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
     }
 
     /// `gfx.effect`'s shader compile (its first: 50-75 ms) is told to the call's host as work no budget counts, the

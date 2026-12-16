@@ -167,7 +167,7 @@ impl Switch {
         if let Some(dir) = self.file.parent() {
             std::fs::create_dir_all(dir).map_err(|e| OpError::new("failed", format!("{}: {e}", dir.display())))?;
         }
-        build_core::fsx::write_atomic(&self.file, &text)
+        build_base::fsx::write_atomic(&self.file, &text)
             .map_err(|e| OpError::new("failed", format!("{}: {e}", self.file.display())))
     }
 

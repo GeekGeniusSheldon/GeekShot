@@ -8,22 +8,8 @@ pub const SIZE: (u32, u32) = (1024, 576);
 /// The preview of `width` x `height` asked for: true when taken (none under way and the size [`SIZE`]).
 #[must_use]
 pub fn request(width: u32, height: u32) -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        unsafe extern "C" {
-            fn nvn_output_preview_request(width: u32, height: u32) -> i32;
-        }
-        // SAFETY: the host's own entry, any size allowed (another than SIZE: refused).
-        unsafe { nvn_output_preview_request(width, height) != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let taken = (width, height) == SIZE;
-        if taken {
-            fake::REQUESTS.with(|r| r.borrow_mut().push((width, height)));
-        }
-        taken
-    }
+    // SAFETY: the host's own entry, any size allowed (another than SIZE: refused).
+    unsafe { crate::host::nvn_output_preview_request(width, height) != 0 }
 }
 
 /// (the stand-in host) The previews asked for.
@@ -32,7 +18,7 @@ pub mod fake {
     use std::cell::RefCell;
 
     thread_local! {
-        pub(super) static REQUESTS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
+        pub(crate) static REQUESTS: RefCell<Vec<(u32, u32)>> = const { RefCell::new(Vec::new()) };
     }
 
     /// The previews asked for since the last look, taken.

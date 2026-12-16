@@ -142,7 +142,7 @@ impl<'a> ExefsLine<'a> {
 /// FNV-1a over a file's bytes, the build's hash of a patch file (`exefs_patches.txt`'s third column, `%08x`).
 #[must_use]
 pub fn fnv32(data: &[u8]) -> u32 {
-    data.iter().fold(0x811C_9DC5_u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    content::fnv::hash32(data)
 }
 
 /// The hash of a manifest mod's code files, the one its acceptance keeps (`code_mods::code_hash`: the builder's
@@ -372,6 +372,11 @@ mod tests {
     use super::*;
     use crate::disk::{Disk, MemDisk};
     use crate::loader::tests::config;
+
+    #[test]
+    fn a_patchs_hash_stays_fnv_1a_32() {
+        assert_eq!(fnv32(b"AAAA"), 0x0ff3_23f9);
+    }
     use crate::services::Services;
 
     #[test]

@@ -39,46 +39,6 @@ const MOVING_LIST: &str = ".moving-names";
 /// The names of a move that committed.
 const MOVED_LIST: &str = ".moved-names";
 
-/// What a start's arguments say of the folders (host/hos_main.c's reading of them).
-#[derive(Debug, Default)]
-struct Args {
-    user: Option<OsString>,
-    image: bool,
-    prepare: bool,
-}
-
-fn args_of(args: &[OsString]) -> Args {
-    let mut a = Args::default();
-    let mut it = args.iter().enumerate();
-    while let Some((i, x)) = it.next() {
-        let s = x.to_string_lossy();
-        if i == 0 && s == "--prepare-shaders" {
-            a.prepare = true;
-            continue;
-        }
-        let takes = matches!(
-            s.as_ref(),
-            "--romfs"
-                | "--compile-shaders"
-                | "--prepare-journal"
-                | "--prepare-from"
-                | "--prepare-skip"
-                | "--prepare-entry-limit"
-                | "--set"
-                | "--settings"
-        );
-        if s == "--user" {
-            a.user = it.next().map(|(_, v)| v.clone());
-        } else if takes {
-            it.next();
-        } else if s == "--trace" || s.starts_with("--set=") || s.starts_with("--settings=") {
-        } else if !a.image {
-            a.image = true;
-        }
-    }
-    a
-}
-
 fn whole(p: &OsStr, base: &Path) -> PathBuf {
     let p = base.join(p);
     std::path::absolute(&p).unwrap_or(p)
@@ -113,19 +73,20 @@ pub fn user_of(
     do_settle: bool,
     notes: &mut Vec<String>,
 ) -> Option<PathBuf> {
-    let a = args_of(args);
+    let a = build_base::game_args::GameArgs::read(args);
     if a.prepare {
         return None;
     }
     let exe = whole(program.as_os_str(), cwd);
     let exe = if cfg!(windows) { exe } else { exe.canonicalize().unwrap_or(exe) };
     let game = exe.parent()?.to_path_buf();
-    let beside = !a.image && (game.join("image.bin").exists() || game.join("data/image.bin").exists());
+    let image = a.image.is_some();
+    let beside = !image && (game.join("image.bin").exists() || game.join("data/image.bin").exists());
     if let Some(u) = &a.user {
-        return Some(whole(u, if a.image { cwd } else { &game }));
+        return Some(whole(u, if image { cwd } else { &game }));
     }
     if !beside {
-        return Some(whole(OsStr::new("user"), if a.image { cwd } else { &game }));
+        return Some(whole(OsStr::new("user"), if image { cwd } else { &game }));
     }
     let old = game.join("user");
     let shared = new_place(get);
@@ -437,7 +398,7 @@ pub fn settle(old: &Path, new: &Path, notes: &mut Vec<String>, cut: &mut dyn FnM
             text.extend_from_slice(n.as_encoded_bytes());
             text.push(b'\n');
         }
-        kept = crate::fsx::write_atomic(&moving, &text).is_err();
+        kept = build_base::fsx::write_atomic(&moving, &text).is_err();
         if cut("the move's names written") {
             return keep();
         }
@@ -499,7 +460,7 @@ pub fn settle(old: &Path, new: &Path, notes: &mut Vec<String>, cut: &mut dyn FnM
             "Longshot's saves are now in\n{}\n\nThey moved there from the user folder that was here.\n",
             new.display()
         );
-        let _ = crate::fsx::write_atomic(&game.join("saves-moved.txt"), text.as_bytes());
+        let _ = build_base::fsx::write_atomic(&game.join("saves-moved.txt"), text.as_bytes());
     }
     notes.push(format!("saves: moved from {} to {}", old.display(), new.display()));
     new.to_path_buf()
@@ -782,6 +743,37 @@ mod tests {
         );
         assert_eq!(of(&["--prepare-shaders"], &mut notes), None, "the preparation: none");
         assert_eq!(of(&["--set", "a=b", "--trace"], &mut notes), Some(new), "settings and --trace are no image");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// No switch of the game nor its value is taken for the image (host/hos_main.c): a start with nothing but a switch
+    /// keeps the saves' shared place; one with an image named after it, the working folder's.
+    #[test]
+    fn no_switch_of_the_game_is_its_image() {
+        let root = std::env::temp_dir().join(format!("l-user-switches-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("image.bin"), "x").unwrap();
+        let exe = game.join("longshot-game");
+        std::fs::write(&exe, "x").unwrap();
+        let game = if cfg!(windows) { game } else { game.canonicalize().unwrap() };
+        let data = root.join("data");
+        let get = |k: &str| match k {
+            "XDG_DATA_HOME" | "APPDATA" => Some(data.clone().into_os_string()),
+            _ => None,
+        };
+        let new = if cfg!(windows) { data.join("Longshot") } else { data.join("longshot") };
+        let here = |p: &str| std::path::absolute(root.join(p)).unwrap();
+        for s in build_base::game_args::SWITCHES {
+            let user = s[0] == "--user";
+            let mut args: Vec<OsString> = s.iter().map(OsString::from).collect();
+            let got = user_of(&exe, &args, &root, &get, false, &mut Vec::new());
+            assert_eq!(got, Some(if user { game.join("u") } else { new.clone() }), "{s:?} alone");
+            args.push("img.bin".into());
+            let got = user_of(&exe, &args, &root, &get, false, &mut Vec::new());
+            assert_eq!(got, Some(here(if user { "u" } else { "user" })), "{s:?} and an image");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

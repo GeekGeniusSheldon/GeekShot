@@ -19,7 +19,7 @@ use api::services::host::Hosts;
 use api::services::{Services, ServicesConfig};
 use api::storage::FlushHandle;
 use game_sites::{MainThread, Phase};
-use host_sys::paths::{self, Dir};
+use host_sys::paths::{self, Dir, switch_on};
 use script::QuickJsHost;
 
 /// The acquire phase's order of the mod runtime: after the engine's own steps (the retired tables' reclaim is 20) and
@@ -290,7 +290,12 @@ pub fn dev_mode() -> bool {
     let on = DEV_MODE.load(Ordering::Relaxed);
     #[cfg(test)]
     let on = DEV_MODE.with(|d| d.load(Ordering::Relaxed));
-    on || paths::switch("HOS_MOD_TESTS").is_some_and(|v| !v.is_empty() && v != "0")
+    on || mod_tests()
+}
+
+/// Whether `HOS_MOD_TESTS` names a folder of mod tests: set, not empty, not `0` (a folder may be named `off`).
+fn mod_tests() -> bool {
+    paths::switch("HOS_MOD_TESTS").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// What the runtime will be made with, given once by `game_init`.
@@ -320,11 +325,6 @@ pub fn with<R>(main: &MainThread, f: impl FnOnce(&MainThread, &mut Runtime) -> R
         }
     }
     g.0.as_mut().map(|rt| f(main, rt))
-}
-
-/// An environment switch read as on (set, not empty, not `0`).
-fn switch_on(name: &str) -> bool {
-    paths::switch(name).is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// This Longshot's release from the host's version text (`"<release> (source <fingerprint>)"`, a `v` dropped).
@@ -564,7 +564,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
     crate::save_notes::set(services.storage.borrow().notes());
     let loader = start.loader;
     // (the mods' last lines: one set of rings, fed by the main thread's log, the workers' and the engine's faults)
-    let rings = api::services::inspect::LogRings::new(switch_on("HOS_MOD_TESTS"));
+    let rings = api::services::inspect::LogRings::new(mod_tests());
     let mut services = services;
     services.set_log_rings(rings.clone());
     let worker_rings = rings.clone();
@@ -592,7 +592,7 @@ fn make(main: &MainThread, start: Start) -> Option<Runtime> {
         s.for_worker(id, Some(Arc::clone(&worker_reader)), worker_share.clone(), grants);
         Box::new(s) as Box<dyn api::bindings::ApiServices>
     });
-    let scripts = QuickJsHost::new(script::NATIVES, Box::new(script::ServiceHooks), worker_services);
+    let scripts = QuickJsHost::new(script::NATIVES, worker_services);
     scripts.set_inspect_log(Box::new(move |id, level, line| {
         let level = match level {
             host_sys::log::Level::Error => api::services::LogLevel::Error,
@@ -781,6 +781,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_switch_set_to_an_off_word_is_off() {
+        host_sys::fake::reset();
+        assert!(!switch_on("HOS_NO_MODS"), "unset");
+        for off in ["", "0", "off", "OFF", "false", "No", " 0 "] {
+            host_sys::fake::set_switch("HOS_NO_MODS", off);
+            assert!(!switch_on("HOS_NO_MODS"), "HOS_NO_MODS={off:?}");
+        }
+        for on in ["1", "on", "yes", "2"] {
+            host_sys::fake::set_switch("HOS_NO_MODS", on);
+            assert!(switch_on("HOS_NO_MODS"), "HOS_NO_MODS={on:?}");
+        }
+    }
+
+    #[test]
+    fn mod_tests_takes_a_folder_named_off() {
+        host_sys::fake::reset();
+        assert!(!dev_mode());
+        host_sys::fake::set_switch("HOS_MOD_TESTS", "off");
+        assert!(dev_mode(), "a folder's name, not an off word");
+    }
 
     #[test]
     fn the_benchmark_settings_line_says_each_setting_by_its_label() {

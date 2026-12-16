@@ -357,15 +357,12 @@ pub struct NativeUse {
     pub restart_label: Option<String>,
 }
 
-/// A switch's off value (`0`, `off`, `false`, `no`, or empty).
-#[must_use]
-pub fn switch_off(text: &str) -> bool {
-    matches!(text.trim().to_ascii_lowercase().as_str(), "" | "0" | "off" | "false" | "no")
-}
-
 /// The value, as an options-file line writes it, that environment switch text `text` gives setting `d`
-/// ([`NativeUse::switch`]); `Err` says why it gives none.
+/// ([`NativeUse::switch`]); `Err` says why it gives none. A toggle's off and a choice of Auto, Off, On's Off are the
+/// switches' one rule's ([`host_sys::paths::switch_value_off`]).
+#[cfg(feature = "runtime")]
 pub fn switch_value(d: &SettingDecl, text: &str) -> Result<String, String> {
+    use host_sys::paths::switch_value_off as switch_off;
     let t = text.trim();
     let n = &d.native;
     match &d.kind {
@@ -550,12 +547,18 @@ pub fn own_page() -> Section {
     Section { tab: Cow::Borrowed("mods"), heading: Cow::Borrowed(""), order: 0, after: None, before: None }
 }
 
+/// Whether a slider of these bounds and step is one of whole numbers, the menu's slider ([`SettingKind::Slider`]); else
+/// it is a number ([`SettingKind::Number`]).
+#[must_use]
+pub fn whole_slider(min: f64, max: f64, step: f64) -> bool {
+    [min, max, step].iter().all(|v| v.fract() == 0.0 && v.abs() < 9e15)
+}
+
 /// A setting as `mod.toml` declares it (read and checked: [`crate::manifest::setting::read`]), as the settings service
 /// and the menu's rows take it. A slider of whole numbers is the menu's slider; one with a step that is not whole, a
 /// number.
 #[must_use]
 pub fn decl_of(s: &SettingSpec) -> SettingDecl {
-    let whole = |v: f64| v.fract() == 0.0 && v.abs() < 9e15;
     let num = |v: &serde_json::Value| v.as_f64().unwrap_or(0.0);
     #[allow(clippy::cast_possible_truncation, reason = "whole numbers of at most 9e15, checked")]
     let (kind, default, unit) = match &s.kind {
@@ -568,7 +571,7 @@ pub fn decl_of(s: &SettingSpec) -> SettingDecl {
             SettingValue::Int(num(&s.default) as i64),
             None,
         ),
-        SettingType::Slider { min, max, step, unit } if whole(*min) && whole(*max) && whole(*step) => (
+        SettingType::Slider { min, max, step, unit } if whole_slider(*min, *max, *step) => (
             SettingKind::Slider { lo: *min as i64, hi: *max as i64, step: *step as i64 },
             SettingValue::Int(num(&s.default) as i64),
             unit.as_deref(),

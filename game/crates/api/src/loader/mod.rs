@@ -79,7 +79,7 @@ pub const MANIFEST_MAX: usize = strict_json::MAX;
 pub const FIND_DEPTH: usize = code_mods::FIND_DEPTH;
 /// The ExeFS list's most bytes read, and the modules list's.
 const NOTE_MAX: usize = 16 << 20;
-/// The build's list of the ExeFS patch files it applied, in the game folder (the builder's `game-files` `write_list`).
+/// The build's list of the ExeFS patch files it applied, in the game folder (the builder's `game-files` `list_text`).
 pub const EXEFS_LIST: &str = "exefs_patches.txt";
 /// The build's list of the mods' own hook sites, in the game folder (a line a site: mod, hash, ...; `api::services::hooks`).
 pub const MOD_SITES_LIST: &str = "mod_sites.txt";
@@ -469,6 +469,43 @@ pub type SinkEntry = (String, bool, Option<String>, GrantExtras);
 /// Who writes the profile's switches and order instead of the loader ([`Loader::set_list_sink`]): given each entry the
 /// profile had ([`SinkEntry`]) in the new order; `true` when it took them. The confined game cannot write the profile.
 pub type ListSink = Box<dyn Fn(&[SinkEntry]) -> bool + Send + Sync>;
+
+/// Why a mod does not start ([`start_grants`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NoStart {
+    /// It asks for a permission only Longshot's built-in mods may hold (its name): refused before anything starts,
+    /// whatever else its manifest says; never asked for.
+    SystemOnly(String),
+    /// It waits for the player to grant the permissions it requires that are not granted (their names).
+    Waits(Vec<String>),
+}
+
+impl std::fmt::Display for NoStart {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NoStart::SystemOnly(name) => write!(f, "it asks for {name}, which only Longshot's built-in mods may hold"),
+            NoStart::Waits(missing) => write!(f, "it waits for the player to grant: {}", missing.join(", ")),
+        }
+    }
+}
+
+/// The grants a mod's script and content module run with (spec 12.4), or why it does not start: a system mod's, every
+/// permission it lists; a player's mod's, those of its permissions and optional ones the player granted (`have`), once
+/// it asks for no system-only one and every one it requires is granted.
+pub fn start_grants(m: &ModManifest, system: bool, have: &Grants) -> Result<Grants, NoStart> {
+    if system {
+        return Ok(m.all_permissions().map(|(p, _)| p.clone()).collect());
+    }
+    if let Some((name, _)) = m.all_permissions().find(|(p, _)| p.schema().system()) {
+        return Err(NoStart::SystemOnly(name.to_string()));
+    }
+    let missing: Vec<String> =
+        m.all_permissions().filter(|(p, optional)| !optional && !have.has(p)).map(|(p, _)| p.to_string()).collect();
+    if !missing.is_empty() {
+        return Err(NoStart::Waits(missing));
+    }
+    Ok(m.all_permissions().filter(|(p, _)| have.has(p)).map(|(p, _)| p.clone()).collect())
+}
 
 /// The loader.
 pub struct Loader {
@@ -3091,70 +3128,53 @@ impl Loader {
         self.cfg.packages.open(&f.path).is_ok_and(|p| p.names().iter().any(|n| n.starts_with(&below)))
     }
 
-    /// Whether a mod's script can start: its runtime is ours, and every permission it requires is one this Longshot
-    /// has and the player granted (spec 12.4). The grants it gets: those of its permissions and optional ones granted.
+    /// Whether a mod's script can start: its runtime is ours, and [`start_grants`] gives it its grants.
     fn can_start(&mut self, services: &mut Services, i: usize) -> bool {
         let r = &self.rows[i];
         let m = self.manifest_of(i);
-        if r.system {
-            self.rows[i].start_grants = m.all_permissions().map(|(p, _)| p.clone()).collect();
-            return true;
-        }
-        if m.entry.as_deref().is_none_or(str::is_empty) && m.content.is_none() {
+        if !r.system && m.entry.as_deref().is_none_or(str::is_empty) && m.content.is_none() {
             self.rows[i].set(State::Cannot, "mod.toml names no \"entry\" module");
-            return false;
-        }
-        // (a system-only permission in a mod that is not one of the build's system mods: refused before anything
-        // starts, whatever else its manifest says; never asked for)
-        if let Some((name, _)) = m.all_permissions().find(|(p, _)| p.schema().system()) {
-            warn(&format!(
-                "mods: {} asks for {name}, a permission only Longshot's built-in mods (system_mods/, installed by its build) may hold: it does not start",
-                r.id
-            ));
-            let why = format!("it asks for {name}, which only Longshot's built-in mods may hold");
-            self.rows[i].set(State::Cannot, why);
             return false;
         }
         // (a mod of low-risk permissions with no way off the PC is never asked: given now, kept as given unasked; one
         // the player took back is missing, and asked for)
-        if let Some(json) = services.perms.get_mut().grant_quiet(&m) {
+        if !r.system
+            && !m.all_permissions().any(|(p, _)| p.schema().system())
+            && let Some(json) = services.perms.get_mut().grant_quiet(&m)
+        {
             let id = r.id.clone();
             let extras = services.perms.borrow().extras_json(&id);
             self.grants_save(&id, &json, extras);
         }
+        let r = &self.rows[i];
         // (one given unasked is missing once the mod is not quiet: its prompt lists it with the rest)
         let have = services.perms.borrow().granted_for(&m);
-        let mut missing = Vec::new();
-        let mut listed = Vec::new();
-        let mut grants = Grants::default();
-        for (p, optional) in m.all_permissions() {
-            if have.has(p) {
-                grants.insert(p.clone());
-            } else if !optional {
-                missing.push(p.to_string());
+        match start_grants(&m, r.system, &have) {
+            Ok(grants) => {
+                self.rows[i].start_grants = grants;
+                true
             }
-            if !optional {
-                listed.push(format!("\"{p}\""));
+            Err(NoStart::SystemOnly(name)) => {
+                warn(&format!(
+                    "mods: {} asks for {name}, a permission only Longshot's built-in mods (system_mods/, installed by its build) may hold: it does not start",
+                    r.id
+                ));
+                self.rows[i].set(State::Cannot, NoStart::SystemOnly(name).to_string());
+                false
+            }
+            Err(no @ NoStart::Waits(_)) => {
+                let asks = if services.perms.borrow().prompts_drawn() {
+                    "The game asks; they can be granted in profile.json too"
+                } else {
+                    "This Longshot cannot ask for them yet: grant them in profile.json"
+                };
+                let listed: Vec<String> =
+                    m.all_permissions().filter(|(_, optional)| !optional).map(|(p, _)| format!("\"{p}\"")).collect();
+                let why = format!("{no}. {asks}, in the mod's entry: \"granted\": [{}]", listed.join(", "));
+                self.rows[i].set(State::Waits, why);
+                false
             }
         }
-        if !missing.is_empty() {
-            let asks = if services.perms.borrow().prompts_drawn() {
-                "The game asks; they can be granted in profile.json too"
-            } else {
-                "This Longshot cannot ask for them yet: grant them in profile.json"
-            };
-            let why = format!(
-                "it waits for the player to grant: {}. {asks}, in the mod's entry: \"granted\": [{}]",
-                missing.join(", "),
-                listed.join(", ")
-            );
-            self.rows[i].set(State::Waits, why);
-            return false;
-        }
-        // (never a player's mod's system-only grant, whatever is granted)
-        grants.retain(|p| !p.schema().system());
-        self.rows[i].start_grants = grants;
-        true
     }
 
     fn manifest_of(&self, i: usize) -> Arc<ModManifest> {

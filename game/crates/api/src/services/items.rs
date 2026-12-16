@@ -1206,7 +1206,7 @@ impl Services {
         if self.content_item(name) {
             return Pouch::Has;
         }
-        let Some(reader) = self.hosts().reader else { return Pouch::Has };
+        let Some(reader) = self.hosts().reader.clone() else { return Pouch::Has };
         let served = || served_now(&*reader);
         let mut rev = served();
         let (rows, id) = {
@@ -1591,25 +1591,8 @@ impl ItemsApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::call::{CallHost, Context, HeapCharge, HeapCounter, Settlements};
-    use crate::value::{CallbackId, Value};
-
-    struct Host(std::sync::Arc<Settlements>);
-
-    impl CallHost for Host {
-        fn promise(&mut self) -> Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<HeapCharge> {
-            HeapCharge::take(&HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
-    }
+    use crate::call::{CallHost, Context, TestHost};
+    use crate::value::Value;
 
     #[test]
     fn keys_escape_and_come_back() {
@@ -1666,7 +1649,7 @@ mod tests {
         };
         let run = |saves: Option<&str>, profile: Option<&str>| run_in("/u", saves, profile, saves.is_some());
         let id = ModId::new("me/mod");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let pending = |s: &Services, cx: &mut CallCx<'_>| ItemsApi::pending(s, cx).unwrap();
 
@@ -1895,7 +1878,7 @@ mod tests {
         }
 
         let id = ModId::new("me/mod");
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         let mut grant = |key: &str| {
             let opts = GrantOptions { count: None, key: Some(key.into()), show: None };
@@ -1930,7 +1913,7 @@ mod tests {
         let mut s = Services::for_tests(std::sync::Arc::clone(&disk));
         let path = PathBuf::from(JOURNAL_NAME);
         s.items.get_mut().path = Some(path.clone());
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("tests:me/mod", "test"), ("me/mod", "mod")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -1989,7 +1972,7 @@ mod tests {
     fn a_test_grant_given_as_its_run_ends_is_still_named_when_reported() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         {
             let id = ModId::new("tests:me/mod");
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2016,7 +1999,7 @@ mod tests {
     fn a_grant_an_undo_took_back_is_queued_again_and_a_save_does_not_keep_it() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2074,7 +2057,7 @@ mod tests {
     fn a_test_grant_reported_after_many_others_still_names_its_mod_at_the_runs_end() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         for n in 0..=RECENT {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2101,7 +2084,7 @@ mod tests {
     fn a_test_grants_two_adds_reported_after_its_run_both_name_its_mod() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2128,7 +2111,7 @@ mod tests {
     fn a_test_grant_never_reported_is_let_go_after_a_while() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2151,7 +2134,7 @@ mod tests {
     fn a_test_grant_kept_too_long_names_no_mod_at_the_next_poll() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let id = ModId::new("tests:me/mod");
         {
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2175,7 +2158,7 @@ mod tests {
     fn a_mods_own_grant_bound_is_not_known_by_a_tests_row() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("tests:me/mod", "t"), ("me/mod", "k")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2196,7 +2179,7 @@ mod tests {
     fn a_mods_own_grant_is_not_known_by_a_tests_row() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for caller in ["tests:me/mod", "me/mod"] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2217,7 +2200,7 @@ mod tests {
         let mut s = Services::for_tests(std::sync::Arc::clone(&disk));
         let path = PathBuf::from(JOURNAL_NAME);
         s.items.get_mut().path = Some(path.clone());
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         for (caller, key) in [("me/mod", "k"), ("tests:me/mod", "t")] {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2243,7 +2226,7 @@ mod tests {
     fn a_test_runs_grants_go_when_it_ends() {
         let main = MainThread::for_tests();
         let mut s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut grant = |s: &Services, caller: &str, key: &str| {
             let id = ModId::new(caller);
             let mut cx = CallCx::on_main(&main, &id, &mut h);
@@ -2394,7 +2377,7 @@ mod tests {
     /// two apart).
     #[test]
     fn a_stop_takes_the_shows_it_owns_and_the_promises_it_holds() {
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let mut row = |owner: &str, promise_of: &str| {
             let mut g = Grant::new(owner, "Item_Bomb", 1, "", GrantState::Queued);
             (g.show, g.promise) = (true, Some(h.promise()));
@@ -2418,7 +2401,7 @@ mod tests {
     fn a_grant_off_the_main_thread_is_refused() {
         let s = Services::for_tests(std::sync::Arc::new(crate::disk::MemDisk::new()));
         let id = ModId::new("me/mod");
-        let mut h = Host(std::sync::Arc::default());
+        let mut h = TestHost::default();
         let p = h.promise();
         let mut cx = CallCx::elsewhere(Context::Worker, &id, &mut h);
         let opts = GrantOptions { count: None, key: Some("k".into()), show: None };

@@ -276,6 +276,7 @@ impl Services {
         kind: ProgramHookKind,
         what: String,
     ) -> ApiResult<Handle> {
+        let live = self.live_key();
         let h = {
             let mut g = self.programs.borrow_mut();
             let mine = g.hooks.count_of(id);
@@ -284,18 +285,15 @@ impl Services {
             }
             let h = g
                 .hooks
-                .insert(id, Hook { kind, live: LiveKey::default() })
+                .insert(id, Hook { kind, live })
                 .ok_or_else(|| ApiError::limit("the mods' program hooks are full"))?;
             g.dirty = true;
             h
         };
         let owner = id.clone();
-        let live = self.live_add(main, id, what, move |s, _| {
+        self.live_hold(main, id, live, what, move |s, _| {
             s.program_hook_drop(&owner, h);
         });
-        if let Some(k) = self.programs.borrow_mut().hooks.get_mut(id, h) {
-            k.live = live;
-        }
         Ok(h)
     }
 
@@ -308,9 +306,7 @@ impl Services {
 
     /// `ProgramHook.release()`.
     pub fn program_hook_release(&self, id: &ModId, h: Handle) {
-        if let Some(k) = self.program_hook_drop(id, h) {
-            self.live_end(k);
-        }
+        self.live_end(self.program_hook_drop(id, h));
     }
 
     fn sink_ok(&self) -> ApiResult<()> {
@@ -384,7 +380,7 @@ impl Services {
         if !watched {
             return Err(ApiError::argument(format!("the mod does not watch program {program:016x}: watch it first")));
         }
-        let ago = self.hosts().programs.and_then(|p| p.seen(program));
+        let ago = self.hosts().programs.as_ref().and_then(|p| p.seen(program));
         Ok(ago.is_some_and(|a| a < presents.unsigned_abs()))
     }
 

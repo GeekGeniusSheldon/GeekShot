@@ -8,7 +8,7 @@
 
 use game_sites::MainThread;
 
-use crate::bindings::{GameMode, Permission, RayKind, RayOptions, Vec3, WorldApi, resolve};
+use crate::bindings::{CastOptions, GameMode, Permission, RayKind, RayOptions, Vec3, WorldApi, resolve};
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::journal::{FlagKind, Write};
@@ -64,7 +64,7 @@ struct Ray {
 #[derive(Clone, Copy)]
 struct Cast {
     settle: fn(Promise, Json),
-    /// Every hit, as a list (`rayAll`, the `All`s, the overlaps).
+    /// Every hit, as a list (`rayAll`, `cast` with `all`, `overlap`).
     list: bool,
     /// A shape's: its hits are ShapeHits (with `center`).
     shape: bool,
@@ -133,7 +133,7 @@ fn hit_value(h: &game_core::rays::Hit, keys: Option<&[(u64, String)]>, shape: bo
     Some(v)
 }
 
-/// A single cast's answer (`ray`, a shape's cast): its nearest hit, a miss (the end, the whole length), or null (not
+/// A single cast's answer (`ray`, `cast`): its nearest hit, a miss (the end, the whole length), or null (not
 /// cast, unreadable).
 fn ray_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
     let v = match a.hit {
@@ -159,7 +159,7 @@ fn ray_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: 
     Json::from_value(&v).unwrap_or_else(|_| Json::null())
 }
 
-/// A list's answer (`rayAll`, the `All`s, the overlaps): its hits, nearest first (none: an empty list), or null (not
+/// A list's answer (`rayAll`, `cast` with `all`, `overlap`): its hits, nearest first (none: an empty list), or null (not
 /// cast).
 fn ray_all_json(a: &game_core::rays::Answer, keys: Option<&[(u64, String)]>, shape: bool) -> Json {
     if a.hit.is_none() {
@@ -376,13 +376,46 @@ fn capsule_of(radius: f64, height: f64) -> ApiResult<game_core::rays::Shape> {
 }
 
 /// A box of half extents along the world's axes, each more than 0, at most [`SHAPE_MAX`].
-fn box_of(half: &Vec3) -> ApiResult<game_core::rays::Shape> {
-    let h = [half.x, half.y, half.z];
+fn box_of(h: [f64; 3]) -> ApiResult<game_core::rays::Shape> {
     let converted = h.map(|v| v as f32);
     if !h.iter().all(|v| *v > 0.0 && *v <= SHAPE_MAX) || !converted.iter().all(|v| v.is_finite() && *v > 0.0) {
         return Err(ApiError::argument(format!("a box's half extents are each more than 0 and at most {SHAPE_MAX} m")));
     }
     Ok(game_core::rays::Shape::Box { half: converted })
+}
+
+/// A `CastShape`: `{ kind: "sphere", radius }`, `{ kind: "capsule", radius, height }` or `{ kind: "box", halfExtents }`,
+/// no other field (a misspelt one would be left out unseen).
+fn shape_of(shape: &Json) -> ApiResult<game_core::rays::Shape> {
+    let v = shape.to_value()?;
+    let kind = v.get("kind").and_then(serde_json::Value::as_str).unwrap_or_default();
+    let fields: &[&str] = match kind {
+        "sphere" => &["kind", "radius"],
+        "capsule" => &["kind", "radius", "height"],
+        "box" => &["kind", "halfExtents"],
+        _ => return Err(ApiError::argument("a shape is { kind: \"sphere\" | \"capsule\" | \"box\", ... }")),
+    };
+    if let Some((k, _)) = v.as_object().into_iter().flatten().find(|(k, _)| !fields.contains(&k.as_str())) {
+        let shown: String = k.chars().take(40).collect();
+        return Err(ApiError::argument(format!("a {kind} has no field {shown:?}: it has {}", fields[1..].join(", "))));
+    }
+    let number = |v: Option<&serde_json::Value>, name: &str| {
+        v.and_then(serde_json::Value::as_f64)
+            .ok_or_else(|| ApiError::argument(format!("a {kind}'s {name} is a number")))
+    };
+    match kind {
+        "sphere" => Ok(game_core::rays::Shape::Sphere { radius: radius_of(number(v.get("radius"), "radius")?)? }),
+        "capsule" => capsule_of(number(v.get("radius"), "radius")?, number(v.get("height"), "height")?),
+        _ => {
+            let h = v.get("halfExtents");
+            let axis = |a: &str| {
+                h.and_then(|h| h.get(a))
+                    .and_then(serde_json::Value::as_f64)
+                    .ok_or_else(|| ApiError::argument("a box's halfExtents is { x, y, z }, each a number"))
+            };
+            box_of([axis("x")?, axis("y")?, axis("z")?])
+        }
+    }
 }
 
 /// A function's cast: its resolver, a list or one hit, a shape's or a ray's.
@@ -413,175 +446,32 @@ impl WorldApi for Services {
         self.cast_ask(cx, from, to, options, promise, cast(resolve::world_ray_all, true, false), None, false)
     }
 
-    fn sphere_cast(
+    fn cast(
         &self,
         cx: &mut CallCx<'_>,
+        shape: &Json,
         from: &Vec3,
         to: &Vec3,
-        radius: f64,
-        options: &RayOptions,
+        options: &CastOptions,
         promise: Promise,
     ) -> ApiResult<()> {
-        let shape = game_core::rays::Shape::Sphere { radius: radius_of(radius)? };
-        self.cast_ask(cx, from, to, options, promise, cast(resolve::world_sphere_cast, false, true), Some(shape), false)
+        let shape = shape_of(shape)?;
+        let CastOptions { ground, objects, characters, water, player, ignore, all } = options.clone();
+        let options = RayOptions { ground, objects, characters, water, player, ignore };
+        let answer = cast(resolve::world_cast, all.unwrap_or(false), true);
+        self.cast_ask(cx, from, to, &options, promise, answer, Some(shape), false)
     }
 
-    fn sphere_cast_all(
+    fn overlap(
         &self,
         cx: &mut CallCx<'_>,
-        from: &Vec3,
-        to: &Vec3,
-        radius: f64,
+        shape: &Json,
+        at: &Vec3,
         options: &RayOptions,
         promise: Promise,
     ) -> ApiResult<()> {
-        let shape = game_core::rays::Shape::Sphere { radius: radius_of(radius)? };
-        self.cast_ask(
-            cx,
-            from,
-            to,
-            options,
-            promise,
-            cast(resolve::world_sphere_cast_all, true, true),
-            Some(shape),
-            false,
-        )
-    }
-
-    fn capsule_cast(
-        &self,
-        cx: &mut CallCx<'_>,
-        from: &Vec3,
-        to: &Vec3,
-        radius: f64,
-        height: f64,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = capsule_of(radius, height)?;
-        self.cast_ask(
-            cx,
-            from,
-            to,
-            options,
-            promise,
-            cast(resolve::world_capsule_cast, false, true),
-            Some(shape),
-            false,
-        )
-    }
-
-    fn capsule_cast_all(
-        &self,
-        cx: &mut CallCx<'_>,
-        from: &Vec3,
-        to: &Vec3,
-        radius: f64,
-        height: f64,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = capsule_of(radius, height)?;
-        self.cast_ask(
-            cx,
-            from,
-            to,
-            options,
-            promise,
-            cast(resolve::world_capsule_cast_all, true, true),
-            Some(shape),
-            false,
-        )
-    }
-
-    fn box_cast(
-        &self,
-        cx: &mut CallCx<'_>,
-        from: &Vec3,
-        to: &Vec3,
-        half_extents: &Vec3,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = box_of(half_extents)?;
-        self.cast_ask(cx, from, to, options, promise, cast(resolve::world_box_cast, false, true), Some(shape), false)
-    }
-
-    fn box_cast_all(
-        &self,
-        cx: &mut CallCx<'_>,
-        from: &Vec3,
-        to: &Vec3,
-        half_extents: &Vec3,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = box_of(half_extents)?;
-        self.cast_ask(cx, from, to, options, promise, cast(resolve::world_box_cast_all, true, true), Some(shape), false)
-    }
-
-    fn overlap_sphere(
-        &self,
-        cx: &mut CallCx<'_>,
-        center: &Vec3,
-        radius: f64,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = game_core::rays::Shape::Sphere { radius: radius_of(radius)? };
-        self.cast_ask(
-            cx,
-            center,
-            center,
-            options,
-            promise,
-            cast(resolve::world_overlap_sphere, true, true),
-            Some(shape),
-            true,
-        )
-    }
-
-    fn overlap_capsule(
-        &self,
-        cx: &mut CallCx<'_>,
-        center: &Vec3,
-        radius: f64,
-        height: f64,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = capsule_of(radius, height)?;
-        self.cast_ask(
-            cx,
-            center,
-            center,
-            options,
-            promise,
-            cast(resolve::world_overlap_capsule, true, true),
-            Some(shape),
-            true,
-        )
-    }
-
-    fn overlap_box(
-        &self,
-        cx: &mut CallCx<'_>,
-        center: &Vec3,
-        half_extents: &Vec3,
-        options: &RayOptions,
-        promise: Promise,
-    ) -> ApiResult<()> {
-        let shape = box_of(half_extents)?;
-        self.cast_ask(
-            cx,
-            center,
-            center,
-            options,
-            promise,
-            cast(resolve::world_overlap_box, true, true),
-            Some(shape),
-            true,
-        )
+        let shape = shape_of(shape)?;
+        self.cast_ask(cx, at, at, options, promise, cast(resolve::world_overlap, true, true), Some(shape), true)
     }
 
     fn destinations(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
@@ -740,18 +630,51 @@ mod tests {
     #[test]
     fn a_shapes_size_is_checked_and_a_short_capsule_is_a_sphere() {
         use game_core::rays::Shape;
-        assert_eq!(radius_of(0.5).unwrap(), 0.5);
-        for bad in [0.0, -1.0, 1e-100, 50.5, f64::NAN] {
-            assert!(radius_of(bad).is_err(), "{bad}");
+        let shape = |v: serde_json::Value| shape_of(&Json::from_value(&v).unwrap());
+        assert_eq!(
+            shape(serde_json::json!({ "kind": "sphere", "radius": 0.5 })).unwrap(),
+            Shape::Sphere { radius: 0.5 }
+        );
+        for bad in [0.0, -1.0, 1e-100, 50.5] {
+            assert!(shape(serde_json::json!({ "kind": "sphere", "radius": bad })).is_err(), "{bad}");
         }
-        assert_eq!(capsule_of(0.3, 1.6).unwrap(), Shape::Capsule { radius: 0.3, half_height: 0.5 });
-        assert_eq!(capsule_of(0.5, 0.8).unwrap(), Shape::Sphere { radius: 0.5 }, "twice the radius or less");
-        assert!(capsule_of(0.5, 101.0).is_err());
-        let v = |x, y, z| Vec3 { x, y, z };
-        assert_eq!(box_of(&v(1.0, 2.0, 0.5)).unwrap(), Shape::Box { half: [1.0, 2.0, 0.5] });
-        assert!(box_of(&v(1.0, 0.0, 1.0)).is_err());
-        assert!(box_of(&v(1e-100, 1.0, 1.0)).is_err());
-        assert!(box_of(&v(1.0, 1e-100, 1.0)).is_err());
-        assert!(box_of(&v(1.0, 1.0, 1e-100)).is_err());
+        assert!(radius_of(f64::NAN).is_err());
+        let capsule = |radius: f64, height: f64| {
+            shape(serde_json::json!({ "kind": "capsule", "radius": radius, "height": height }))
+        };
+        assert_eq!(capsule(0.3, 1.6).unwrap(), Shape::Capsule { radius: 0.3, half_height: 0.5 });
+        assert_eq!(capsule(0.5, 0.8).unwrap(), Shape::Sphere { radius: 0.5 }, "twice the radius or less");
+        assert!(capsule(0.5, 101.0).is_err());
+        assert!(capsule(0.0, 1.0).is_err(), "a capsule's radius is checked as a sphere's");
+        let boxed = |x: f64, y: f64, z: f64| {
+            shape(serde_json::json!({ "kind": "box", "halfExtents": { "x": x, "y": y, "z": z } }))
+        };
+        assert_eq!(boxed(1.0, 2.0, 0.5).unwrap(), Shape::Box { half: [1.0, 2.0, 0.5] });
+        assert!(boxed(1.0, 0.0, 1.0).is_err());
+        assert!(boxed(1e-100, 1.0, 1.0).is_err());
+        assert!(boxed(1.0, 1e-100, 1.0).is_err());
+        assert!(boxed(1.0, 1.0, 1e-100).is_err());
+        // (a shape of no kind, a field it lacks or one it does not have, a field that is no number: each an ArgumentError)
+        for bad in [
+            serde_json::json!({ "radius": 1.0 }),
+            serde_json::json!({ "kind": "cone", "radius": 1.0 }),
+            serde_json::json!({ "kind": "capsule", "radius": 1.0 }),
+            serde_json::json!({ "kind": "sphere", "radius": 1.0, "height": 2.0 }),
+            serde_json::json!({ "kind": "box", "halfExtents": { "x": 1.0, "y": 1.0 } }),
+            serde_json::json!({ "kind": "sphere", "radius": "1" }),
+            serde_json::json!(1.0),
+        ] {
+            assert_eq!(shape(bad.clone()).err().map(|e| e.class), Some(ErrorClass::Argument), "{bad}");
+        }
+        // (each says what the field is: a box's half extents, an object of three numbers)
+        let said = |v: serde_json::Value| shape(v).err().map(|e| e.message).unwrap_or_default();
+        let halves =
+            [serde_json::json!({ "x": 1.0, "y": 1.0 }), serde_json::json!(2.0), serde_json::json!({ "x": "1" })];
+        for half in halves {
+            let msg = said(serde_json::json!({ "kind": "box", "halfExtents": half }));
+            assert_eq!(msg, "a box's halfExtents is { x, y, z }, each a number", "{half}");
+        }
+        assert_eq!(said(serde_json::json!({ "kind": "sphere" })), "a sphere's radius is a number");
+        assert_eq!(said(serde_json::json!({ "kind": "capsule", "radius": 1.0 })), "a capsule's height is a number");
     }
 }

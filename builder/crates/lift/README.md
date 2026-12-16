@@ -24,7 +24,7 @@ gen/ the compile builds, with a key that skips an unchanged lift.
 
 ## Used by / uses
 
-Used by `build-driver` and `longshot-builder`. Uses `a64`, `build-core`, `cfg`, `edits`, `image`, `llvm`, `mir`, `passes`,
+Used by `build-driver` and `longshot-builder`. Uses `a64`, `build-base`, `build-core`, `cfg`, `edits`, `image`, `llvm`, `mir`, `passes`,
 `profile`, `sem` and `sites`.
 
 ## Rules it keeps

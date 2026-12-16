@@ -9,6 +9,7 @@ rust-version.workspace = true
 [dependencies]
 sha2.workspace = true
 tracing.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 lzma-rs.workspace = true
 serde.workspace = true

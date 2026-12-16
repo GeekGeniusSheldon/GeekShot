@@ -252,12 +252,6 @@ fn put_extra(t: &mut String, e: &Extra) {
     t.push_str(&e.raw);
 }
 
-/// Whether `s` is text a JSON string can hold as it is (no NUL).
-#[must_use]
-pub fn utf8_ok(s: &str) -> bool {
-    !s.contains('\0')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

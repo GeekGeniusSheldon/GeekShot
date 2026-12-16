@@ -37,7 +37,7 @@ pub const VID: u16 = 0x057e;
 /// The Switch 2 Pro Controller's product id.
 pub const PID_PRO: u16 = 0x2069;
 /// The pads connection's message type of a reader command (builder_link's slots.rs `SWITCH2`).
-pub const T_SWITCH2: u16 = crate::frame::SWITCH2;
+pub const T_SWITCH2: u16 = wire::frame::SWITCH2;
 
 /// SDL's gamepad buttons the virtual pad has, in SDL's order.
 #[allow(missing_docs)]

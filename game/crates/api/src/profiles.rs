@@ -161,7 +161,7 @@ pub fn check_name(name: &str) -> Result<(), String> {
 }
 
 fn fnv64(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    content::fnv::hash(s.as_bytes())
 }
 
 /// The profile of the mods that load (`mods`, any order), with the names they chose (`names`, by id; a name that is
@@ -354,6 +354,11 @@ pub fn move_mod_saves(disk: &dyn Disk, saves: &Path, store: &Path, profile: &str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profiles_folder_hash_stays_fnv_1a() {
+        assert_eq!(fnv64("abc"), 0xe71f_a219_0541_574b);
+    }
 
     fn m(id: &str, separate: bool, save_flags: bool) -> ProfileMod {
         ProfileMod { id: id.into(), version: Version::new(1, 2, 3), separate, save_flags }

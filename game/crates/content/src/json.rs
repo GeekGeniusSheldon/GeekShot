@@ -143,24 +143,83 @@ pub fn write_number(out: &mut impl fmt::Write, n: f64) -> fmt::Result {
     }
 }
 
-/// A string as a JSON string: `"` and `\` escaped, the control characters as `\n`, `\t` ... or `\u00XX`, everything
-/// else as it is (UTF-8).
+/// A string as a JSON string, as [`Escapes::Short`] writes it.
 pub fn write_string(out: &mut impl fmt::Write, s: &str) -> fmt::Result {
-    out.write_char('"')?;
-    for c in s.chars() {
-        match c {
-            '"' => out.write_str("\\\"")?,
-            '\\' => out.write_str("\\\\")?,
-            '\n' => out.write_str("\\n")?,
-            '\r' => out.write_str("\\r")?,
-            '\t' => out.write_str("\\t")?,
-            '\u{8}' => out.write_str("\\b")?,
-            '\u{c}' => out.write_str("\\f")?,
-            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32)?,
-            c => out.write_char(c)?,
+    out.write_str(&string(s.as_bytes(), Escapes::Short))
+}
+
+/// How a string is written as JSON beyond `"` and `\\` escaped and a control character as `\u00xx`: each writer of
+/// the C's had its own, and files and caches are made of what they write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Escapes {
+    /// The line break, return, tab, backspace and form feed as `\n`, `\r`, `\t`, `\b`, `\f` ([`Json`]'s text).
+    Short,
+    /// The line break alone as `\n` (the content stage's plan writer).
+    LineBreak,
+    /// No short form, and each byte that does not start a UTF-8 sequence as the escape `\ufffd` (the C's `put_str`,
+    /// `content.read`'s answers). The others keep such a byte as it is.
+    Unicode,
+}
+
+/// `s` as a JSON string written `e`'s way, put after `out`.
+pub fn put_string(out: &mut Vec<u8>, s: &[u8], e: Escapes) {
+    out.push(b'"');
+    let mut i = 0;
+    while i < s.len() {
+        let c = s[i];
+        let short = match c {
+            b'\n' if e != Escapes::Unicode => Some(b'n'),
+            b'\r' if e == Escapes::Short => Some(b'r'),
+            b'\t' if e == Escapes::Short => Some(b't'),
+            0x08 if e == Escapes::Short => Some(b'b'),
+            0x0c if e == Escapes::Short => Some(b'f'),
+            b'"' | b'\\' => Some(c),
+            _ => None,
+        };
+        if let Some(x) = short {
+            out.extend_from_slice(&[b'\\', x]);
+        } else if c < 0x20 {
+            out.extend_from_slice(format!("\\u{c:04x}").as_bytes());
+        } else if c >= 0x80 && e == Escapes::Unicode {
+            match crate::bin::utf8_at(&s[i..]) {
+                Some((k, _)) => {
+                    out.extend_from_slice(&s[i..i + k]);
+                    i += k;
+                    continue;
+                }
+                None => out.extend_from_slice(b"\\ufffd"),
+            }
+        } else {
+            out.push(c);
         }
+        i += 1;
     }
-    out.write_char('"')
+    out.push(b'"');
+}
+
+/// [`put_string`] as text: a byte that does not start a UTF-8 sequence, which [`Escapes::Unicode`] alone escapes, made
+/// U+FFFD.
+#[must_use]
+pub fn string(s: &[u8], e: Escapes) -> String {
+    let mut out = Vec::with_capacity(s.len() + 2);
+    put_string(&mut out, s, e);
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// A number as C's `%.<digits>g` writes it: `digits` significant digits, trailing zeros dropped, the exponent form
+/// (`e+05`, at least two digits) when the exponent is below -4 or at least `digits`. `v` is finite.
+pub(crate) fn fmt_g(v: f64, digits: usize) -> String {
+    let e = format!("{:.*e}", digits - 1, v);
+    let (mant, exp) = e.split_once('e').unwrap_or((&e, "0"));
+    let x: i32 = exp.parse().unwrap_or(0);
+    let trim = |s: &str| -> String {
+        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_owned() } else { s.to_owned() }
+    };
+    if x < -4 || x >= digits as i32 {
+        format!("{}e{}{:02}", trim(mant), if x < 0 { '-' } else { '+' }, x.unsigned_abs())
+    } else {
+        trim(&format!("{:.*}", (digits as i32 - 1 - x) as usize, v))
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +294,14 @@ mod tests {
         assert!(parse(b"01").is_err());
         assert!(parse(b"1.").is_err());
         assert_eq!(why(b"1e999"), "a number too large");
+    }
+
+    #[test]
+    fn writes_strings_each_writers_way() {
+        let s = b"q\"\\\n\r\t\x08\x0c\x01\xc3\xa9\xff";
+        assert_eq!(string(s, Escapes::Short), concat!(r#""q\"\\\n\r\t\b\f\u0001é"#, "\u{fffd}\""));
+        assert_eq!(string(s, Escapes::LineBreak), concat!(r#""q\"\\\n\u000d\u0009\u0008\u000c\u0001é"#, "\u{fffd}\""));
+        assert_eq!(string(s, Escapes::Unicode), r#""q\"\\\u000a\u000d\u0009\u0008\u000c\u0001é\ufffd""#);
     }
 
     #[test]

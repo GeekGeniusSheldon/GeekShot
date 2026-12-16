@@ -20,6 +20,8 @@ use taffy::style::Overflow;
 
 use crate::anim::{self, Motion, Transitions};
 use crate::caps;
+use crate::ops::pick;
+use crate::text::TextFont;
 
 /// The states a style block can be for (`MKW_UI_STATE_*` as bits), in the order their blocks apply.
 pub mod state {
@@ -348,72 +350,6 @@ pub enum Place {
 /// A side of a rect property: `[left, right, top, bottom]` as taffy's `Rect` holds them; `None` keeps what was there.
 pub type Sides = [Option<Length>; 4];
 
-/// One property of a style, as read: the key's own field of taffy's `Style`, of parley's text properties, or of
-/// [`Visual`], with its value still holding tokens.
-#[allow(missing_docs)]
-#[derive(Debug, Clone, PartialEq)]
-pub enum Prop {
-    // (taffy::Style's)
-    Display(Display),
-    BoxSizing(BoxSizing),
-    Position(Position),
-    Direction(taffy::style::Direction),
-    Overflow(Option<Overflow>, Option<Overflow>),
-    Inset(Sides),
-    Margin(Sides),
-    Padding(Sides),
-    Border(Sides),
-    Size(Option<Length>, Option<Length>),
-    MinSize(Option<Length>, Option<Length>),
-    MaxSize(Option<Length>, Option<Length>),
-    AspectRatio(Option<f32>),
-    AlignItems(AlignItems),
-    AlignSelf(Option<AlignItems>),
-    JustifyItems(AlignItems),
-    JustifySelf(Option<AlignItems>),
-    AlignContent(AlignContent),
-    JustifyContent(AlignContent),
-    Gap(Option<Length>, Option<Length>),
-    FlexDirection(FlexDirection),
-    FlexWrap(FlexWrap),
-    FlexBasis(Length),
-    FlexGrow(f32),
-    FlexShrink(f32),
-    GridTemplateRows(Tracks),
-    GridTemplateColumns(Tracks),
-    GridAutoFlow(GridAutoFlow),
-    GridRow(Place, Place),
-    GridColumn(Place, Place),
-    // (parley's)
-    Color(Color),
-    FontSize(Length),
-    FontWeight(f32),
-    FontStyle(FontStyle),
-    LineHeight(LineHeight),
-    LetterSpacing(f32),
-    WordSpacing(f32),
-    Font(crate::text::TextFont),
-    Tabular(bool),
-    TextAlign(Alignment),
-    TextWrapMode(TextWrapMode),
-    // ([`Visual`]'s)
-    Background(Color),
-    BorderColor(Color),
-    BorderRadius([Option<Length>; 4]),
-    BoxShadow(Option<Shadow>),
-    RadialGradient(Option<Gradient>),
-    Opacity(f32),
-    Accent(Color),
-    Translate([f32; 2]),
-    Scale(f32),
-    Rotate(f32),
-    // (animation's: [`crate::anim`])
-    Transition(Transitions),
-    Enter(Motion),
-    Exit(Motion),
-    Drift(anim::Drift),
-}
-
 /// A style's definition: its base properties, and those of each state, in the order given.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StyleDef {
@@ -432,15 +368,6 @@ fn num(v: &Value, what: &str, lo: f64, hi: f64) -> R<f32> {
     match v.as_f64() {
         Some(n) if n.is_finite() && (lo..=hi).contains(&n) => Ok(n as f32),
         _ => Err(format!("{what} is a number from {lo} to {hi}")),
-    }
-}
-
-fn word<'a>(v: &'a Value, what: &str, words: &[&str]) -> R<&'a str> {
-    match v.as_str() {
-        Some(s) if words.contains(&s) => Ok(s),
-        _ => {
-            Err(format!("{what} is one of {}", words.iter().map(|w| format!("\"{w}\"")).collect::<Vec<_>>().join(", ")))
-        }
     }
 }
 
@@ -494,8 +421,11 @@ fn sides(v: &Value, what: &str, auto: bool) -> R<Sides> {
     }
 }
 
+/// A width and a height; `None` keeps what was there.
+type Pair = (Option<Length>, Option<Length>);
+
 /// `{width, height}` (each optional) or one length for both.
-fn size(v: &Value, what: &str, auto: bool) -> R<(Option<Length>, Option<Length>)> {
+fn size(v: &Value, what: &str, auto: bool) -> R<Pair> {
     match v {
         Value::Object(o) => {
             let mut w = None;
@@ -516,41 +446,65 @@ fn size(v: &Value, what: &str, auto: bool) -> R<(Option<Length>, Option<Length>)
     }
 }
 
-fn align_items(v: &Value, what: &str) -> R<AlignItems> {
-    Ok(match word(v, what, &["start", "end", "flexStart", "flexEnd", "center", "baseline", "stretch"])? {
-        "start" => AlignItems::START,
-        "end" => AlignItems::END,
-        "flexStart" => AlignItems::FLEX_START,
-        "flexEnd" => AlignItems::FLEX_END,
-        "center" => AlignItems::CENTER,
-        "baseline" => AlignItems::BASELINE,
-        _ => AlignItems::STRETCH,
-    })
-}
+// (the properties that are one of some words: each word and its value, in the order a refusal names them)
+const DISPLAYS: [(&str, Display); 4] =
+    [("flex", Display::Flex), ("grid", Display::Grid), ("block", Display::Block), ("none", Display::None)];
+const ALIGN_ITEMS: [(&str, AlignItems); 7] = [
+    ("start", AlignItems::START),
+    ("end", AlignItems::END),
+    ("flexStart", AlignItems::FLEX_START),
+    ("flexEnd", AlignItems::FLEX_END),
+    ("center", AlignItems::CENTER),
+    ("baseline", AlignItems::BASELINE),
+    ("stretch", AlignItems::STRETCH),
+];
+const ALIGN_CONTENT: [(&str, AlignContent); 9] = [
+    ("start", AlignContent::START),
+    ("end", AlignContent::END),
+    ("flexStart", AlignContent::FLEX_START),
+    ("flexEnd", AlignContent::FLEX_END),
+    ("center", AlignContent::CENTER),
+    ("stretch", AlignContent::STRETCH),
+    ("spaceBetween", AlignContent::SPACE_BETWEEN),
+    ("spaceAround", AlignContent::SPACE_AROUND),
+    ("spaceEvenly", AlignContent::SPACE_EVENLY),
+];
+const OVERFLOWS: [(&str, Overflow); 4] = [
+    ("visible", Overflow::Visible),
+    ("clip", Overflow::Clip),
+    ("hidden", Overflow::Hidden),
+    ("scroll", Overflow::Scroll),
+];
+const FLEX_DIRECTIONS: [(&str, FlexDirection); 4] = [
+    ("row", FlexDirection::Row),
+    ("column", FlexDirection::Column),
+    ("rowReverse", FlexDirection::RowReverse),
+    ("columnReverse", FlexDirection::ColumnReverse),
+];
+const GRID_FLOWS: [(&str, GridAutoFlow); 4] = [
+    ("row", GridAutoFlow::Row),
+    ("column", GridAutoFlow::Column),
+    ("rowDense", GridAutoFlow::RowDense),
+    ("columnDense", GridAutoFlow::ColumnDense),
+];
+const TEXT_ALIGNS: [(&str, Alignment); 6] = [
+    ("start", Alignment::Start),
+    ("end", Alignment::End),
+    ("left", Alignment::Left),
+    ("right", Alignment::Right),
+    ("center", Alignment::Center),
+    ("justify", Alignment::Justify),
+];
 
-fn align_content(v: &Value, what: &str) -> R<AlignContent> {
-    let words =
-        ["start", "end", "flexStart", "flexEnd", "center", "stretch", "spaceBetween", "spaceAround", "spaceEvenly"];
-    Ok(match word(v, what, &words)? {
-        "start" => AlignContent::START,
-        "end" => AlignContent::END,
-        "flexStart" => AlignContent::FLEX_START,
-        "flexEnd" => AlignContent::FLEX_END,
-        "center" => AlignContent::CENTER,
-        "stretch" => AlignContent::STRETCH,
-        "spaceBetween" => AlignContent::SPACE_BETWEEN,
-        "spaceAround" => AlignContent::SPACE_AROUND,
-        _ => AlignContent::SPACE_EVENLY,
-    })
-}
-
-fn overflow(v: &Value, what: &str) -> R<Overflow> {
-    Ok(match word(v, what, &["visible", "clip", "hidden", "scroll"])? {
-        "clip" => Overflow::Clip,
-        "hidden" => Overflow::Hidden,
-        "scroll" => Overflow::Scroll,
-        _ => Overflow::Visible,
-    })
+/// One overflow for both axes, or `{x, y}` (each optional).
+fn overflow(v: &Value, what: &str) -> R<(Option<Overflow>, Option<Overflow>)> {
+    match v {
+        Value::Object(o) => {
+            let ax = |a: &str| o.get(a).map(|x| pick(x, &format!("{what}.{a}"), &OVERFLOWS)).transpose();
+            Ok((ax("x")?, ax("y")?))
+        }
+        _ => pick(v, what, &OVERFLOWS).map(|o| (Some(o), Some(o))),
+    }
 }
 
 fn tracks(v: &Value, what: &str) -> R<Tracks> {
@@ -656,186 +610,186 @@ fn gradient(v: &Value, what: &str) -> R<Option<Gradient>> {
     }))
 }
 
-/// One property read.
-#[allow(clippy::too_many_lines)]
-fn property(k: &str, v: &Value) -> R<Prop> {
-    Ok(match k {
-        "display" => Prop::Display(match word(v, k, &["flex", "grid", "block", "none"])? {
-            "grid" => Display::Grid,
-            "block" => Display::Block,
-            "none" => Display::None,
-            _ => Display::Flex,
-        }),
-        "boxSizing" => Prop::BoxSizing(if word(v, k, &["borderBox", "contentBox"])? == "contentBox" {
-            BoxSizing::ContentBox
-        } else {
-            BoxSizing::BorderBox
-        }),
-        "position" => Prop::Position(if word(v, k, &["relative", "absolute"])? == "absolute" {
-            Position::Absolute
-        } else {
-            Position::Relative
-        }),
-        "direction" => Prop::Direction(if word(v, k, &["ltr", "rtl"])? == "rtl" {
-            taffy::style::Direction::Rtl
-        } else {
-            taffy::style::Direction::Ltr
-        }),
-        "overflow" => match v {
-            Value::Object(o) => {
-                let ax = |a: &str| o.get(a).map(|x| overflow(x, &format!("overflow.{a}"))).transpose();
-                Prop::Overflow(ax("x")?, ax("y")?)
-            }
-            _ => {
-                let o = overflow(v, k)?;
-                Prop::Overflow(Some(o), Some(o))
-            }
-        },
-        "inset" => Prop::Inset(sides(v, k, true)?),
-        "margin" => Prop::Margin(sides(v, k, true)?),
-        "padding" => Prop::Padding(sides(v, k, false)?),
-        "border" => Prop::Border(sides(v, k, false)?),
-        "size" => {
-            let (w, h) = size(v, k, true)?;
-            Prop::Size(w, h)
+/// A `fontSize`: px from [`caps::TEXT_PX_MIN`] to [`caps::TEXT_PX_MAX`], or a token.
+fn font_size(v: &Value, what: &str) -> R<Length> {
+    let l = length(v, what, false)?;
+    if let Length::Px(px) = l
+        && !(caps::TEXT_PX_MIN..=caps::TEXT_PX_MAX).contains(&px)
+    {
+        return Err(format!("fontSize is from {} to {} virtual px, or a token", caps::TEXT_PX_MIN, caps::TEXT_PX_MAX));
+    }
+    if matches!(l, Length::Percent(_)) {
+        return Err("fontSize is virtual px or a token such as \"$text.body\"".into());
+    }
+    Ok(l)
+}
+
+/// `{topLeft, topRight, bottomRight, bottomLeft}` (each optional) or one length for all four.
+fn corners(v: &Value, what: &str) -> R<[Option<Length>; 4]> {
+    let Value::Object(o) = v else { return Ok([Some(length(v, what, false)?); 4]) };
+    let mut r = [None; 4];
+    for (key, x) in o {
+        let i = ["topLeft", "topRight", "bottomRight", "bottomLeft"]
+            .iter()
+            .position(|n| n == key)
+            .ok_or_else(|| format!("{what} has no \"{key}\" (topLeft, topRight, bottomRight, bottomLeft)"))?;
+        r[i] = Some(length(x, &format!("{what}.{key}"), false)?);
+    }
+    Ok(r)
+}
+
+/// Each style property once: its key, its [`Prop`] and what that holds, how its value is read (`v`, the key `k`), and
+/// how it goes into a [`Computed`] (`c`, under `theme`). It makes `Prop`, `property` and `Computed::apply`.
+macro_rules! properties {
+    (|$k:ident, $v:ident| |$c:ident, $theme:ident|
+     $($name:literal => $var:ident($ty:ty) = $read:expr, |$x:pat_param| $apply:expr;)*) => {
+        /// One property of a style, as read: the key's own field of taffy's `Style`, of parley's text properties, or
+        /// of [`Visual`], with its value still holding tokens.
+        #[allow(missing_docs)]
+        #[derive(Debug, Clone, PartialEq)]
+        pub enum Prop {
+            $($var($ty),)*
         }
-        "minSize" => {
-            let (w, h) = size(v, k, true)?;
-            Prop::MinSize(w, h)
+
+        /// One property read.
+        fn property($k: &str, $v: &Value) -> R<Prop> {
+            Ok(match $k {
+                $($name => Prop::$var($read),)*
+                _ => return Err(format!("a style has no property \"{}\"", $k)),
+            })
         }
-        "maxSize" => {
-            let (w, h) = size(v, k, true)?;
-            Prop::MaxSize(w, h)
-        }
-        "aspectRatio" => Prop::AspectRatio(if v.is_null() { None } else { Some(num(v, k, 0.01, 100.0)?) }),
-        "alignItems" => Prop::AlignItems(align_items(v, k)?),
-        "alignSelf" => Prop::AlignSelf(if *v == "auto" { None } else { Some(align_items(v, k)?) }),
-        "justifyItems" => Prop::JustifyItems(align_items(v, k)?),
-        "justifySelf" => Prop::JustifySelf(if *v == "auto" { None } else { Some(align_items(v, k)?) }),
-        "alignContent" => Prop::AlignContent(align_content(v, k)?),
-        "justifyContent" => Prop::JustifyContent(align_content(v, k)?),
-        "gap" => {
-            let (w, h) = size(v, k, false)?;
-            Prop::Gap(w, h)
-        }
-        "flexDirection" => Prop::FlexDirection(match word(v, k, &["row", "column", "rowReverse", "columnReverse"])? {
-            "row" => FlexDirection::Row,
-            "rowReverse" => FlexDirection::RowReverse,
-            "columnReverse" => FlexDirection::ColumnReverse,
-            _ => FlexDirection::Column,
-        }),
-        "flexWrap" => Prop::FlexWrap(match word(v, k, &["noWrap", "wrap", "wrapReverse"])? {
-            "wrap" => FlexWrap::Wrap,
-            "wrapReverse" => FlexWrap::WrapReverse,
-            _ => FlexWrap::NoWrap,
-        }),
-        "flexBasis" => Prop::FlexBasis(length(v, k, true)?),
-        "flexGrow" => Prop::FlexGrow(num(v, k, 0.0, 64.0)?),
-        "flexShrink" => Prop::FlexShrink(num(v, k, 0.0, 64.0)?),
-        "gridTemplateRows" => Prop::GridTemplateRows(tracks(v, k)?),
-        "gridTemplateColumns" => Prop::GridTemplateColumns(tracks(v, k)?),
-        "gridAutoFlow" => Prop::GridAutoFlow(match word(v, k, &["row", "column", "rowDense", "columnDense"])? {
-            "column" => GridAutoFlow::Column,
-            "rowDense" => GridAutoFlow::RowDense,
-            "columnDense" => GridAutoFlow::ColumnDense,
-            _ => GridAutoFlow::Row,
-        }),
-        "gridRow" => {
-            let (s, e) = placement(v, k)?;
-            Prop::GridRow(s, e)
-        }
-        "gridColumn" => {
-            let (s, e) = placement(v, k)?;
-            Prop::GridColumn(s, e)
-        }
-        "color" => Prop::Color(color(v, k)?),
-        "fontSize" => {
-            let l = length(v, k, false)?;
-            if let Length::Px(px) = l
-                && !(caps::TEXT_PX_MIN..=caps::TEXT_PX_MAX).contains(&px)
-            {
-                return Err(format!(
-                    "fontSize is from {} to {} virtual px, or a token",
-                    caps::TEXT_PX_MIN,
-                    caps::TEXT_PX_MAX
-                ));
-            }
-            if matches!(l, Length::Percent(_)) {
-                return Err("fontSize is virtual px or a token such as \"$text.body\"".into());
-            }
-            Prop::FontSize(l)
-        }
-        "fontWeight" => Prop::FontWeight(match v {
-            Value::String(s) if s == "normal" => 400.0,
-            Value::String(s) if s == "bold" => 700.0,
-            _ => num(v, k, 100.0, 900.0).map_err(|_| "fontWeight is 100 to 900, \"normal\" or \"bold\"".to_string())?,
-        }),
-        "fontStyle" => Prop::FontStyle(if word(v, k, &["normal", "italic"])? == "italic" {
-            FontStyle::Italic
-        } else {
-            FontStyle::Normal
-        }),
-        "lineHeight" => Prop::LineHeight(match v {
-            Value::Object(o) if o.len() == 1 && o.contains_key("px") => {
-                LineHeight::Absolute(num(&o["px"], "lineHeight.px", 1.0, 512.0)?)
-            }
-            _ => LineHeight::FontSizeRelative(
-                num(v, k, 0.5, 4.0)
-                    .map_err(|_| "lineHeight is a multiple of the size (0.5 to 4) or {px}".to_string())?,
-            ),
-        }),
-        "letterSpacing" => Prop::LetterSpacing(num(v, k, -64.0, 64.0)?),
-        "wordSpacing" => Prop::WordSpacing(num(v, k, -64.0, 64.0)?),
-        // (the digits all one width: the font's tabular figures, OpenType tnum)
-        "fontVariantNumeric" => Prop::Tabular(word(v, k, &["normal", "tabular"])? == "tabular"),
-        // (the fonts tried first: the UI's, the game's, or the engine's display face)
-        "font" => Prop::Font(match word(v, k, &["ui", "game", "display"])? {
-            "game" => crate::text::TextFont::Game,
-            "display" => crate::text::TextFont::Display,
-            _ => crate::text::TextFont::Ui,
-        }),
-        "textAlign" => Prop::TextAlign(match word(v, k, &["start", "end", "left", "right", "center", "justify"])? {
-            "end" => Alignment::End,
-            "left" => Alignment::Left,
-            "right" => Alignment::Right,
-            "center" => Alignment::Center,
-            "justify" => Alignment::Justify,
-            _ => Alignment::Start,
-        }),
-        "textWrapMode" => Prop::TextWrapMode(if word(v, k, &["wrap", "noWrap"])? == "noWrap" {
-            TextWrapMode::NoWrap
-        } else {
-            TextWrapMode::Wrap
-        }),
-        "background" => Prop::Background(color(v, k)?),
-        "borderColor" => Prop::BorderColor(color(v, k)?),
-        "borderRadius" => Prop::BorderRadius(match v {
-            Value::Object(o) => {
-                let mut r = [None; 4];
-                for (key, x) in o {
-                    let i =
-                        ["topLeft", "topRight", "bottomRight", "bottomLeft"].iter().position(|n| n == key).ok_or_else(
-                            || format!("borderRadius has no \"{key}\" (topLeft, topRight, bottomRight, bottomLeft)"),
-                        )?;
-                    r[i] = Some(length(x, &format!("borderRadius.{key}"), false)?);
+
+        impl Computed {
+            fn apply(&mut self, p: &Prop, $theme: &Theme) {
+                let $c = self;
+                match p {
+                    $(Prop::$var($x) => $apply,)*
                 }
-                r
             }
-            _ => [Some(length(v, k, false)?); 4],
-        }),
-        "boxShadow" => Prop::BoxShadow(shadow(v, k)?),
-        "radialGradient" => Prop::RadialGradient(gradient(v, k)?),
-        "opacity" => Prop::Opacity(num(v, k, 0.0, 1.0)?),
-        "accent" => Prop::Accent(color(v, k)?),
-        "translate" => Prop::Translate(anim::point(v, k)?),
-        "scale" => Prop::Scale(num(v, k, 0.0, 16.0)?),
-        "rotate" => Prop::Rotate(num(v, k, -360.0, 360.0)?),
-        "transition" => Prop::Transition(anim::transitions(v, k)?),
-        "enter" => Prop::Enter(anim::motion(v, k, false)?),
-        "exit" => Prop::Exit(anim::motion(v, k, true)?),
-        "drift" => Prop::Drift(anim::drift(v, k)?),
-        _ => return Err(format!("a style has no property \"{k}\"")),
-    })
+        }
+    };
+}
+
+properties! { |k, v| |c, theme|
+    // (taffy::Style's)
+    "display" => Display(Display) = pick(v, k, &DISPLAYS)?, |d| c.layout.display = *d;
+    "boxSizing" => BoxSizing(BoxSizing) =
+        pick(v, k, &[("borderBox", BoxSizing::BorderBox), ("contentBox", BoxSizing::ContentBox)])?,
+        |b| c.layout.box_sizing = *b;
+    "position" => Position(Position) =
+        pick(v, k, &[("relative", Position::Relative), ("absolute", Position::Absolute)])?,
+        |p| c.layout.position = *p;
+    "direction" => Direction(taffy::style::Direction) =
+        pick(v, k, &[("ltr", taffy::style::Direction::Ltr), ("rtl", taffy::style::Direction::Rtl)])?,
+        |d| {
+            c.layout.direction = *d;
+            c.direction_set = true;
+        };
+    "overflow" => Overflow((Option<Overflow>, Option<Overflow>)) = overflow(v, k)?, |(x, y)| {
+        if let Some(x) = x {
+            c.layout.overflow.x = *x;
+        }
+        if let Some(y) = y {
+            c.layout.overflow.y = *y;
+        }
+    };
+    "inset" => Inset(Sides) = sides(v, k, true)?, |s| onto(&mut c.layout.inset, s, |l| l.with_auto(theme));
+    "margin" => Margin(Sides) = sides(v, k, true)?, |s| onto(&mut c.layout.margin, s, |l| l.with_auto(theme));
+    "padding" => Padding(Sides) = sides(v, k, false)?, |s| {
+        onto(&mut c.layout.padding, s, |l| l.no_auto(theme));
+        c.padding_set = true;
+    };
+    "border" => Border(Sides) = sides(v, k, false)?, |s| onto(&mut c.layout.border, s, |l| l.no_auto(theme));
+    "size" => Size(Pair) = size(v, k, true)?, |s| onto2(&mut c.layout.size, s, |l| l.with_auto(theme));
+    "minSize" => MinSize(Pair) = size(v, k, true)?, |s| onto2(&mut c.layout.min_size, s, |l| l.with_auto(theme));
+    "maxSize" => MaxSize(Pair) = size(v, k, true)?, |s| onto2(&mut c.layout.max_size, s, |l| l.with_auto(theme));
+    "aspectRatio" => AspectRatio(Option<f32>) = if v.is_null() { None } else { Some(num(v, k, 0.01, 100.0)?) },
+        |a| c.layout.aspect_ratio = *a;
+    "alignItems" => AlignItems(AlignItems) = pick(v, k, &ALIGN_ITEMS)?, |a| c.layout.align_items = *a;
+    "alignSelf" => AlignSelf(Option<AlignItems>) =
+        if *v == "auto" { None } else { Some(pick(v, k, &ALIGN_ITEMS)?) },
+        |a| c.layout.align_self = *a;
+    "justifyItems" => JustifyItems(AlignItems) = pick(v, k, &ALIGN_ITEMS)?, |a| c.layout.justify_items = *a;
+    "justifySelf" => JustifySelf(Option<AlignItems>) =
+        if *v == "auto" { None } else { Some(pick(v, k, &ALIGN_ITEMS)?) },
+        |a| c.layout.justify_self = *a;
+    "alignContent" => AlignContent(AlignContent) = pick(v, k, &ALIGN_CONTENT)?, |a| c.layout.align_content = *a;
+    "justifyContent" => JustifyContent(AlignContent) = pick(v, k, &ALIGN_CONTENT)?,
+        |a| c.layout.justify_content = *a;
+    "gap" => Gap(Pair) = size(v, k, false)?, |g| onto2(&mut c.layout.gap, g, |l| l.no_auto(theme));
+    "flexDirection" => FlexDirection(FlexDirection) = pick(v, k, &FLEX_DIRECTIONS)?, |d| {
+        c.layout.flex_direction = *d;
+        c.flex_direction_set = true;
+    };
+    "flexWrap" => FlexWrap(FlexWrap) =
+        pick(v, k, &[("noWrap", FlexWrap::NoWrap), ("wrap", FlexWrap::Wrap), ("wrapReverse", FlexWrap::WrapReverse)])?,
+        |w| c.layout.flex_wrap = *w;
+    "flexBasis" => FlexBasis(Length) = length(v, k, true)?, |b| c.layout.flex_basis = b.with_auto(theme);
+    "flexGrow" => FlexGrow(f32) = num(v, k, 0.0, 64.0)?, |g| c.layout.flex_grow = *g;
+    "flexShrink" => FlexShrink(f32) = num(v, k, 0.0, 64.0)?, |g| c.layout.flex_shrink = *g;
+    "gridTemplateRows" => GridTemplateRows(Tracks) = tracks(v, k)?, |t| c.layout.grid_template_rows = track_list(t);
+    "gridTemplateColumns" => GridTemplateColumns(Tracks) = tracks(v, k)?,
+        |t| c.layout.grid_template_columns = track_list(t);
+    "gridAutoFlow" => GridAutoFlow(GridAutoFlow) = pick(v, k, &GRID_FLOWS)?, |f| c.layout.grid_auto_flow = *f;
+    "gridRow" => GridRow((Place, Place)) = placement(v, k)?, |p| c.layout.grid_row = grid_line(*p);
+    "gridColumn" => GridColumn((Place, Place)) = placement(v, k)?, |p| c.layout.grid_column = grid_line(*p);
+    // (parley's)
+    "color" => Color(Color) = color(v, k)?, |x| c.text.color = Some(theme.color(*x));
+    "fontSize" => FontSize(Length) = font_size(v, k)?, |l| c.text.font_size = Some(l.px(theme));
+    "fontWeight" => FontWeight(f32) = match v {
+        Value::String(s) if s == "normal" => 400.0,
+        Value::String(s) if s == "bold" => 700.0,
+        _ => num(v, k, 100.0, 900.0).map_err(|_| "fontWeight is 100 to 900, \"normal\" or \"bold\"".to_string())?,
+    }, |w| c.text.font_weight = Some(FontWeight::new(*w));
+    "fontStyle" => FontStyle(FontStyle) =
+        pick(v, k, &[("normal", FontStyle::Normal), ("italic", FontStyle::Italic)])?,
+        |f| c.text.font_style = Some(*f);
+    "lineHeight" => LineHeight(LineHeight) = match v {
+        Value::Object(o) if o.len() == 1 && o.contains_key("px") => {
+            LineHeight::Absolute(num(&o["px"], "lineHeight.px", 1.0, 512.0)?)
+        }
+        _ => LineHeight::FontSizeRelative(
+            num(v, k, 0.5, 4.0).map_err(|_| "lineHeight is a multiple of the size (0.5 to 4) or {px}".to_string())?,
+        ),
+    }, |l| c.text.line_height = Some(*l);
+    "letterSpacing" => LetterSpacing(f32) = num(v, k, -64.0, 64.0)?, |x| c.text.letter_spacing = Some(*x);
+    "wordSpacing" => WordSpacing(f32) = num(v, k, -64.0, 64.0)?, |x| c.text.word_spacing = Some(*x);
+    // (the digits all one width: the font's tabular figures, OpenType tnum)
+    "fontVariantNumeric" => Tabular(bool) = pick(v, k, &[("normal", false), ("tabular", true)])?,
+        |t| c.text.tabular = Some(*t);
+    // (the fonts tried first: the UI's, the game's, or the engine's display face)
+    "font" => Font(TextFont) =
+        pick(v, k, &[("ui", TextFont::Ui), ("game", TextFont::Game), ("display", TextFont::Display)])?,
+        |f| c.text.font = Some(*f);
+    "textAlign" => TextAlign(Alignment) = pick(v, k, &TEXT_ALIGNS)?, |a| c.text.align = Some(*a);
+    "textWrapMode" => TextWrapMode(TextWrapMode) =
+        pick(v, k, &[("wrap", TextWrapMode::Wrap), ("noWrap", TextWrapMode::NoWrap)])?,
+        |w| c.text.wrap = Some(*w);
+    // ([`Visual`]'s)
+    "background" => Background(Color) = color(v, k)?, |x| c.visual.background = theme.color(*x);
+    "borderColor" => BorderColor(Color) = color(v, k)?, |x| c.visual.border_color = theme.color(*x);
+    "borderRadius" => BorderRadius([Option<Length>; 4]) = corners(v, k)?, |r| {
+        for (to, l) in c.visual.radius.iter_mut().zip(r) {
+            if let Some(l) = l {
+                *to = l.px(theme);
+            }
+        }
+    };
+    "boxShadow" => BoxShadow(Option<Shadow>) = shadow(v, k)?,
+        |s| c.visual.shadow = s.map(|s| (s, theme.color(s.color)));
+    "radialGradient" => RadialGradient(Option<Gradient>) = gradient(v, k)?,
+        |g| c.visual.gradient = g.map(|g| (g, theme.color(g.color)));
+    "opacity" => Opacity(f32) = num(v, k, 0.0, 1.0)?, |o| c.visual.opacity = *o;
+    "accent" => Accent(Color) = color(v, k)?, |x| c.visual.accent = theme.color(*x);
+    "translate" => Translate([f32; 2]) = anim::point(v, k)?, |t| c.visual.translate = *t;
+    "scale" => Scale(f32) = num(v, k, 0.0, 16.0)?, |s| c.visual.scale = *s;
+    "rotate" => Rotate(f32) = num(v, k, -360.0, 360.0)?, |d| c.visual.rotate = *d;
+    // (animation's: [`crate::anim`])
+    "transition" => Transition(Transitions) = anim::transitions(v, k)?,
+        |t| c.transition.get_or_insert_with(Transitions::default).merge(t);
+    "enter" => Enter(Motion) = anim::motion(v, k, false)?, |m| c.enter = Some(*m);
+    "exit" => Exit(Motion) = anim::motion(v, k, true)?, |m| c.exit = Some(*m);
+    "drift" => Drift(anim::Drift) = anim::drift(v, k)?, |d| c.drift = Some(*d);
 }
 
 /// A definition's base properties, and each state's block (hover, focus, press, selected, disabled, keys).
@@ -979,155 +933,35 @@ fn track_list(t: &Tracks) -> Vec<GridTemplateComponent<String>> {
     }
 }
 
-fn grid_place(p: Place) -> GridPlacement<String> {
-    match p {
+fn grid_line(lines: (Place, Place)) -> taffy::geometry::Line<GridPlacement<String>> {
+    let place = |p| match p {
         Place::Auto => GridPlacement::Auto,
         Place::Line(i) => line(i),
         Place::Span(n) => span(n),
+    };
+    taffy::geometry::Line { start: place(lines.0), end: place(lines.1) }
+}
+
+/// The sides `v` gives over `r`'s, each made a `T` by `f`.
+fn onto<T>(r: &mut taffy::geometry::Rect<T>, v: &Sides, f: impl Fn(Length) -> T) {
+    for (to, l) in [&mut r.left, &mut r.right, &mut r.top, &mut r.bottom].into_iter().zip(v) {
+        if let Some(l) = l {
+            *to = f(*l);
+        }
+    }
+}
+
+/// The width and height `v` gives over `s`'s, each made a `T` by `f`.
+fn onto2<T>(s: &mut taffy::geometry::Size<T>, v: &Pair, f: impl Fn(Length) -> T) {
+    if let Some(w) = v.0 {
+        s.width = f(w);
+    }
+    if let Some(h) = v.1 {
+        s.height = f(h);
     }
 }
 
 impl Computed {
-    #[allow(clippy::too_many_lines)]
-    fn apply(&mut self, p: &Prop, theme: &Theme) {
-        let s = &mut self.layout;
-        let side = |r: &mut taffy::geometry::Rect<LengthPercentageAuto>, v: &Sides| {
-            for (i, x) in v.iter().enumerate() {
-                if let Some(l) = x {
-                    let val = l.with_auto(theme);
-                    match i {
-                        0 => r.left = val,
-                        1 => r.right = val,
-                        2 => r.top = val,
-                        _ => r.bottom = val,
-                    }
-                }
-            }
-        };
-        let side_lp = |r: &mut taffy::geometry::Rect<LengthPercentage>, v: &Sides| {
-            for (i, x) in v.iter().enumerate() {
-                if let Some(l) = x {
-                    let val = l.no_auto(theme);
-                    match i {
-                        0 => r.left = val,
-                        1 => r.right = val,
-                        2 => r.top = val,
-                        _ => r.bottom = val,
-                    }
-                }
-            }
-        };
-        match p {
-            Prop::Display(d) => s.display = *d,
-            Prop::BoxSizing(b) => s.box_sizing = *b,
-            Prop::Position(x) => s.position = *x,
-            Prop::Direction(d) => {
-                s.direction = *d;
-                self.direction_set = true;
-            }
-            Prop::Overflow(x, y) => {
-                if let Some(x) = x {
-                    s.overflow.x = *x;
-                }
-                if let Some(y) = y {
-                    s.overflow.y = *y;
-                }
-            }
-            Prop::Inset(v) => side(&mut s.inset, v),
-            Prop::Margin(v) => side(&mut s.margin, v),
-            Prop::Padding(v) => {
-                side_lp(&mut s.padding, v);
-                self.padding_set = true;
-            }
-            Prop::Border(v) => side_lp(&mut s.border, v),
-            Prop::Size(w, h) => {
-                if let Some(w) = w {
-                    s.size.width = w.with_auto(theme);
-                }
-                if let Some(h) = h {
-                    s.size.height = h.with_auto(theme);
-                }
-            }
-            Prop::MinSize(w, h) => {
-                if let Some(w) = w {
-                    s.min_size.width = w.with_auto(theme);
-                }
-                if let Some(h) = h {
-                    s.min_size.height = h.with_auto(theme);
-                }
-            }
-            Prop::MaxSize(w, h) => {
-                if let Some(w) = w {
-                    s.max_size.width = w.with_auto(theme);
-                }
-                if let Some(h) = h {
-                    s.max_size.height = h.with_auto(theme);
-                }
-            }
-            Prop::AspectRatio(a) => s.aspect_ratio = *a,
-            Prop::AlignItems(a) => s.align_items = *a,
-            Prop::AlignSelf(a) => s.align_self = *a,
-            Prop::JustifyItems(a) => s.justify_items = *a,
-            Prop::JustifySelf(a) => s.justify_self = *a,
-            Prop::AlignContent(a) => s.align_content = *a,
-            Prop::JustifyContent(a) => s.justify_content = *a,
-            Prop::Gap(w, h) => {
-                if let Some(w) = w {
-                    s.gap.width = w.no_auto(theme);
-                }
-                if let Some(h) = h {
-                    s.gap.height = h.no_auto(theme);
-                }
-            }
-            Prop::FlexDirection(d) => {
-                s.flex_direction = *d;
-                self.flex_direction_set = true;
-            }
-            Prop::FlexWrap(w) => s.flex_wrap = *w,
-            Prop::FlexBasis(b) => s.flex_basis = b.with_auto(theme),
-            Prop::FlexGrow(g) => s.flex_grow = *g,
-            Prop::FlexShrink(g) => s.flex_shrink = *g,
-            Prop::GridTemplateRows(t) => s.grid_template_rows = track_list(t),
-            Prop::GridTemplateColumns(t) => s.grid_template_columns = track_list(t),
-            Prop::GridAutoFlow(f) => s.grid_auto_flow = *f,
-            Prop::GridRow(a, b) => s.grid_row = taffy::geometry::Line { start: grid_place(*a), end: grid_place(*b) },
-            Prop::GridColumn(a, b) => {
-                s.grid_column = taffy::geometry::Line { start: grid_place(*a), end: grid_place(*b) };
-            }
-            Prop::Color(c) => self.text.color = Some(theme.color(*c)),
-            Prop::FontSize(l) => self.text.font_size = Some(l.px(theme)),
-            Prop::FontWeight(w) => self.text.font_weight = Some(FontWeight::new(*w)),
-            Prop::FontStyle(f) => self.text.font_style = Some(*f),
-            Prop::LineHeight(l) => self.text.line_height = Some(*l),
-            Prop::LetterSpacing(v) => self.text.letter_spacing = Some(*v),
-            Prop::Font(f) => self.text.font = Some(*f),
-            Prop::Tabular(t) => self.text.tabular = Some(*t),
-            Prop::WordSpacing(v) => self.text.word_spacing = Some(*v),
-            Prop::TextAlign(a) => self.text.align = Some(*a),
-            Prop::TextWrapMode(w) => self.text.wrap = Some(*w),
-            Prop::Background(c) => self.visual.background = theme.color(*c),
-            Prop::BorderColor(c) => self.visual.border_color = theme.color(*c),
-            Prop::BorderRadius(r) => {
-                for (i, x) in r.iter().enumerate() {
-                    if let Some(l) = x {
-                        self.visual.radius[i] = l.px(theme);
-                    }
-                }
-            }
-            Prop::BoxShadow(sh) => self.visual.shadow = sh.map(|s| (s, theme.color(s.color))),
-            Prop::RadialGradient(g) => self.visual.gradient = g.map(|g| (g, theme.color(g.color))),
-            Prop::Opacity(o) => self.visual.opacity = *o,
-            Prop::Accent(c) => self.visual.accent = theme.color(*c),
-            Prop::Translate(t) => self.visual.translate = *t,
-            Prop::Scale(k) => self.visual.scale = *k,
-            Prop::Rotate(d) => self.visual.rotate = *d,
-            Prop::Transition(t) => self.transition.get_or_insert_with(Transitions::default).merge(t),
-            Prop::Enter(m) => self.enter = Some(*m),
-            Prop::Exit(m) => self.exit = Some(*m),
-            Prop::Drift(d) => self.drift = Some(*d),
-        }
-    }
-
     /// It animates (a transition or an enter).
     #[must_use]
     pub fn animates(&self) -> bool {

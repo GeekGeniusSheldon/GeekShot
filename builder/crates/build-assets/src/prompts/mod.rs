@@ -29,9 +29,9 @@ use crate::cache::Cache;
 use crate::romfs::Romfs;
 use crate::texture::{self, Texture};
 use crate::zs::{self, Dictionaries};
-use build_core::key::Key;
+use build_base::key::Key;
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::Reporter;
-use build_core::{Error, IoContext, Result, fsx};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -346,7 +346,7 @@ pub fn make(
         if face == "keyboard" {
             key.text("font", &font_inputs.hex());
         } else if let Some(f) = faces::face(face) {
-            key.text("kenney", &kenney.get(f.font).map(|b| build_core::key::sha1_hex(b)).unwrap_or_default());
+            key.text("kenney", &kenney.get(f.font).map(|b| build_base::key::sha1_hex(b)).unwrap_or_default());
         }
         cache.key_tree(&mut key, "hand", &sources.faces.join(face), ".png")?;
         let stamp = format!("prompts.textures.{face}");

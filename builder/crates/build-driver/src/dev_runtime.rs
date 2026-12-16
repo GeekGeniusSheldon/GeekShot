@@ -19,8 +19,8 @@
 use crate::folder::{self, Installed};
 use crate::options::CompileShaders;
 use crate::{layout, shaders};
+use build_base::{Error, IoContext, Result, fsx};
 use build_core::report::{Event, Reporter};
-use build_core::{Error, IoContext, Result, fsx};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
@@ -190,7 +190,7 @@ pub(crate) const XESS_CACHE_SIDECAR_FEATURE: &str = "xess_cache_sidecar_v1";
 
 /// A driver stamp describes all installed devices. Give each Vulkan cache identity its own slot within it.
 fn shared_xess_path(shared: &Path, identity: &shaders::PipelineCacheIdentity) -> PathBuf {
-    shared.join(XESS_SHARED_DIR).join(build_core::key::to_hex(identity)).join(XESS_CACHE)
+    shared.join(XESS_SHARED_DIR).join(build_base::key::to_hex(identity)).join(XESS_CACHE)
 }
 
 fn xess_cache_sidecar_supported(game: &Path) -> bool {
@@ -669,12 +669,12 @@ pub fn give_back(runtime: &Path, base: &Path, shared: Option<&Path>, r: &Reporte
         }
     }
     check_apart(&runtime, &base)?;
-    let _lock = build_core::lock::GameLock::take(&base)?;
+    let _lock = build_base::lock::GameLock::take(&base)?;
     let (from, to) = (runtime.join("cache"), base.join("cache"));
     // Keep both installations stable while checking their renderer capabilities and transferring XeSS's cache.
     let base_xess = xess_cache_sidecar_supported(&base);
     let runtime_lock = if from.join(XESS_CACHE).is_file() && (base_xess || shared.is_some()) {
-        build_core::lock::GameLock::take(&runtime).ok()
+        build_base::lock::GameLock::take(&runtime).ok()
     } else {
         None
     };
@@ -798,7 +798,7 @@ pub fn copy(base: &Path, dir: &Path) -> Result<Copied> {
     copy_locked(base, dir).map(|(copied, _lock)| copied)
 }
 
-fn copy_locked(base: &Path, dir: &Path) -> Result<(Copied, build_core::lock::GameLock)> {
+fn copy_locked(base: &Path, dir: &Path) -> Result<(Copied, build_base::lock::GameLock)> {
     let (base, dir) = (layout::game_folder(base), layout::game_folder(dir));
     if !base.join(folder::RECORD_FILE).is_file() {
         return Err(not_built_here(&base, "is not a game folder the builder made, which a runtime is copied from"));
@@ -812,7 +812,7 @@ fn copy_locked(base: &Path, dir: &Path) -> Result<(Copied, build_core::lock::Gam
         ));
     }
     fs::create_dir_all(&dir).at(&dir)?;
-    let lock = build_core::lock::GameLock::take(&dir)?;
+    let lock = build_base::lock::GameLock::take(&dir)?;
     let before: BTreeSet<String> = last_copied(&dir).into_iter().chain(folder::installed(&dir)).collect();
     let (wanted, settings) = wanted(&base)?;
     let mut c = Copied::default();
@@ -1008,7 +1008,7 @@ pub fn prepare_only(dir: &Path, level: Option<CompileShaders>, jobs: usize, r: &
     if !dir.join(folder::RECORD_FILE).is_file() {
         return Err(not_built_here(&dir, "is not a game folder the builder made"));
     }
-    let _lock = build_core::lock::GameLock::take(&dir)?;
+    let _lock = build_base::lock::GameLock::take(&dir)?;
     let stamp = CacheStamp::of_folder(&dir);
     let shared = stamp.as_ref().and_then(CacheStamp::shared);
     prepare_step(&dir, stamp.as_ref(), shared.as_deref(), true, level, jobs, r);

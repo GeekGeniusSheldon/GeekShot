@@ -1035,12 +1035,6 @@ impl KeepTable {
         }
         *k = Kepts { kept: [Kept::default(); KEPT], tick: 0 };
     }
-
-    /// Whether it remembers any field.
-    #[must_use]
-    pub fn holds_any(&self) -> bool {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner).kept.iter().any(|f| f.addr != 0)
-    }
 }
 
 #[cfg(test)]

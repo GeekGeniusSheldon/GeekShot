@@ -133,36 +133,6 @@ pub enum PngError {
     },
 }
 
-impl PngError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            PngError::NotPng => "png.not_png",
-            PngError::ChunkPastEnd => "png.chunk_past_end",
-            PngError::Crc { .. } => "png.crc",
-            PngError::FirstNotIhdr => "png.first_not_ihdr",
-            PngError::Ihdr => "png.ihdr",
-            PngError::Method => "png.method",
-            PngError::Interlaced => "png.interlaced",
-            PngError::Empty { .. } => "png.empty",
-            PngError::TooLarge { .. } => "png.too_large",
-            PngError::ColourType { .. } => "png.colour_type",
-            PngError::TooLarge16 { .. } => "png.too_large_16",
-            PngError::Plte => "png.plte",
-            PngError::TrnsLong => "png.trns_long",
-            PngError::UnknownCritical { .. } => "png.unknown_critical",
-            PngError::NoIend => "png.no_iend",
-            PngError::NoData => "png.no_data",
-            PngError::NoPalette => "png.no_palette",
-            PngError::Inflate => "png.inflate",
-            PngError::Short => "png.short",
-            PngError::Filter { .. } => "png.filter",
-            PngError::PaletteIndex { .. } => "png.palette_index",
-        }
-    }
-}
-
 pub use crate::crc::crc32;
 
 /// An RGBA8 image (rows top first, `width * height * 4` bytes) as a PNG: 8-bit RGBA, each row filtered as Paeth, zlib

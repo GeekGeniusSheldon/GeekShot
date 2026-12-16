@@ -16,7 +16,8 @@ data at an address; the game loads `image.bin` whole at run time.
   - `Hook`: an address the image binds to the host (an HLE function).
   - `Error`: a file that does not read, or a layout that does not hold.
 - [`src/build.rs`](src/build.rs), the image built:
-  - `build_from_exefs(exefs, patch files, &Options) -> build::Image`: the whole build; `build::Image::write(dir)`.
+  - `layout(game modules, mods' modules, &Options, log)` places the modules; `build::Image::build(modules, patch files,
+    &Options)`: the whole build; `build::Image::write(dir)`.
   - `Options` (the ASLR offset, whether rtld takes room for program arguments, the HLE set the host implements),
     `build::Image` (the memory and its metadata), `Placed` (a module where it is loaded).
   - `eden_size` (a module's size as Eden's loader takes it), `c_ident`, and the layout's constants: `CODE_39BIT` (the
@@ -25,7 +26,7 @@ data at an address; the game loads `image.bin` whole at run time.
 ## Used by / uses
 
 Used by `cfg`, `sites`, `edits`, `lift` and `longshot-builder` (the reader), `build-driver` (its read stage, the
-build) and `modtool`. Uses `build-core`, `game-files`, serde, serde_json and thiserror.
+build) and `modtool`. Uses `build-base`, `game-files`, serde, serde_json and thiserror.
 
 ## Rules it keeps
 

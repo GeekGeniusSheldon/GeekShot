@@ -196,7 +196,7 @@ pub fn folded(text: &str) -> String {
     if low.is_ascii() {
         return low;
     }
-    use super::nfd_fold::{NFD_FOLD, NFD_MARK_RANK};
+    use super::nfd_fold::{fold, mark_rank};
     // (each character decomposed; the table's own have their U+0300..U+036F off already, marks that never stop a
     // reordering, while the text's own stay until the marks are in order: U+034F, of class 0, stops one)
     let mut chars = Vec::with_capacity(low.len());
@@ -209,15 +209,15 @@ pub fn folded(text: &str) -> String {
             if s % 28 != 0 {
                 chars.extend(char::from_u32(0x11a7 + s % 28));
             }
-        } else if let Ok(i) = NFD_FOLD.binary_search_by_key(&n, |e| e.0) {
-            chars.extend(NFD_FOLD[i].1.chars());
+        } else if let Some(f) = fold(n) {
+            chars.extend(f.chars());
         } else {
             chars.push(c);
         }
     }
     // (NFD's canonical order: each run of combining marks sorted, stably, by its class, so marks typed in either
     // order fold alike, as the kit's `normalize("NFD")` makes them)
-    let rank = |c: char| NFD_MARK_RANK.binary_search_by_key(&u32::from(c), |e| e.0).map_or(0, |i| NFD_MARK_RANK[i].1);
+    let rank = |c: char| mark_rank(u32::from(c));
     let mut start = 0;
     while start < chars.len() {
         if rank(chars[start]) == 0 {
@@ -596,8 +596,7 @@ impl Services {
 
     /// Whether a holder of `mods.host` may show its tab.
     fn mods_tab_shown(&self) -> bool {
-        let perms = self.perms.borrow();
-        self.running.borrow().keys().any(|id| perms.has(id.as_str(), "mods.host"))
+        self.held_by_any_p(Permission::ModsHost)
     }
 
     /// `tab()`'s answer: the memo's when nothing it was made from changed, else made again (and remembered).

@@ -10,7 +10,7 @@
 //! - [`title`]: the game's own name and icon;
 //! - [`disk`]: free space, and whether a folder is on a hard drive.
 //!
-//! Every failure a player can act on is a [`build_core::Error::Player`] with a stable code.
+//! Every failure a player can act on is a [`build_base::Error::Player`] with a stable code.
 
 pub mod checks;
 pub mod code_mods;

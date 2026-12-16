@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::bindings::{
-    PermissionsApi, SaveProfile, SaveSlot, SaveStart, SettingsApi, StorageSaveApi, StorageSaveFlagsApi,
+    Permission, PermissionsApi, SaveProfile, SaveSlot, SaveStart, SettingsApi, StorageSaveApi, StorageSaveFlagsApi,
     StorageSavesApi, StoreApi, StoreBinding, TitleSkip,
 };
 use crate::call::{CallCx, Context, Promise};
@@ -119,19 +119,11 @@ impl StorageSaveFlagsApi for Services {
 }
 
 impl Services {
-    /// Whether a mod's content stage may declare flags of the game's own save (`content.flag`'s `saved: true`, a
-    /// patch's bool64 flags): it holds `save.flags`, and the run plays in a profile of its own that is marked not
-    /// vanilla-compatible, as `api::profiles` chose it at `game_init` (spec 9.6). The content stage passes the same
-    /// rule to [`Services::content_begin`]'s `allow_saved` (the grant, and [`Services::plays_in_flags_profile`]), so
-    /// a game started without the profile never writes such a flag into the player's own saves.
-    #[must_use]
-    pub fn saved_flags_allowed(&self, id: &str) -> bool {
-        self.plays_in_flags_profile(id)
-            && self.manifest(id).is_some_and(|m| crate::profiles::ProfileMod::of(&m).save_flags)
-    }
-
-    /// Whether the run plays in a profile of `id`'s own that is not vanilla-compatible (the content stage's half of
-    /// [`Services::saved_flags_allowed`]: its services hold no manifests, and the mod's grant says the rest).
+    /// Whether the run plays in a profile of `id`'s own that is not vanilla-compatible, as `api::profiles` chose it at
+    /// `game_init` (spec 9.6): half of whether a mod's content stage may declare flags of the game's own save
+    /// (`content.flag`'s `saved: true`, a patch's bool64 flags), its grant of `save.flags` the other. The content stage
+    /// passes both to [`Services::content_begin`]'s `allow_saved`, so a game started without the profile never writes
+    /// such a flag into the player's own saves.
     #[must_use]
     pub fn plays_in_flags_profile(&self, id: &str) -> bool {
         let saves = self.saves.borrow();
@@ -227,8 +219,8 @@ impl Services {
                 ),
             ));
         }
-        if !self.perms.borrow().has(cx.mod_id.as_str(), "settings.read") {
-            return Err(ApiError::permission("settings.read"));
+        if !self.holds_p(cx.mod_id, Permission::SettingsRead) {
+            return Err(ApiError::permission(Permission::SettingsRead.name()));
         }
         let Some((other, key)) = read.split_once(':') else { return Json::parse("null") };
         let text = match self.manifest(other) {
@@ -443,10 +435,10 @@ mod tests {
         let s = services(&disk, &[("f/flags", "shared", "\"save.flags\""), ("b/shared", "shared", "")]);
         let cur = call(&s, "f/flags", StorageSavesApi::current).unwrap();
         assert_eq!((cur.id.as_str(), cur.vanilla_compatible), ("f~flags", false));
-        assert!(s.saved_flags_allowed("f/flags"));
-        assert!(!s.saved_flags_allowed("b/shared"), "it does not hold save.flags");
+        assert!(s.plays_in_flags_profile("f/flags"));
+        assert!(!s.plays_in_flags_profile("b/shared"), "not its profile");
         // (a game whose profile was not chosen, as a test's: the player's own saves, never a flag of a mod's)
         s.set_saves(Run::default());
-        assert!(!s.saved_flags_allowed("f/flags"));
+        assert!(!s.plays_in_flags_profile("f/flags"));
     }
 }

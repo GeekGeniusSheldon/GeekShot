@@ -28,26 +28,81 @@ unsafe fn table<'a, T>(table: *const c_void) -> Option<&'a T> {
     unsafe { table.cast::<T>().as_ref() }
 }
 
-/// `rules.lifeHit`: the life to write (`next` as the game had it unless a damage rule applies).
-///
-/// # Safety
-///
-/// `t` is null or the [`LifeTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rules_life(
-    _c: *mut Ctx,
-    t: *const c_void,
-    target: u64,
-    life: u64,
-    old: u32,
-    next: u32,
-    hit: u32,
-) -> u32 {
-    // SAFETY: the site hands the published rules.life table.
-    match unsafe { table::<LifeTable>(t) } {
-        Some(t) => game_core::rules::life(t, target, life, old, next, hit),
-        None => next,
-    }
+/// The exports of one shape: each casts the table its site loaded back to the type it was published as and calls
+/// `game-core`'s function with it. A function with an answer (`-> u32 ... else value`) answers `value`, the game's own,
+/// while no table is published; one with none does nothing then; one that also takes its site's context (`g: GuestCtx`)
+/// does nothing without it either.
+macro_rules! table_fns {
+    () => {};
+    (
+        $(#[$m:meta])* fn $name:ident($t:ident: &$T:ty $(, $a:ident: $at:ty)*) -> u32 { $f:expr } else $keep:expr;
+        $($rest:tt)*
+    ) => {
+        $(#[$m])*
+        ///
+        /// # Safety
+        ///
+        #[doc = concat!(
+            "`t` is null or the [`", stringify!($T), "`] `game-core` published for this site, kept alive while ",
+            "the site can hold it."
+        )]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(_c: *mut Ctx, t: *const c_void $(, $a: $at)*) -> u32 {
+            // SAFETY: the site hands the table published for it, of this type.
+            match unsafe { table::<$T>(t) } {
+                Some($t) => $f,
+                None => $keep,
+            }
+        }
+        table_fns!($($rest)*);
+    };
+    ($(#[$m:meta])* fn $name:ident($t:ident: &$T:ty $(, $a:ident: $at:ty)*) { $f:expr } $($rest:tt)*) => {
+        $(#[$m])*
+        ///
+        /// # Safety
+        ///
+        #[doc = concat!(
+            "`t` is null or the [`", stringify!($T), "`] `game-core` published for this site, kept alive while ",
+            "the site can hold it."
+        )]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(_c: *mut Ctx, t: *const c_void $(, $a: $at)*) {
+            // SAFETY: the site hands the table published for it, of this type.
+            if let Some($t) = unsafe { table::<$T>(t) } {
+                $f;
+            }
+        }
+        table_fns!($($rest)*);
+    };
+    (
+        $(#[$m:meta])* fn $name:ident($g:ident: GuestCtx, $t:ident: &$T:ty $(, $a:ident: $at:ty)*) { $f:expr }
+        $($rest:tt)*
+    ) => {
+        $(#[$m])*
+        ///
+        /// # Safety
+        ///
+        #[doc = concat!(
+            "`t` is null or the [`", stringify!($T), "`] `game-core` published for this site, kept alive while ",
+            "the site can hold it; `c` is null or the calling site's own live context."
+        )]
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(c: *mut Ctx, t: *const c_void $(, $a: $at)*) {
+            // SAFETY: the site hands the table published for it, of this type, and its own live context.
+            let (Some($t), Some(mut $g)) = (unsafe { table::<$T>(t) }, unsafe { GuestCtx::from_raw(c) }) else {
+                return;
+            };
+            $f;
+        }
+        table_fns!($($rest)*);
+    };
+}
+
+table_fns! {
+    /// `rules.lifeHit`: the life to write (`next` as the game had it unless a damage rule applies).
+    fn hos_rules_life(t: &LifeTable, target: u64, life: u64, old: u32, next: u32, hit: u32) -> u32 {
+        game_core::rules::life(t, target, life, old, next, hit)
+    } else next;
 }
 
 /// The hit after the rules, for Damage taken's scale.
@@ -56,24 +111,11 @@ pub extern "C" fn hos_rules_hit(target: u64, old: u32, hit: u32) -> u32 {
     game_core::rules::hit(target, old, hit)
 }
 
-/// `rules.lifeInitMax`: the maximum life to store.
-///
-/// # Safety
-///
-/// `t` is null or the [`SpawnTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rules_spawn_max(
-    _c: *mut Ctx,
-    t: *const c_void,
-    target: u64,
-    cell: u64,
-    value: u32,
-) -> u32 {
-    // SAFETY: the site hands the published rules.spawn table.
-    match unsafe { table::<SpawnTable>(t) } {
-        Some(t) => game_core::rules::spawn_max(t, target, cell, value),
-        None => value,
-    }
+table_fns! {
+    /// `rules.lifeInitMax`: the maximum life to store.
+    fn hos_rules_spawn_max(t: &SpawnTable, target: u64, cell: u64, value: u32) -> u32 {
+        game_core::rules::spawn_max(t, target, cell, value)
+    } else value;
 }
 
 /// `rules.lifeInit`: the life to store (the table is not read: the maximum's site noted the answer).
@@ -82,91 +124,35 @@ pub extern "C" fn hos_rules_spawn_life(_c: *mut Ctx, _t: *const c_void, target: 
     game_core::rules::spawn_life(target, cell, value)
 }
 
-/// `rules.heal`, `rules.fall`, `rules.rupees`: the amount to keep.
-///
-/// # Safety
-///
-/// `t` is null or the [`ScaleTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rules_scale(_c: *mut Ctx, t: *const c_void, key: u32, value: u32) -> u32 {
-    // SAFETY: the site hands its kind's published scale table.
-    match unsafe { table::<ScaleTable>(t) } {
-        Some(t) => game_core::rules::scale(t, key, value),
-        None => value,
-    }
-}
+table_fns! {
+    /// `rules.heal`, `rules.fall`, `rules.rupees`: the amount to keep.
+    fn hos_rules_scale(t: &ScaleTable, key: u32, value: u32) -> u32 {
+        game_core::rules::scale(t, key, value)
+    } else value;
 
-/// `rules.price`, `rules.priceOther`: the price a shop asks.
-///
-/// # Safety
-///
-/// `t` is null or the [`PriceTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rules_price(
-    _c: *mut Ctx,
-    t: *const c_void,
-    node: u64,
-    shop: u64,
-    at: u64,
-    price: u32,
-) -> u32 {
-    // SAFETY: the site hands the published rules.prices table.
-    match unsafe { table::<PriceTable>(t) } {
-        Some(t) => game_core::rewards::price(t, node, shop, at, price),
-        None => price,
-    }
-}
+    /// `rules.price`, `rules.priceOther`: the price a shop asks.
+    fn hos_rules_price(t: &PriceTable, node: u64, shop: u64, at: u64, price: u32) -> u32 {
+        game_core::rewards::price(t, node, shop, at, price)
+    } else price;
 
-/// `rules.bottle`: the content to fill a bottle with.
-///
-/// # Safety
-///
-/// `t` is null or the [`BottleTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rules_bottle(_c: *mut Ctx, t: *const c_void, content: u32) -> u32 {
-    // SAFETY: the site hands the published rules.bottles table.
-    match unsafe { table::<BottleTable>(t) } {
-        Some(t) => game_core::rewards::bottle(t, content),
-        None => content,
-    }
-}
+    /// `rules.bottle`: the content to fill a bottle with.
+    fn hos_rules_bottle(t: &BottleTable, content: u32) -> u32 {
+        game_core::rewards::bottle(t, content)
+    } else content;
 
-/// `rewards.drop`, `rewards.dropOther`: what a placement gives, written over the drop's name.
-///
-/// # Safety
-///
-/// `t` is null or the [`RewardTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rewards_drop(_c: *mut Ctx, t: *const c_void, drop: u64, info: u64) {
-    // SAFETY: the site hands the published rewards.drop table.
-    if let Some(t) = unsafe { table::<RewardTable>(t) } {
-        game_core::rewards::drop(t, drop, info);
+    /// `rewards.drop`, `rewards.dropOther`: what a placement gives, written over the drop's name.
+    fn hos_rewards_drop(t: &RewardTable, drop: u64, info: u64) {
+        game_core::rewards::drop(t, drop, info)
     }
-}
 
-/// `rewards.content`: what a placement's actor makes (a game chest's item), by the reward of its place.
-///
-/// # Safety
-///
-/// `t` is null or the [`RewardTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rewards_content(_c: *mut Ctx, t: *const c_void, node: u64, frame: u64) {
-    // SAFETY: the site hands the published rewards.drop table.
-    if let Some(t) = unsafe { table::<RewardTable>(t) } {
-        game_core::rewards::content(t, node, frame);
+    /// `rewards.content`: what a placement's actor makes (a game chest's item), by the reward of its place.
+    fn hos_rewards_content(t: &RewardTable, node: u64, frame: u64) {
+        game_core::rewards::content(t, node, frame)
     }
-}
 
-/// `rewards.gift`: what an event gives.
-///
-/// # Safety
-///
-/// `t` is null or the [`GiftTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rewards_gift(_c: *mut Ctx, t: *const c_void, frame: u64, node: u64) {
-    // SAFETY: the site hands the published rewards.gift table.
-    if let Some(t) = unsafe { table::<GiftTable>(t) } {
-        game_core::rewards::gift(t, frame, node);
+    /// `rewards.gift`: what an event gives.
+    fn hos_rewards_gift(t: &GiftTable, frame: u64, node: u64) {
+        game_core::rewards::gift(t, frame, node)
     }
 }
 
@@ -186,17 +172,11 @@ pub unsafe extern "C" fn hos_rewards_gift_count(c: *mut Ctx, _t: *const c_void, 
     }
 }
 
-/// `rewards.giftMessage`, `rewards.giftCaption`: an item-get label's name, a gift's item's when a gift changes what the
-/// event gives.
-///
-/// # Safety
-///
-/// `t` is null or the [`GiftTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_rewards_text(_c: *mut Ctx, t: *const c_void, name: u64) {
-    // SAFETY: the site hands the published rewards.gift table.
-    if let Some(t) = unsafe { table::<GiftTable>(t) } {
-        game_core::rewards::text_name(t, name);
+table_fns! {
+    /// `rewards.giftMessage`, `rewards.giftCaption`: an item-get label's name, a gift's item's when a gift changes what
+    /// the event gives.
+    fn hos_rewards_text(t: &GiftTable, name: u64) {
+        game_core::rewards::text_name(t, name)
     }
 }
 
@@ -242,139 +222,57 @@ pub unsafe extern "C" fn hos_rewards_caption_found(
     }
 }
 
-/// `actors.write`: the mods' pending writes to this actor, made the game's own way on this thread.
-///
-/// # Safety
-///
-/// `t` is null or the [`WriteTable`] `game-core` published for this site, kept alive while the site can hold it; `c`
-/// is null or the calling site's own live context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_writes(c: *mut Ctx, t: *const c_void, actor: u64) {
-    // SAFETY: the site hands the published actors.writes table, and its own live context.
-    let (Some(t), Some(mut g)) = (unsafe { table::<WriteTable>(t) }, unsafe { GuestCtx::from_raw(c) }) else { return };
-    game_core::actors::site_writes(&mut g, t, actor);
-}
-
-/// `actors.bind`: the mods' attachments asked for this actor, at the entry of its frame.
-///
-/// # Safety
-///
-/// `t` is null or the [`BindTable`] `game-core` published for this site, kept alive while the site can hold it; `c`
-/// is null or the calling site's own live context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_binds(c: *mut Ctx, t: *const c_void, actor: u64) {
-    // SAFETY: the site hands the published actors.binds table, and its own live context.
-    let (Some(t), Some(mut g)) = (unsafe { table::<BindTable>(t) }, unsafe { GuestCtx::from_raw(c) }) else { return };
-    game_core::attach::site_binds(&mut g, t, actor);
-}
-
-/// `actors.animate`: the mods' animation plays and variables asked for this actor, made the game's own way on this thread.
-///
-/// # Safety
-///
-/// `t` is null or the [`OpTable`] `game-core` published for this site, kept alive while the site can hold it; `c` is
-/// null or the calling site's own live context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_animate(c: *mut Ctx, t: *const c_void, actor: u64) {
-    // SAFETY: the site hands the published actors.animOps table, and its own live context.
-    let (Some(t), Some(mut g)) = (unsafe { table::<OpTable>(t) }, unsafe { GuestCtx::from_raw(c) }) else { return };
-    game_core::anim::site_animate(&mut g, t, actor);
-}
-
-/// `actors.animAdvance`: the mods' held slot speeds written in the controller's slots before it advances them.
-///
-/// # Safety
-///
-/// `t` is null or the [`RateTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_anim_advance(_c: *mut Ctx, t: *const c_void, controller: u64) {
-    // SAFETY: the site hands the published actors.animRates table.
-    if let Some(t) = unsafe { table::<RateTable>(t) } {
-        game_core::anim::site_advance(t, controller);
+table_fns! {
+    /// `actors.write`: the mods' pending writes to this actor, made the game's own way on this thread.
+    fn hos_actor_writes(g: GuestCtx, t: &WriteTable, actor: u64) {
+        game_core::actors::site_writes(&mut g, t, actor)
     }
-}
 
-/// `actors.material`: the materials of this actor's model the mods hide, held hidden or given back, at the entry of its
-/// frame.
-///
-/// # Safety
-///
-/// `t` is null or the [`MaterialTable`] `game-core` published for this site, kept alive while the site can hold it; `c`
-/// is null or the calling site's own live context.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_materials(c: *mut Ctx, t: *const c_void, actor: u64) {
-    // SAFETY: the site hands the published actors.materials table, and its own live context.
-    let (Some(t), Some(mut g)) = (unsafe { table::<MaterialTable>(t) }, unsafe { GuestCtx::from_raw(c) }) else {
-        return;
-    };
-    game_core::materials::site_materials(&mut g, t, actor);
-}
-
-/// `actors.materialSet`: a model unit's material about to be set by its own setter, the game's own change noted; the
-/// value to set (a material a mod holds stays hidden).
-///
-/// # Safety
-///
-/// `t` is null or the [`MaterialTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_material_set(_c: *mut Ctx, t: *const c_void, unit: u64, index: u32, shown: u32) -> u32 {
-    // SAFETY: the site hands the published actors.materials table.
-    match unsafe { table::<MaterialTable>(t) } {
-        Some(t) => u32::from(game_core::materials::site_set(t, unit, index, shown & 1 != 0)),
-        None => shown,
+    /// `actors.bind`: the mods' attachments asked for this actor, at the entry of its frame.
+    fn hos_actor_binds(g: GuestCtx, t: &BindTable, actor: u64) {
+        game_core::attach::site_binds(&mut g, t, actor)
     }
-}
 
-/// `actors.hold`: a held actor's update skipped this frame, right after the game rebuilt its frame flags.
-///
-/// # Safety
-///
-/// `t` is null or the [`HoldTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_hold(_c: *mut Ctx, t: *const c_void, actor: u64) {
-    // SAFETY: the site hands the published actors.holds table.
-    if let Some(t) = unsafe { table::<HoldTable>(t) } {
-        game_core::pose::site_hold(t, actor);
+    /// `actors.animate`: the mods' animation plays and variables asked for this actor, made the game's own way on this
+    /// thread.
+    fn hos_actor_animate(g: GuestCtx, t: &OpTable, actor: u64) {
+        game_core::anim::site_animate(&mut g, t, actor)
     }
-}
 
-/// `actors.pose`: the mods' poses written in a skeleton's local transforms, before it makes its world matrices.
-///
-/// # Safety
-///
-/// `t` is null or the [`PoseTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_pose(_c: *mut Ctx, t: *const c_void, skeleton: u64) {
-    // SAFETY: the site hands the published actors.poses table.
-    if let Some(t) = unsafe { table::<PoseTable>(t) } {
-        game_core::pose::site_pose(t, skeleton);
+    /// `actors.animAdvance`: the mods' held slot speeds written in the controller's slots before it advances them.
+    fn hos_anim_advance(t: &RateTable, controller: u64) {
+        game_core::anim::site_advance(t, controller)
     }
-}
 
-/// `actors.light`: a lit bomb's answer to QueryShootableGetState.
-///
-/// # Safety
-///
-/// `t` is null or the [`LightTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_actor_lights(_c: *mut Ctx, t: *const c_void, slot: u64, state: u32) -> u32 {
-    // SAFETY: the site hands the published actors.lights table.
-    match unsafe { table::<LightTable>(t) } {
-        Some(t) => game_core::actors::site_lights(t, slot, state),
-        None => state,
+    /// `actors.material`: the materials of this actor's model the mods hide, held hidden or given back, at the entry of
+    /// its frame.
+    fn hos_actor_materials(g: GuestCtx, t: &MaterialTable, actor: u64) {
+        game_core::materials::site_materials(&mut g, t, actor)
     }
-}
 
-/// `actors.answers.*`: a mod's answer to a behaviour-tree query, at the query's store.
-///
-/// # Safety
-///
-/// `t` is null or the [`AnswerTable`] `game-core` published for this site, kept alive while the site can hold it.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn hos_query_answer(_c: *mut Ctx, t: *const c_void, node: u64, answer: u32) -> u32 {
-    // SAFETY: the site hands its query's published answers table.
-    match unsafe { table::<AnswerTable>(t) } {
-        Some(t) => game_core::queries::site_answer(t, node, answer),
-        None => answer,
+    /// `actors.materialSet`: a model unit's material about to be set by its own setter, the game's own change noted;
+    /// the value to set (a material a mod holds stays hidden).
+    fn hos_material_set(t: &MaterialTable, unit: u64, index: u32, shown: u32) -> u32 {
+        u32::from(game_core::materials::site_set(t, unit, index, shown & 1 != 0))
+    } else shown;
+
+    /// `actors.hold`: a held actor's update skipped this frame, right after the game rebuilt its frame flags.
+    fn hos_actor_hold(t: &HoldTable, actor: u64) {
+        game_core::pose::site_hold(t, actor)
     }
+
+    /// `actors.pose`: the mods' poses written in a skeleton's local transforms, before it makes its world matrices.
+    fn hos_actor_pose(t: &PoseTable, skeleton: u64) {
+        game_core::pose::site_pose(t, skeleton)
+    }
+
+    /// `actors.light`: a lit bomb's answer to QueryShootableGetState.
+    fn hos_actor_lights(t: &LightTable, slot: u64, state: u32) -> u32 {
+        game_core::actors::site_lights(t, slot, state)
+    } else state;
+
+    /// `actors.answers.*`: a mod's answer to a behaviour-tree query, at the query's store.
+    fn hos_query_answer(t: &AnswerTable, node: u64, answer: u32) -> u32 {
+        game_core::queries::site_answer(t, node, answer)
+    } else answer;
 }

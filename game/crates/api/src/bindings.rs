@@ -18,8 +18,8 @@
 //!   `ApiResult<()>`; a trailing options record a script left out is passed as `&R::default()`; an interface's
 //!   methods are in `<Interface>Api` traits, its binding first, and a handle type's in `<Handle>Api` traits, the
 //!   handle first;
-//! - `ApiServices`: one accessor per namespace trait, plus `granted(mod, permission)` and `has(feature)`, which the
-//!   service set (`crate::services::Services`) implements;
+//! - `ApiServices`: every namespace, interface and handle trait as its supertraits, plus `granted(mod, permission)` and
+//!   `has(feature)`, which the service set (`crate::services::Services`) implements;
 //! - `FUNCTIONS`: every function's `FunctionSpec`, called as `(spec.call)(&dyn ApiServices, &mut CallCx, &[Value])`
 //!   (its path, namespace, permission, contexts, feature, since, whether
 //!   its result is kept for the frame, whether it is asynchronous, its callback argument, the handle it is a method of

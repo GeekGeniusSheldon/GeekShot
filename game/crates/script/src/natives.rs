@@ -930,7 +930,6 @@ mod tests {
         let shared = crate::runtime::Shared::new(
             crate::bind::tables::fake::tables(Vec::new(), Vec::new()),
             &[],
-            Box::new(crate::runtime::ServiceHooks),
             std::sync::Arc::new(api::call::Settlements::default()),
         );
         let dir = std::path::PathBuf::from("/nonexistent/longshot-script-test");

@@ -160,35 +160,6 @@ pub trait Assets: Sync {
     fn game_banner(&self, at: &AssetPlaces<'_>, r: &Reporter) -> Result<()>;
 }
 
-fn pending(what: &str, missing: &str) -> Error {
-    Error::player("stage_not_ready", format!("This builder cannot {what} yet: {missing} is not in it."))
-}
-
-/// Assets that are never made (a test's stand-in): each says so, as a warning of the build.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PendingAssets;
-
-impl Assets for PendingAssets {
-    fn texts(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("reword the game's texts", "the assets stage"))
-    }
-    fn prompts(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("draw the button prompts", "the assets stage"))
-    }
-    fn shader_list(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("list the game's shaders", "the assets stage"))
-    }
-    fn pipelines(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("ship the pipeline lists", "the assets stage"))
-    }
-    fn window_icon(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("make the window's icon", "the assets stage"))
-    }
-    fn game_banner(&self, _: &AssetPlaces<'_>, _: &Reporter) -> Result<()> {
-        Err(pending("draw the game's own banner", "the assets stage"))
-    }
-}
-
 /// What a lift is asked: the driver's view of `lift::whole::LiftOptions`.
 #[derive(Clone, Debug)]
 pub struct LiftAsk {

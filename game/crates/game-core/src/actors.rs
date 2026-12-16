@@ -56,6 +56,7 @@ use crate::layout::attach as bind_layout;
 use crate::locations::Location;
 use crate::mem::{self, Field};
 
+use crate::lock;
 pub use lights::{LIGHT_FRAMES, LIGHTS_MAX, LightEntry, LightTable, site_lights};
 pub use list::{Actor, ActorList, ActorsSink, Behaviour, PollEvents};
 pub use writes::{
@@ -263,18 +264,6 @@ impl Lift {
     pub const fn is_bound(self) -> bool {
         matches!(self, Lift::Lifting | Lift::Carried | Lift::PuttingDown | Lift::PuttingAway)
     }
-}
-
-/// `game_lift_of`: see [`Lift::of_game`].
-#[must_use]
-pub fn lift_of(state: u32) -> Lift {
-    Lift::of_game(state)
-}
-
-/// `game_lift_value`: see [`Lift::game_value`].
-#[must_use]
-pub fn lift_value(lift: Lift) -> Option<u32> {
-    lift.game_value()
 }
 
 // ---- bounded reads of the game's records ----
@@ -589,7 +578,7 @@ static VERBS: std::sync::Mutex<[VerbName; BSA_VERBS as usize]> =
     std::sync::Mutex::new([VerbName::Unasked; BSA_VERBS as usize]);
 
 fn verbs() -> std::sync::MutexGuard<'static, [VerbName; BSA_VERBS as usize]> {
-    VERBS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&VERBS)
 }
 
 /// The game's name of a BSA action's verb, asked of its own query (`actors.bsaVerbName`) once a verb and kept for the
@@ -922,11 +911,6 @@ pub fn poll(main: &MainThread, sink: &mut dyn ActorsSink, frame: i64) {
     }
     let events = STATE.borrow(main).list.poll(&SEEN, features(), frame);
     events.fire(sink);
-}
-
-/// Runs `f` with the list as the last poll made it (the actors in the order they were first seen).
-pub fn with_list<R>(main: &MainThread, f: impl FnOnce(&ActorList) -> R) -> R {
-    f(&STATE.borrow(main).list)
 }
 
 /// How many actors the list holds (`game_actors_count`).

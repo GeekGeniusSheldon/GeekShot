@@ -74,7 +74,7 @@ pub enum Set {
     Key = 1,
 }
 /// `HOS_REBIND_PROBE`: only the conflicts are reported.
-const REBIND_PROBE: u64 = 1 << 62;
+pub(crate) const REBIND_PROBE: u64 = 1 << 62;
 
 /// The host number of the control `key` (`bind_jump`'s `jump`), `None` for one that is not a control.
 #[must_use]
@@ -92,25 +92,15 @@ pub fn name_of(button: i32) -> Option<&'static str> {
 /// The input bound to a control's slot (0 or 1): a gamepad's code (-1 none), a key's (0 none).
 #[must_use]
 pub fn binding(set: Set, button: i32, slot: i32) -> i32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the game's own reader, any value allowed (out of range: none).
-        unsafe { ffi::game_binding(set as i32, button, slot) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::with(|f| f.binds.get(&(set as i32, button, slot)).copied()).unwrap_or(match set {
-            Set::Pad => -1,
-            Set::Key => 0,
-        })
-    }
+    // SAFETY: the game's own reader, any value allowed (out of range: none).
+    unsafe { crate::host::game_binding(set as i32, button, slot) }
 }
 
-/// A gamepad slot's input for the chords' faces and controls: [`binding`]'s, but in the fake a slot no test bound is
-/// at its default (the Switch's own layout), as the game's table starts.
-fn pad_slot(button: usize, slot: usize) -> i32 {
+/// A gamepad slot's input in the stand-in's bindings: [`binding`]'s, but a slot no test bound is at its default (the
+/// Switch's own layout), as the game's table starts.
+#[cfg(feature = "fake")]
+pub(crate) fn pad_slot(button: usize, slot: usize) -> i32 {
     let (b, s) = (i32::try_from(button).unwrap_or(-1), i32::try_from(slot).unwrap_or(-1));
-    #[cfg(feature = "fake")]
     if fake::with(|f| !f.binds.contains_key(&(Set::Pad as i32, b, s))) {
         return binds::Table::default().binding(binds::Set::Pad, button, slot);
     }
@@ -133,18 +123,16 @@ impl PadSlots {
     /// The bindings now.
     #[must_use]
     pub fn now() -> Self {
-        #[cfg(not(feature = "fake"))]
-        {
-            let mut b =
-                ffi::GameBinds { pad: [[-1; 2]; 32], key: [[0; 2]; 32], sprint_resets: 0, sprint: 0, sprint_toggle: 0 };
-            // SAFETY: b lives for the call and is a whole GameBinds (game/game.h).
-            unsafe { ffi::game_binds_read(&raw mut b) };
-            Self(b.pad.map(|s| s.map(i32::from)))
-        }
-        #[cfg(feature = "fake")]
-        {
-            Self(std::array::from_fn(|c| [pad_slot(c, 0), pad_slot(c, 1)]))
-        }
+        let mut b = crate::ffi::GameBinds {
+            pad: [[-1; 2]; 32],
+            key: [[0; 2]; 32],
+            sprint_resets: 0,
+            sprint: 0,
+            sprint_toggle: 0,
+        };
+        // SAFETY: b lives for the call and is a whole GameBinds (game/game.h).
+        unsafe { crate::host::game_binds_read(&mut b) };
+        Self(b.pad.map(|s| s.map(i32::from)))
     }
 
     fn slot(&self, control: usize, slot: usize) -> i32 {
@@ -184,54 +172,25 @@ pub fn faces() -> binds::chord::Faces {
 /// Moves on when the bindings change.
 #[must_use]
 pub fn generation() -> u32 {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the game's own reader.
-        unsafe { ffi::game_binds_generation() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::with(|f| f.generation)
-    }
+    // SAFETY: the game's own reader.
+    unsafe { crate::host::game_binds_generation() }
 }
 
 /// Whether a control's inputs are its defaults.
 #[must_use]
 pub fn is_default(button: i32) -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the game's own reader, any value allowed.
-        unsafe { ffi::game_binding_is_default(button) != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        !fake::with(|f| f.changed.contains(&button))
-    }
+    // SAFETY: the game's own reader, any value allowed.
+    unsafe { crate::host::game_binding_is_default(button) != 0 }
 }
 
 /// The controls (a bit each, by host number) that use `code` already, which binding it to a control's slot would take
 /// it from; 0 none (or an input the slot cannot take).
 #[must_use]
 pub fn conflicts(set: Set, button: i32, slot: i32, code: i32) -> u64 {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut out = 0u64;
-        // SAFETY: out lives for the call; PROBE changes nothing.
-        unsafe { ffi::game_rebind_control(set as i32, button, slot, code, REBIND_PROBE, &raw mut out) };
-        out
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = (REBIND_PROBE, slot);
-        fake::with(|f| {
-            f.binds
-                .iter()
-                .filter(|((s, b, _), c)| *s == set as i32 && *b != button && **c == code)
-                .fold(0u64, |m, ((_, b, _), _)| {
-                    u32::try_from(*b).ok().and_then(|b| 1u64.checked_shl(b)).map_or(m, |bit| m | bit)
-                })
-        })
-    }
+    let mut out = 0u64;
+    // SAFETY: out lives for the call; PROBE changes nothing.
+    unsafe { crate::host::game_rebind_control(set as i32, button, slot, code, REBIND_PROBE, &mut out) };
+    out
 }
 
 /// A binding's slots and the values that name them (the Controls grid's): slot 0 and 1 the gamepad's,
@@ -256,9 +215,9 @@ pub mod slot {
 }
 
 /// `HOS_REBIND_ONE_KEY`: a key binds that slot alone.
-const REBIND_ONE_KEY: u64 = 1 << 61;
+pub(crate) const REBIND_ONE_KEY: u64 = 1 << 61;
 /// `HOS_REBIND_SWAP`: each control that used the input gets the slot's old one.
-const REBIND_SWAP: u64 = 1 << 63;
+pub(crate) const REBIND_SWAP: u64 = 1 << 63;
 
 /// What a bind did: bound, refused (an input the slot cannot take), or in use by others (nothing changed: ask first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,61 +258,23 @@ pub fn bind(set: Set, button: i32, slot: i32, code: Option<i32>, swap: bool) -> 
 /// A control's inputs back to its defaults, its gamepad's and its keys' (`game_binding_reset`: the Controls grid's Reset
 /// on its row); an input another control holds moves as a rebind moves it.
 pub fn reset(button: i32) {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the game checks the button.
-        unsafe { ffi::game_binding_reset(button) };
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::with(|f| {
-            f.binds.retain(|(_, b, _), _| *b != button);
-            f.changed.remove(&button);
-        });
-    }
+    // SAFETY: the game checks the button.
+    unsafe { crate::host::game_binding_reset(button) };
 }
 
 /// `game_rebind_control`: whether it bound, and the controls that use the input.
 fn rebind(set: Set, button: i32, slot: i32, code: i32, approved: u64) -> (bool, u64) {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut out = 0u64;
-        // SAFETY: out lives for the call; the game checks every value.
-        let done = unsafe { ffi::game_rebind_control(set as i32, button, slot, code, approved, &raw mut out) } != 0;
-        (done, out)
-    }
-    #[cfg(feature = "fake")]
-    {
-        let c = conflicts(set, button, slot, code);
-        let mine = approved & !(REBIND_ONE_KEY | REBIND_SWAP | REBIND_PROBE);
-        if c != 0 && c != mine {
-            return (false, c);
-        }
-        fake::with(|f| {
-            // (the others lose it; Rebind gives them the slot's old one)
-            let old = f.binds.get(&(set as i32, button, slot)).copied();
-            for v in f.binds.iter_mut().filter(|((s, b, _), v)| *s == set as i32 && *b != button && **v == code) {
-                *v.1 = if approved & REBIND_SWAP != 0 { old.unwrap_or(-1) } else { -1 };
-            }
-            f.binds.insert((set as i32, button, slot), code);
-            f.changed.insert(button);
-        });
-        (true, c)
-    }
+    let mut out = 0u64;
+    // SAFETY: out lives for the call; the game checks every value.
+    let done = unsafe { crate::host::game_rebind_control(set as i32, button, slot, code, approved, &mut out) } != 0;
+    (done, out)
 }
 
 /// A control's slot cleared (`game_bind` with no input).
 fn clear(set: Set, button: i32, slot: i32) {
     let none = if set == Set::Pad { -1 } else { 0 };
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the game's own entry, any value allowed.
-        unsafe { ffi::game_bind(set as i32, button, slot, none) };
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::with(|f| f.binds.insert((set as i32, button, slot), none));
-    }
+    // SAFETY: the game's own entry, any value allowed.
+    unsafe { crate::host::game_bind(set as i32, button, slot, none) };
 }
 
 /// The controller whose names the gamepad's inputs take (`HOS_PROMPT_*`): the Button prompts setting's (`prompts`: 0
@@ -363,29 +284,15 @@ pub fn prompt_face(prompts: i64) -> i32 {
     if prompts > 0 {
         return i32::try_from(prompts - 1).unwrap_or(-1);
     }
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host's own reader.
-        unsafe { ffi::hos_prompts_face() }
-    }
-    #[cfg(feature = "fake")]
-    {
-        -1
-    }
+    // SAFETY: the host's own reader.
+    unsafe { crate::host::hos_prompts_face() }
 }
 
 /// Whether the controller used last is a Switch 2 Pro Controller.
 #[must_use]
 pub fn switch2_pro_used() -> bool {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: the host reads its controller snapshot under a lock.
-        unsafe { ffi::hos_sdl_pad_used_is_switch2_pro() != 0 }
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::with(|f| f.switch2_pro)
-    }
+    // SAFETY: the host reads its controller snapshot under a lock.
+    unsafe { crate::host::hos_sdl_pad_used_is_switch2_pro() != 0 }
 }
 
 /// A gamepad input's name on the prompt `face` ([`prompt_face`]), else by its place; `"None"` for none.
@@ -529,39 +436,6 @@ pub fn key_name(vk: i32) -> Option<String> {
     key_names::shown(u16::try_from(vk).ok()?)
 }
 
-#[cfg(not(feature = "fake"))]
-mod ffi {
-    /// The bindings as the game publishes them (game/game.h `GameBinds`, longshot-game's binds.rs).
-    #[repr(C)]
-    pub struct GameBinds {
-        pub pad: [[i8; 2]; 32],
-        pub key: [[u8; 2]; 32],
-        pub sprint_resets: u32,
-        pub sprint: u8,
-        pub sprint_toggle: u8,
-    }
-    const _: () = assert!(size_of::<GameBinds>() == 136);
-
-    unsafe extern "C" {
-        pub fn game_binds_generation() -> u32;
-        pub fn game_binds_read(out: *mut GameBinds);
-        pub fn game_binding(set: i32, button: i32, slot: i32) -> i32;
-        pub fn game_binding_is_default(button: i32) -> i32;
-        pub fn game_binding_reset(button: i32);
-        pub fn game_rebind_control(
-            set: i32,
-            button: i32,
-            slot: i32,
-            code: i32,
-            approved: u64,
-            conflicts: *mut u64,
-        ) -> i32;
-        pub fn hos_prompts_face() -> i32;
-        pub fn hos_sdl_pad_used_is_switch2_pro() -> i32;
-        pub fn game_bind(set: i32, button: i32, slot: i32, code: i32);
-    }
-}
-
 /// (the stand-in host) The controls' inputs a test gives.
 #[cfg(feature = "fake")]
 pub mod fake {
@@ -571,18 +445,18 @@ pub mod fake {
     use super::Set;
 
     #[derive(Default)]
-    pub(super) struct Binds {
-        pub(super) binds: BTreeMap<(i32, i32, i32), i32>,
-        pub(super) changed: BTreeSet<i32>,
-        pub(super) generation: u32,
-        pub(super) switch2_pro: bool,
+    pub(crate) struct Binds {
+        pub(crate) binds: BTreeMap<(i32, i32, i32), i32>,
+        pub(crate) changed: BTreeSet<i32>,
+        pub(crate) generation: u32,
+        pub(crate) switch2_pro: bool,
     }
 
     thread_local! {
         static BINDS: RefCell<Binds> = RefCell::new(Binds::default());
     }
 
-    pub(super) fn with<R>(f: impl FnOnce(&mut Binds) -> R) -> R {
+    pub(crate) fn with<R>(f: impl FnOnce(&mut Binds) -> R) -> R {
         BINDS.with(|b| f(&mut b.borrow_mut()))
     }
 

@@ -17,7 +17,7 @@
 //! a run of frames, each but the last with [`MORE`] set, their payloads joined ([`split`], [`Joiner`]), up to
 //! [`MESSAGE_MAX`] bytes in all.
 //!
-//! Plain std and nothing else: the game's side (game/crates/longshot-game/src/builder_link.rs) builds this same file.
+//! Plain std and nothing else: the game's side (game/crates/longshot-game/src/builder_link.rs) takes it too.
 
 /// The header's bytes.
 pub const HEADER: usize = 8;

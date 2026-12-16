@@ -82,7 +82,6 @@ enum Shape {
 #[derive(Debug, Clone)]
 struct Row {
     owner: String,
-    hash: String,
     name: String,
     slot: Option<u32>,
     engine: String,
@@ -673,7 +672,6 @@ fn parse_line(line: &str, format: u8) -> Option<Row> {
     }
     let mut r = Row {
         owner: f[0].into(),
-        hash: f[1].into(),
         name: f[2].into(),
         slot: None,
         engine: String::new(),
@@ -964,41 +962,6 @@ impl Services {
         }
         h.install(rows);
         h.rows.len() + h.functions.len()
-    }
-
-    /// Whether a mod's sites are built for its code now (its code's hash): `Err` with why it waits.
-    pub fn sites_built(&self, id: &str, hash: &str) -> Result<(), String> {
-        let h = self.hooks.borrow();
-        let mine: Vec<&Row> = h.rows.iter().filter(|r| r.owner == id).collect();
-        let functions: Vec<&Function> = h.functions.iter().filter(|f| f.owner == id).collect();
-        let none = mine.is_empty() && functions.is_empty();
-        let old = mine.iter().any(|r| r.hash != hash) || functions.iter().any(|f| f.hash != hash);
-        if let Some(left) = mine.iter().find(|r| r.name == "*")
-            && !old
-        {
-            return Err(format!(
-                "waits for a build: the last build left its sites out ({})",
-                if left.note.is_empty() { "not taken" } else { &left.note }
-            ));
-        }
-        if none || old {
-            return Err(format!(
-                "waits for a build: the game is not built with {} sites yet (Restart to apply in the Mods tab builds it)",
-                if none { "its" } else { "its new" }
-            ));
-        }
-        let missing = mine
-            .iter()
-            .find(|r| r.name != "*" && !r.built())
-            .map(|r| &r.note)
-            .or_else(|| functions.iter().find(|f| f.address.is_none()).map(|f| &f.note));
-        if let Some(note) = missing {
-            return Err(format!(
-                "not available for your game version: {}",
-                if note.is_empty() { "its sites were not found" } else { note }
-            ));
-        }
-        Ok(())
     }
 
     /// A mod's first clash at its sites (two mods answering at one point, or its answer over the game's own), for
@@ -1527,7 +1490,7 @@ impl Services {
             return;
         }
         h.handler_set = true;
-        if let Some(ip) = self.hosts().in_place {
+        if let Some(ip) = self.hosts().in_place.clone() {
             let _ = h.shared.in_place.set(ip);
         }
         let shared = Arc::clone(&h.shared);
@@ -1699,6 +1662,7 @@ impl HooksApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::call::TestHost;
 
     #[test]
     fn arguments_read_as_the_build_allows() {
@@ -1811,23 +1775,6 @@ mod tests {
         assert!(h.rows[0].retired[0].passed(), "no hook was in the chain");
     }
 
-    struct Host(Arc<crate::call::Settlements>);
-
-    impl crate::call::CallHost for Host {
-        fn promise(&mut self) -> crate::call::Promise {
-            self.0.promise(1)
-        }
-        fn call_now(&mut self, _cb: CallbackId) -> ApiResult<Value> {
-            Err(ApiError::host("none"))
-        }
-        fn keep(&mut self, _cb: CallbackId) {}
-        fn release(&mut self, _cb: CallbackId) {}
-        fn charge(&mut self, bytes: usize) -> Option<crate::call::HeapCharge> {
-            crate::call::HeapCharge::take(&crate::call::HeapCounter::new(1 << 20), bytes)
-        }
-        fn fault(&mut self, _at: &str, _what: &str) {}
-    }
-
     /// Services with mod `a/x` started from its folder `mods/a` (its `mod.toml`'s snapshot and `permissions`).
     fn started(main: &MainThread, perms: &str, rules: &str) -> (Services, ModId) {
         host_sys::fake::reset();
@@ -1856,7 +1803,7 @@ mod tests {
         let main = MainThread::for_tests();
         let (mut s, id) = started(&main, "\"hooks.change\"", LENS);
         s.rules_start(&id).unwrap();
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut h);
         HooksApi::publish(&s, &mut cx, &Json::parse("{\"fov\": 2}").unwrap()).unwrap();
         let lens = SiteId::by_name("camera.lens").unwrap();
@@ -1929,7 +1876,7 @@ mod tests {
         c.x[2] = 9;
         assert_eq!(modsite::fake_call(&mut c, 42), 1, "the rule's answer");
         assert!(s.hooks.borrow().shared.ring.lock().unwrap().visits.is_empty(), "no listener: nothing recorded");
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &id, &mut h), "").unwrap();
         assert!(!modsite::fake_on(41) && !modsite::fake_on(42), "no rules, no listener: off");
         HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &id, &mut h), rules).unwrap();
@@ -1962,7 +1909,7 @@ mod tests {
                 (0..program::RULES_A_SITE).map(|_| "[[rule]]\nsite = \"shared\"\nset = \"model\"\nby = 2\n".to_owned()),
             )
             .collect();
-        let mut h = Host(Arc::default());
+        let mut h = TestHost::default();
         assert!(HooksApi::set_rules(&s, &mut CallCx::on_main(&main, &b, &mut h), &many).is_err(), "65 at one slot");
         assert!(!s.hooks.borrow().rules.contains_key(&b), "the refused rules are not kept");
         s.mod_stopped(&main, &a);
@@ -2055,7 +2002,7 @@ mod tests {
             h.install(rows);
             h.functions.push(calls::parse_function_line("a/x\th\tpoke\tcall\tf_80010000\t-\t-\t").unwrap());
         }
-        let mut host = Host(Arc::default());
+        let mut host = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut host);
         HooksApi::listen(&s, &mut cx, "gate", CallbackId(1)).unwrap();
         // (a guest thread for the call to be made on)
@@ -2100,7 +2047,7 @@ mod tests {
             h.install(rows);
             h.functions.push(calls::parse_function_line("a/x\th\tpoke\tcall\tf_80020000\t-\t-\t").unwrap());
         }
-        let mut host = Host(Arc::default());
+        let mut host = TestHost::default();
         let mut cx = CallCx::on_main(&main, &id, &mut host);
         HooksApi::listen(&s, &mut cx, "gate", CallbackId(1)).unwrap();
         host_sys::fake::map(0x7100_0000, 0x2000);

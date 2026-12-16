@@ -43,23 +43,6 @@ pub enum Ktx2Error {
     Damaged,
 }
 
-impl Ktx2Error {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            Ktx2Error::NotKtx2 => "ktx2.not_ktx2",
-            Ktx2Error::Basis => "ktx2.basis",
-            Ktx2Error::Format => "ktx2.format",
-            Ktx2Error::Supercompressed => "ktx2.supercompressed",
-            Ktx2Error::NotOne2d => "ktx2.not_one_2d",
-            Ktx2Error::NoSize => "ktx2.no_size",
-            Ktx2Error::TooLarge => "ktx2.too_large",
-            Ktx2Error::Damaged => "ktx2.damaged",
-        }
-    }
-}
-
 fn u32_at(d: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]])
 }

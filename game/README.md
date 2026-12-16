@@ -219,8 +219,8 @@ What stands in for something not in this tree yet, or binds what will move:
 - The mods are found in `game_init` (the loader's scan, which needs no main thread), but the mod runtime is made at the
   first acquire phase (it belongs to the main thread), which starts them; `game_shutdown`
   writes the mods' stores but does not tell the mods (no main thread there). Workers get services of their own over
-  the same folders (their `longshot/files` sees no mod roots); the script host has no `HostHooks` yet (claims a filter
-  takes are refused, watched events are not checked by the service). The workers' messages are delivered at the
+  the same folders (their `longshot/files` sees no mod roots); a worker's script host has no main thread's services (claims a
+  filter takes are refused, watched events are not checked by the service). The workers' messages are delivered at the
   services' together step.
 - `game_control_mods`'s list is made every 15 frames.
 - Hot reload (`api::watch`) reloads folder script mods, and rebuilds the layers when a folder mod's served files

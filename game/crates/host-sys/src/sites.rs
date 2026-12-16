@@ -3,25 +3,12 @@ use core::ffi::c_int;
 /// A C site callback of the host's.
 pub type CSiteFn = unsafe extern "C" fn(*mut crate::Ctx) -> c_int;
 
-/// The stand-in host's callback for every site: nothing done.
-#[cfg(feature = "fake")]
-unsafe extern "C" fn none(_: *mut crate::Ctx) -> c_int {
-    0
-}
-
 macro_rules! site_fns {
     ($($(#[$m:meta])* $name:ident => $c:ident;)*) => {$(
         $(#[$m])*
         #[must_use]
         pub fn $name() -> CSiteFn {
-            #[cfg(not(feature = "fake"))]
-            {
-                crate::ffi::$c
-            }
-            #[cfg(feature = "fake")]
-            {
-                none
-            }
+            crate::host::$c
         }
     )*};
 }

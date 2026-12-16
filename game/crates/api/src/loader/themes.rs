@@ -28,7 +28,7 @@ pub(super) struct Seen {
 
 /// FNV-1a over `bytes`.
 fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
+    content::fnv::hash(bytes)
 }
 
 impl Loader {
@@ -146,5 +146,13 @@ impl Loader {
         let was = themes::generation();
         self.read_themes(files);
         themes::generation() != was
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_hash_stays_fnv_1a() {
+        assert_eq!(super::hash(b"abc"), 0xe71f_a219_0541_574b);
     }
 }

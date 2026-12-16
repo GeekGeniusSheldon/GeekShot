@@ -50,6 +50,7 @@ pub use outputs::{Game, GameAction, GameFiles, GameModel, GameSchedule, Output, 
 
 use strict_json::JsonError;
 
+use crate::fnv;
 use crate::json::{self, Json};
 
 /// The outputs' rules' version: a change makes every mod's outputs again.
@@ -255,24 +256,6 @@ pub enum DeclareError {
     },
 }
 
-impl DeclareError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            DeclareError::UnknownKind { .. } => "plan.unknown_kind",
-            DeclareError::TooMany => "plan.too_many",
-            DeclareError::TooLarge => "plan.too_large",
-            DeclareError::NotJson(_) => "plan.not_json",
-            DeclareError::NotObject => "plan.not_object",
-            DeclareError::BadId => "plan.bad_id",
-            DeclareError::IdTaken { .. } => "plan.id_taken",
-            DeclareError::NeedsSaveFlags { .. } => "plan.needs_save_flags",
-            DeclareError::Invalid { .. } => "plan.invalid",
-        }
-    }
-}
-
 /// [`DeclareError::NeedsSaveFlags`]'s message.
 fn needs_save_flags(patch: &bool) -> &'static str {
     if *patch {
@@ -302,19 +285,6 @@ pub enum PlanError {
         /// Why ("not one" when it is not `{kind, def}`).
         why: String,
     },
-}
-
-impl PlanError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            PlanError::NotJson(_) => "plan.plan_not_json",
-            PlanError::NotThisMods => "plan.not_this_mods",
-            PlanError::Declaration { .. } => "plan.plan_declaration",
-            PlanError::Reads => "plan.plan_reads",
-        }
-    }
 }
 
 /// One declaration, as it was given and as it was read.
@@ -589,44 +559,34 @@ impl Content {
 
 // ---- names
 
-fn fnv32(s: &[u8]) -> u32 {
-    s.iter().fold(0x811c_9dc5u32, |h, &c| (h ^ u32::from(c)).wrapping_mul(0x0100_0193))
-}
-
-/// The text and a NUL after it, into an FNV-1a 64.
-fn fnv64_part(h: u64, s: &[u8]) -> u64 {
-    let h = s.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x0000_0100_0000_01b3));
-    h.wrapping_mul(0x0000_0100_0000_01b3)
-}
-
 /// The mod's word: "M" and the FNV-1a 32 of its id as 8 lower-case hex digits.
 #[must_use]
 pub fn word(mod_id: &str) -> String {
-    format!("M{:08x}", fnv32(mod_id.as_bytes()))
+    format!("M{:08x}", fnv::hash32(mod_id.as_bytes()))
 }
 
 /// A placement's id: the FNV-1a 64 of "longshot content place", the mod's id, the map's file and the id, each with a
 /// NUL after it.
 #[must_use]
 pub fn place_hash(mod_id: &str, file: &str, id: &str) -> u64 {
-    let h = fnv64_part(0xcbf2_9ce4_8422_2325, b"longshot content place");
-    fnv64_part(fnv64_part(fnv64_part(h, mod_id.as_bytes()), file.as_bytes()), id.as_bytes())
+    let h = fnv::mix_part(fnv::SEED, b"longshot content place");
+    fnv::mix_part(fnv::mix_part(fnv::mix_part(h, mod_id.as_bytes()), file.as_bytes()), id.as_bytes())
 }
 
 /// A path's id, its rail's hash: the FNV-1a 64 of "longshot content path", the mod's id, the map's file and the id,
 /// each with a NUL after it (never 0, which the game takes for no rail).
 #[must_use]
 pub fn path_hash(mod_id: &str, file: &str, id: &str) -> u64 {
-    let h = fnv64_part(0xcbf2_9ce4_8422_2325, b"longshot content path");
-    fnv64_part(fnv64_part(fnv64_part(h, mod_id.as_bytes()), file.as_bytes()), id.as_bytes()).max(1)
+    let h = fnv::mix_part(fnv::SEED, b"longshot content path");
+    fnv::mix_part(fnv::mix_part(fnv::mix_part(h, mod_id.as_bytes()), file.as_bytes()), id.as_bytes()).max(1)
 }
 
 /// The hash of a path's `index`-th point: the FNV-1a 64 of "longshot content path point", the rail's hash and the
 /// index (each 8 bytes, little-endian) with a NUL after each (never 0).
 #[must_use]
 pub fn path_point_hash(rail: u64, index: usize) -> u64 {
-    let h = fnv64_part(0xcbf2_9ce4_8422_2325, b"longshot content path point");
-    fnv64_part(fnv64_part(h, &rail.to_le_bytes()), &(index as u64).to_le_bytes()).max(1)
+    let h = fnv::mix_part(fnv::SEED, b"longshot content path point");
+    fnv::mix_part(fnv::mix_part(h, &rail.to_le_bytes()), &(index as u64).to_le_bytes()).max(1)
 }
 
 /// The id of the `number`-th place a schedule goes to (from 1), a placement of the stage's own: the FNV-1a 64 of
@@ -634,9 +594,9 @@ pub fn path_point_hash(rail: u64, index: usize) -> u64 {
 /// number (each 8 bytes, little-endian, a NUL after each); never 0.
 #[must_use]
 pub fn anchor_hash(mod_id: &str, file: &str, placement: u64, number: usize) -> u64 {
-    let h = fnv64_part(0xcbf2_9ce4_8422_2325, b"longshot content anchor");
-    let h = fnv64_part(fnv64_part(h, mod_id.as_bytes()), file.as_bytes());
-    fnv64_part(fnv64_part(h, &placement.to_le_bytes()), &(number as u64).to_le_bytes()).max(1)
+    let h = fnv::mix_part(fnv::SEED, b"longshot content anchor");
+    let h = fnv::mix_part(fnv::mix_part(h, mod_id.as_bytes()), file.as_bytes());
+    fnv::mix_part(fnv::mix_part(h, &placement.to_le_bytes()), &(number as u64).to_le_bytes()).max(1)
 }
 
 /// Whether `id` is a declaration's id: a letter, then letters and digits, 1 to [`ID`] bytes.
@@ -675,6 +635,16 @@ fn cut(s: &str, max: usize) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_words_and_ids_stay_fnv_1a() {
+        let file = "Banc/X/X_Adult_Dynamic.bcett.byml.zs";
+        assert_eq!(word("a/b"), "M3a8e75c1");
+        assert_eq!(place_hash("a/b", file, "p"), 0x0fac_0f05_f45c_782f);
+        assert_eq!(path_hash("a/b", file, "p"), 0xfdeb_fbb4_34d4_82bb);
+        assert_eq!(path_point_hash(7, 2), 0x17ff_e2a3_69a3_a8a8);
+        assert_eq!(anchor_hash("a/b", "f", 9, 3), 0xc43b_2e42_24d4_a429);
+    }
 
     #[test]
     fn names_are_the_cs() {

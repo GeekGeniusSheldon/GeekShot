@@ -23,11 +23,12 @@
 //! the site's few loads.
 
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 use game_sites::SiteCx;
 
 use crate::flags::GameData;
+use crate::lock;
 use crate::video::{NoteWait, note_wait};
 
 /// The game's songs, 0 to 12, in its own order (the schema's `Song`).
@@ -102,7 +103,7 @@ pub fn recognised(melody: i32) {
     }
     let attempt = STARTS.load(Ordering::Acquire);
     {
-        let mut told = TOLD_TRY.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut told = lock(&TOLD_TRY);
         if *told == Some(attempt) {
             return;
         }
@@ -116,7 +117,7 @@ pub fn recognised(melody: i32) {
 /// for `songPlayed` while a mod listens.
 pub fn tell(s: Song) {
     TOLD.fetch_add(1, Ordering::Relaxed);
-    let binds = BINDS.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let binds = lock(&BINDS).clone();
     if !binds.is_empty()
         && let Some(data) = GameData::current()
     {
@@ -126,7 +127,7 @@ pub fn tell(s: Song) {
         }
     }
     if WATCH_ON.load(Ordering::Acquire) {
-        let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut seen = lock(&SEEN);
         if seen.len() < SEEN_MAX {
             seen.push(s);
         }
@@ -142,7 +143,7 @@ pub fn tell(s: Song) {
 pub fn watch(on: bool) {
     WATCH_ON.store(on, Ordering::Release);
     if !on {
-        SEEN.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        lock(&SEEN).clear();
     }
 }
 
@@ -155,13 +156,13 @@ pub fn watch_on() -> bool {
 /// The songs recognised since the last take, oldest first.
 #[must_use]
 pub fn take() -> Vec<Song> {
-    core::mem::take(&mut *SEEN.lock().unwrap_or_else(PoisonError::into_inner))
+    core::mem::take(&mut *lock(&SEEN))
 }
 
 /// The flags set at each recognised song (every running mod's content flags bound to `"ocarina.sung"`, by the game's
 /// hash of their names), in place of the last set. Any thread.
 pub fn binds(hashes: &[u32]) {
-    let mut b = BINDS.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut b = lock(&BINDS);
     b.clear();
     b.extend_from_slice(hashes);
 }
@@ -169,7 +170,7 @@ pub fn binds(hashes: &[u32]) {
 /// The flags bound now (the tests', and the API's: it publishes them only when they change).
 #[must_use]
 pub fn bound() -> Vec<u32> {
-    BINDS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    lock(&BINDS).clone()
 }
 
 /// Songs told since the start.

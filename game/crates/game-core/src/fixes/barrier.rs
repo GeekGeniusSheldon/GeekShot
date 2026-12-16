@@ -245,9 +245,7 @@ fn bound() -> bool {
 pub fn on() -> bool {
     let mut m = MODE.load(Ordering::Acquire);
     if m < 0 {
-        let off =
-            host_sys::paths::switch("HOS_GAME_BARRIER_WAIT").is_some_and(|v| crate::fixes::high_fps::value_off(&v));
-        let mut want = i32::from(!off);
+        let mut want = i32::from(host_sys::paths::switch_on_or("HOS_GAME_BARRIER_WAIT", true));
         if want == 1 && !bound() {
             host_sys::log::info("barrier: no WaitOnAddress on this system: the game's job barriers sleep as before");
             want = 0;

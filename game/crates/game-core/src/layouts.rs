@@ -33,6 +33,7 @@ use std::sync::Mutex;
 
 use game_sites::{SiteCx, SiteFn};
 
+use crate::lock;
 use crate::{layout::menus, mem};
 
 /// The resource's name.
@@ -83,7 +84,7 @@ static WANTED: Mutex<Vec<PartCopy>> = Mutex::new(Vec::new());
 
 /// Asks for a part pane copied into a layout from its next build on (any thread; asked twice, made once).
 pub fn add_part_copy(copy: PartCopy) {
-    let mut w = WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut w = lock(&WANTED);
     if !w.contains(&copy) {
         w.push(copy);
     }
@@ -91,7 +92,7 @@ pub fn add_part_copy(copy: PartCopy) {
 
 /// The copy no longer asked for (a resource extended already keeps its pane).
 pub fn remove_part_copy(copy: PartCopy) {
-    WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|c| *c != copy);
+    lock(&WANTED).retain(|c| *c != copy);
 }
 
 /// The panes whose subtree ends are raised for a pane appended under `parent`: the parent and its ancestors, when
@@ -266,7 +267,7 @@ fn extend(res: u64, copy: PartCopy) -> Result<bool, String> {
 /// `layout.build` (a layout about to be built; x1 its build information): the copies asked for this layout made in
 /// its resource first.
 fn on_layout_build(cx: &mut SiteCx<'_, '_>) -> i32 {
-    let wanted = WANTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let wanted = lock(&WANTED).clone();
     if wanted.is_empty() {
         return 0;
     }
@@ -275,7 +276,7 @@ fn on_layout_build(cx: &mut SiteCx<'_, '_>) -> i32 {
     let Some(res) = mem::read_ptr(holder, 0) else { return 0 };
     // (one build at a time extends: a resource two threads build at once is extended once)
     static EXTENDING: Mutex<()> = Mutex::new(());
-    let _one = EXTENDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _one = lock(&EXTENDING);
     let mut extended = false;
     for copy in wanted {
         match extend(res, copy) {

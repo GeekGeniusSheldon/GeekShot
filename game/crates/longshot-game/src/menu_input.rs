@@ -72,11 +72,11 @@ fn begin(flags: u32) -> Shell {
         now_ns: clock_ns(),
         // (the shortcuts' keybinds: each its key's code and its chord, the controller's own inputs; none without a
         // snapshot but Esc, as the menu's own default)
-        menu_key: settings.as_ref().map_or(0, |s| s.menu_shortcut),
-        menu_pad: settings.as_ref().map_or(0, |s| s.menu_shortcut_pad.cast_unsigned()),
-        menu_esc: settings.as_ref().is_none_or(|s| s.menu_esc != 0),
-        palette_key: settings.as_ref().map_or(0, |s| s.command_palette_key),
-        palette_pad: settings.as_ref().map_or(0, |s| s.command_palette_key_pad.cast_unsigned()),
+        menu_key: settings.map_or(0, |s| s.menu_shortcut),
+        menu_pad: settings.map_or(0, |s| s.menu_shortcut_pad.cast_unsigned()),
+        menu_esc: settings.is_none_or(|s| s.menu_esc != 0),
+        palette_key: settings.map_or(0, |s| s.command_palette_key),
+        palette_pad: settings.map_or(0, |s| s.command_palette_key_pad.cast_unsigned()),
         prompt: crate::mods_host::prompt_serial(),
         pad: host::pad_raw(),
         bound: bound(),
@@ -133,8 +133,8 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
         keys: &inp.keys,
         typed: !inp.text.is_empty(),
         pressed: inp.pressed,
-        compact_key: settings.as_ref().map_or(0, |s| s.compact_menu_key),
-        compact_pad: settings.as_ref().map_or(0, |s| s.compact_menu_key_pad.cast_unsigned()),
+        compact_key: settings.map_or(0, |s| s.compact_menu_key),
+        compact_pad: settings.map_or(0, |s| s.compact_menu_key_pad.cast_unsigned()),
         pad: raw,
         bound,
         nintendo: host::prompts_face() == PROMPT_SWITCH,
@@ -148,7 +148,7 @@ pub(crate) fn input(inp: &mut Input, width: u32, height: u32) -> (f32, f32, f32)
     }
     inp.pad_lost = p.pad_lost;
     inp.set_playstation_action_buttons(confirm, back, compact);
-    let size = apply(inp, &p, width, height, settings.as_ref().map_or(0, |s| s.menu_size));
+    let size = apply(inp, &p, width, height, settings.map_or(0, |s| s.menu_size));
     let letterbox = crate::sysmods::pause_letterbox();
     let overlay = if inp.host.is_some() || p.menu_open {
         OverlayState::Hidden

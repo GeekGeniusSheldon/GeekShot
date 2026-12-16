@@ -62,7 +62,6 @@ pub fn call_buffers() -> Vec<CallBuffer> {
 #[derive(Debug, Clone)]
 pub(super) struct Function {
     pub owner: String,
-    pub hash: String,
     pub name: String,
     /// Its address in this build; `None` when the build did not take it.
     pub address: Option<u64>,
@@ -130,7 +129,6 @@ pub(super) fn parse_function_line(line: &str) -> Option<Function> {
     };
     Some(Function {
         owner: owner.into(),
-        hash: hash.into(),
         name: name.into(),
         address,
         args: list(args, 8, 7)?,

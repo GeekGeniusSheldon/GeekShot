@@ -12,6 +12,7 @@ api.workspace = true
 # (game.ui: UI's Core run headless, its reference renderer for snapshot())
 game-ui = { workspace = true, features = ["reference"] }
 base64.workspace = true
+build-base.workspace = true
 build-core.workspace = true
 content.workspace = true
 # (the profile's edit lock: #2286's, the one every program that writes a profile takes)

@@ -1189,7 +1189,8 @@ const struct GameSettingRow *game_control_setting_row(int i);
 // Row `i`, NULL past the last; valid until the generation has changed twice.
 const struct GameSettingRow *game_setting_row(int i);
 
-// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value); 0 for no such row.
+// A row's value now as an int (a toggle 0 or 1, a choice's index, a slider's value, a number's in the menu's whole
+// numbers of it, as the row's range is); 0 for no such row.
 //
 // # Safety
 //

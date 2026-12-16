@@ -327,7 +327,7 @@ impl Services {
     }
 
     fn read_enqueue(&self, job: ReadJob, promise: Promise, settle: fn(Promise, Json)) -> ApiResult<()> {
-        let Some(reader) = self.hosts().reader else {
+        let Some(reader) = self.hosts().reader.clone() else {
             return Err(ApiError::not_available("content.read (no reader of the game's data in this build)"));
         };
         let mut s = self.content.borrow_mut();
@@ -447,13 +447,8 @@ fn give_back(waiting: &Mutex<usize>) {
 /// with it), the game's language (as its text archive names it) and the mods' layers' fingerprint: 16 hex digits.
 fn read_version(build: &str, longshot: &str, language: &str, layers: u64) -> String {
     let lang = content::read::archive_code(language).unwrap_or(language);
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for part in [build.as_bytes(), longshot.as_bytes(), lang.as_bytes(), &layers.to_le_bytes()] {
-        for b in part.iter().chain(&[0xff]) {
-            h ^= u64::from(*b);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
-        }
-    }
+    let parts = [build.as_bytes(), longshot.as_bytes(), lang.as_bytes(), &layers.to_le_bytes()];
+    let h = parts.iter().fold(content::fnv::SEED, |h, part| content::fnv::mix(content::fnv::mix(h, part), &[0xff]));
     format!("{h:016x}")
 }
 
@@ -579,7 +574,7 @@ impl ContentApi for Services {
 impl ContentReadApi for Services {
     fn version(&self, _cx: &mut CallCx<'_>) -> ApiResult<String> {
         // (the language a read with none reads in is the reader's: a worker's reader is its mod's)
-        let language = self.hosts().reader.map_or_else(host_sys::info::game_language, |r| r.language());
+        let language = self.hosts().reader.as_ref().map_or_else(host_sys::info::game_language, |r| r.language());
         let (longshot, build) = self
             .content
             .borrow()
@@ -713,6 +708,11 @@ impl ContentReadApi for Services {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_read_versions_token_stays_fnv_1a() {
+        assert_eq!(read_version("0100aaaa", "1.2.3", "zz", 7), "6a9fb9161b3a2ad1");
+    }
     use std::sync::mpsc::Receiver;
 
     use game_sites::MainThread;

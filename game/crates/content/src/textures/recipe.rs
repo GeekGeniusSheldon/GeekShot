@@ -94,9 +94,9 @@ pub struct Upscale {
     pub key: u64,
 }
 
+/// FNV-1a 64 over `s` and a line break after it, from `h`.
 fn fnv(h: u64, s: &str) -> u64 {
-    let h = s.bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    (h ^ u64::from(b'\n')).wrapping_mul(0x100_0000_01b3)
+    crate::fnv::mix(crate::fnv::mix(h, s.as_bytes()), b"\n")
 }
 
 /// A `https` address with a host and no credentials, of printable ASCII with no space or backslash.
@@ -242,7 +242,7 @@ pub fn read_upscale(o: &Json) -> Result<Upscale, String> {
     if overlap * 2 >= tile {
         return Err("upscale.settings.overlap is under half a tile: not used".into());
     }
-    let mut key = fnv(0xcbf2_9ce4_8422_2325, "longshot upscale recipe 1");
+    let mut key = fnv(crate::fnv::SEED, "longshot upscale recipe 1");
     key = fnv(fnv(fnv(key, url), sha), format);
     key = fnv(fnv(key, &format!("{scale} {tile} {overlap}")), alpha);
     for p in &patterns {
@@ -376,5 +376,13 @@ impl Recipes {
     #[must_use]
     pub fn upscale(&self, id: &str) -> Option<&Upscale> {
         self.upscales.iter().find(|(m, _)| m == id).map(|(_, u)| u)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_key_stays_fnv_1a() {
+        assert_eq!(super::fnv(crate::fnv::SEED, "abc"), 0xfc17_b183_ee07_4373);
     }
 }

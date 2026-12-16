@@ -12,7 +12,7 @@
 //!   ExeFS patch: [`crate::patches`]).
 //! - `.eh_frame_hdr`'s sorted table holds the start of every function with unwind information.
 
-use build_core::{Error, IoContext, Result};
+use build_base::{Error, IoContext, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -269,7 +269,7 @@ impl Nso {
         }
         let id = &raw[0x40..0x60];
         let kept = id.iter().rposition(|&b| b != 0).map_or(0, |p| p + 1);
-        let build_id = build_core::key::to_hex(&id[..kept]);
+        let build_id = build_base::key::to_hex(&id[..kept]);
         let segments: [Segment; 3] = segments.try_into().map_err(|_| Error::format(&name, "three segments"))?;
         let mut nso = Nso {
             name,
@@ -500,7 +500,7 @@ pub fn build_id(path: &Path) -> Result<Option<String>> {
     if n < head.len() || head[..4] != *b"NSO0" {
         return Ok(None);
     }
-    Ok(Some(build_core::key::to_hex(&head[0x40..0x60])))
+    Ok(Some(build_base::key::to_hex(&head[0x40..0x60])))
 }
 
 /// What [`unpack_in_place`] did.
@@ -525,7 +525,7 @@ pub fn unpack_in_place(path: &Path) -> Result<Unpacked> {
     Ok(match plain(&name, &raw)? {
         None => Unpacked::Kept,
         Some(bytes) => {
-            build_core::fsx::write_atomic(path, &bytes)?;
+            build_base::fsx::write_atomic(path, &bytes)?;
             Unpacked::Plain
         }
     })

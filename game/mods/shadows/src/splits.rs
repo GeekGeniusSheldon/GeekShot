@@ -47,7 +47,7 @@ pub fn wanted(text: Option<&str>, picture: (u32, u32)) -> ([f64; 2], String) {
     let mut want = d;
     let mut bad = None;
     match text {
-        Some("0" | "off" | "false" | "no") => want = [0.0, 0.0],
+        Some(e) if !e.is_empty() && host_sys::paths::switch_value_off(e) => want = [0.0, 0.0],
         Some(e) if !e.is_empty() => {
             let mut parts = e.splitn(2, ',');
             let a = value(parts.next().unwrap_or(""));
@@ -220,7 +220,7 @@ mod tests {
         assert!((wanted(None, (3440, 1440)).0[0] - 13.968_75).abs() < 1e-9);
         assert_eq!(wanted(Some(",50"), (5120, 1440)).0, [12.0, 50.0]);
         assert_eq!(wanted(Some(""), p169).0, [15.0, 45.0]);
-        for off in ["0", "off", "0,0"] {
+        for off in ["0", "off", "No", "0,0"] {
             assert_eq!(wanted(Some(off), p169).0, [0.0, 0.0], "{off}");
         }
         assert_eq!(wanted(Some("12,60"), p169).0, [12.0, 60.0]);

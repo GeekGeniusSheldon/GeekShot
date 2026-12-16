@@ -47,6 +47,7 @@ use crate::flags::{self, GameData};
 use crate::items::DungeonKind;
 use crate::layout::rewards as layout;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 // ---- names held in a fixed buffer, as the C's tables keep them ----
@@ -513,7 +514,7 @@ impl RewardTable {
     /// name the pool cannot keep has none (its placement's actor makes its own item), said once in the log.
     #[must_use]
     pub fn with_texts(mut self) -> Self {
-        let mut pool = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut pool = lock(&POOL);
         let mut missing = 0usize;
         for (r, t) in self.rewards.iter().zip(self.texts.iter_mut()) {
             *t = pool.text(chest_item(&r.item)).unwrap_or(0);
@@ -691,7 +692,7 @@ fn loaded_set(id: u64, item: Option<ItemName>) {
     if id == 0 {
         return;
     }
-    let mut l = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut l = lock(&LOADED);
     let (slots, next) = &mut *l;
     if let Some(s) = slots.iter_mut().find(|s| s.0 == id) {
         *s = item.map_or((0, FixedName([0; layout::ITEM_CAP])), |i| (id, i));
@@ -711,14 +712,14 @@ fn loaded(kind: DungeonKind, id: u64) -> Option<ItemName> {
     if id == 0 {
         return None;
     }
-    let l = LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let l = lock(&LOADED);
     let (_, item) = l.0.iter().find(|s| s.0 == id)?;
     (crate::items::dungeon_kind(item.as_str()) == Some(kind)).then_some(*item)
 }
 
 /// Whether a chest made with a dungeon's item is kept ([`LOADED`]).
 fn loaded_any() -> bool {
-    LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).0.iter().any(|s| s.0 != 0)
+    lock(&LOADED).0.iter().any(|s| s.0 != 0)
 }
 
 /// Whether the log said a chest kept its item for a dungeon of no flags.
@@ -1031,8 +1032,6 @@ fn shown_item(item: &ItemName) -> &[u8] {
     chest_item(item)
 }
 
-static GIFTS_GIVEN: AtomicU32 = AtomicU32::new(0);
-
 /// A dungeon's item by Longshot's name [`gift`] found for an action, for [`gift_count_with`] to give.
 #[derive(Debug, Clone, Copy)]
 struct DungeonGift {
@@ -1119,12 +1118,6 @@ fn gift_table(
         ever.store(true, Ordering::SeqCst);
     }
     t.or_else(|| (ever.load(Ordering::SeqCst) || texts.load(Ordering::SeqCst)).then(GiftTable::empty))
-}
-
-/// Gives changed since the start (`game_gifts_given`: the tests', and the log's).
-#[must_use]
-pub fn gifts_given() -> u32 {
-    GIFTS_GIVEN.load(Ordering::Relaxed)
 }
 
 /// The item a mod's give of `name` (`items.grant`) adds in place of it: the best gift ([`GiftTable::best`]) of `name`
@@ -1266,7 +1259,6 @@ pub fn gift(table: &GiftTable, frame: u64, node: u64) {
         return;
     }
     texts_said(last, &name, if best.text == GIFT_TEXT_KEEP || item == name.as_slice() { &name } else { item });
-    GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
     if best.count > 0 {
         GIFT_COUNT.set(Some((frame, best.count)));
     }
@@ -1348,7 +1340,6 @@ pub fn gift_count_with(caller: &mut impl Caller, frame: u64, count: u32) -> u32 
                         count: moved,
                         shown,
                     });
-                    GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
                     if let Some(kind) = crate::items::dungeon_kind(d.item.as_str()) {
                         dungeon_hold_set(Some((kind, starter_key())));
                     }
@@ -1402,7 +1393,7 @@ pub(crate) fn on_dungeon_boss_key(cx: &mut SiteCx<'_, '_>) -> i32 {
 static DUNGEON_HOLD: std::sync::Mutex<Option<(DungeonKind, u64)>> = std::sync::Mutex::new(None);
 
 fn dungeon_hold_set(v: Option<(DungeonKind, u64)>) {
-    *DUNGEON_HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = v;
+    *lock(&DUNGEON_HOLD) = v;
 }
 
 /// The placement id of the event's starter, 0 for none: what [`DUNGEON_HOLD`] compares.
@@ -1448,10 +1439,7 @@ fn dungeon_add(caller: &mut impl Caller, table: Option<&GiftTable>, kind: Dungeo
     }
     let Some(item) = table.and_then(|_| loaded(kind, chest_starter_key())) else { return false };
     match crate::items::give_dungeon(caller, item.as_str(), 1) {
-        Ok(_) => {
-            GIFTS_GIVEN.fetch_add(1, Ordering::Relaxed);
-            true
-        }
+        Ok(_) => true,
         Err(e) => {
             host_sys::log::info(&format!("rewards: {} not given: {e}", item.as_str()));
             false
@@ -1461,7 +1449,7 @@ fn dungeon_add(caller: &mut impl Caller, table: Option<&GiftTable>, kind: Dungeo
 
 /// Whether the hold [`gift_count_with`] set is for this add (`kind`, and the event's starter): taken when it is.
 fn dungeon_hold_take(kind: DungeonKind, starter: impl FnOnce() -> u64) -> bool {
-    let mut hold = DUNGEON_HOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut hold = lock(&DUNGEON_HOLD);
     match *hold {
         Some((k, s)) if k == kind && s == starter() => {
             *hold = None;
@@ -1525,19 +1513,11 @@ impl PriceTable {
     }
 }
 
-static PRICES_GIVEN: AtomicU32 = AtomicU32::new(0);
-
 /// The prices from now on (none: the sites cost one load) (`game_prices_set`). Any thread.
 pub fn prices_set(prices: &[Price]) -> Result<(), RewardsError> {
     let id = table_id("rules.prices")?;
     tables::publish(id, PriceTable::new(prices).map(Box::new));
     Ok(())
-}
-
-/// Prices changed since the start (`game_prices_given`: the tests', and the log's).
-#[must_use]
-pub fn prices_given() -> u32 {
-    PRICES_GIVEN.load(Ordering::Relaxed)
 }
 
 /// Whether this build has the price's reader the sites follow (`game_prices_features`).
@@ -1604,7 +1584,6 @@ pub fn price(table: &PriceTable, node: u64, shop: u64, at: u64, price: u32) -> u
     // (the shopkeeper's placement id: only for a rule naming one)
     let giver = if table.prices.iter().any(|p| p.giver != 0) { owner_placement(node) } else { 0 };
     let Some(q) = price_of(&table.prices, &item, crate::rules::map(), giver) else { return price };
-    PRICES_GIVEN.fetch_add(1, Ordering::Relaxed);
     q
 }
 
@@ -1837,7 +1816,7 @@ mod tests {
     #[test]
     fn a_gift_writes_only_into_the_frames_own_buffer() {
         // (gift clears the process-wide dungeon hold: serialize with the dungeon tests)
-        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = lock(&ONE_DUNGEON_GAME);
         fake::reset();
         crate::locations::fake::reset();
         fake::map(BASE, 0x1000);
@@ -1868,7 +1847,7 @@ mod tests {
     #[test]
     fn no_gift_is_written_while_gifts_are_held_off() {
         // (gift clears the process-wide dungeon hold: serialize with the dungeon tests)
-        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = lock(&ONE_DUNGEON_GAME);
         fake::reset();
         crate::locations::fake::reset();
         fake::map(BASE, 0x1000);
@@ -1902,7 +1881,7 @@ mod tests {
         // placement record has bit 3, the saved-by-id bit, clear. A gift naming the chest as giver is matched.)
         use crate::layout::{actors as la, flags as lf, state as ls};
         // (gift clears the process-wide dungeon hold: serialize with the dungeon tests)
-        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = lock(&ONE_DUNGEON_GAME);
         fake::reset();
         crate::locations::fake::reset();
         fake::map(BASE, 0x2000);
@@ -2184,7 +2163,7 @@ mod tests {
         // gives that item.)
         use crate::layout::flags as lf;
         // (content keeps a chest of the fixture's id, as the dungeon tests do: one at a time)
-        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = lock(&ONE_DUNGEON_GAME);
         fake::reset();
         crate::locations::fake::reset();
         fake::map(BASE, 0x2000);
@@ -2231,7 +2210,7 @@ mod tests {
     fn a_reward_by_place_changes_only_a_chests_request() {
         use crate::layout::flags as lf;
         // (content keeps a chest of the fixture's id, as the dungeon tests do: one at a time)
-        let _one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _one = lock(&ONE_DUNGEON_GAME);
         fake::reset();
         crate::locations::fake::reset();
         fake::map(BASE, 0x2000);
@@ -2297,7 +2276,7 @@ mod tests {
     impl DungeonGame {
         fn new() -> Self {
             use crate::layout::{actors as la, flags as lf, state as ls};
-            let one = ONE_DUNGEON_GAME.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let one = lock(&ONE_DUNGEON_GAME);
             fake::reset();
             crate::locations::fake::reset();
             dungeon_hold_set(None);
@@ -2385,8 +2364,7 @@ mod tests {
                 host_sys::call::CallResult::default()
             });
             crate::locations::fake::set(Location::flags_addInt, adder);
-            *LOADED.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
-                ([(0, FixedName([0; layout::ITEM_CAP])); LOADED_MAX], 0);
+            *lock(&LOADED) = ([(0, FixedName([0; layout::ITEM_CAP])); LOADED_MAX], 0);
             DungeonGame { chest, gnode, gframe, gtext, held, total, adds, _one: one }
         }
 

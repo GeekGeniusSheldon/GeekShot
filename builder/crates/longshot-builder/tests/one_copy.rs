@@ -2,7 +2,7 @@
 //! a second `play` of it starts nothing and says so, with exit status 123 (`profile_in_use` with `--output json`);
 //! another profile, and the same one once let go, play as before.
 
-use build_core::lock::ProfileLock;
+use build_base::lock::ProfileLock;
 use std::path::Path;
 
 fn play(profile: &Path, output: &str) -> (Option<i32>, String, String) {

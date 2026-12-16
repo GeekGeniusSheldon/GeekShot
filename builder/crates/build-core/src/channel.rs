@@ -1,5 +1,5 @@
 //! The link between the builder and the game it starts (docs/dev/reference/build.md, "The game's channel to its
-//! builder"), whose game end only that one child inherits. Every message on it is a [`crate::frame`]:
+//! builder"), whose game end only that one child inherits. Every message on it is a [`wire::frame`]:
 //! [`frame::BUILDER_JSON`] frames, the game's plain and the builder's with [`frame::REPLY`].
 //!
 //! - **Linux**: one `AF_UNIX` `SOCK_SEQPACKET` socket pair. One datagram is one frame, and an fd may travel beside it
@@ -19,8 +19,8 @@
 //! - The game makes its ends close-on-exec / non-inheritable at its start (host/builder_channel.c's `bc_claim`, called
 //!   by hos_main.c after the hand-over), so what it starts has none.
 
-use crate::frame;
 use std::fs::File;
+use wire::frame;
 
 /// The environment variable the game is given its ends in (host/builder_channel.h's `LONGSHOT_BUILDER_CHANNEL`).
 pub const ENV: &str = "LONGSHOT_BUILDER_CHANNEL";

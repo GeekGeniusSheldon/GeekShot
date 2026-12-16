@@ -129,7 +129,7 @@ fn stand_in_game(starts: &Path) {
 /// `request` sent as one frame (a datagram of the socket), and its answer: the builder's reply with its id, the events
 /// before it passed over.
 fn ask(channel: &mut fs::File, request: &Value) -> Value {
-    use build_core::frame;
+    use wire::frame;
     let payload = request.to_string().into_bytes();
     let mut message = frame::BUILDER_JSON.to_le_bytes().to_vec();
     message.extend(0u16.to_le_bytes());

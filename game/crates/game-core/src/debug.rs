@@ -15,7 +15,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
+use std::sync::{Mutex, TryLockError};
 
 use game_sites::SiteCx;
 use guest::GuestCtx;
@@ -26,6 +26,7 @@ use crate::flags::GameData;
 use crate::layout::debug as layout;
 use crate::layout::travel::SEQ_IS_CHILDHOOD;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 use crate::travel::{self, Ask, Outcome, Refusal, Ticket, Traveller};
 
@@ -436,10 +437,6 @@ impl Action {
 }
 
 // ---- Link's update ----
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The flight's and Mark's state, kept between Link's updates.
 #[derive(Debug)]
@@ -1598,9 +1595,9 @@ mod tests {
     }
 
     /// The speed rates' statics are the process's: the tests that set them take turns.
-    fn speed_lock() -> MutexGuard<'static, ()> {
+    fn speed_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&LOCK)
     }
 
     /// The mods' speed rates multiply Movement speed's, all of them together kept from a quarter to 4 times his own;
@@ -1683,7 +1680,7 @@ mod tests {
             slot.store(r.to_bits(), Ordering::Relaxed);
         }
         let site = |controller: u64, speed: f32, unit: SpeedUnit, held: bool| {
-            fake::set_input(fake::InputState { move_stick_held: held, ..fake::InputState::default() });
+            fake::set_move_stick_held(held);
             let mut raw = guest::Ctx::zeroed();
             let mut g = GuestCtx::new(&mut raw);
             g.set_vreg_f32(0, speed);
@@ -1743,7 +1740,7 @@ mod tests {
         SPEED_CONTROLLER.store(CCT, Ordering::Relaxed);
         RUN_NOW.store(0, Ordering::Relaxed);
         GAIT_SEEN.store(GAIT_NEVER, Ordering::Relaxed);
-        fake::set_input(fake::InputState { move_stick_held: true, ..fake::InputState::default() });
+        fake::set_move_stick_held(true);
         let mut raw = guest::Ctx::zeroed();
         let mut g = GuestCtx::new(&mut raw);
         g.set_vreg_f32(0, layout::RUN_CHILD);

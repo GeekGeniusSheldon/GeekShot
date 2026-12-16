@@ -549,7 +549,7 @@ program's files, devices and sockets, and what the system's libraries open thems
 - **The count**: the game logs `files: <n> served by the builder, <k> refused (<when>)` when the title is left for a
   load, at the first frame in play and 60 s after it.
 
-The messages on a connection of the builder's are `build_core::frame`'s (the game's side: `builder_link/slots.rs`, one
+The messages on a connection of the builder's are `wire::frame`'s (the game's side: `builder_link/slots.rs`, one
 Rust client for every connection, its buffers its own): framed messages of at most 16 KiB, a peer
 that sends a malformed frame, an empty one or a descriptor beside a request loses its connection (a descriptor goes the other
 way only, beside the files' reply that gives one). Co-op does not exist yet; its

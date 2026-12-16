@@ -34,6 +34,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+pub(super) use content::fnv::{SEED, mix, mix_str};
 use content::merge::Rom;
 use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, OutputFile};
 
@@ -64,19 +65,6 @@ const PLAN_MAX: usize = 16 << 20;
 const WALK_DEPTH: usize = 8;
 /// The pause menu's table (an item's slot).
 const POUCH_TABLE: &str = "UI/Pouch/PouchTable/PouchTable.game__ui__PouchTable.bgyml";
-
-/// FNV-1a 64's start.
-pub(super) const SEED: u64 = 0xcbf2_9ce4_8422_2325;
-
-/// FNV-1a 64 over `bytes`, from `h`.
-pub(super) fn mix(h: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(h, |h, &c| (h ^ u64::from(c)).wrapping_mul(0x100_0000_01b3))
-}
-
-/// FNV-1a 64 over a string and a NUL after it, from `h`.
-pub(super) fn mix_str(h: u64, s: &str) -> u64 {
-    mix(mix(h, s.as_bytes()), &[0])
-}
 
 /// A script module's name (what the plan's key reads by content): JavaScript, or the TypeScript the game compiles; and
 /// the manifest (`mod.toml`).
@@ -289,33 +277,17 @@ impl Loader {
         self.stage_one(services, runner, &rom, i, &m, &module)
     }
 
-    /// What a content module may use: everything its manifest requires granted (a system mod: all it lists).
+    /// What a content module may use: its mod's [`super::start_grants`].
     fn stage_grants(&self, services: &Services, i: usize, m: &ModManifest) -> Result<Grants, String> {
-        let r = &self.rows[i];
-        if r.system {
-            return Ok(m.all_permissions().map(|(p, _)| p.clone()).collect());
-        }
-        if let Some((name, _)) = m.all_permissions().find(|(p, _)| p.schema().system()) {
-            return Err(format!("it asks for {name}, which only Longshot's built-in mods may hold"));
-        }
         let perms = services.perms.borrow();
-        let have = perms.granted_for(m);
         // (a mod of low-risk permissions with no way off the PC is never asked: what it requires is its own here, and
         // the start's grant keeps it in profile.json, crate::perms::Perms::grant_quiet; but one the player took back,
         // which it waits for as for any)
-        let mut grants = Grants::default();
-        let mut missing = Vec::new();
-        for (p, optional) in m.all_permissions() {
-            if have.has(p) || (!optional && perms.gives_unasked(m, p)) {
-                grants.insert(p.clone());
-            } else if !optional {
-                missing.push(p.to_string());
-            }
+        let mut have = perms.granted_for(m);
+        for p in m.permissions.iter().filter(|p| perms.gives_unasked(m, p)) {
+            have.insert(p.clone());
         }
-        if !missing.is_empty() {
-            return Err(format!("it waits for the player to grant: {}", missing.join(", ")));
-        }
-        Ok(grants)
+        super::start_grants(m, self.rows[i].system, &have).map_err(|e| e.to_string())
     }
 
     /// The folder a loading mod's content module runs in (a package unpacked into the cache first).
@@ -515,7 +487,7 @@ impl Loader {
             self.schema_checked = true;
             content::merge::ainb_schema(rom.as_ref(), &self.cfg.cache_dir);
         }
-        let decoder = services.hosts().decode;
+        let decoder = services.hosts().decode.clone();
         let Some((dir, made)) = self.stage_outputs(&id, &root, &c, rom.as_ref(), decoder.as_deref()) else {
             services.content_forget(&id);
             return false;
@@ -711,6 +683,11 @@ mod tests {
     use content::plan::{Content, Game, GameFiles, GameModel, GameSchedule, OutputFile};
 
     use super::GameRom;
+
+    #[test]
+    fn the_stages_key_stays_fnv_1a() {
+        assert_eq!(super::mix_str(super::mix(super::SEED, b"longshot"), "stage"), 0xe4ad_6f78_de0f_c9cd);
+    }
 
     /// The game's files in memory.
     struct Files(BTreeMap<String, Vec<u8>>);

@@ -48,19 +48,6 @@ pub enum SarcError {
     HashClash,
 }
 
-impl SarcError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            SarcError::Unreadable => "sarc.unreadable",
-            SarcError::CopyUnreadable { .. } => "sarc.copy_unreadable",
-            SarcError::TooLarge => "sarc.too_large",
-            SarcError::HashClash => "sarc.hash_clash",
-        }
-    }
-}
-
 /// One named member of an archive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Member<'a> {

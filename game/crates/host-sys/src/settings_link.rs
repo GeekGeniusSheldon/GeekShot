@@ -485,20 +485,12 @@ impl Default for LsRendererStatus {
 /// version 71, or a snapshot of another layout.
 pub fn apply(now: &'static LsSettings, at_start: &'static LsSettings) -> bool {
     #[cfg(not(feature = "fake"))]
-    {
-        if let Some(part) = GAME_PART.get() {
-            (part.applied)(now, at_start);
-        }
-        // SAFETY: both point at whole snapshots kept for the run (`'static`): the renderer keeps the pointers and reads
-        // their fields per use.
-        unsafe { crate::ffi::rx_settings_apply(now, at_start) == 1 }
+    if let Some(part) = GAME_PART.get() {
+        (part.applied)(now, at_start);
     }
-    #[cfg(feature = "fake")]
-    {
-        let _ = at_start;
-        *fake::lock(&fake::APPLIED) = Some(now.clone());
-        true
-    }
+    // SAFETY: both point at whole snapshots kept for the run (`'static`): the renderer keeps the pointers and reads
+    // their fields per use.
+    unsafe { crate::host::rx_settings_apply(now, at_start) == 1 }
 }
 
 /// What this PC can run; `None` with no renderer, or before the card is chosen.
@@ -529,7 +521,7 @@ pub fn capabilities() -> Option<LsCapabilities> {
 pub fn menu_open() -> bool {
     #[cfg(not(feature = "fake"))]
     {
-        status().is_some_and(|s| s.input_held != 0)
+        with_status(|s| s.is_some_and(|s| s.input_held != 0))
     }
     #[cfg(feature = "fake")]
     {
@@ -541,18 +533,11 @@ pub fn menu_open() -> bool {
 /// The game's settings as the host reads them now (the latest snapshot, `game_settings()`); `None` before the game's
 /// first. The fake game's: the last one [`apply`] handed over.
 #[must_use]
-pub fn now() -> Option<LsSettings> {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: a published snapshot is never freed in the run (settings_now.rs publish_host).
-        let p = unsafe { crate::ffi::game_settings() };
-        // SAFETY: non-null, a whole LsSettings.
-        (!p.is_null()).then(|| unsafe { (*p).clone() })
-    }
-    #[cfg(feature = "fake")]
-    {
-        fake::lock(&fake::APPLIED).clone()
-    }
+pub fn now() -> Option<&'static LsSettings> {
+    // SAFETY: null or a published snapshot, which is never freed nor written in the run (settings_now.rs publish_host
+    // fills it before its pointer's Release store, and game_settings loads that with Acquire): the reference reads
+    // the whole snapshot the load found, as a copy of it would.
+    unsafe { crate::host::game_settings().as_ref() }
 }
 
 /// What the renderer does now; `None` with no renderer.
@@ -560,27 +545,33 @@ pub fn now() -> Option<LsSettings> {
 pub fn status() -> Option<LsRendererStatus> {
     #[cfg(not(feature = "fake"))]
     {
-        // (made by the renderer once a present on each thread, not at each read: a frame's readers (the settings host's
-        // step, gfx.renderer(), the HDR mod) share one. What it says moves on at a present anyway: the HDR it presents,
-        // the menu's state as the next frame shows it)
-        thread_local! {
-            static KEPT: std::cell::RefCell<Option<(i64, i64, Option<LsRendererStatus>)>> = const { std::cell::RefCell::new(None) };
-        }
-        // (the game's presents move on with every frame it shows, minimised or not (host/nvn_native.c counts the
-        // game's present calls, not the window's); a status older than STATUS_KEPT_NS is asked again all the same, so
-        // a game that stops presenting (a hang, a long load) never reads one frozen)
-        const STATUS_KEPT_NS: i64 = 50_000_000;
-        let present = crate::time::present_count();
-        let now = crate::time::now_ns();
-        let kept = KEPT.with(|k| {
-            k.borrow()
-                .as_ref()
-                .filter(|(at, made, _)| *at == present && now - *made < STATUS_KEPT_NS)
-                .map(|(_, _, s)| s.clone())
-        });
-        if let Some(s) = kept {
-            return s;
-        }
+        with_status(|s| s.cloned())
+    }
+    #[cfg(feature = "fake")]
+    {
+        fake::lock(&fake::STATUS).clone()
+    }
+}
+
+/// [`status`] lent to `f`, not copied: this thread's own, which only this thread writes.
+#[cfg(not(feature = "fake"))]
+fn with_status<R>(f: impl FnOnce(Option<&LsRendererStatus>) -> R) -> R {
+    // (made by the renderer once a present on each thread, not at each read: a frame's readers (the settings host's
+    // step, gfx.renderer(), the HDR mod) share one. What it says moves on at a present anyway: the HDR it presents,
+    // the menu's state as the next frame shows it)
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(i64, i64, Option<LsRendererStatus>)>> = const { std::cell::RefCell::new(None) };
+    }
+    // (the game's presents move on with every frame it shows, minimised or not (host/nvn_native.c counts the
+    // game's present calls, not the window's); a status older than STATUS_KEPT_NS is asked again all the same, so
+    // a game that stops presenting (a hang, a long load) never reads one frozen)
+    const STATUS_KEPT_NS: i64 = 50_000_000;
+    let present = crate::time::present_count();
+    let now = crate::time::now_ns();
+    let fresh =
+        KEPT.with(|k| k.borrow().as_ref().is_some_and(|(at, made, _)| *at == present && now - *made < STATUS_KEPT_NS));
+    if !fresh {
+        // (made with the cell let go: the game's part runs the game's code)
         let mut out = LsRendererStatus::default();
         // SAFETY: out is a whole LsRendererStatus the renderer fills.
         let ok = unsafe { crate::ffi::rx_renderer_status(&raw mut out) } == 1;
@@ -590,13 +581,9 @@ pub fn status() -> Option<LsRendererStatus> {
             }
             out
         });
-        KEPT.with(|k| *k.borrow_mut() = Some((present, now, s.clone())));
-        s
+        KEPT.with(|k| *k.borrow_mut() = Some((present, now, s)));
     }
-    #[cfg(feature = "fake")]
-    {
-        fake::lock(&fake::STATUS).clone()
-    }
+    KEPT.with(|k| f(k.borrow().as_ref().and_then(|(_, _, s)| s.as_ref())))
 }
 
 /// `LsStartupView` (`game/settings_caps.h`): the start-up screen as the renderer has it now.
@@ -706,30 +693,16 @@ impl Default for LsPipelineList {
 /// Save my pipeline list's facts, the list written out first; `None` with no renderer that gives them.
 #[must_use]
 pub fn pipeline_list() -> Option<LsPipelineList> {
-    #[cfg(not(feature = "fake"))]
-    {
-        let mut out = LsPipelineList::default();
-        // SAFETY: out is a whole LsPipelineList the renderer fills.
-        let ok = unsafe { crate::ffi::rx_pipeline_list(&raw mut out) } == 1;
-        (ok && out.layout == CAPS_LAYOUT).then_some(out)
-    }
-    #[cfg(feature = "fake")]
-    {
-        None
-    }
+    let mut out = LsPipelineList::default();
+    // SAFETY: out is a whole LsPipelineList the renderer fills.
+    let ok = unsafe { crate::host::rx_pipeline_list(&raw mut out) } == 1;
+    (ok && out.layout == CAPS_LAYOUT).then_some(out)
 }
 
 /// `text` put on the system's clipboard by the window's thread.
 pub fn clipboard_put(text: &str) {
-    #[cfg(not(feature = "fake"))]
-    {
-        // SAFETY: len bytes that live for the call; the host copies them.
-        unsafe { crate::ffi::rx_clipboard_put(text.as_ptr().cast(), text.len()) }
-    }
-    #[cfg(feature = "fake")]
-    {
-        let _ = text;
-    }
+    // SAFETY: len bytes that live for the call; the host copies them.
+    unsafe { crate::host::rx_clipboard_put(text.as_ptr().cast(), text.len()) }
 }
 
 /// `LS_STATS_*` (`game/settings_caps.h`): how much [`frame_stats`] measures, each level holding the ones before it.
@@ -1184,18 +1157,18 @@ pub fn fake_capabilities_reset_asked() {
 #[cfg(feature = "fake")]
 #[must_use]
 pub fn fake_applied() -> Option<LsSettings> {
-    fake::lock(&fake::APPLIED).clone()
+    fake::lock(&fake::APPLIED).cloned()
 }
 
 #[cfg(feature = "fake")]
-mod fake {
+pub(crate) mod fake {
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
     use super::{
         LsCapabilities, LsEffectStatus, LsFrameStats, LsRendererStatus, LsSettings, LsStartupView, LsStatsColumn,
     };
 
-    pub(super) static APPLIED: Mutex<Option<LsSettings>> = Mutex::new(None);
+    pub(crate) static APPLIED: Mutex<Option<&'static LsSettings>> = Mutex::new(None);
     pub(super) static CAPS: Mutex<Option<LsCapabilities>> = Mutex::new(None);
     thread_local! {
         pub(super) static CAPS_ASKED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -1218,7 +1191,7 @@ mod fake {
         pub ops: Vec<super::Preview>,
     }
 
-    pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
         m.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }

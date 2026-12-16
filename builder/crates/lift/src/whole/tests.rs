@@ -361,6 +361,74 @@ fn the_store_gives_a_lift_to_another_folder() {
     assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
 }
 
+/// A scratch folder taken out when the test ends, passed or not.
+struct Gone(PathBuf);
+
+impl Drop for Gone {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A store that cannot keep a lift (here a file where its folder goes, which root cannot remove as a folder either; on
+/// Windows, an antivirus holding a file) costs a later build a lift, never the lift that is done: it goes on, says so,
+/// and no part of the save is taken for the lift.
+#[test]
+fn a_store_that_cannot_keep_the_lift_fails_no_lift() {
+    let dir = scratch("store-refuses");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    let key = run(&o, &quiet()).unwrap().key;
+    let store = dir.join("store");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join(&key), "not a folder").unwrap();
+    o.store = Some(store.clone());
+    for n in 2..4 {
+        o.gen_dir = dir.join(format!("gen{n}"));
+        let (done, log) = logged(&o);
+        assert_eq!(done.how, How::Lifted, "lift {n}");
+        assert!(o.gen_dir.join(KEY_FILE).is_file(), "lift {n}: its key written");
+        assert!(log.contains("lift: not kept in the store for other work folders: "), "lift {n}: {log}");
+    }
+    assert!(store.join(&key).is_file(), "nothing of the save left in its place");
+}
+
+/// A store that cannot be used (a file where its folder goes), or whose lift cannot be taken whole (a file in gen/
+/// where one of its folders goes), costs the build a lift, never the build: it lifts, says why, and what a restore
+/// that stopped part way placed is not taken for the lift.
+#[test]
+fn a_store_that_cannot_be_used_or_restored_from_fails_no_lift() {
+    let dir = scratch("store-unusable");
+    let _gone = Gone(dir.clone());
+    let mut o = options(&dir);
+    std::fs::write(dir.join("store-file"), "not a folder").unwrap();
+    o.store = Some(dir.join("store-file"));
+    let (done, log) = logged(&o);
+    assert_eq!(done.how, How::Lifted);
+    assert!(log.contains("lift: the store of lifts not used: "), "{log}");
+    assert!(o.gen_dir.join(KEY_FILE).is_file(), "its key written");
+    // (a store holding this lift, one more file in it under a folder; gen2 has a file where that folder goes: the
+    // restore stops after it took the key out and placed some of the lift's files)
+    let store = dir.join("store");
+    o.store = Some(store.clone());
+    o.force = true;
+    let whole = run(&o, &quiet()).unwrap();
+    o.force = false;
+    std::fs::create_dir_all(store.join(&whole.key).join("zz")).unwrap();
+    std::fs::write(store.join(&whole.key).join("zz").join("f"), "x").unwrap();
+    o.gen_dir = dir.join("gen2");
+    std::fs::create_dir_all(&o.gen_dir).unwrap();
+    std::fs::write(o.gen_dir.join("zz"), "a file").unwrap();
+    let (done, log) = logged(&o);
+    assert_eq!(done.how, How::Lifted);
+    assert!(log.contains("lift: not taken from the store: "), "{log}");
+    for u in &whole.units {
+        let name = format!("{}.ll", u.name);
+        assert_eq!(std::fs::read(dir.join("gen").join(&name)).unwrap(), std::fs::read(o.gen_dir.join(&name)).unwrap());
+    }
+    assert_eq!(run(&o, &quiet()).unwrap().how, How::Unchanged);
+}
+
 #[test]
 fn a_site_table_with_no_sites_lifts_the_same_files() {
     // (parity gate 1's game-free half, docs/dev/reference/parity-gates.md: the files written with a site table present

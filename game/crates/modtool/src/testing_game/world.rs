@@ -2864,8 +2864,7 @@ mod sound_tests {
             g.w.frame(1.0 / 60.0);
             game_core::actors::poll(&g.main, &mut Quiet, frame);
         }
-        let h = game_core::actors::with_list(&g.main, |l| l.iter().find(|x| x.address == a).map(|x| x.handle))
-            .expect("listed");
+        let h = game_core::actors::by_address(&g.main, a, 0).expect("listed").handle;
         let k = game_core::sounds::key(a, "Old").expect("its key");
         let sound = ActorWrite { sound: Some(k), ..ActorWrite::new(WriteTarget::Listed(h)) };
         assert_eq!(game_core::actors::writes(&g.main, &[sound]), 1, "queued");

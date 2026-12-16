@@ -56,9 +56,6 @@ pub const LAYER_BITS: u32 = 0x3f;
 /// The flags' bit set before the cast.
 pub const Q_FLAGS_CAST: u8 = 4;
 
-/// The game's preset for the scenery (`QueryPhysicsRayCastDistanceToGround`'s): this file's best guess from the
-/// read, which a run has to confirm.
-pub const PRESET_SCENERY: u32 = 48;
 /// The ray's own layer, as the ground check sets it.
 pub const RAY_LAYER: u32 = 3;
 

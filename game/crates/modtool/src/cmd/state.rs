@@ -698,7 +698,7 @@ pub(crate) fn settings(rest: &[OsString], cx: &BuilderCx<'_>, out: &mut Out) -> 
     // settings write would race this one. Held already: the game is running, and changes them itself)
     let parent = profile.as_deref().and_then(crate::packs::parent);
     let _play = match (writes, parent.or(profile.as_deref())) {
-        (true, Some(p)) => match build_core::lock::ProfileLock::take(p) {
+        (true, Some(p)) => match build_base::lock::ProfileLock::take(p) {
             Ok(Some(lock)) => Some(lock),
             Ok(None) => {
                 return Err(OpError::new(

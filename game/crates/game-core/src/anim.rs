@@ -19,7 +19,7 @@
 //! With nothing asked, nothing is published and the rule sites are one relaxed load each; the play site's callback is
 //! one relaxed load.
 
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use game_sites::{MainCell, MainThread, SiteCx};
@@ -31,7 +31,9 @@ use crate::locations::Location;
 use crate::actors::{is_game_actor, ptr, ptr_at, publish_rule};
 use crate::layout::actors as actor_layout;
 use crate::layout::anim as layout;
+use crate::lock;
 use crate::mem;
+use crate::note_ring::{Full, NoteCell, NoteRing};
 
 /// Different names the engine keeps for the session, every mod's together.
 pub const NAMES_MAX: usize = 1024;
@@ -50,7 +52,7 @@ pub const NAME_MAX: usize = layout::NAME_MAX;
 /// Frames an ask waits for its actor's update before it is dropped.
 pub const OP_FRAMES: u64 = 4;
 /// Plays noted between two takes, past which the oldest are lost.
-pub const RING: u64 = 256;
+pub const RING: u64 = crate::note_ring::RING;
 /// Link's slots by their stable names: the body, the face, the voice and the mask.
 pub const SLOT_BODY: u32 = 0;
 /// See [`SLOT_BODY`].
@@ -212,7 +214,7 @@ pub fn intern(_main: &MainThread, name: &str) -> Result<u64, NameError> {
     if !name_ok(name) {
         return Err(NameError::Invalid);
     }
-    let mut p = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut p = lock(&POOL);
     if let Some(i) = p.names.iter().position(|n| n == name) {
         return Ok(p.base + i as u64 * NAME_SLOT);
     }
@@ -234,8 +236,7 @@ pub fn intern(_main: &MainThread, name: &str) -> Result<u64, NameError> {
 
 // ---- the plays the central site saw, noted on the game's threads, taken at the acquire phase ----
 //
-// A ring of RING notes, each written by the thread that reached the play as a sequence lock, as the damage notes are
-// (crate::rules): its sequence odd while it is written, 2 * (its ticket + 1) once whole; the taker reads it twice.
+// A note ring (crate::note_ring) that loses the oldest, written by the thread that reached the play.
 
 /// What the rules did to a play.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -285,7 +286,6 @@ pub struct Played {
 const NAME_WORDS: usize = NAME_MAX / 8;
 
 struct Note {
-    seq: AtomicU64,
     controller: AtomicU64,
     slot: AtomicU32,
     blend: AtomicU32,
@@ -295,19 +295,19 @@ struct Note {
     name: [AtomicU64; NAME_WORDS],
 }
 
-impl Note {
-    const fn new() -> Self {
-        Self {
-            seq: AtomicU64::new(0),
-            controller: AtomicU64::new(0),
-            slot: AtomicU32::new(0),
-            blend: AtomicU32::new(0),
-            rate: AtomicU32::new(0),
-            flags: AtomicU32::new(0),
-            outcome: AtomicU32::new(0),
-            name: [const { AtomicU64::new(0) }; NAME_WORDS],
-        }
-    }
+impl NoteCell for Note {
+    type Note = Played;
+
+    #[allow(clippy::declare_interior_mutable_const, reason = "only copied into a ring's slots")]
+    const EMPTY: Self = Self {
+        controller: AtomicU64::new(0),
+        slot: AtomicU32::new(0),
+        blend: AtomicU32::new(0),
+        rate: AtomicU32::new(0),
+        flags: AtomicU32::new(0),
+        outcome: AtomicU32::new(0),
+        name: [const { AtomicU64::new(0) }; NAME_WORDS],
+    };
 
     fn store(&self, p: &Played) {
         let r = Ordering::Relaxed;
@@ -347,8 +347,7 @@ impl Note {
     }
 }
 
-static NOTES: [Note; RING as usize] = [const { Note::new() }; RING as usize];
-static HEAD: AtomicU64 = AtomicU64::new(0);
+static NOTES: NoteRing<Note> = NoteRing::new(Full::DropOldest);
 /// The plays are noted (a mod listens to `animated`) or the rules look at them: the site's callback does nothing
 /// when it is off.
 static HOOK_ON: AtomicBool = AtomicBool::new(false);
@@ -357,20 +356,8 @@ static NOTING: AtomicBool = AtomicBool::new(false);
 /// The rules published (a copy of the table's being there, for a lock-free look).
 static RULED: AtomicBool = AtomicBool::new(false);
 
-struct Taker {
-    tail: u64,
-    lost: u32,
-}
-
-static TAKER: MainCell<Taker> = MainCell::new(Taker { tail: 0, lost: 0 });
-
 fn note(p: &Played) {
-    let t = HEAD.fetch_add(1, Ordering::Relaxed);
-    let n = &NOTES[(t % RING) as usize];
-    n.seq.store(2 * t + 1, Ordering::Relaxed);
-    fence(Ordering::Release);
-    n.store(p);
-    n.seq.store(2 * t + 2, Ordering::Release);
+    NOTES.note(p);
 }
 
 fn hook_refresh() {
@@ -382,9 +369,10 @@ pub fn watch(main: &MainThread, on: bool) {
     if on == NOTING.load(Ordering::Relaxed) {
         return;
     }
+    let _ = main;
     if on {
         // (nothing from before the watch)
-        TAKER.borrow(main).tail = HEAD.load(Ordering::Acquire);
+        NOTES.skip_all();
     }
     NOTING.store(on, Ordering::Relaxed);
     hook_refresh();
@@ -400,44 +388,15 @@ pub fn watching() -> bool {
 /// [`RING`] between two takes the oldest are lost ([`lost`] counts them). Main thread, the acquire phase.
 #[must_use]
 pub fn take(main: &MainThread, cap: usize) -> Vec<Played> {
-    let mut tk = TAKER.borrow(main);
-    let mut out = Vec::new();
-    let head = HEAD.load(Ordering::Acquire);
-    if head - tk.tail > RING {
-        tk.lost = tk.lost.wrapping_add((head - tk.tail - RING) as u32);
-        tk.tail = head - RING;
-    }
-    while tk.tail < head && out.len() < cap {
-        let t = tk.tail;
-        let n = &NOTES[(t % RING) as usize];
-        let s1 = n.seq.load(Ordering::Acquire);
-        if s1 < 2 * t + 2 {
-            // (being written, or not yet: the next take reads it; one a whole half ring behind is a writer that never
-            // finished, or a note written over by one a ring later: lost)
-            if head - t > RING / 2 {
-                tk.tail += 1;
-                tk.lost = tk.lost.wrapping_add(1);
-                continue;
-            }
-            break;
-        }
-        let p = n.load();
-        fence(Ordering::Acquire);
-        let s2 = n.seq.load(Ordering::Relaxed);
-        tk.tail += 1;
-        if s1 != 2 * t + 2 || s2 != s1 {
-            tk.lost = tk.lost.wrapping_add(1);
-            continue;
-        }
-        out.push(p);
-    }
-    out
+    let _ = main;
+    NOTES.take(cap)
 }
 
 /// Plays lost since the start.
 #[must_use]
 pub fn lost(main: &MainThread) -> u32 {
-    TAKER.borrow(main).lost
+    let _ = main;
+    NOTES.lost()
 }
 
 // ---- the speeds held: the table the controller's advance reads ----
@@ -725,7 +684,7 @@ static ANIMATOR: MainCell<Animator> = MainCell::new(Animator::new());
 
 /// The kept holder of a name already kept (a rule's `replace` was kept when the rule was set), `None` when it is not.
 fn intern_unchecked(name: &str) -> Option<u64> {
-    let p = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let p = lock(&POOL);
     p.names.iter().position(|n| n == name).map(|i| p.base + i as u64 * NAME_SLOT)
 }
 
@@ -799,10 +758,10 @@ pub fn fake_reset(main: &MainThread) {
     NOTING.store(false, Ordering::Relaxed);
     RULED.store(false, Ordering::Relaxed);
     hook_refresh();
-    let mut p = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut p = lock(&POOL);
     p.base = 0;
     p.names.clear();
-    TAKER.borrow(main).tail = HEAD.load(Ordering::Acquire);
+    NOTES.skip_all();
 }
 
 /// The site `actors.animAdvance` as a fake game reaches it (the feature `fake`), for a controller about to advance.
@@ -1233,8 +1192,8 @@ mod tests {
     static ONE: Mutex<()> = Mutex::new(());
 
     fn one() -> std::sync::MutexGuard<'static, ()> {
-        let g = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut p = POOL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let g = lock(&ONE);
+        let mut p = lock(&POOL);
         p.base = 0;
         p.names.clear();
         g

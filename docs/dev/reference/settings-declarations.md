@@ -59,7 +59,7 @@ lists every function.
 
 ## A declaration
 
-`decls` gives one for each setting that has a place (`service_decl_json`): the settings service's rows, then the Play
+`decls` gives one for each setting that has a place (`service_decl_said`): the settings service's rows, then the Play
 recording page's buttons (`api::services::recordings`).
 
 | Field | |
@@ -69,7 +69,7 @@ recording page's buttons (`api::services::recordings`).
 | `after`, `before`, `order` | its place there ([rows in the Insert menu](../../modding/settings.md#rows-in-the-insert-menu)) |
 | `kind` | `toggle`, `choice`, `slider` (a number too), `button`, `text` (a colour and a keybind too) or `binding` (the TypeScript type has more kinds, which the service never sends) |
 | `label`, `help` | texts (below) |
-| `lo`, `hi`, `step`, `default`, `choices` | its range and values; `hi` stops at what this PC can run |
+| `lo`, `hi`, `step`, `default`, `choices` | its range and values; `hi` stops at what this PC can run. Whole numbers: a slider of a step that is not whole (0 to 1 by 0.5) gives them in tenths, hundredths and so on (0 to 10 by 5, `displayScale` 0.1), as do its rows' values, `texts` and `set` |
 | `choiceHints` | a choice's hint for each of its values from `lo`, whatever the value is now (empty: none declared): what the menu's search reads |
 | `unit`, `displayScale` | a slider's unit and the factor its value is shown at; no unit when its values' texts are words (Native, Auto) |
 | `notPickable` | values shown but never picked (Layout preset's Custom), and each choice whose `choiceNeeds` capability this PC or build has not (an Upscaler or a frame generation maker that cannot run here): the list shows one only while it is the value, and a `set` of one is refused |

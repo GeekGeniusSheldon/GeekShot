@@ -8,7 +8,7 @@ Files kept once by their content: a blob is a file's bytes at `<blobs>/<h[..2]>/
 
 ## Used by / uses
 
-Used by `mod-store`. Uses `build-core` (its temporary files and renames).
+Used by `mod-store`. Uses `build-base` (its temporary files and renames).
 
 ## Tests
 

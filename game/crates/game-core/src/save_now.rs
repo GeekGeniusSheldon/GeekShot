@@ -4,12 +4,13 @@
 //! (Quit, Restart) must never lose progress.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use host_sys::files::SaveProgress;
 
 use crate::call::{self, Caller};
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 use crate::pause::PauseType;
 
@@ -161,7 +162,7 @@ static SAVE: Mutex<Save> = Mutex::new(Save { run: 0, at: At::Idle, again: false,
 static STATUS: AtomicU64 = AtomicU64::new(0);
 
 fn save() -> MutexGuard<'static, Save> {
-    SAVE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&SAVE)
 }
 
 fn publish(s: &Save) {
@@ -182,8 +183,7 @@ static SAID: Mutex<Option<(u32, String, String)>> = Mutex::new(None);
 /// Override the request number, state and reason returned by [`status`] in menu tests.
 #[cfg(feature = "fake")]
 pub fn set_for_tests(said: Option<(u32, &str, &str)>) {
-    *SAID.lock().unwrap_or_else(PoisonError::into_inner) =
-        said.map(|(run, state, why)| (run, state.to_owned(), why.to_owned()));
+    *lock(&SAID) = said.map(|(run, state, why)| (run, state.to_owned(), why.to_owned()));
 }
 
 /// The latest request: which, its state (`""` none yet, `"saving"`, `"saved"` or `"failed"`), and when it failed, why
@@ -191,7 +191,7 @@ pub fn set_for_tests(said: Option<(u32, &str, &str)>) {
 #[must_use]
 pub fn status() -> (u32, &'static str, &'static str) {
     #[cfg(feature = "fake")]
-    if let Some((run, state, why)) = SAID.lock().unwrap_or_else(PoisonError::into_inner).as_ref() {
+    if let Some((run, state, why)) = lock(&SAID).as_ref() {
         let name = |names: &[&'static str], by: &str| names.iter().find(|s| *s == &by).copied().unwrap_or("");
         return (*run, name(&STATES, state), name(&WHYS, why));
     }

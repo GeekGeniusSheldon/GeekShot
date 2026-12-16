@@ -135,6 +135,16 @@ impl ModApi<'_> {
         priority: i32,
         handler: game_sites::SharedSiteFn,
     ) -> ApiResult<SiteHandler> {
+        self.site_handler_of(site, priority, game_sites::Handler::Shared(handler))
+    }
+
+    /// [`Self::site_handler`] with a plain function, which needs no state of its own: a lone one on a site with no
+    /// other callback is called with no chain to walk, as cheap as an engine callback.
+    pub fn site_handler_fn(&mut self, site: &str, priority: i32, f: game_sites::SiteFn) -> ApiResult<SiteHandler> {
+        self.site_handler_of(site, priority, game_sites::Handler::Fn(f))
+    }
+
+    fn site_handler_of(&mut self, site: &str, priority: i32, handler: game_sites::Handler) -> ApiResult<SiteHandler> {
         let listed = self.manifest().is_some_and(|m| m.sites.contains(&site));
         if !listed {
             return Err(ApiError::argument(format!("the site {site} is not one of the mod's manifest's sites")));
@@ -149,7 +159,7 @@ impl ModApi<'_> {
             )));
         }
         self.require(if own { Permission::HooksUnsafe } else { Permission::HooksChange })?;
-        let handle = game_sites::chain::add(id, priority, game_sites::Handler::Shared(handler)).map_err(|e| {
+        let handle = game_sites::chain::add(id, priority, handler).map_err(|e| {
             ApiError::new(crate::error::ErrorClass::Host, format!("the site {site} refused the handler: {e}"))
         })?;
         let key = self.services.journal.borrow_mut().live(
@@ -236,6 +246,7 @@ impl ModApi<'_> {
             .services
             .hosts()
             .memory
+            .clone()
             .ok_or_else(|| ApiError::not_available("the game's memory (no host mapping)"))?;
         Ok((m.main_base(), m.main_code_end(), m.heap_base()))
     }
@@ -311,11 +322,6 @@ impl ModGfx<'_, '_> {
     /// `Effect.release()`.
     pub fn release(&mut self, effect: Handle) {
         self.api.services.effect_release(self.api.id, effect);
-    }
-
-    /// `gfx.setReShadeSplit(split)`: the before/after line over the player's ReShade preset, a share of the width.
-    pub fn set_reshade_split(&mut self, split: Option<f64>) -> ApiResult<()> {
-        self.api.services.reshade_split_set(self.api.id, split)
     }
 
     /// `gfx.renderer()`: the renderer's state now.

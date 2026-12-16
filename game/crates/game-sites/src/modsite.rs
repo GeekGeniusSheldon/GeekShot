@@ -32,7 +32,7 @@ use guest::GuestCtx;
 use host_sys::Ctx;
 
 use crate::program::Program;
-use crate::retire::{self, Gone, SiteReaders};
+use crate::retire::{self, SiteReaders};
 
 /// Slots in the pool (the lifted code declares its arrays with this size).
 pub const SLOTS: usize = 256;
@@ -281,7 +281,7 @@ pub fn set_program(slot: u32, program: Option<Arc<Program>>) {
     if !old.is_null() {
         // SAFETY: a pointer `Arc::into_raw` made above, swapped out once: this is its one owner.
         let old = unsafe { Arc::from_raw(old.cast_const()) };
-        retire::retire_site(Gone::Owned(Box::new(old)), &READERS[s], None);
+        retire::retire_site(Box::new(old), &READERS[s], None);
     }
 }
 

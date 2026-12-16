@@ -426,6 +426,14 @@ impl Ui {
         &self.shape
     }
 
+    /// Whether the pane sites (`ui.panePlaced`, `ui.paneSize`) have anything to do: the plan runs, or a list's width
+    /// is still to be put back as the game made it. Neither starts while the plan is off, so the answer at a present
+    /// holds until the next one, or turns false before it.
+    #[must_use]
+    pub fn panes_planned(&self) -> bool {
+        self.shape.on || self.nodes.iter().any(|n| n.size_set != 0.0)
+    }
+
     /// The node of a pane, by its address: a dead one too.
     #[must_use]
     pub fn node(&self, key: u64) -> Option<&Node> {

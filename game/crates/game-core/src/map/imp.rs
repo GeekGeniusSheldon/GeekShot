@@ -26,7 +26,7 @@ pub use pictures::host::MAX_PICTURES_PER_MOD;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use game_sites::{SiteCx, SiteFn};
 use guest::CallOpts;
@@ -34,6 +34,7 @@ use guest::CallOpts;
 use super::*;
 use crate::layout::map as lm;
 use crate::locations::Location;
+use crate::lock;
 use crate::mem;
 
 // ---- sizes ----
@@ -164,7 +165,7 @@ fn key(k: MapKind) -> u8 {
 static ENGINE: Mutex<Option<Engine>> = Mutex::new(None);
 
 fn engine() -> MutexGuard<'static, Option<Engine>> {
-    ENGINE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&ENGINE)
 }
 
 fn with<R>(f: impl FnOnce(&mut Engine) -> R) -> R {
@@ -1163,7 +1164,7 @@ fn overrides() -> Option<Arc<Overrides>> {
     OVERRIDES_SEEN.with(|seen| {
         let mut seen = seen.borrow_mut();
         if seen.0 != generation {
-            *seen = (generation, OVERRIDES.lock().unwrap_or_else(PoisonError::into_inner).clone());
+            *seen = (generation, lock(&OVERRIDES).clone());
         }
         seen.1.clone()
     })
@@ -1233,7 +1234,7 @@ pub fn set_overrides(overrides: Vec<Override>, totals: bool) {
             return;
         }
         let o = Arc::new(o);
-        *OVERRIDES.lock().unwrap_or_else(PoisonError::into_inner) = Some(o.clone());
+        *lock(&OVERRIDES) = Some(o.clone());
         OVERRIDES_GEN.fetch_add(1, Ordering::Release);
         OVERRIDDEN.store(!o.is_empty(), Ordering::Relaxed);
         e.overrides = o;
@@ -1364,7 +1365,7 @@ static CURSOR_INPUT: Mutex<(Option<[f32; 2]>, i32, bool)> = Mutex::new((None, 0,
 /// Feed the cursor from the UI's input routing (mouse position in the UI's target pixels, wheel steps, a click). Any
 /// thread (the renderer's present thread feeds it): queued, and taken at the next step on the game side.
 pub fn cursor_input(mouse: Option<[f32; 2]>, wheel: i32, click: bool) {
-    let mut q = CURSOR_INPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut q = lock(&CURSOR_INPUT);
     if mouse.is_some() {
         q.0 = mouse;
     }
@@ -1398,7 +1399,7 @@ fn cursor_step(e: &mut Engine) {
     #[allow(clippy::cast_precision_loss)]
     let dt = if e.stepped_ns == 0 { 1.0 / 60.0 } else { ((now - e.stepped_ns) as f32 / 1e9).clamp(0.0, 0.1) };
     e.stepped_ns = now;
-    let (mouse, wheel, click) = std::mem::take(&mut *CURSOR_INPUT.lock().unwrap_or_else(PoisonError::into_inner));
+    let (mouse, wheel, click) = std::mem::take(&mut *lock(&CURSOR_INPUT));
     if !e.cursor.on() {
         return;
     }

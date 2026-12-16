@@ -244,13 +244,7 @@ impl Services {
 
     pub(crate) fn pose_clear(&self, cx: &mut CallCx<'_>, actor: Handle) -> ApiResult<bool> {
         let main = cx.main()?;
-        match self.pose_drop(main, cx.mod_id, actor) {
-            Some(k) => {
-                self.live_end(k);
-                Ok(true)
-            }
-            None => Ok(false),
-        }
+        Ok(self.live_end(self.pose_drop(main, cx.mod_id, actor)))
     }
 
     pub(crate) fn pose_freeze(&self, cx: &mut CallCx<'_>, actor: Handle, frozen: bool) -> ApiResult<bool> {
@@ -261,13 +255,7 @@ impl Services {
             return Err(ApiError::argument("Link is never frozen: his update is the game's and the player's"));
         }
         if !frozen {
-            return Ok(match self.hold_drop(main, &id, actor) {
-                Some(k) => {
-                    self.live_end(k);
-                    true
-                }
-                None => false,
-            });
+            return Ok(self.live_end(self.hold_drop(main, &id, actor)));
         }
         {
             let s = self.actors.borrow();

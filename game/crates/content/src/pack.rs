@@ -306,49 +306,6 @@ pub enum PackError {
     },
 }
 
-impl PackError {
-    /// A stable code for the kind of error, which never changes meaning.
-    #[must_use]
-    pub fn code(&self) -> &'static str {
-        match self {
-            PackError::NotSpec => "pack.not_spec",
-            PackError::NoActorParam { .. } => "pack.no_actor_param",
-            PackError::ComponentsNotDict { .. } => "pack.components_not_dict",
-            PackError::ActorParamNotDict { .. } => "pack.actor_param_not_dict",
-            PackError::NoComponent { .. } => "pack.no_component",
-            PackError::RemoveUsed { .. } => "pack.remove_used",
-            PackError::NoAddFile { .. } => "pack.no_add_file",
-            PackError::NoDonorPack { .. } => "pack.no_donor_pack",
-            PackError::NoDonorComponent { .. } => "pack.no_donor_component",
-            PackError::NotInDonor { .. } => "pack.not_in_donor",
-            PackError::DonorChanged { .. } => "pack.donor_changed",
-            PackError::ComponentNotInPack { .. } => "pack.component_not_in_pack",
-            PackError::Changes { .. } => "pack.changes",
-            PackError::NoType { .. } => "pack.no_type",
-            PackError::NameTooLong { .. } => "pack.name_too_long",
-            PackError::ChangedTwice { .. } => "pack.changed_twice",
-            PackError::TreeUnreadable { .. } => "pack.tree_unreadable",
-            PackError::Tree { .. } => "pack.tree",
-            PackError::MadeTwice { .. } => "pack.made_twice",
-            PackError::TooManyFiles => "pack.too_many_files",
-            PackError::FileTooLarge { .. } => "pack.file_too_large",
-            PackError::Change { .. } => "pack.change",
-            PackError::TooDeep { .. } => "pack.too_deep",
-            PackError::NotCopyable { .. } => "pack.not_copyable",
-            PackError::ThroughNotInPack { .. } => "pack.through_not_in_pack",
-            PackError::RefNotSet { .. } => "pack.ref_not_set",
-            PackError::PackUnreadable => "pack.pack_unreadable",
-            PackError::PackTooLarge => "pack.pack_too_large",
-            PackError::NothingPut => "pack.nothing_put",
-            PackError::NotPut { .. } => "pack.not_put",
-            PackError::BadSkin => "pack.bad_skin",
-            PackError::NoSuchComponent { .. } => "pack.no_such_component",
-            PackError::TakenAway { .. } => "pack.taken_away",
-            PackError::NotInItsPack { .. } => "pack.not_in_its_pack",
-        }
-    }
-}
-
 // ---- the spec
 
 /// What a spec line asks.
@@ -1729,9 +1686,9 @@ mod tests {
         let e = make(&base, b"longshot content pack 1\nname N\nfrom Obj_A\ncomponent Life p.json", &mut none);
         assert_eq!(e.unwrap_err().to_string(), "the changes of LifeRef: cannot be read");
         let e = make(&base, b"longshot content pack 1\nname N\nfrom Obj_A\nadd-file X Missing.bgyml", &mut none);
-        assert_eq!(e.unwrap_err().code(), "pack.no_add_file");
+        assert!(matches!(e, Err(PackError::NoAddFile { .. })), "{e:?}");
         let e = make(&base, b"longshot content pack 1\nname N\nfrom Obj_Z\n", &mut none);
-        assert_eq!(e.unwrap_err().code(), "pack.no_actor_param");
+        assert!(matches!(e, Err(PackError::NoActorParam { .. })), "{e:?}");
         assert_eq!(make(&base, b"nope", &mut none), Err(PackError::NotSpec));
     }
 
@@ -1781,7 +1738,7 @@ mod tests {
         assert_eq!(root.get("Params").and_then(|p| p.get("MaxLife")), Some(&Node::Int(5)), "its file put in");
         let (model, _) = component(&base, "Obj_A", "ModelInfoRef").unwrap();
         assert!(model.root.unwrap().get("Name").is_some(), "through the actor's parent");
-        assert_eq!(component(&base, "Obj_A", "Nope").unwrap_err().code(), "pack.no_such_component");
+        assert!(matches!(component(&base, "Obj_A", "Nope"), Err(PackError::NoSuchComponent { .. })));
     }
 
     #[test]
@@ -2192,8 +2149,8 @@ mod tests {
     }
 
     /// A new actor with an add of ManyRef from Obj_D, its donor served as `first` at the first read and `second` after:
-    /// the result (its error's code), and how many donor files were copied out.
-    fn make_with_donor_reads(first: Vec<u8>, second: Vec<u8>) -> (Result<(), &'static str>, usize) {
+    /// the result, and how many donor files were copied out.
+    fn make_with_donor_reads(first: Vec<u8>, second: Vec<u8>) -> (Result<(), PackError>, usize) {
         let mut reads = 0;
         let mut read = |rel: &str| {
             (rel == "pack:Obj_D").then(|| {
@@ -2203,7 +2160,7 @@ mod tests {
         };
         let spec = b"longshot content pack 1\nname Obj_N\nfrom Obj_A\nadd-from Many Obj_D\n";
         COPIED.with(|c| c.set(0));
-        let made = make(&base_pack(), spec, &mut read).map(|_| ()).map_err(|e| e.code());
+        let made = make(&base_pack(), spec, &mut read).map(|_| ());
         (made, COPIED.with(std::cell::Cell::get))
     }
 
@@ -2217,7 +2174,8 @@ mod tests {
     fn an_add_whose_donor_file_changes_size_before_its_copy_is_refused() {
         let first = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
         let second = donor_of(&[(F0, b"x"), (F1, b"yyyyyyyy")], &[0, 1]);
-        assert_eq!(make_with_donor_reads(first, second), (Err("pack.donor_changed"), 0));
+        let made = make_with_donor_reads(first, second);
+        assert!(matches!(made, (Err(PackError::DonorChanged { .. }), 0)), "{made:?}");
     }
 
     /// An add whose donor, replaced between the plan and the copy, keeps every planned file but its component now
@@ -2227,7 +2185,8 @@ mod tests {
     fn an_add_whose_donor_changes_what_its_component_needs_before_its_copy_is_refused() {
         let first = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
         let second = donor_of(&[(F0, b"x"), (F1, b"y"), (F2, b"z")], &[0, 2]);
-        assert_eq!(make_with_donor_reads(first, second), (Err("pack.donor_changed"), 0));
+        let made = make_with_donor_reads(first, second);
+        assert!(matches!(made, (Err(PackError::DonorChanged { .. }), 0)), "{made:?}");
         // (the same donor at both reads: made, its two files copied)
         let same = donor_of(&[(F0, b"x"), (F1, b"y")], &[0, 1]);
         assert_eq!(make_with_donor_reads(same.clone(), same), (Ok(()), 3));
