@@ -77,7 +77,9 @@ pub(crate) fn paint(overlay: &Overlay, fonts: &mut Fonts, atlas: &mut Atlas) -> 
         let clip = list.clip(0, [left, spec.center - spec.size, right, spec.center + spec.size], [0.0; 4]);
         let color = crate::style::rgba8(255, 253, 227, 255).map(|c| c * spec.alpha);
         let first = list.quads.len();
-        text::paint(&layout, [0.0, 0.0], width, color, clip, atlas, &mut list);
+        // (laid out at the origin unclipped, then moved to its place and clipped there: a quad wholly outside its clip
+        //  where it is painted is not drawn (DrawList::quad))
+        text::paint(&layout, [0.0, 0.0], width, color, 0, atlas, &mut list);
         let quads = &mut list.quads[first..];
         let top = quads.iter().map(|q| q.rect[1]).fold(f32::INFINITY, f32::min);
         let bottom = quads.iter().map(|q| q.rect[3]).fold(f32::NEG_INFINITY, f32::max);
@@ -89,6 +91,7 @@ pub(crate) fn paint(overlay: &Overlay, fonts: &mut Fonts, atlas: &mut Atlas) -> 
             quad.rect[1] += shift;
             quad.rect[3] += shift;
             quad.border = [opaque, 0.0, clear, 0.0];
+            quad.clip = clip;
         }
     }
     list
@@ -113,5 +116,27 @@ mod tests {
         overlay.paint_margins(&mut list);
         assert_eq!(list.quads[2].rect[3], 112.0);
         assert_eq!(list.quads[3].rect[1], 788.0);
+    }
+
+    /// A caption at the right shoulder, far from where its glyphs are laid out before they are moved there: drawn, and
+    /// clipped to its visible part.
+    #[test]
+    fn a_caption_far_right_and_low_is_drawn_in_its_clip() {
+        let spec = Spec {
+            label: "Graphics".into(),
+            text_edges: [2200.0, 2400.0],
+            clip_edges: [2200.0, 2300.0],
+            fade_left: false,
+            center: 900.0,
+            size: 24.0,
+            alpha: 1.0,
+        };
+        let overlay = Overlay { previews: [None, Some(spec)], margins: None };
+        let (mut fonts, mut atlas) = (Fonts::new(), Atlas::new());
+        let list = paint(&overlay, &mut fonts, &mut atlas);
+        assert!(!list.quads.is_empty(), "its glyphs drawn");
+        for q in &list.quads {
+            assert!(q.clip != 0 && q.rect[0] >= 2190.0 && (q.rect[1] - 900.0).abs() < 40.0, "{q:?}");
+        }
     }
 }

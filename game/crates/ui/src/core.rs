@@ -7,6 +7,7 @@
 //! returns `None` (the renderer draws its last frame again, uploading nothing).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
@@ -21,7 +22,7 @@ use crate::ops::{Action, Change, Kind, Surface, WINDOW_SIZE, want};
 use crate::paint::{self, Hit, PaintCx, Painted};
 use crate::pause_body::PauseBody;
 use crate::pause_footer::{Footer, Spec as PauseFooter};
-use crate::style::{Direction, Theme, state};
+use crate::style::{Computed, Direction, Inherited, Theme, state};
 use crate::text::{EditOutcome, Editor, Fonts};
 use crate::widgets::{
     Drag, Grip, Key, POPUP_ROW, Place, Popup, Widgets, choice_value, key_name, popup_row_at, slider_value,
@@ -239,6 +240,35 @@ impl Host {
 pub const COMPACT_DENSITY: f32 = 0.625;
 /// The built-in themes, first in the themes' list: a place past them is a mod's theme.
 pub const BUILTIN_THEMES: i32 = 3;
+
+/// The root a node is under (its topmost ancestor, it if it has none), while it is in a tree; `None` for a node not
+/// in one (created, not inserted yet).
+fn top_of(doc: &ModDoc, id: u32) -> Option<u32> {
+    let mut at = id;
+    for _ in 0..crate::caps::DEPTH {
+        let n = doc.nodes.get(&at)?;
+        if n.parent == 0 {
+            return (at != id || doc.roots.contains(&at)).then_some(at);
+        }
+        at = n.parent;
+    }
+    None
+}
+
+/// The topmost ancestor of a node (it if it has none).
+fn topmost(doc: &ModDoc, id: u32) -> u32 {
+    let mut at = id;
+    for _ in 0..crate::caps::DEPTH {
+        match doc.nodes.get(&at) {
+            Some(n) if n.parent != 0 => at = n.parent,
+            _ => break,
+        }
+    }
+    at
+}
+
+/// Roots no longer shown kept laid out to be shown again ([`Core`]'s `parked`), at most.
+const PARKED_ROOTS: usize = 16;
 /// The way back from a mod's theme that cannot be read: this key in the Insert menu (F10), or the compact key or button
 /// pressed [`WAY_BACK_PRESSES`] times within [`WAY_BACK_SECONDS`].
 const WAY_BACK_KEY: u16 = 0x79;
@@ -316,6 +346,8 @@ struct Root {
     /// it was last painted: what a click is tested against until its new props are laid out and painted.
     titled: bool,
     poppable: bool,
+    /// A slot filler's: the width it was last laid out to (its slot's), which a slot only moved or scrolled keeps.
+    laid_width: Option<f32>,
 }
 
 impl Default for Root {
@@ -333,6 +365,7 @@ impl Default for Root {
             shown: false,
             titled: true,
             poppable: true,
+            laid_width: None,
         }
     }
 }
@@ -534,6 +567,14 @@ pub struct Core {
     revealed: HashMap<Key, u32>,
     /// Layouts and paints done (the metrics).
     pub work: Work,
+    /// Roots whose nodes' states moved, to be restyled ([`Self::restyle_pending`]).
+    restyle: HashSet<Key>,
+    /// Roots no longer shown whose nodes are still there (a window closed), kept to be shown again
+    /// ([`Self::mark_dirty`]), oldest first in `parked_order`.
+    parked: HashMap<Key, Root>,
+    parked_order: Vec<Key>,
+    /// The roots a node moved out of since the last tick ([`Self::note_change`]): none of them is parked at it.
+    left: Vec<Key>,
     /// The animations' clock: the presents' seconds added up.
     clock: f64,
     /// The present clock, ms (`Input::now_ns`): what a style's drift moves by.
@@ -580,6 +621,41 @@ pub struct Work {
     pub frames: u64,
     /// Ticks that changed nothing.
     pub idle: u64,
+    /// Roots whose state moved (hover, focus, press) given their new styles in place, painted again, not laid out.
+    pub restyles: u64,
+}
+
+/// The state bits a mod's nodes are laid out and painted in now (hover, focus, press, a Keybind listening, the keys'
+/// mode): `of(id)`, without the node's own (disabled, selected) and those inherited from a control it is in.
+#[derive(Debug, Clone, Copy)]
+struct NodeStates {
+    serial: u32,
+    hover: Option<Key>,
+    focus: Option<Key>,
+    press: Option<Key>,
+    listening: Option<Key>,
+    keys: u8,
+}
+
+impl NodeStates {
+    fn of(&self, id: u32) -> u8 {
+        let key = (self.serial, id);
+        let mut s = self.keys;
+        if self.hover == Some(key) {
+            s |= state::HOVER;
+        }
+        if self.focus == Some(key) {
+            s |= state::FOCUS;
+        }
+        if self.press == Some(key) {
+            s |= state::PRESS;
+        }
+        // (a Keybind waiting for its key is selected: its look says so)
+        if self.listening == Some(key) {
+            s |= state::SELECTED;
+        }
+        s
+    }
 }
 
 impl Default for Core {
@@ -804,6 +880,10 @@ impl Core {
             unfollowed: std::collections::HashSet::new(),
             revealed: HashMap::new(),
             work: Work::default(),
+            restyle: HashSet::new(),
+            parked: HashMap::new(),
+            parked_order: Vec::new(),
+            left: Vec::new(),
             clock: 0.0,
             clock_ms: 0.0,
             anims: HashMap::new(),
@@ -912,7 +992,7 @@ impl Core {
             r.repaint = true;
         }
         if let Some(f) = self.focus {
-            self.dirty_root_of(f); // (its style's focus block)
+            self.restyle_root_of(f); // (its style's focus block)
         }
         let keyed: Vec<Key> = self
             .roots
@@ -920,15 +1000,13 @@ impl Core {
             .filter(|k| self.mods.get(&k.0).is_some_and(|m| m.styles.uses(state::KEYS)))
             .copied()
             .collect();
-        for k in keyed {
-            self.dirty_root_of(k);
-        }
+        self.restyle.extend(keyed);
     }
 
     /// The Keybind waiting for a key (none: none): its look and the one before's laid out again.
     fn set_listening(&mut self, k: Option<Key>) {
         for was in [self.widgets.listening, k].into_iter().flatten() {
-            self.dirty_root_of(was);
+            self.restyle_root_of(was);
         }
         self.widgets.listening = k;
         // (a pad Keybind's chord starts empty; the inputs held now, the A that started it, wait to be let go)
@@ -940,6 +1018,125 @@ impl Core {
         if let Some(m) = self.mods.get_mut(&k.0) {
             m.touch(k.1);
         }
+    }
+
+    /// `k`'s root painted again, not laid out: what moved changes no size (a Scroll's offset, an open dropdown's list
+    /// and its cursor), so its layout stands. A root not shown yet is laid out as [`Self::dirty_root_of`] does.
+    fn repaint_root_of(&mut self, k: Key) {
+        let Some(m) = self.mods.get(&k.0) else { return };
+        let root = m.root_of(k.1);
+        match self.roots.get_mut(&(k.0, root)) {
+            Some(r) if r.shown => r.repaint = true,
+            _ => self.dirty_root_of(k),
+        }
+    }
+
+    /// The states mod `serial`'s nodes are in now.
+    fn node_states(&self, serial: u32) -> NodeStates {
+        // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
+        let editing = self.editor.as_ref().map(|e| e.0);
+        NodeStates {
+            serial,
+            hover: self.hover,
+            focus: self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f))),
+            press: self.press.or_else(|| self.pause_confirm.map(|(key, _)| key)),
+            listening: self.widgets.listening,
+            keys: if self.ring { state::KEYS } else { 0 },
+        }
+    }
+
+    /// `k`'s root given its nodes' styles in their states now: in place when no size changes, else laid out again
+    /// (the next [`Self::mark_dirty`] does it, [`Self::restyle_in_place`]).
+    fn restyle_root_of(&mut self, k: Key) {
+        if let Some(m) = self.mods.get(&k.0) {
+            let root = m.root_of(k.1);
+            self.restyle.insert((k.0, root));
+        }
+    }
+
+    /// The roots whose state moved restyled in place, or marked to be laid out again where that is not enough.
+    fn restyle_pending(&mut self) {
+        if self.restyle.is_empty() {
+            return;
+        }
+        let pending: Vec<Key> = self.restyle.drain().collect();
+        for k in pending {
+            let laid_anyway = self.mods.get(&k.0).is_none_or(|d| d.all_dirty || d.dirty.contains(&k.1))
+                || self.roots.get(&k).is_none_or(|r| r.dirty || !r.shown);
+            if laid_anyway {
+                self.dirty_root_of(k);
+            } else if self.restyle_in_place(k) {
+                self.work.restyles += 1;
+            } else {
+                self.dirty_root_of(k);
+            }
+        }
+    }
+
+    /// Root `k`'s laid-out nodes given their styles in the states they are in now, when no layout changes with them:
+    /// each node's taffy style and what its text is laid out by (all it inherits but its colour) are the same as laid
+    /// out. Then it is painted again (its looks eased by [`Self::retarget`]) and true; false, nothing changed: it is to
+    /// be laid out again.
+    fn restyle_in_place(&mut self, k: Key) -> bool {
+        let states = self.node_states(k.0);
+        let Some(r) = self.roots.get(&k) else { return false };
+        let Some(doc) = self.mods.get_mut(&k.0) else { return false };
+        let nodes = &r.layout.nodes;
+        if nodes.is_empty() {
+            return false;
+        }
+        let builtin_root = self.chosen >= BUILTIN_THEMES && &*doc.id == "engine:startup";
+        let mut new: Vec<(Rc<Computed>, Inherited, u8)> = Vec::with_capacity(nodes.len());
+        let mut downs: Vec<u8> = Vec::with_capacity(nodes.len());
+        for l in nodes {
+            let (mut inh, up, outer_builtin) = if l.parent == usize::MAX {
+                (Inherited::root(if builtin_root { Theme::builtin() } else { &self.theme }), 0, builtin_root)
+            } else {
+                let Some((_, p_inh, _)) = new.get(l.parent) else { return false };
+                (*p_inh, downs[l.parent], nodes[l.parent].builtin)
+            };
+            if l.builtin && !outer_builtin {
+                let root = Inherited::root(Theme::builtin());
+                inh.color = root.color;
+                inh.font_size = root.font_size;
+            }
+            let theme = if l.builtin { Theme::builtin() } else { &self.theme };
+            let Some(n) = doc.nodes.get(&l.id) else { return false };
+            let disabled = if n.props.disabled { state::DISABLED } else { 0 };
+            let selected = if n.props.selected { state::SELECTED } else { 0 };
+            let st = states.of(l.id) | disabled | selected | up;
+            downs.push(if matches!(n.kind, Kind::Pressable | Kind::Choice | Kind::Slider | Kind::Keybind) {
+                st
+            } else {
+                up
+            });
+            let ids = n.props.style.clone().unwrap_or_else(|| Arc::from([]));
+            let c = doc.styles.resolve(&ids, st, theme);
+            let mine = inh.child(&c);
+            if !Rc::ptr_eq(&c, &l.computed) {
+                let rtl = mine.direction == Direction::Rtl;
+                let old_rtl = l.inh.direction == Direction::Rtl;
+                let sizes = |c: &Computed| c.transition.is_some_and(|t| t.sizes());
+                if layout::taffy_style(&c, rtl, l.kind) != layout::taffy_style(&l.computed, old_rtl, l.kind)
+                    || sizes(&c) != sizes(&l.computed)
+                {
+                    return false;
+                }
+            }
+            if (Inherited { color: l.inh.color, ..mine }) != l.inh {
+                return false;
+            }
+            new.push((c, mine, st));
+        }
+        let Some(r) = self.roots.get_mut(&k) else { return false };
+        for (l, (c, inh, st)) in r.layout.nodes.iter_mut().zip(new) {
+            l.computed = c;
+            l.inh = inh;
+            l.state = st;
+        }
+        r.repaint = true;
+        // (a look that eases eases from where it was; a size that would start easing needs the layout after all)
+        !self.retarget(k)
     }
 
     /// Root `k` unmounted or removed: its exit plays, if its style has one and it shows (a HUD root's, a window's),
@@ -1066,7 +1263,7 @@ impl Core {
                 } else if self.mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)) {
                     self.widgets.scroll.insert(k, [0.0, y]);
                 }
-                self.dirty_root_of(k);
+                self.repaint_root_of(k);
             }
             changed = true;
         }
@@ -1082,7 +1279,7 @@ impl Core {
             && pp.ease(dt)
         {
             let k = pp.key;
-            self.dirty_root_of(k);
+            self.repaint_root_of(k);
             changed = true;
         }
         // (stepped before they are laid out: a size animating is laid out at this present's)
@@ -1319,6 +1516,20 @@ impl Core {
     /// when it asks), a root gone leaves, a reset forgets the mod's lifetimes and windows; a mount is no longer
     /// expired.
     fn note_change(&mut self, mod_serial: u32, c: &Change) {
+        // (a node moved out of a parked root: that root's tree no longer holds what it measured (its text may be
+        //  wrapped again elsewhere, in the cache all roots share): laid out from nothing when shown again)
+        //  (one parked already let go now; one closed in this batch, not parked yet, is not parked at the next tick)
+        if let Change::Insert { id, parent, .. } = c
+            && let Some(d) = self.mods.get(&mod_serial)
+            && let Some(top) = top_of(d, *id)
+            && topmost(d, *parent) != top
+        {
+            let k = (mod_serial, top);
+            self.unpark(|p| p == k);
+            if !self.left.contains(&k) {
+                self.left.push(k);
+            }
+        }
         match c {
             Change::Mount(id, Surface::Window { focus }) => {
                 let k = (mod_serial, *id);
@@ -1348,6 +1559,9 @@ impl Core {
             Change::Unmount(id) | Change::Remove(id) => {
                 let k = (mod_serial, *id);
                 self.cancel_resize(k);
+                if matches!(c, Change::Remove(_)) {
+                    self.unpark(|p| p == k); // (its node gone: nothing to show again)
+                }
                 self.leave(k);
                 self.z.retain(|x| *x != k);
                 if self.window_focus == Some(k) {
@@ -1371,6 +1585,7 @@ impl Core {
                 }
                 // (its windows' places go with them: an id is free again)
                 self.widgets.places.retain(|k, _| k.0 != mod_serial);
+                self.unpark(|k| k.0 == mod_serial); // (its ids may be made again for other nodes)
                 self.lifetimes.retain(|k, _| k.0 != mod_serial);
                 self.expired.retain(|k| k.0 != mod_serial);
                 self.z.retain(|x| x.0 != mod_serial);
@@ -1384,6 +1599,12 @@ impl Core {
             self.expired.remove(&(mod_serial, *id));
             self.lifetimes.remove(&(mod_serial, *id));
         }
+    }
+
+    /// Lets go of the parked roots `gone` names ([`Self::mark_dirty`]'s `parked`).
+    fn unpark(&mut self, gone: impl Fn(Key) -> bool) {
+        self.parked.retain(|k, _| !gone(*k));
+        self.parked_order.retain(|k| !gone(*k));
     }
 
     /// A mod stopped: everything of its goes at once, its exits too.
@@ -1412,6 +1633,7 @@ impl Core {
         self.page_in.retain(|k, p| k.0 != s && p.0 != s);
         let shown = self.roots.len();
         self.roots.retain(|k, _| k.0 != s);
+        self.unpark(|k| k.0 == s);
         self.roots_gone |= self.roots.len() != shown;
         self.texts.retain(|k, _| k.0 != s);
         self.z.retain(|k| k.0 != s);
@@ -1842,12 +2064,12 @@ impl Core {
         }
         let after = (self.hover, self.focus, self.press, self.window_focus, self.serial);
         if before != after {
-            // (a state moved: the roots it is in are laid out again, its style may change their sizes)
+            // (a state moved: the roots it is in restyled, laid out again where their style changes a size)
             for k in [before.0, before.1, before.2, after.0, after.1, after.2].into_iter().flatten() {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
             for k in [before.3, after.3].into_iter().flatten() {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
         }
         let unhosted = input.host.as_ref().and_then(|h| h.unhosted.as_deref());
@@ -2826,6 +3048,7 @@ impl Core {
     /// Marks the roots to lay out and paint again: those of the documents that changed, and those newly shown; forgets
     /// those no longer shown. True when the frame changes though nothing is dirty (a root hidden).
     fn mark_dirty(&mut self, order: &[Key]) -> bool {
+        self.restyle_pending();
         let mut dirty: Vec<Key> = Vec::new();
         for (s, d) in &mut self.mods {
             let all = std::mem::take(&mut d.all_dirty);
@@ -2837,6 +3060,19 @@ impl Core {
             d.dirty.clear();
         }
         for k in order {
+            // (a root shown again (a window reopened): its taffy tree, its layout and its texts' kept, laid out again
+            //  from them, so what did not change while it was away costs nothing)
+            if !self.roots.contains_key(k)
+                && let Some(mut r) = self.parked.remove(k)
+            {
+                // (its layout kept, its last paint not: what it hit and drew is made again, so a control it brings
+                //  back (an autoFocus one) is new to it, as when it first opened)
+                r.painted = Painted::default();
+                r.short.clear();
+                r.shown = false;
+                r.repaint = false;
+                self.roots.insert(*k, r);
+            }
             let r = self.roots.entry(*k).or_default();
             if !r.shown {
                 r.dirty = true;
@@ -2846,7 +3082,27 @@ impl Core {
             self.roots.entry(*k).or_default().dirty = true;
         }
         let was_shown = self.roots.len();
-        self.roots.retain(|k, _| order.contains(k));
+        // (a root no longer shown whose node its mod still has (a window closed, a page not hosted): parked, a few at
+        //  most, the newest kept)
+        let gone: Vec<Key> = self.roots.keys().filter(|k| !order.contains(k)).copied().collect();
+        for k in gone {
+            let Some(r) = self.roots.remove(&k) else { continue };
+            if r.layout.nodes.is_empty() || !self.mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)) {
+                continue;
+            }
+            self.parked_order.retain(|p| *p != k);
+            self.parked_order.push(k);
+            self.parked.insert(k, r);
+        }
+        let left = std::mem::take(&mut self.left);
+        let mods = &self.mods;
+        self.parked.retain(|k, _| !left.contains(k) && mods.get(&k.0).is_some_and(|d| d.nodes.contains_key(&k.1)));
+        while self.parked.len() > PARKED_ROOTS {
+            let oldest = self.parked_order.remove(0);
+            self.parked.remove(&oldest);
+        }
+        let parked = &self.parked;
+        self.parked_order.retain(|k| parked.contains_key(k));
         // (a root no longer shown, a HUD root hidden with the game's HUD: the frame changes though nothing is dirty)
         let hidden = std::mem::take(&mut self.roots_gone) || self.roots.len() != was_shown;
         for r in self.roots.values_mut() {
@@ -2923,11 +3179,20 @@ impl Core {
             let at = [sa.rect[0] / s, sa.rect[1] / s];
             let r = self.roots.entry(k).or_default();
             let width = ((sa.rect[2] - sa.rect[0]) / (s * r.density)).max(0.0);
-            if was_dirty || r.at != at || (r.layout.size[0] - width).abs() > 0.5 {
+            // (the width it was laid out to, not the one it came out at: one of its own may be narrower, and a slot
+            //  narrower by a hair can wrap a line elsewhere)
+            if !was_dirty && r.laid_width.is_some_and(|w| (w - width).abs() <= 1e-3) {
+                // (its slot moved, scrolled with its owner, and is as wide: painted where it is now, its layout kept)
+                if r.at != at {
+                    r.at = at;
+                    r.repaint = true;
+                }
+            } else {
                 self.relayout_in(k, surface, [Some(width), None]);
                 let r = self.roots.entry(k).or_default();
                 r.at = at;
                 r.dirty = true;
+                r.laid_width = Some(width);
                 let size = r.layout.size;
                 if self.slot_size.get(&slot) != Some(&size) {
                     self.slot_size.insert(slot, size);
@@ -2939,7 +3204,13 @@ impl Core {
             let rect = self.hosted.map(|h| h.1).unwrap_or_default();
             let r = self.roots.entry(k).or_default();
             let size = [rect[2] / r.density, rect[3] / r.density];
-            if was_dirty || r.at != [rect[0], rect[1]] || r.layout.size != size {
+            if !was_dirty && r.layout.size == size {
+                // (moved alone, as the menu slides in: painted where it is now, its layout kept)
+                if r.at != [rect[0], rect[1]] {
+                    r.at = [rect[0], rect[1]];
+                    r.repaint = true;
+                }
+            } else {
                 self.relayout_in(k, surface, [Some(size[0]), Some(size[1])]);
                 let r = self.roots.entry(k).or_default();
                 r.at = [rect[0], rect[1]];
@@ -3063,11 +3334,13 @@ impl Core {
                 let now = SlotAt { rect, visible, scrollers, inert };
                 if self.slot_at.get(&sk) != Some(&now) {
                     self.again |= self.slot_at.insert(sk, now).is_none();
+                    // (painted again where it is now: `layout_root` lays it out again only when its slot's width
+                    //  changed)
                     for (f, s) in fillers {
                         if *s == sk
                             && let Some(fr) = self.roots.get_mut(f)
                         {
-                            fr.dirty = true;
+                            fr.repaint = true;
                         }
                     }
                 }
@@ -3750,33 +4023,11 @@ impl Core {
             }
             _ => None,
         };
+        let states = self.node_states(k.0);
         let Some(doc) = self.mods.get_mut(&k.0) else { return };
         let serial = doc.serial;
-        let hover = self.hover;
-        // (the focus's look is the keys' and the pad's, and a field's typed into: a click's is the pointer's)
-        let editing = self.editor.as_ref().map(|e| e.0);
-        let focus = self.focus.filter(|f| self.window_focus.is_some() && (self.ring || editing == Some(*f)));
-        let press = self.press.or_else(|| self.pause_confirm.map(|(key, _)| key));
-        let keys = if self.ring { state::KEYS } else { 0 };
         let widgets = &self.widgets;
-        let state = move |id: u32| {
-            let key = (serial, id);
-            let mut s = keys;
-            if hover == Some(key) {
-                s |= state::HOVER;
-            }
-            if focus == Some(key) {
-                s |= state::FOCUS;
-            }
-            if press == Some(key) {
-                s |= state::PRESS;
-            }
-            // (a Keybind waiting for its key is selected: its look says so)
-            if widgets.listening == Some(key) {
-                s |= state::SELECTED;
-            }
-            s
-        };
+        let state = move |id: u32| states.of(id);
         let pending = |id: u32| widgets.pending.get(&(serial, id)).copied();
         let tab = |id: u32, p: &crate::ops::NodeProps| widgets.tab_of((serial, id), p);
         let sizes = &self.slot_size;
@@ -4528,7 +4779,7 @@ impl Core {
             self.widgets.easing.remove(&sc);
             if (self.scroll_now(sc) - to).abs() > f32::EPSILON {
                 self.widgets.scroll.entry(sc).or_insert([0.0; 2])[1] = to;
-                self.dirty_root_of(sc);
+                self.repaint_root_of(sc);
                 self.again = true;
             }
         }
@@ -4551,7 +4802,7 @@ impl Core {
         }
         if let Some(was) = self.focus {
             self.post_if(was, want::BLUR, Ev::Blur, Payload::None);
-            self.dirty_root_of(was);
+            self.restyle_root_of(was);
         }
         self.focus = to;
         if self.entered.is_some() && to.and_then(|k| self.enter_row(k)) != self.entered {
@@ -4559,7 +4810,7 @@ impl Core {
         }
         if let Some(now) = to {
             self.post_if(now, want::FOCUS, Ev::Focus, Payload::None);
-            self.dirty_root_of(now);
+            self.restyle_root_of(now);
             // (its page's place: the row it is come back to; a page's Back is no row of it)
             let key = self.mods.get(&now.0).and_then(|d| d.nodes.get(&now.1)).and_then(|n| n.props.focus_key.clone());
             if let Some(key) = key.filter(|k| &**k != "@back")
@@ -4692,7 +4943,7 @@ impl Core {
             return;
         }
         self.widgets.easing.insert(k, m.reveal(to));
-        self.dirty_root_of(k);
+        self.repaint_root_of(k);
         self.follow_note(k, to);
     }
 
@@ -4718,7 +4969,7 @@ impl Core {
             m.fling(units)
         };
         self.widgets.easing.insert(k, m);
-        self.dirty_root_of(k);
+        self.repaint_root_of(k);
         self.follow_note(k, m.rest(self.scroll_now(k)).clamp(0.0, most));
     }
 
@@ -5013,7 +5264,7 @@ impl Core {
         if hover_tab != self.hover_tab {
             self.hover_tab = hover_tab;
             if !banner_hover && let Some(k) = hover {
-                self.dirty_root_of(k);
+                self.restyle_root_of(k);
             }
         }
         if HOVER_FOCUSES
@@ -5260,7 +5511,7 @@ impl Core {
         #[allow(clippy::cast_precision_loss)]
         let most = (n as f32 * POPUP_ROW - (r[3] - r[1]) / s).max(0.0);
         if p != self.last.pointer {
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
             // (the pointer over a row: the cursor there)
             if let Some(i) = row_at(pk.scroll * s)
                 && let Some(pp) = self.widgets.popup.as_mut()
@@ -5284,7 +5535,7 @@ impl Core {
                     pp.motion = pp.motion.fling(units);
                 }
             }
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
             took.1 = true;
         }
         // (its scrollbar, as a Scroll's: the thumb dragged 1:1, a press on the track bringing it there)
@@ -5312,7 +5563,7 @@ impl Core {
                     q.motion = crate::scroll::ScrollMotion::default();
                 }
                 self.widgets.drag = Some(Drag::PopupBar(p[1], from));
-                self.dirty_root_of(pk.key);
+                self.repaint_root_of(pk.key);
                 return (true, took.1, took.2);
             }
         }
@@ -5362,7 +5613,7 @@ impl Core {
                 pp.most = most;
                 pp.motion = pp.motion.reveal(to);
             }
-            self.dirty_root_of(pk.key);
+            self.repaint_root_of(pk.key);
         } else if nav & (navb::LEFT | navb::RIGHT) == 0 {
             self.close_popup();
             return false;
@@ -5509,7 +5760,7 @@ impl Core {
                     let travel = ((track[3] - track[1]) - (thumb[3] - thumb[1])).max(1.0);
                     let to = (from + (p[1] - grab) / travel * most).clamp(0.0, most.max(0.0));
                     self.widgets.scroll.entry(k).or_insert([0.0; 2])[1] = to;
-                    self.dirty_root_of(k);
+                    self.repaint_root_of(k);
                 }
             }
             Some(Drag::PopupBar(grab, from)) => {
@@ -5526,7 +5777,7 @@ impl Core {
                         if let Some(q) = self.widgets.popup.as_mut() {
                             q.scroll = (from + (p[1] - grab) / travel * most).clamp(0.0, most);
                         }
-                        self.dirty_root_of(pp.key);
+                        self.repaint_root_of(pp.key);
                     }
                 }
             }
@@ -5630,7 +5881,7 @@ impl Core {
                     };
                     self.widgets.easing.remove(&k);
                     self.widgets.scroll.entry(k).or_insert([0.0; 2])[1] = now;
-                    self.dirty_root_of(k);
+                    self.repaint_root_of(k);
                     self.widgets.drag = Some(Drag::Scroll(k, grab, now));
                 } else if let Some(h) = self.top_hit(w, p, &Hit::pointer_target) {
                     let k = (h.serial, h.id);

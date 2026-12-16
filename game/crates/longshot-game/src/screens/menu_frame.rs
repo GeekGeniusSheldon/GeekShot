@@ -26,6 +26,22 @@ pub const SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff01;
 pub const LINE_ID: &str = "engine:menu-starting";
 /// Its UI serial.
 pub const LINE_SERIAL: u32 = api::services::ui::SERIAL_BIT | 0x7fff_ff02;
+/// An image's width, height and RGBA bytes.
+type Pixels = (u32, u32, Arc<[u8]>);
+
+/// Logo `i`'s pixels, decoded once a run (the menu sends them again each time it opens, and the present that opens it
+/// is where they are sent: a PNG decoded there each time held that present up).
+fn logo_pixels(i: usize) -> Option<Pixels> {
+    static DECODED: [std::sync::OnceLock<Option<Pixels>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    DECODED
+        .get(i)?
+        .get_or_init(|| {
+            let img = content::assets::png::decode_rgba(LOGOS.get(i)?.2, 1024).ok()?;
+            Some((img.width, img.height, Arc::from(img.rgba)))
+        })
+        .clone()
+}
+
 /// The legacy mark and the Modern dark mark. Separate ids keep both valid across theme changes.
 const LOGOS: [(u32, &str, &[u8]); 2] = [
     (0x7fff_ff01, "longshot.png", include_bytes!("../../../../../assets/longshot.png")),
@@ -671,16 +687,9 @@ impl MenuFrame {
         let logo = usize::from(f.branded());
         if !self.logo_sent[logo] {
             self.logo_sent[logo] = true;
-            let (id, src, png) = LOGOS[logo];
-            if let Ok(img) = content::assets::png::decode_rgba(png, 1024) {
-                send(Msg::Image {
-                    mod_serial: SERIAL,
-                    src: Arc::from(src),
-                    id,
-                    width: img.width,
-                    height: img.height,
-                    rgba: Arc::from(img.rgba),
-                });
+            let (id, src, _) = LOGOS[logo];
+            if let Some((width, height, rgba)) = logo_pixels(logo) {
+                send(Msg::Image { mod_serial: SERIAL, src: Arc::from(src), id, width, height, rgba });
             }
         }
         // (its line, laid out by the window, the unit, compact and the language alone: not sent again for the rest)

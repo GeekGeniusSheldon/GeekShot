@@ -57,10 +57,15 @@
   // A flush renders until the mod's script has run SLICE_CPU_MS of CPU this frame (native frameCpuMs: what the frame's
   // 2 ms warning counts, every callback of the frame and the flush's reads included), looked at every SLICE_LOOK
   // renders: past it, a component still to render (made, or given new props) renders at the next flush, its host nodes
-  // as they were till then, so a page built whole, or a big tree drawn again, takes a few frames and the frame, its
-  // commit and the collector after the slice, stays under the warning. Each flush renders at least one fiber, so it
+  // as they were till then, so a page built whole, or a big tree drawn again, takes a few frames, the frame (with its
+  // commit, its effects and the collector after the slice) kept well under the warning. Each flush renders at least one fiber, so it
   // always gets there. (Where frameCpuMs is null, the wall clock's whole ms: SLICE_MS of it.)
   const SLICE_CPU_MS = 0.5, SLICE_LOOK = 2, SLICE_MS = 1;   // (a frame's script under 1 ms with its commit)
+  // While the player waits on what is rendered (just after the player's input reached the mod's UI, or a window
+  // opened), a slice is BURST_CPU_MS: over twice the work a frame, the commit and effects after it still under the
+  // 2 ms warning (1.5 ms reached it in the game). For BURST_MS after the last input or opening (30
+  // frames at 60 per second), or until nothing is left to render, whichever is first.
+  const BURST_CPU_MS = 1.2, BURST_MS = 500;
   const BY_CPU = typeof native.frameCpuMs() === "number";
   // (under mod test's fake game, a count of components instead (native sliceFibers, 0 in the game): the wall clock's
   //  2 ms is stretched by a busy PC, so a test's page took more frames there; a count is the same on every PC)
@@ -149,6 +154,8 @@
   let sliceEnd = 0;
   let sliceRenders = 0;   // (the components rendered in this slice: SLICE_FIBERS's count)
   let sliceLooked = 0, sliceSpent = false;   // (BY_CPU: the renders at the last look at the frame's CPU, and its answer)
+  let sliceCpuMs = SLICE_CPU_MS;   // (this flush's slice: SLICE_CPU_MS, or BURST_CPU_MS while the player waits)
+  let burstUntil = 0;   // (DateNow's time the bigger slice ends at; 0 none)
   const roots = new SetC();       // live mounts
   const pauseBodies = new MapC(); // one root per local page id, including mounts awaiting their first flush
   const mountDirty = new SetC();  // mounts whose surface state changes (open, close)
@@ -967,7 +974,7 @@
     if (sliceSpent || sliceRenders < sliceLooked + SLICE_LOOK)
       return sliceSpent;
     sliceLooked = sliceRenders;
-    sliceSpent = native.frameCpuMs() >= SLICE_CPU_MS;
+    sliceSpent = native.frameCpuMs() >= sliceCpuMs;
     return sliceSpent;
   }
 
@@ -1682,6 +1689,8 @@
       return;
     const want = r.surface === "window" ? r.open : true;
     if (want && !r.shown) {
+      if (r.surface === "window")
+        burstUntil = DateNow() + BURST_MS;   // (a window opened: what it still has to render, with the bigger slice)
       ops.push(["mount", r.id, r.surface, mountOpts(r, nodes.get(r.id))]);
       if (r.opts.for !== undefined)   // (the host's clock: it unmounts it then, playing its exit, and says "expire")
         ops.push(["lifetime", r.id, r.opts.for]);
@@ -2025,10 +2034,16 @@
   const HANDLER_OF = { press: "onPress", change: "onChange", submit: "onSubmit", focus: "onFocus", blur: "onBlur",
     close: "onClose", layout: "onLayout", move: "onMove", resize: "onResize", pointer: "onPointer", open: "onOpen",
     reset: "onReset", range: "onRange", help: "onHelp", reorder: "onReorder", grab: "onGrab" };
+  // (the host's events of its own, not of the player's input (a node laid out, a mount's time out, a List's rows in
+  //  view changed, which its data changing does as well as a scroll): what they change renders with the usual slice;
+  //  the rest (a press, a change, the focus moved, a tab chosen) with the bigger one)
+  const NOT_INPUT = new SetC(["layout", "expire", "range"]);
 
   /** The host's events of the last frame: [[nodeId, eventName, payload], ...], each to the handler it holds */
   function onEvents(list) {
     fromHost();
+    if (list.some((ev) => !NOT_INPUT.has(ev[1])))
+      burstUntil = DateNow() + BURST_MS;   // (the player's input: what it changes is rendered with the bigger slice)
     const failed = [];
     for (const ev of list) {
       const f = nodes.get(ev[0]);
@@ -2168,10 +2183,11 @@
       for (const f of deferred)
         dirty.add(f);
       deferred.clear();
-      sliceEnd = DateNow() + SLICE_MS;
+      sliceEnd = DateNow() + SLICE_MS;   // (the wall clock's, where frameCpuMs is null: no bigger slice then)
+      sliceCpuMs = burstUntil > DateNow() ? BURST_CPU_MS : SLICE_CPU_MS;
       sliceRenders = 0;
       sliceLooked = 0;
-      sliceSpent = BY_CPU && native.frameCpuMs() >= SLICE_CPU_MS;
+      sliceSpent = BY_CPU && native.frameCpuMs() >= sliceCpuMs;
       let renders = 0;
       for (let pass = 0; dirty.size; pass++) {
         if (renders && overSlice()) {   // (the rest at the next flush)
@@ -2265,6 +2281,8 @@
     }
     if (dirty.size || deferred.size || mountDirty.size || resync)
       request();
+    else
+      burstUntil = 0;   // (nothing left to render, the effects' state too: the next input or opening starts it again)
     if (errors.length) {
       const e = errors[0];
       errors = [];

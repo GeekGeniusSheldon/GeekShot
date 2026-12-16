@@ -2,7 +2,9 @@
 //!
 //! The presenting thread calls [`UiThread::present`] each present: it hands over that present's input and the
 //! target's size and wakes the thread, and takes the newest frame the thread finished (so the UI is at most one
-//! present behind its input, and the present never waits for a layout). With nothing changed the thread finishes no
+//! present behind its input). While the UI has the input or moves, and its ticks are quick, the present waits a little
+//! for the tick of its own input (at most a tick's time and a half, never over 1 ms: [`wait_for`]), so what the player
+//! did shows at that present, not the next; otherwise it never waits. With nothing changed the thread finishes no
 //! new frame and the present gets the last one again, marked `same`: an idle tree costs a wake-up and a compare.
 //! The main thread's batches come by [`UiThread::send`]; the events go back by [`UiThread::take_events`].
 
@@ -31,6 +33,51 @@ struct Shared {
     pause_epoch: u64,
     stop: bool,
     dropped: u64,
+    /// The thread is ticking a present it took (its frame not handed in yet).
+    busy: bool,
+    /// The last ticks' time, ns, smoothed: how long a present may wait for its own tick ([`wait_for`]); `act_ns` the
+    /// same of the ticks of an input the player acted in.
+    tick_ns: u64,
+    act_ns: u64,
+    /// Each tick's time since they were last taken, µs ([`UiThread::take_cost`]), the newest [`TICKS_KEPT`]: the
+    /// ticks whose output has the UI in use (focus, the pointer over a window, something moving) alone.
+    ticks_us: std::collections::VecDeque<u32>,
+}
+
+/// Ticks' times kept until taken.
+const TICKS_KEPT: usize = 4096;
+
+/// The most a present waits for the tick of its own input, ns.
+const WAIT_MOST_NS: u64 = 1_000_000;
+
+/// How long a present waits for the UI thread to tick its own input, so the frame it draws answers it (a scroll's step,
+/// a hover, a key's move shown at the present that asked for them, not one late): while the UI is in use ([`in_use`]),
+/// twice as long as such ticks take (`act_ns` when the player acted in this input, `tick_ns` otherwise: an animation's
+/// step) and 0.1 ms, at most [`WAIT_MOST_NS`]; not while such ticks take longer than that (the present goes on with the
+/// last frame), nor for a HUD alone.
+fn wait_for(in_use: bool, tick_ns: u64) -> Option<std::time::Duration> {
+    let wait = tick_ns.saturating_mul(2) + 100_000;
+    (in_use && tick_ns > 0 && tick_ns <= WAIT_MOST_NS).then(|| std::time::Duration::from_nanos(wait.min(WAIT_MOST_NS)))
+}
+
+/// A tick's time folded into a smoothed one: an eighth of the way, a slow tick counted as at most twice the most a
+/// present waits (one slow tick does not stop the waits after it).
+fn smooth(was: u64, spent: u64) -> u64 {
+    if was == 0 { spent } else { (was * 7 + spent.min(2 * WAIT_MOST_NS)) / 8 }
+}
+
+/// Whether an output has the UI in use: its focus, or the pointer over a window (a HUD's animation alone is not).
+fn live(out_flags: u32) -> bool {
+    use crate::input::out;
+    out_flags & (out::FOCUS | out::POINTER_OVER) != 0
+}
+
+/// Whether a present has the UI in use, the last output's ([`live`]) or its own input's: the game's controls routed to
+/// the hosted pause page. The presents a wait may be for, the ticks timed, and the presents the game's cost log counts
+/// ([`Handed::in_use`], [`UiThread::take_cost`]). Judged by the last finished output, the pointer's first move onto a
+/// window from outside it is not one: that output had it over none.
+fn in_use(out_flags: u32, input: &Input) -> bool {
+    live(out_flags) || input.has_pause_navigation()
 }
 
 /// The UI thread's handle.
@@ -39,6 +86,71 @@ pub struct UiThread {
     join: Option<JoinHandle<()>>,
     /// The frame the presenting thread holds (the renderer's until the next present).
     held: Option<Frame>,
+    /// The presents with the UI in use since [`Self::take_cost`]: [`Waits`].
+    waits: Waits,
+    /// The last present's pointer (whether the player acted: [`Input::acts`]).
+    pointer: [f32; 2],
+}
+
+/// A present handed over ([`UiThread::hand`]), its tick not waited for yet.
+pub struct Handed {
+    shared: Arc<(Mutex<Shared>, Condvar)>,
+    wait: Option<std::time::Duration>,
+    taken: Option<u64>,
+    /// Whether its tick came in time, once waited for.
+    met: Option<bool>,
+    /// Whether it had the UI in use ([`in_use`]).
+    pub in_use: bool,
+}
+
+impl std::fmt::Debug for Handed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Handed").field("wait", &self.wait).field("met", &self.met).finish_non_exhaustive()
+    }
+}
+
+impl Handed {
+    /// This present's own tick waited for, when it comes soon enough ([`wait_for`]): its frame drawn now. Where a
+    /// condition variable's timed wait sleeps to the system's timer (Windows: whole milliseconds, 15.6 ms unless raised),
+    /// the wait yields to the deadline instead, so a tick slower than foreseen costs the present the wait alone.
+    pub fn wait(&mut self) {
+        let Some(most) = self.wait else { return };
+        let (mx, cv) = &*self.shared;
+        let until = std::time::Instant::now() + most;
+        let mut g = lock(mx);
+        let mut met = true;
+        while !g.stop && (g.busy || !g.input.is_empty()) {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                met = false;
+                break;
+            }
+            if cfg!(windows) {
+                drop(g);
+                std::thread::yield_now();
+                g = lock(mx);
+            } else {
+                g = cv.wait_timeout(g, left).unwrap_or_else(PoisonError::into_inner).0;
+            }
+        }
+        // (the lock taken back only once the thread let it go: a tick done before the deadline but published after it,
+        //  or a lock held past it, ran out all the same; the frame taken is still the newest)
+        if std::time::Instant::now() > until {
+            met = false;
+        }
+        self.met = Some(met);
+    }
+}
+
+/// How the presents with the UI in use went ([`UiThread::take_cost`]).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Waits {
+    /// Not waited for: the last ticks were too slow ([`wait_for`]).
+    pub slow: u32,
+    /// Waited for, and the tick came.
+    pub met: u32,
+    /// Waited for, and the wait ran out first.
+    pub ran_out: u32,
 }
 
 impl std::fmt::Debug for UiThread {
@@ -52,7 +164,7 @@ fn lock(m: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
 }
 
 impl UiThread {
-    /// The thread started, with an empty UI. `prepare` runs on it first (the host's below-normal priority).
+    /// The thread started, with an empty UI. `prepare` runs on it first (the game's: nothing, at its own priority).
     pub fn spawn(prepare: impl FnOnce() + Send + 'static) -> std::io::Result<Self> {
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
         let s2 = Arc::clone(&shared);
@@ -60,14 +172,14 @@ impl UiThread {
             prepare();
             run(&s2);
         })?;
-        Ok(Self { shared, join: Some(join), held: None })
+        Ok(Self { shared, join: Some(join), held: None, waits: Waits::default(), pointer: [0.0; 2] })
     }
 
     /// A message of the main thread's, applied at the thread's next tick.
     pub fn send(&self, m: Msg) {
         let (mx, cv) = &*self.shared;
         lock(mx).msgs.push(m);
-        cv.notify_one();
+        cv.notify_all();
     }
 
     /// One present: its input handed over, and the newest frame (the last one again, `same`, when none is new;
@@ -84,11 +196,44 @@ impl UiThread {
     /// frame) handed over with its input at once, so the thread never applies them with an older present's input (the
     /// menu's frame gone while its page is still hosted: the page drawn alone, without its card and banner).
     pub fn present_with(&mut self, msgs: Vec<Msg>, input: Input, width: u32, height: u32) -> (Option<&Frame>, Output) {
+        let mut h = self.hand(msgs, input, width, height);
+        h.wait();
+        self.take(h)
+    }
+
+    /// [`Self::present_with`] in three steps, so a host that keeps the thread behind a lock of its own lets go of it
+    /// while the present waits for its tick ([`Handed::wait`]): its input and messages handed over.
+    pub fn hand(&mut self, msgs: Vec<Msg>, input: Input, width: u32, height: u32) -> Handed {
         let taken = input.taken;
         let (mx, cv) = &*self.shared;
-        let (fresh, out) = {
+        let (wait, live) = {
             let mut g = lock(mx);
+            let acted = input.acts(self.pointer);
+            self.pointer = input.pointer;
+            let live = in_use(g.out.flags, &input);
             hand_in(&mut g, msgs, input, width, height);
+            if let Some(p) = g.input.back_mut() {
+                p.in_use |= live;
+            }
+            (wait_for(live, if acted { g.act_ns } else { g.tick_ns }), live)
+        };
+        if live && wait.is_none() {
+            self.waits.slow += 1;
+        }
+        cv.notify_all();
+        Handed { shared: Arc::clone(&self.shared), wait, taken, met: None, in_use: live }
+    }
+
+    /// The newest frame and output, after [`Self::hand`] and [`Handed::wait`] (see [`Self::present`]).
+    pub fn take(&mut self, h: Handed) -> (Option<&Frame>, Output) {
+        match h.met {
+            Some(true) => self.waits.met += 1,
+            Some(false) => self.waits.ran_out += 1,
+            None => {}
+        }
+        let (fresh, out) = {
+            let (mx, _) = &*self.shared;
+            let mut g = lock(mx);
             let mut out = g.out.clone();
             out.pause_actions = std::mem::take(&mut g.out.pause_actions);
             out.pause_navigation = g.out.pause_navigation.take();
@@ -97,9 +242,15 @@ impl UiThread {
             out.map_cursor = g.out.map_cursor.take(); // (the map cursor fed once)
             (g.done.take(), out)
         };
-        cv.notify_one();
-        hand_over(&mut self.held, fresh, taken);
+        hand_over(&mut self.held, fresh, h.taken);
         (self.held.as_ref(), out)
+    }
+
+    /// Since the last call: each tick's time with the UI in use, µs (the newest few thousand), and how the presents
+    /// with it in use waited for their ticks: what a host says of the UI's cost.
+    pub fn take_cost(&mut self) -> (Vec<u32>, Waits) {
+        let (mx, _) = &*self.shared;
+        (std::mem::take(&mut lock(mx).ticks_us).into(), std::mem::take(&mut self.waits))
     }
 
     /// The events posted since the last call, and how many were dropped in all.
@@ -115,7 +266,7 @@ impl Drop for UiThread {
         {
             let (mx, cv) = &*self.shared;
             lock(mx).stop = true;
-            cv.notify_one();
+            cv.notify_all();
         }
         if let Some(j) = self.join.take() {
             let _ = j.join();
@@ -129,6 +280,12 @@ struct Present {
     width: u32,
     height: u32,
     msgs: Vec<Msg>,
+    /// Whether the present had the UI in use ([`in_use`], judged as it was handed over): its tick's time is counted
+    /// then, so the cost log's presents, waits and ticks are the same presents. A tick is timed when any present it
+    /// absorbed was in use (two presents the worker fell behind on are one tick), and the log counts the ticks finished
+    /// and the presents apart: a tick that ends after the log took its samples is in the next one, so the two counts
+    /// can differ by a few.
+    in_use: bool,
 }
 
 // Keep layout notifications and independent windows' events when a visit ends or playback starts.
@@ -166,7 +323,7 @@ fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32
     let visit = input.pause_visit();
     let retiring = g.pause_visit.is_some() && visit != g.pause_visit;
     g.pause_visit = visit;
-    let mut p = Present { input, width, height, msgs };
+    let mut p = Present { input, width, height, msgs, in_use: false };
     // (wheels at two points are two ticks, each with its own present's messages: each scrolls what it turned over; so
     // are presents whose controls' changes one trail cannot keep, and distinct pause commands and releases with
     // their own visit)
@@ -174,6 +331,7 @@ fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32
         && let Some(earlier) = g.input.pop_back()
     {
         p.input.absorb(earlier.input);
+        p.in_use = earlier.in_use;
         let mut all = earlier.msgs;
         all.append(&mut p.msgs);
         p.msgs = all;
@@ -201,16 +359,20 @@ fn hand_in(g: &mut Shared, msgs: Vec<Msg>, input: Input, width: u32, height: u32
 
 /// What the thread ticks next: the main thread's messages so far, then the oldest present's own and its input, taken
 /// together (a present's messages never go with another present's input).
-fn take_work(g: &mut Shared) -> (Vec<Msg>, Option<(Input, u32, u32)>) {
+/// A present's work for a tick: its input, the target's width and height, and whether it had the UI in use.
+type Work = (Input, u32, u32, bool);
+
+fn take_work(g: &mut Shared) -> (Vec<Msg>, Option<Work>) {
     let mut msgs = std::mem::take(&mut g.msgs);
     let Some(p) = g.input.pop_front() else { return (msgs, None) };
     msgs.extend(p.msgs);
-    (msgs, Some((p.input, p.width, p.height)))
+    (msgs, Some((p.input, p.width, p.height, p.in_use)))
 }
 
 fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
     let mut core = Core::new();
     let (mx, cv) = &**shared;
+    let mut pointer = [0.0; 2]; // (the last tick's: whether the player acted, Input::acts)
     loop {
         let ((msgs, input), epoch) = {
             let mut g = lock(mx);
@@ -220,13 +382,19 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
             if g.stop {
                 return;
             }
-            (take_work(&mut g), g.pause_epoch)
+            let work = take_work(&mut g);
+            g.busy = work.1.is_some();
+            (work, g.pause_epoch)
         };
+        // (all a present waits for, timed: its messages applied, the tick, and its frame published)
+        let t0 = std::time::Instant::now();
         for m in msgs {
             core.apply(m);
         }
-        let Some((input, w, h)) = input else { continue };
+        let Some((input, w, h, in_use)) = input else { continue };
         let focus = core.pause_focus();
+        let acted = input.acts(pointer);
+        pointer = input.pointer;
         let frame = core.tick(&input, w, h);
         let mut events = core.take_events();
         let mut out = core.output();
@@ -257,8 +425,21 @@ fn run(shared: &Arc<(Mutex<Shared>, Condvar)>) {
             (a, b) => b.or(a),
         };
         g.out = out;
+        let spent = u64::try_from(t0.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        g.tick_ns = smooth(g.tick_ns, spent);
+        if acted {
+            g.act_ns = smooth(g.act_ns, spent);
+        }
+        if in_use {
+            if g.ticks_us.len() >= TICKS_KEPT {
+                g.ticks_us.pop_front();
+            }
+            g.ticks_us.push_back(u32::try_from(spent / 1000).unwrap_or(u32::MAX));
+        }
+        g.busy = false;
         let superseded = epoch != g.pause_epoch;
         drop(g);
+        cv.notify_all();
         // A discarded Down may already have moved a selection on a retained
         // page. Restore it before another visit or playback can confirm it.
         if superseded && let Some(before) = focus {
@@ -359,6 +540,28 @@ fn merge(old: Frame, mut new: Frame, whole: &dyn Fn(u32) -> Option<Vec<u8>>) -> 
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+
+    /// A present waits for its own tick only while the UI has the input or is pointed at, and only when such ticks are
+    /// quick; at most 1 ms.
+    #[test]
+    fn a_present_waits_for_its_tick_only_while_the_ui_is_used_and_ticks_are_quick() {
+        use crate::input::out;
+        assert_eq!(super::wait_for(false, 100_000), None, "a HUD alone: never");
+        assert_eq!(super::wait_for(true, 0), None, "no tick timed yet");
+        let w = super::wait_for(true, 200_000).expect("a quick tick: waited for");
+        assert!(w.as_nanos() >= 300_000 && w.as_nanos() <= 1_000_000, "{w:?}");
+        let idle = crate::input::Input::default();
+        assert!(!super::in_use(out::ANIMATING, &idle), "a HUD moving alone: not waited for");
+        assert!(super::in_use(out::POINTER_OVER, &idle) && super::in_use(out::FOCUS, &idle));
+        let host = crate::core::Host { pause_nav: Some(crate::input::nav::DOWN), ..Default::default() };
+        let routed = crate::input::Input { host: Some(host), ..Default::default() };
+        assert!(super::in_use(out::PASS_INPUT, &routed), "the game's Down routed to its hosted pause page: in use");
+        assert!(!super::in_use(out::PASS_INPUT, &idle), "a window passing input on, nothing routed: not");
+        assert_eq!(super::wait_for(true, 900_000), Some(std::time::Duration::from_millis(1)), "at most 1 ms");
+        assert_eq!(super::wait_for(true, 1_200_000), None, "ticks slower than that: not waited for");
+        assert_eq!(super::smooth(0, 300_000), 300_000, "the first tick as it is");
+        assert!(super::smooth(100_000, 50_000_000) < 700_000, "one slow tick does not stop the waits after it");
+    }
 
     use super::{Shared, carry, hand_in, hand_over, merge, take_work};
     use crate::draw::{Frame, ImageInfo, PageInfo};
@@ -673,7 +876,7 @@ mod tests {
         assert_eq!(pending.pressed, 1);
         assert!(pending.pause_playback());
         assert_eq!(pending.host.unwrap().pause_nav, Some(0));
-        let (input, _, _) = take_work(&mut shared).1.unwrap();
+        let (input, ..) = take_work(&mut shared).1.unwrap();
         assert_eq!(input.pressed, 0);
         assert_eq!(input.host.unwrap().pause_nav, Some(nav::DOWN));
         assert!(shared.out.pause_actions.is_empty());
@@ -745,7 +948,7 @@ mod tests {
         let mut shared = Shared::default();
         hand_in(&mut shared, vec![], Input { text: "a".into(), ..frame }, 1920, 1080);
         hand_in(&mut shared, vec![], Input { text: "b".into(), ..Input::default() }, 1920, 1080);
-        while let Some((input, w, h)) = take_work(&mut shared).1 {
+        while let Some((input, w, h, _)) = take_work(&mut shared).1 {
             let _ = core.tick(&input, w, h);
         }
         let events = core.take_events();
@@ -788,7 +991,7 @@ mod tests {
         for buttons in [nav::DOWN, 0, nav::DOWN, nav::CONFIRM] {
             hand_in(&mut shared, vec![], frame(buttons), 1920, 1080);
         }
-        while let Some((input, w, h)) = take_work(&mut shared).1 {
+        while let Some((input, w, h, _)) = take_work(&mut shared).1 {
             let _ = core.tick(&input, w, h);
         }
         let pressed: Vec<_> =
@@ -813,9 +1016,9 @@ mod tests {
         hand_in(&mut g, Vec::new(), wheel([500.0, 10.0], 2), 1920, 1080);
         assert_eq!(g.input.len(), 2, "two points: two ticks");
         let (_, first) = take_work(&mut g);
-        assert_eq!(first.map(|(i, _, _)| (i.wheel_point(), i.serial)), Some(([10.0, 10.0], 1)));
+        assert_eq!(first.map(|(i, ..)| (i.wheel_point(), i.serial)), Some(([10.0, 10.0], 1)));
         let (_, second) = take_work(&mut g);
-        assert_eq!(second.map(|(i, _, _)| (i.wheel_point(), i.serial)), Some(([500.0, 10.0], 2)));
+        assert_eq!(second.map(|(i, ..)| (i.wheel_point(), i.serial)), Some(([500.0, 10.0], 2)));
         // (a wheel, then a move elsewhere: one tick, the wheel where it turned, the pointer the newest)
         hand_in(&mut g, Vec::new(), wheel([10.0, 10.0], 3), 1920, 1080);
         hand_in(&mut g, Vec::new(), Input { pointer: [800.0, 600.0], serial: 4, ..Input::default() }, 1920, 1080);
@@ -847,7 +1050,7 @@ mod tests {
             hand_in(&mut g, Vec::new(), Input { pad, ..Input::default() }, 1920, 1080);
         }
         let mut seen = Vec::new();
-        while let (_, Some((i, _, _))) = take_work(&mut g) {
+        while let (_, Some((i, ..))) = take_work(&mut g) {
             seen.extend(i.pad_trail.iter().chain([i.pad]));
         }
         seen.dedup();

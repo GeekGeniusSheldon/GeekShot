@@ -566,12 +566,15 @@ function Tracker({ small }: { small: boolean }) {
 
 ## A big tree over a few frames
 
-The reconciler renders until the mod's script has run 0.5 ms of CPU in the frame (every callback of the frame counted, as
-the 2 ms warning counts them). A component still to render past that (one made, or one given new
-props) renders at the next frame, what it showed staying till then: a page of a few hundred nodes built whole, or a
-big tree drawn again, takes a few frames, and the frame stays under the 2 ms warning (the batch is committed after
-the render). Each frame renders at least one component, so it always gets there. Components render in the order they
-appear; a page that must appear whole is the kit's `Pages`. Under `mod test`'s fake game a frame renders 24
+The reconciler stops rendering for the frame once the mod's script has run 0.5 ms of CPU in it (every callback of the
+frame counted, as the 2 ms warning counts them), looking every two components. A component still to render past that
+(one made, or one given new props) renders at the next frame, what it showed staying till then: a page of a few hundred
+nodes built whole, or a big tree drawn again, takes a few frames. The threshold is where rendering stops, not the
+frame's whole cost: the components rendered before the look, the batch committed and the effects run after it, and
+the collector, come on top. While the player waits on it, the threshold is 1.2 ms: for half a second (30 frames at 60
+per second) after the player's input reached the mod's UI (a tab chosen, a button pressed, the focus moved) or a window
+opened, or until nothing is left to render; a List's rows in view changing, by a scroll or by its data, keeps 0.5 ms.
+Each frame renders at least one component, so it always gets there. Components render in the order they appear; a page that must appear whole is the kit's `Pages`. Under `mod test`'s fake game a frame renders 24
 components at most instead, the same on every PC: a test waits for a page drawn whole until `game.ui.pending` is false
 (testing.md), not a count of frames.
 

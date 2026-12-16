@@ -666,7 +666,20 @@ impl Input {
         self.pause_visit() == earlier.pause_visit() && self.pause_playback() == earlier.pause_playback()
     }
 
-    fn has_pause_navigation(&self) -> bool {
+    /// Whether the player acted in this input (a key, a button, the wheel, the pointer moved from `pointer_was`): what
+    /// it changes is what the player waits to see ([`crate::thread`]'s wait for its tick).
+    pub(crate) fn acts(&self, pointer_was: [f32; 2]) -> bool {
+        self.pressed != 0
+            || self.released != 0
+            || self.has_keys()
+            || self.has_pause_navigation()
+            || self.wheel != [0.0, 0.0]
+            || self.pointer != pointer_was
+    }
+
+    /// The game's own controls routed to the hosted pause page (its tab turns, a Down, Back): the player is in its
+    /// menu, though the UI reports `PASS_INPUT` rather than its focus then.
+    pub(crate) fn has_pause_navigation(&self) -> bool {
         self.host.as_ref().is_some_and(|host| {
             host.pause_cancel || host.pause_nav.unwrap_or(0) != 0 || !host.pause_shortcuts.is_empty()
         })

@@ -669,6 +669,12 @@ fn fillers_autofocus(filler: &str, takes: bool) {
     u.tick(&Input { nav: navb::UP, ..Input::default() });
     send(&mut u, json!([["set", 6, {"label": "again"}]]));
     assert_eq!(u.core.focused().1, Some((1, 2)), "still asking, not newly: the focus stays");
+    // (hidden and shown again, its layout kept meanwhile: back, its control asks anew and takes the focus, as when the
+    //  filler first came)
+    send(&mut u, json!([["unmount", 5]]));
+    assert_eq!(u.core.focused().1, Some((1, 2)));
+    send(&mut u, json!([["mount", 5, "slot", {"hash": hash}]]));
+    assert_eq!(u.core.focused().1, Some((2, 6)), "shown again: its control's ask is new again");
 }
 
 /// A slot's epoch moved on (its host chose it again: a tab chosen again) tells each root filling it, onOpen at its root.
@@ -2309,11 +2315,13 @@ fn a_scrollbars_thumb_drags_its_scroll_one_to_one() {
     let travel = (track[3] - track[1]) - (thumb[3] - thumb[1]);
     let at = [(thumb[0] + thumb[2]) * 0.5, thumb[1] + 5.0];
     move_to(&mut u, at, button::LEFT);
+    let layouts = u.core.work.layouts;
     for dy in [10.0, 50.0, 120.0] {
         move_to(&mut u, [at[0] + 300.0, at[1] + dy], 0);
         let (now, _) = u.core.scroll_of((1, 2));
         assert!((now - dy / travel * most).abs() < 0.5, "{dy}: {now}");
     }
+    assert_eq!(u.core.work.layouts, layouts, "the thumb dragged: the page painted again, not laid out");
     move_to(&mut u, [at[0], at[1] + 5000.0], 0);
     assert!((u.core.scroll_of((1, 2)).0 - most).abs() < 0.5, "at its end at most");
 }
@@ -9433,4 +9441,245 @@ fn releasing_a_pause_body_press_over_a_floating_window_cancels_the_click() {
     assert!(!u.core.take_events().iter().any(|e| e.kind == Ev::Press));
     click(&mut u, &frame, exposed);
     assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press));
+}
+
+/// A window of a Scroll of `rows` rows, 60 high each, each a Pressable whose hover changes its colour alone (style 1)
+/// or its height too (`grow`), with a Text in it.
+fn rows_window(rows: u32, grow: bool) -> Ui {
+    let hover =
+        if grow { json!({"background": "#ff0000", "size": {"height": 80}}) } else { json!({"background": "#ff0000"}) };
+    rows_window_hovered(rows, hover)
+}
+
+/// [`rows_window`] with its rows' hover style `hover`; focused, a row's text is green.
+fn rows_window_hovered(rows: u32, hover: Value) -> Ui {
+    let mut u = Ui::new();
+    let mut b = vec![
+        json!(["create", 1, "Window", {"title": "W"}]),
+        json!(["style", 1, {"size": {"height": 60}, "flexShrink": 0, "background": "#202020", "hover": hover,
+            "focus": {"color": "#00ff00"}}]),
+        json!(["style", 2, {"size": {"height": 300}}]),
+        json!(["create", 2, "Scroll", {"style": 2}]),
+        json!(["insert", 1, 2, 0]),
+    ];
+    for i in 0..rows {
+        b.push(json!(["create", 10 + 2 * i, "Pressable", {"onPress": true, "style": 1}]));
+        b.push(json!(["create", 11 + 2 * i, "Text", null]));
+        b.push(json!(["text", 11 + 2 * i, format!("Row {i}")]));
+        b.push(json!(["insert", 10 + 2 * i, 11 + 2 * i, 0]));
+        b.push(json!(["insert", 2, 10 + 2 * i, 0]));
+    }
+    b.push(json!(["mount", 1, "window", {"focus": true}]));
+    u.commit(Value::Array(b));
+    u.tick(&Input::default());
+    u.tick(&Input::default());
+    u
+}
+
+/// The wheel's scroll, its glide and a dragged thumb move what is painted, never the layout: no root is laid out again.
+#[test]
+fn a_scroll_paints_again_and_lays_nothing_out() {
+    let mut u = rows_window(30, false);
+    let over = middle(u.core.hit((1, 2)).unwrap().rect);
+    let layouts = u.core.work.layouts;
+    let paints = u.core.work.paints;
+    let at = |wheel: f32| Input {
+        pointer: over,
+        wheel: [0.0, wheel],
+        flags: flag::POINTER_IN,
+        dt: 1.0 / 60.0,
+        ..Input::default()
+    };
+    for i in 0..40 {
+        u.tick(&at(if i % 4 == 0 { -1.0 } else { 0.0 }));
+    }
+    assert!(u.core.scroll_of((1, 2)).1 > 100.0, "it scrolled: {:?}", u.core.scroll_of((1, 2)));
+    assert!(u.core.work.paints > paints + 10, "painted as it moved");
+    assert_eq!(u.core.work.layouts, layouts, "nothing laid out again");
+    // (the rows it scrolled to are hit where they are drawn now)
+    let row = (10..70).step_by(2).find(|r| u.core.hit((1, *r)).is_some_and(|h| h.visible[3] > h.visible[1] + 30.0));
+    let row = row.expect("a row in view");
+    assert!(row > 14, "a row from further down is in view: {row}");
+}
+
+/// The pointer moved over rows whose hover changes their colour alone restyles them in place, laid out no more; a
+/// hover that changes a row's height lays it out again.
+#[test]
+fn a_hover_that_changes_no_size_lays_nothing_out_and_one_that_does_lays_out() {
+    for grow in [false, true] {
+        let mut u = rows_window(6, grow);
+        let layouts = u.core.work.layouts;
+        let restyles = u.core.work.restyles;
+        let first = middle(u.core.hit((1, 10)).unwrap().rect);
+        let f = u.tick(&Input { pointer: first, flags: flag::POINTER_IN, dt: 1.0 / 60.0, ..Input::default() });
+        assert_eq!(u.core.hovered(), Some((1, 10)));
+        let red = crate::style::parse_color("#ff0000").ok().map(|c| match c {
+            crate::style::Color::Rgba(c) => c,
+            crate::style::Color::Token(_) => unreachable!(),
+        });
+        let drawn = f.expect("a frame").list.quads.iter().any(|q| Some(q.color) == red);
+        assert!(drawn, "the hovered row drawn in its hover colour (grow {grow})");
+        if grow {
+            assert!(u.core.work.layouts > layouts, "its size changed: laid out again");
+            assert_eq!(u.core.layout_of(1, 10).unwrap()[3], 80.0);
+        } else {
+            assert_eq!(u.core.work.layouts, layouts, "colour alone: nothing laid out");
+            assert_eq!(u.core.work.restyles, restyles + 1, "restyled in place");
+            assert_eq!(u.core.layout_of(1, 10).unwrap()[3], 60.0);
+        }
+        // (and back: the row its plain colour again)
+        let away = Input { pointer: [5.0, 5.0], flags: flag::POINTER_IN, dt: 1.0 / 60.0, ..Input::default() };
+        let f = u.tick(&away).expect("a frame");
+        assert!(!f.list.quads.iter().any(|q| Some(q.color) == red), "the hover's colour gone (grow {grow})");
+    }
+}
+
+/// The keys' Down moves the focus through the rows, the focus look in place and the scroll eased to it: whatever the
+/// focus's style, no root is laid out again when it changes no size; rows out of the view draw nothing, and are still
+/// reached.
+#[test]
+fn the_focus_moving_down_a_long_list_lays_nothing_out_and_reaches_rows_drawn_out_of_view() {
+    let mut u = rows_window(30, false);
+    let layouts = u.core.work.layouts;
+    assert_eq!(u.core.focused().1, Some((1, 10)));
+    let drawn = u.core.roots.get(&(1, 1)).unwrap().painted.list.quads.len();
+    assert!(drawn > 4 && drawn < 30 * 2, "the rows out of the view draw nothing: {drawn} quads");
+    for i in 1..20 {
+        u.tick(&Input { nav: navb::DOWN, dt: 1.0 / 60.0, ..Input::default() });
+        u.tick(&Input { dt: 1.0, ..Input::default() });
+        assert_eq!(u.core.focused().1, Some((1, 10 + 2 * i)), "Down reaches row {i}");
+        let v = u.core.hit((1, 10 + 2 * i)).unwrap().visible;
+        assert!(v[3] > v[1], "row {i} scrolled into the view");
+    }
+    assert_eq!(u.core.work.layouts, layouts, "nothing laid out again");
+    let green = crate::style::parse_color("#00ff00").ok().map(|c| match c {
+        crate::style::Color::Rgba(c) => c,
+        crate::style::Color::Token(_) => unreachable!(),
+    });
+    let painted = &u.core.roots.get(&(1, 1)).unwrap().painted.list.quads;
+    let glyphs = painted.iter().filter(|q| Some(q.color) == green).count();
+    assert!((1..="Row 19".len()).contains(&glyphs), "the focused row's text alone in its focus look: {glyphs} glyphs");
+}
+
+/// A hover whose style changes a size its texts inherit (the font's), not its own box's: laid out again, its text taller.
+#[test]
+fn a_hover_that_changes_an_inherited_text_size_lays_out() {
+    let mut u = rows_window_hovered(4, json!({"fontSize": 40}));
+    let layouts = u.core.work.layouts;
+    let tall = u.core.layout_of(1, 11).unwrap(); // ([x, y, width, height])
+    let first = middle(u.core.hit((1, 10)).unwrap().rect);
+    u.tick(&Input { pointer: first, flags: flag::POINTER_IN, dt: 1.0 / 60.0, ..Input::default() });
+    assert_eq!(u.core.hovered(), Some((1, 10)));
+    assert!(u.core.work.layouts > layouts, "laid out again");
+    let now = u.core.layout_of(1, 11).unwrap();
+    assert!(now[2] > tall[2] + 20.0, "its text laid out at the hover's size, wider: {tall:?} {now:?}");
+}
+
+/// The hosted page moved, its size the same (the menu sliding in): painted where it is now, not laid out again.
+#[test]
+fn the_hosted_page_moved_alone_is_painted_where_it_is_not_laid_out() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Box", null], ["create", 2, "Pressable", {"onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let menu = |x: f32| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED,
+        host: Some(Host {
+            rect: [x, 100.0, x + 800.0, 700.0],
+            mod_id: "test".into(),
+            surface: 1,
+            density: 1.0,
+            ..Host::default()
+        }),
+        ..Input::default()
+    };
+    u.tick(&menu(100.0));
+    u.tick(&menu(100.0));
+    let layouts = u.core.work.layouts;
+    for x in [110.0, 120.0, 130.0] {
+        u.tick(&menu(x));
+        assert_eq!(u.core.layout_of(1, 1).map(|r| r[0]), Some(x), "where it is now");
+    }
+    assert_eq!(u.core.work.layouts, layouts, "moved alone: not laid out");
+}
+
+/// A window closed and opened again is laid out from what it kept: its taffy tree, whose nodes' styles are not set
+/// again, so a big window reopens in far less work than it first opened in; it looks the same, and a text changed while
+/// it was closed is laid out as it opens.
+#[test]
+fn a_window_reopened_is_laid_out_from_what_it_kept_and_looks_the_same() {
+    let mut u = rows_window(40, false);
+    let rect = u.core.layout_of(1, 30).unwrap();
+    let text = u.core.layout_of(1, 11).unwrap();
+    let set = u.core.roots.get(&(1, 1)).unwrap().tree.styles_set;
+    u.commit(json!([["unmount", 1]]));
+    for _ in 0..30 {
+        u.tick(&Input { dt: 1.0 / 60.0, ..Input::default() });
+    }
+    assert!(u.core.layout_of(1, 30).is_none(), "closed: not shown");
+    assert!(u.core.parked.contains_key(&(1, 1)), "its layout kept");
+    u.commit(json!([["text", 11, "Row 0, renamed while closed"], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    assert!(!u.core.parked.contains_key(&(1, 1)), "shown again");
+    let again = u.core.roots.get(&(1, 1)).unwrap().tree.styles_set;
+    assert!(again - set < 4, "its taffy tree kept: {} styles set again for 80 nodes", again - set);
+    assert_eq!(u.core.layout_of(1, 30).unwrap(), rect, "where it was");
+    let renamed = u.core.layout_of(1, 11).unwrap();
+    assert!(renamed[2] > text[2] + 20.0, "the text changed while closed laid out: {text:?} {renamed:?}");
+    // (a node removed lets go of its parked root, as does its mod gone or a reset)
+    u.commit(json!([["unmount", 1]]));
+    u.tick(&Input::default());
+    assert!(u.core.parked.contains_key(&(1, 1)));
+    u.commit(json!([["remove", 1]]));
+    u.tick(&Input::default());
+    assert!(u.core.parked.is_empty(), "removed: not kept");
+}
+
+/// A wrapping Text moved out of a closed window into a narrower one, wrapped there, and back: the window reopened lays
+/// it out again (the texts' cache is every root's), its lines and its box the same height.
+#[test]
+fn a_text_moved_out_of_a_closed_window_and_back_is_laid_out_again_when_it_reopens() {
+    let mut u = Ui::new();
+    let long = "a few words that wrap onto more lines the narrower the window they are in is, many more of them";
+    u.commit(json!([["create", 1, "Window", {"title": "Wide", "width": 600}], ["create", 3, "Text", null],
+        ["text", 3, long], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}],
+        ["create", 10, "Window", {"title": "Narrow", "width": 160}], ["create", 11, "Box", null],
+        ["insert", 10, 11, 0], ["mount", 10, "window", {}]]));
+    u.tick(&Input::default());
+    let lines = |u: &Ui| u.core.texts.get(&(1, 3)).expect("shaped").layout.size().1;
+    let wide = u.core.layout_of(1, 3).unwrap();
+    assert!((lines(&u) - wide[3]).abs() < 1.0, "{} {wide:?}", lines(&u));
+    u.commit(json!([["unmount", 1]]));
+    u.tick(&Input::default());
+    assert!(u.core.parked.contains_key(&(1, 1)));
+    u.commit(json!([["insert", 11, 3, 0]]));
+    u.tick(&Input::default());
+    let narrow = u.core.layout_of(1, 3).unwrap();
+    assert!(narrow[3] > wide[3] + 10.0, "wrapped onto more lines there: {wide:?} {narrow:?}");
+    u.commit(json!([["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let back = u.core.layout_of(1, 3).unwrap();
+    assert!((back[3] - wide[3]).abs() < 1.0, "as tall as before: {wide:?} {back:?}");
+    assert!((lines(&u) - back[3]).abs() < 1.0, "its lines those of its box: {} {back:?}", lines(&u));
+    // (the window closed and the text moved out in one batch, before the window was parked: not parked then)
+    u.commit(json!([["unmount", 1], ["insert", 11, 3, 0]]));
+    u.tick(&Input::default());
+    assert!(!u.core.parked.contains_key(&(1, 1)), "a node left it: not kept");
+    u.commit(json!([["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let again = u.core.layout_of(1, 3).unwrap();
+    assert!((again[3] - wide[3]).abs() < 1.0, "as tall as before: {wide:?} {again:?}");
+    assert!((lines(&u) - again[3]).abs() < 1.0, "its lines those of its box: {} {again:?}", lines(&u));
+}
+
+/// A window closed while its list reorders (a node inserted again under the root it was under) keeps its layout.
+#[test]
+fn a_window_closed_while_its_list_reorders_keeps_its_layout() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["create", 2, "Box", null],
+        ["create", 3, "Text", null], ["text", 3, "one"], ["create", 4, "Text", null], ["text", 4, "two"],
+        ["insert", 2, 3, 0], ["insert", 2, 4, 0], ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.commit(json!([["unmount", 1], ["insert", 2, 4, 3]]));
+    u.tick(&Input::default());
+    assert!(u.core.parked.contains_key(&(1, 1)), "only reordered: kept");
 }

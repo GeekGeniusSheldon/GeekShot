@@ -39,9 +39,13 @@ const struct MkwUiFrame *game_ui_present(const struct MkwUiInput *in, uint32_t w
 
 - **Once a present, one call at a time.** The thread may change from one present to the next (the renderer presents
   the start-up screen from a paint thread of its own, then the game's frames from others, under one lock). It hands this present's input (copied before it returns) and
-  the target's size to the game side's UI thread, and returns the newest frame that thread has finished: usually laid
-  out from the last present's input (the UI thread works beside the renderer, a present behind at most), or NULL when
-  there is nothing to draw (the switch off, no mod has mounted anything).
+  the target's size to the game side's UI thread, and returns the newest frame that thread has finished, or NULL when
+  there is nothing to draw (the switch off, no mod has mounted anything). The UI thread works beside the renderer, a
+  present behind at most; while the UI is in use and its ticks are quick, the call waits for this present's own tick,
+  at most 1 ms, so the frame answers this present's input (a scroll's step, a hover shown at once). In use is judged
+  from the last frame finished (its focus, or the pointer over a window) and from this present's input (the game's
+  controls routed to the hosted pause page): the pointer's first move onto a window from outside it is not waited for,
+  and a HUD's animation alone never is.
 - **The frame is the renderer's until its next call**, then goes back to the game side. Everything it points to lives as
   long and never changes. Nothing is to be freed by the renderer.
 - `*out` says what the UI asks of the renderer, as of that frame (below, [Input](#input-and-what-the-ui-asks)).

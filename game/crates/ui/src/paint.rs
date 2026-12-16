@@ -285,6 +285,17 @@ impl P<'_, '_> {
             && self.out.list.clips.get(clip as usize).is_some_and(|c| c.rect[2] <= c.rect[0] || c.rect[3] <= c.rect[1])
     }
 
+    /// `r` (target px), grown by `grow` above and below, lies wholly above or below clip `clip`'s rect.
+    fn above_or_below_clip(&self, clip: u32, r: [f32; 4], grow: f32) -> bool {
+        clip != 0
+            && self
+                .out
+                .list
+                .clips
+                .get(clip as usize)
+                .is_some_and(|c| r[3] + grow <= c.rect[1] || r[1] - grow >= c.rect[3])
+    }
+
     /// A rounded rect: its fill, and its border (`border.0` the widths, left, top, right, bottom) inside its edge.
     fn shape(&mut self, r: [f32; 4], fill: [f32; 4], radii: [f32; 4], border: ([f32; 4], [f32; 4]), clip: u32) {
         if fill[3] <= 0.0 && (border.0.iter().all(|w| *w <= 0.0) || border.1[3] <= 0.0) || self.cut_away(clip) {
@@ -879,12 +890,19 @@ impl P<'_, '_> {
         }
         match kind {
             Kind::Text => {
-                if let Some(e) = self.cx.texts.get(&(self.doc.serial, id)).filter(|_| !self.cut_away(clip)) {
-                    let padx = padding[0] * s;
-                    let pady = padding[2] * s;
+                let entry = self.cx.texts.get(&(self.doc.serial, id));
+                let padx = padding[0] * s;
+                let pady = padding[2] * s;
+                // (its lines, from where they are drawn as tall as they are laid out (past its box when it is too short
+                //  for them), wholly above or below its clip's view, an em of a glyph's overhang allowed: not a glyph
+                //  of it looked up. Across, a line that does not wrap may run past its box: not culled that way)
+                let top = (inside[1] + pady).round();
+                let lines = [r[0], top, r[2], top + entry.map_or(0.0, |e| e.layout.size().1) * s];
+                let away = self.cut_away(clip) || self.above_or_below_clip(clip, lines, inh.font_size * s);
+                if let Some(e) = entry.filter(|_| !away) {
                     text::paint(
                         &e.layout,
-                        [inside[0] + padx, (inside[1] + pady).round()],
+                        [inside[0] + padx, top],
                         inside[2] - inside[0] - (padding[0] + padding[1]) * s,
                         ink,
                         clip,
