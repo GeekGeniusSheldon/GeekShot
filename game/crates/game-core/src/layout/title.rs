@@ -13,10 +13,12 @@ pub const BUILD: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
 pub const BUILD_B2881798: &str = "b28817987aebb30dd74f48b5868d084771b9fcfa";
 /// The game data flag the title's graph sets at its first node (`UI_Debug_IsOpenedTitle`).
 pub const TITLE_OPENED: &str = "UI_Debug_IsOpenedTitle";
-/// The pointer to the caption manager (the save list's records, one a slot).
-pub const CAPTIONS_HOLDER: u64 = 0x84e9_8e38;
-/// The pointer to the game data's blackboard.
-pub const BLACKBOARD_HOLDER: u64 = 0x84ea_42a8;
+/// `CaptionMgr_Record` on the other build this skip was read for (the same contract: 40 instructions).
+pub const RECORD_B2881798: GameFn = GameFn(0x833a_4ed0);
+/// The blackboard's struct lookup by name there (41 instructions).
+pub const FIND_STRUCT_B2881798: GameFn = GameFn(0x8094_d010);
+/// The blackboard's int setter there (110 instructions).
+pub const SET_INT_B2881798: GameFn = GameFn(0x8094_cb00);
 /// `CaptionMgr_Record(captions, &out, i)`: the i-th record into `out`, bit 0 of x0 when there is one.
 pub const RECORD: GameFn = GameFn(0x833c_d490);
 /// The blackboard's struct lookup by name (`blackboard, &out, hash`): bit 0 of x0 when found.
@@ -67,33 +69,25 @@ pub struct Places {
     pub set_int: GameFn,
 }
 
-/// The places of build e0f3ccfa (the constants above).
-pub const E0F3CCFA: Places = Places {
-    captions_holder: CAPTIONS_HOLDER,
-    blackboard_holder: BLACKBOARD_HOLDER,
-    record: RECORD,
-    find_struct: FIND_STRUCT,
-    set_int: SET_INT,
-};
-
-/// The places of build b2881798: the two holders sit lower in that build's data, and its three functions are the
-/// site table's counterparts of this build's (same sizes and contracts: 40, 41 and 110 instructions).
-pub const B2881798: Places = Places {
-    captions_holder: 0x84e7_8e68,
-    blackboard_holder: 0x84e8_42e8,
-    record: GameFn(0x833a_4ed0),
-    find_struct: GameFn(0x8094_d010),
-    set_int: GameFn(0x8094_cb00),
-};
-
 /// The places of `build` (its id, or its first eight hex digits), or None on a build the skip does not read.
+///
+/// The two holders are named locations, so they are the run's build's own: `saves.manager` for the caption manager
+/// (the save list already names that slot) and `title.blackboardHolder` for the blackboard. The three functions are
+/// still the ones whose contracts and sizes were read for that build, which is why a build outside the pair stays
+/// None: reading the blackboard through functions nobody checked is not something this skip does.
 #[must_use]
 pub fn places_for(build: &str) -> Option<Places> {
-    if build.starts_with("e0f3ccfa") {
-        Some(E0F3CCFA)
+    let (record, find_struct, set_int) = if build.starts_with("e0f3ccfa") {
+        (RECORD, FIND_STRUCT, SET_INT)
     } else if build.starts_with("b2881798") {
-        Some(B2881798)
+        (RECORD_B2881798, FIND_STRUCT_B2881798, SET_INT_B2881798)
     } else {
-        None
+        return None;
+    };
+    let (captions_holder, blackboard_holder) =
+        (crate::locations::Location::saves_manager.addr(), crate::locations::Location::title_blackboardHolder.addr());
+    if captions_holder == 0 || blackboard_holder == 0 {
+        return None;
     }
+    Some(Places { captions_holder, blackboard_holder, record, find_struct, set_int })
 }

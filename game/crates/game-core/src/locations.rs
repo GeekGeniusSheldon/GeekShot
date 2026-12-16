@@ -150,6 +150,10 @@ locations! {
     actors_cctSetVelocity = "actors.cctSetVelocity",
     /// Link's character controller's vtable (what his component chain ends at).
     actors_cctVtable = "actors.cctVtable",
+    /// What the event's clean-up writes into an actor link before releasing it.
+    travel_linkReleased = "travel.linkReleased",
+    /// The slot of the game data's blackboard (the title skip reads the caption manager from saves.manager).
+    title_blackboardHolder = "title.blackboardHolder",
     /// A physics body's velocity set.
     actors_bodySetVelocity = "actors.bodySetVelocity",
     /// A physics body's transform set.

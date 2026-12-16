@@ -716,7 +716,7 @@ impl Traveller {
         let answer = if ok { calls::request(g, events, arg).unwrap_or(0) } else { 0 };
         // SeqOneShotRequestEvent's clean-up of the arg's two actor links
         for link in [layout::ARG_OTHER_LINK, layout::ARG_STARTER_LINK] {
-            let _ = mem::write::<u64>(arg, link, layout::LINK_RELEASED);
+            let _ = mem::write::<u64>(arg, link, layout::link_released());
             let _ = calls::release_link(g, arg, arg + link);
         }
         // A map-hiding area can leave this saved flag set when a debug teleport skips its exit. Only clear it once

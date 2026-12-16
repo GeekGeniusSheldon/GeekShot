@@ -4659,6 +4659,14 @@ builds.b2881798 = { data = 0x849c2450 }
 name = "actors.cctVtable"         # (Link's character controller's vtable: the end of his component chain, OneShotPhysicsCct*)
 builds.e0f3ccfa = { data = 0x84c54f10 }
 builds.b2881798 = { data = 0x84c36098 }
+[[location]]
+name = "travel.linkReleased"      # (what SeqOneShotRequestEvent's clean-up writes into an actor link before releasing it)
+builds.e0f3ccfa = { data = 0x84994b20 }
+builds.b2881798 = { data = 0x84975b28 }
+[[location]]
+name = "title.blackboardHolder"   # (the slot of the game data's blackboard: the title skip's pick)
+builds.e0f3ccfa = { data = 0x84ea42a8 }
+builds.b2881798 = { data = 0x84e842e8 }
 # the game's thread wrapper and its core cache (host/hos_thread.c reads them, by their names: the CPU pinning)
 [[location]]
 name = "thread.wrapperEntry"      # (the entry of the game's thread wrapper, whose argument's +0xb0 is the mask and +0xb8 the thread)

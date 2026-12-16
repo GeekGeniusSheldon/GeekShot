@@ -214,6 +214,11 @@ pub mod fake {
     pub const STACK: u64 = 0x8200_0000;
     /// Where the records the manager hands out stand.
     pub const REC: u64 = 0x8300_0000;
+    /// The slots the two holders sit in: this test's build's own, named in the table like the game's pair. (0x2000
+    /// apart: each is mapped for two pages around its slot, and the fake host refuses an overlapping map.)
+    pub const CAPTIONS_SLOT: u64 = 0x8600_0000;
+    /// ... and the blackboard's.
+    pub const BLACKBOARD_SLOT: u64 = 0x8600_2000;
     /// The caption manager.
     pub const CAPTIONS: u64 = 0x8400_0000;
     /// The game data's blackboard.
@@ -231,13 +236,12 @@ pub mod fake {
         records: &[(u64, u32)],
         mq: bool,
     ) -> std::rc::Rc<std::cell::Cell<Option<(u64, u64)>>> {
-        game_on(layout::E0F3CCFA, layout::BUILD, opened, records, mq)
+        game_on(layout::BUILD, opened, records, mq)
     }
 
     /// [`game`] on `places`, the addresses of `build`: the two holders it reads through and the three functions it
     /// calls.
     pub fn game_on(
-        places: layout::Places,
         build: &str,
         opened: bool,
         records: &[(u64, u32)],
@@ -246,6 +250,10 @@ pub mod fake {
         fake::reset();
         fake::set_build("test", build);
         locations::reset();
+        // (the two holders are named locations now: this test's build names its own pair, as each game build does)
+        locations::set(Location::saves_manager, CAPTIONS_SLOT);
+        locations::set(Location::title_blackboardHolder, BLACKBOARD_SLOT);
+        let places = layout::places_for(build).expect("the places of the build under test");
         for (at, len) in [(MGR, 0x10_0000), (HOLDER, 0x1000), (STACK, 0x1_0000), (REC, 0x1000), (CAPTIONS, 0x1000)] {
             fake::map(at, len);
         }
@@ -501,7 +509,7 @@ mod tests {
     /// constant still of e0f3ccfa anywhere on the pick's path fails the test rather than passing on the old one.
     #[test]
     fn the_next_build_is_picked_with_its_own_places() {
-        let set = game_on(layout::B2881798, layout::BUILD_B2881798, true, &[(0, 2), (1, 4)], false);
+        let set = game_on(layout::BUILD_B2881798, true, &[(0, 2), (1, 4)], false);
         assert!(this_build());
         assert_eq!(pick_on(4), Pick::Picked);
         assert_eq!(set.get(), Some((4, u64::from(layout::SELECTED_SAVE))));

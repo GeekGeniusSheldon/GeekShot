@@ -52,8 +52,11 @@ pub const ARG_EVENT_NAME_CAP: Field<u32> = Field::new(6808);
 pub const ARG_STARTER_LINK: u64 = 0x1950;
 /// The arg's other actor link (`SeqOneShotRequestEvent` releases both after the request).
 pub const ARG_OTHER_LINK: u64 = 0x1968;
-/// What `SeqOneShotRequestEvent`'s clean-up writes into a link before releasing it.
-pub const LINK_RELEASED: u64 = 0x8499_4b20;
+/// What `SeqOneShotRequestEvent`'s clean-up writes into a link before releasing it (0: this build names none, and the
+/// write is refused rather than landed in somebody else's data).
+pub fn link_released() -> u64 {
+    crate::locations::Location::travel_linkReleased.addr()
+}
 
 /// The arg made empty (`EventRequestArg`'s constructor): (arg).
 pub const MAKE_ARG: GameFn = GameFn(0x80d9_9f10);
