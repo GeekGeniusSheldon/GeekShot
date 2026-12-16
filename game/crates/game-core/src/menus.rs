@@ -422,12 +422,15 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 /// The key of the shown guide under (x, y), on a noted overlay: `None` off them. (x, y) in the middle 16:9's layout
 /// units, the window showing the picture fit; the system overlay's across in its own ([`set_system_overlay_units`]: the
 /// Widescreen mod keeps it over the whole picture of another shape).
-fn prompt_at(x: f32, y: f32) -> Option<u32> {
+///
+/// `pause_guides`: whether the pause overlay's guides count: only when the screen in front is the pause menu or one of
+/// its panel pages. A system screen over the pause menu (Save) leaves them alive but covered.
+fn prompt_at(x: f32, y: f32, pause_guides: bool) -> Option<u32> {
     let keys = lock(&GUIDE_KEYS).clone();
     keys.into_iter().find_map(|(overlay, guide, key, _)| {
         let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
             layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
-            layout::PAUSE_OVERLAY_VTABLE => (layout::PAUSE_OVERLAY_GUIDES, x),
+            layout::PAUSE_OVERLAY_VTABLE if pause_guides => (layout::PAUSE_OVERLAY_GUIDES, x),
             _ => return None,
         };
         let count = mem::read::<i32>(overlay, count_at)?;
@@ -1341,7 +1344,7 @@ impl Mouse {
             // A registered page's Back button owns its entire painted area, even on an
             // ultrawide menu where the stock fallback would leave an extra hit box.
             let back = if pause { pause_pages::footer::back_hit(x, y) } else { None };
-            let prompt = if back.is_none() { prompt_at(x, y) } else { None };
+            let prompt = if back.is_none() { prompt_at(x, y, pause || page >= 0) } else { None };
             let tap = match prompt.and_then(guide_tap) {
                 Some(tap) => Some(tap),
                 None if back.unwrap_or_else(|| on_back_prompt(x, y)) => Some(BACK_TAP),
@@ -1982,8 +1985,8 @@ mod tests {
         f(layout::GUIDE_PANE_ALPHA, 1.0);
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
         note_guide(OVERLAY, 0, 3, 0);
-        assert_eq!(prompt_at(800.0, -1000.0), Some(3), "on it");
-        assert_eq!(prompt_at(950.0, -1000.0), None, "beside it");
+        assert_eq!(prompt_at(800.0, -1000.0, true), Some(3), "on it");
+        assert_eq!(prompt_at(950.0, -1000.0, true), None, "beside it");
         // A button overlapping the guide wins; off the button the guide remains available.
         const SCREEN: u64 = 0x5200_3000;
         const ENTRY: u64 = SCREEN + 0x100;
@@ -2006,17 +2009,72 @@ mod tests {
         h.y = -1045.0;
         hit_test(SCREEN, &mut h, HitScope::Screen);
         assert_eq!(h.hit, 0, "off button");
-        assert_eq!(prompt_at(h.x, h.y), Some(3), "on guide");
+        assert_eq!(prompt_at(h.x, h.y, true), Some(3), "on guide");
         // (a wider picture, the overlay over the whole of it: 1000 in the middle 16:9 is 750 in the overlay's units)
         set_system_overlay_units(0.75);
-        assert_eq!(prompt_at(1000.0, -1000.0), Some(3));
-        assert_eq!(prompt_at(800.0, -1000.0), None);
+        assert_eq!(prompt_at(1000.0, -1000.0, true), Some(3));
+        assert_eq!(prompt_at(800.0, -1000.0, true), None);
         set_system_overlay_units(1.0);
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 0);
-        assert_eq!(prompt_at(800.0, -1000.0), None, "hidden");
+        assert_eq!(prompt_at(800.0, -1000.0, true), None, "hidden");
         host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
         host_sys::fake::write_u64(OVERLAY, 0);
-        assert_eq!(prompt_at(800.0, -1000.0), None, "the overlay is gone");
+        assert_eq!(prompt_at(800.0, -1000.0, true), None, "the overlay is gone");
+    }
+
+    #[test]
+    fn a_system_screen_in_front_leaves_the_pause_overlay_s_guides_unclicked() {
+        const PAUSE: u64 = 0x5300_0000;
+        const PANES: u64 = 0x5300_1000;
+        const PANE: u64 = 0x5300_2000;
+        host_sys::fake::reset();
+        host_sys::fake::map(PAUSE, 0x4000);
+        let (count_at, panes_at) = layout::PAUSE_OVERLAY_GUIDES;
+        host_sys::fake::write_u64(PAUSE, layout::PAUSE_OVERLAY_VTABLE);
+        host_sys::fake::write_u32(PAUSE + count_at, 1);
+        host_sys::fake::write_u64(PAUSE + panes_at, PANES);
+        host_sys::fake::write_u64(PANES, PANE);
+        let f = |at: u64, v: f32| host_sys::fake::write_u32(PANE + at, v.to_bits());
+        f(layout::BOX_MATRIX, 1.0);
+        f(layout::BOX_MATRIX + 16, 1.0);
+        f(layout::BOX_MATRIX + 36, 800.0);
+        f(layout::BOX_MATRIX + 40, -1000.0);
+        for (i, v) in [-100.0, -50.0, 200.0, 100.0].into_iter().enumerate() {
+            f(layout::BOX_RECT + 4 * i as u64, v);
+        }
+        f(layout::GUIDE_PANE_ALPHA, 1.0);
+        host_sys::fake::write_u32(PANE + layout::GUIDE_PANE_FLAGS, 1);
+        note_guide(PAUSE, 0, 1, 0);
+        assert_eq!(prompt_at(800.0, -1000.0, true), Some(1), "the pause menu in front");
+        assert_eq!(prompt_at(800.0, -1000.0, false), None, "covered by a system screen");
+
+        // The click handler's own classification: a left click over the guide, with each screen in front.
+        let _alone = lock(&MENU_STATE);
+        // (a press and its release: the panel's pages take a click at its release)
+        let click = |screen: u64| {
+            let before = host_sys::fake::taps().len();
+            let mut mouse = Mouse::new();
+            for pressed in [MOUSE_LEFT, 0] {
+                let pointer = host_sys::mouse::Pointer {
+                    x: 1920 + 800,
+                    y: 1080 + 1000,
+                    width: 3840,
+                    height: 2160,
+                    pressed,
+                    wheel: 0,
+                    hidden: false,
+                };
+                host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+                mouse.tick(&mut crate::call::OwnThread, screen);
+            }
+            host_sys::fake::taps()[before..].iter().filter(|t| *t == "0:A/80").count()
+        };
+        let other = screen(PAUSE + 0x3000, layout::SYSTEM_OVERLAY_VTABLE);
+        let page = screen(PAUSE + 0x3100, layout::THREADS_VTABLE);
+        let pause = screen(PAUSE + 0x3200, layout::PAUSE_BODY_VTABLE);
+        assert_eq!(click(other), 0, "a system screen in front: no A from the covered pause guide");
+        assert_eq!(click(pause), 1, "the pause menu itself in front: the pause guide's A");
+        assert_eq!(click(page), 1, "a panel page in front: the pause guide's A");
     }
 
     fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
