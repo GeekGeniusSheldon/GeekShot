@@ -192,6 +192,8 @@ locations! {
     pause_layerNames = "pause.layerNames",
     /// The UI layers' list.
     pause_layerList = "pause.layerList",
+    /// The conversation log's screen (its vtable, compared to a screen's first word).
+    pause_messageLogVtable = "pause.messageLogVtable",
 
     // ---- the game's state (crate::state) and flags (crate::flags) ----
     /// The event manager.
@@ -434,6 +436,16 @@ locations! {
     saves_managerOf = "saves.managerOf",
     /// An autosave asked of the save manager.
     saves_request = "saves.request",
+    // ---- the menus' screens (crate::menus, and the widescreen mod's) ----
+    /// Key Items' page screen (its vtable, compared to a screen's first word).
+    menu_keyItemsVtable = "menu.keyItemsVtable",
+    /// Threads of Time's page screen.
+    menu_threadsVtable = "menu.threadsVtable",
+    /// The R button's item choice carousel.
+    menu_itemChoiceVtable = "menu.itemChoiceVtable",
+    /// The title and file select screen.
+    menu_titleScreenVtable = "menu.titleScreenVtable",
+
     // ---- the map screens (crate::map) ----
     /// Plays one of Navi's voice lines (her voice object, a cell holding the line's name, the mode; x8 a 16-byte
     /// handle back).

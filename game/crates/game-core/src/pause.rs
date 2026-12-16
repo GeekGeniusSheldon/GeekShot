@@ -408,7 +408,7 @@ static LOG_SEEN_NS: AtomicI64 = AtomicI64::new(i64::MIN);
 /// [`hud_frame`] lets the 2D layer go, and hides it again once the screen has stopped updating. What the HUD draws on
 /// the layer meanwhile, the widescreen mod's wrap leaves undrawn screen by screen.
 pub fn hud_screen_updated(vtable: u64) {
-    if vtable == layout::MESSAGE_LOG_VTABLE && HUD_HIDDEN.load(Ordering::Relaxed) {
+    if crate::layout::is_class(vtable, layout::message_log_vtable()) && HUD_HIDDEN.load(Ordering::Relaxed) {
         LOG_SEEN_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
     }
 }

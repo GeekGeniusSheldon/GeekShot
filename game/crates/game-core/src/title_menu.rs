@@ -331,7 +331,7 @@ pub fn answer_selected(g: &mut GuestCtx<'_>, route: Route, slot: u32) -> bool {
     let req = g.x(0);
     let Some((_, graph)) = title_wait(req) else { return false };
     let Some(screen) = mem::read_ptr(req, 16).and_then(|owner| owner.checked_sub(184)) else { return false };
-    if mem::read::<u64>(screen, 0) != Some(menus::TITLE_SCREEN_VTABLE) || !has_save() {
+    if !crate::layout::is_class(mem::read::<u64>(screen, 0).unwrap_or(0), menus::title_screen_vtable()) || !has_save() {
         return false;
     }
     let mut part = None;

@@ -1,31 +1,112 @@
 //! The layout the menus' mouse reads: the menu screens and their buttons, the pause menu's panes, Key Items' page, the
-//! map page's floors, and the functions of the game's it calls (all of build e0f3ccfa).
+//! map page's floors, and the functions of the game's it calls (the functions are all of build e0f3ccfa; the screens'
+//! vtables are named locations, so each build reads its own and a build the table names none for matches nothing).
 
 use guest::GameFn;
 
+use crate::locations::Location;
 use crate::mem::Field;
 
 // ---- the screens, by vtable ----
 
-/// The pause menu's own screen. The panel frame also runs on the Map and the other panel pages.
-pub const PAUSE_SCREEN_VTABLE: u64 = 0x84c0_baa8;
+/// The pause menu's own screen (`PlusMenu_00`). The panel frame also runs on the Map and the other panel pages.
+#[must_use]
+pub fn pause_screen_vtable() -> u64 {
+    Location::saves_pauseMenuVtable.addr()
+}
 /// The screens that stop Sprint.
-pub const SPRINT_MENU_VTABLES: [u64; 4] = [PAUSE_SCREEN_VTABLE, PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE];
+#[must_use]
+pub fn sprint_menu_vtables() -> [u64; 4] {
+    [pause_screen_vtable(), panel_frame_vtable(), key_items_vtable(), threads_vtable()]
+}
 /// The R button's item choice (N_SlideList_00: a carousel of the items in a row, shown while R is held in play).
-pub const ITEM_CHOICE_VTABLE: u64 = 0x84c0_d430;
+#[must_use]
+pub fn item_choice_vtable() -> u64 {
+    Location::menu_itemChoiceVtable.addr()
+}
 /// The panel's frame (Key Items, Threads of Time and the Map; it runs under the pause menu too): the Map page has no
 /// screen of its own, so the frame running alone is the Map page.
-pub const PANEL_FRAME_VTABLE: u64 = 0x84c0_8aa0;
+#[must_use]
+pub fn panel_frame_vtable() -> u64 {
+    Location::saves_pauseOverlayVtable.addr()
+}
 /// Key Items' screen (the panel's page 0), running only while it is shown.
-pub const KEY_ITEMS_VTABLE: u64 = 0x84c0_7798;
+#[must_use]
+pub fn key_items_vtable() -> u64 {
+    Location::menu_keyItemsVtable.addr()
+}
 /// Threads of Time's screen (page 1; its list of threads: N_SlideList_00, the framework's buttons).
-pub const THREADS_VTABLE: u64 = 0x84c0_4a18;
+#[must_use]
+pub fn threads_vtable() -> u64 {
+    Location::menu_threadsVtable.addr()
+}
 /// The game's HUD screen (the songs' icons, its 30 Pa_MelodyIcon_00; it runs through the play): it holds the map
 /// page's floors.
-pub const HUD_SCREEN_VTABLE: u64 = 0x84c0_8300;
+#[must_use]
+pub fn hud_screen_vtable() -> u64 {
+    Location::minimap_class.addr()
+}
 /// The title's screen: it updates on the title screen and the file select, and not in the opening movie, a load, play or
 /// the pause menu.
-pub const TITLE_SCREEN_VTABLE: u64 = 0x84c1_06e8;
+#[must_use]
+pub fn title_screen_vtable() -> u64 {
+    Location::menu_titleScreenVtable.addr()
+}
+
+// ---- for a test's fake build ----
+
+/// The menu screens' classes of a test's fake build, made from one base address so a test can be a different build by
+/// moving the base. These are not the game's addresses: what a test shows with them is that the menus read the table,
+/// not that they remember one build.
+#[cfg(any(test, feature = "fake"))]
+#[derive(Debug, Clone, Copy)]
+pub struct FakeClasses {
+    pub pause_body: u64,
+    pub pause_overlay: u64,
+    pub system_overlay: u64,
+    pub key_items: u64,
+    pub threads: u64,
+    pub item_choice: u64,
+    pub title_screen: u64,
+    pub hud_screen: u64,
+}
+
+/// Load one build's classes into the table the menus read, and hand them back for the test's fake screens: a test
+/// that only needs the table loaded can ignore what comes back.
+/// (`base`: an address the fake host has memory at, well clear of the game's range)
+#[cfg(any(test, feature = "fake"))]
+pub fn fake_classes(base: u64) -> FakeClasses {
+    let c = FakeClasses {
+        pause_body: base,
+        pause_overlay: base + 0x80,
+        system_overlay: base + 0x100,
+        key_items: base + 0x180,
+        threads: base + 0x200,
+        item_choice: base + 0x280,
+        title_screen: base + 0x300,
+        hud_screen: base + 0x380,
+    };
+    for (l, v) in [
+        (Location::saves_pauseMenuVtable, c.pause_body),
+        (Location::saves_pauseOverlayVtable, c.pause_overlay),
+        (Location::saves_overlayVtable, c.system_overlay),
+        (Location::menu_keyItemsVtable, c.key_items),
+        (Location::menu_threadsVtable, c.threads),
+        (Location::menu_itemChoiceVtable, c.item_choice),
+        (Location::menu_titleScreenVtable, c.title_screen),
+        (Location::minimap_class, c.hud_screen),
+    ] {
+        crate::locations::fake::set(l, v);
+    }
+    c
+}
+
+/// The conversation log's class of a test's fake build, loaded the same way.
+#[cfg(any(test, feature = "fake"))]
+pub fn fake_message_log_class(base: u64) -> u64 {
+    crate::locations::fake::set(crate::locations::Location::pause_messageLogVtable, base);
+    base
+}
 
 // ---- a screen ----
 
@@ -111,13 +192,22 @@ pub const PANE_Y: Field<f32> = Field::new(0x50);
 // ---- the overlays' prompts (their button guides: a key icon and a label, bottom right)
 
 /// The system screens' overlay (`SystemOverlay_00`: Save, Load, Options ...).
-pub const SYSTEM_OVERLAY_VTABLE: u64 = 0x84c0_f4a0;
+#[must_use]
+pub fn system_overlay_vtable() -> u64 {
+    Location::saves_overlayVtable.addr()
+}
 /// ... its guides shown (i32) and its guide panes (a pointer to them).
 pub const SYSTEM_OVERLAY_GUIDES: (u64, u64) = (0x2b8, 0x2c0);
 /// The pause menu's overlay (`MenuOverlay_00`).
-pub const PAUSE_OVERLAY_VTABLE: u64 = 0x84c0_8aa0;
+#[must_use]
+pub fn pause_overlay_vtable() -> u64 {
+    Location::saves_pauseOverlayVtable.addr()
+}
 /// The pause menu's body (`PlusMenu_00`).
-pub const PAUSE_BODY_VTABLE: u64 = PAUSE_SCREEN_VTABLE;
+#[must_use]
+pub fn pause_body_vtable() -> u64 {
+    pause_screen_vtable()
+}
 /// The screen canvas's two 4x4 projection matrices, the second flipping the Y axis.
 pub const SCREEN_PROJECTION: u64 = 0x1b8 + 8;
 /// The embedded pane table of the screen's layout (`MenuOverlay_00` for the header, `PlusMenu_00` for the body).
@@ -172,7 +262,10 @@ pub const BOX2_CENTRE: u64 = 0xfc;
 // ---- Key Items' items ----
 
 /// The item database's holder.
-pub const ITEM_DB_SLOT: u64 = 0x84c9_e0d0;
+#[must_use]
+pub fn item_db_slot() -> u64 {
+    Location::items_pouch.addr()
+}
 /// An item list: its count.
 pub const ITEM_LIST_COUNT: Field<i32> = Field::new(8);
 /// ... its entries.

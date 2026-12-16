@@ -67,6 +67,17 @@ static MENU_NS: AtomicI64 = AtomicI64::new(0);
 static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
 #[cfg(test)]
 pub(crate) static PAUSE_TESTS: Mutex<()> = Mutex::new(());
+
+/// The menu clocks back to nothing seen: a test that asks whether a menu is up starts from no menu at all, whatever
+/// another test's fake screen left in them. (`now_ns` only goes forward in the game, so a stale entry there reads as
+/// recent; a test rewinds the fake clock, and that is not a thing a test should have to dodge.)
+#[cfg(test)]
+pub(crate) fn forget_menus() {
+    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
+    MENU_NS.store(0, Ordering::Relaxed);
+    PAUSE_NS.store(0, Ordering::Relaxed);
+}
+
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 
@@ -112,13 +123,13 @@ pub fn title_up() -> bool {
 
 /// Record which screen updated before platform-specific mouse handling.
 pub(crate) fn note_screen(vt: u64) {
-    if vt == layout::TITLE_SCREEN_VTABLE {
+    if crate::layout::is_class(vt, layout::title_screen_vtable()) {
         TITLE_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
-    } else if layout::SPRINT_MENU_VTABLES.contains(&vt) {
+    } else if crate::layout::is_any_class(vt, &layout::sprint_menu_vtables()) {
         let now = host_sys::time::now_ns();
         SPRINT_MENU_SEEN.store(true, Ordering::Relaxed);
         MENU_NS.store(now, Ordering::Relaxed);
-        if vt == layout::PAUSE_SCREEN_VTABLE {
+        if crate::layout::is_class(vt, layout::pause_screen_vtable()) {
             PAUSE_NS.store(now, Ordering::Relaxed);
         }
     }
@@ -403,10 +414,13 @@ fn pane_rect(pane: u64) -> Option<Rect> {
 fn prompt_at(x: f32, y: f32) -> Option<u32> {
     let keys = GUIDE_KEYS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     keys.into_iter().find_map(|(overlay, guide, key, _)| {
-        let ((count_at, panes_at), x) = match mem::read::<u64>(overlay, 0)? {
-            layout::SYSTEM_OVERLAY_VTABLE => (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units()),
-            layout::PAUSE_OVERLAY_VTABLE => (layout::PAUSE_OVERLAY_GUIDES, x),
-            _ => return None,
+        let vt = mem::read::<u64>(overlay, 0)?;
+        let ((count_at, panes_at), x) = if crate::layout::is_class(vt, layout::system_overlay_vtable()) {
+            (layout::SYSTEM_OVERLAY_GUIDES, x * system_overlay_units())
+        } else if crate::layout::is_class(vt, layout::pause_overlay_vtable()) {
+            (layout::PAUSE_OVERLAY_GUIDES, x)
+        } else {
+            return None;
         };
         let count = mem::read::<i32>(overlay, count_at)?;
         if i64::from(guide) >= i64::from(count) {
@@ -425,7 +439,7 @@ fn prompt_at(x: f32, y: f32) -> Option<u32> {
 #[must_use]
 pub fn panel_guides(frame: u64) -> Vec<[f32; 4]> {
     let (count_at, panes_at) = layout::PAUSE_OVERLAY_GUIDES;
-    if mem::read::<u64>(frame, 0) != Some(layout::PAUSE_OVERLAY_VTABLE) {
+    if !crate::layout::is_class(mem::read::<u64>(frame, 0).unwrap_or(0), layout::pause_overlay_vtable()) {
         return Vec::new();
     }
     let count = mem::read::<i32>(frame, count_at).unwrap_or(0).clamp(0, 16);
@@ -443,7 +457,7 @@ pub fn panel_guides(frame: u64) -> Vec<[f32; 4]> {
 
 /// Whether `overlay` is the system screens' overlay (for the trace's hidden guides).
 fn overlay_is_system(overlay: u64) -> bool {
-    mem::read::<u64>(overlay, 0) == Some(layout::SYSTEM_OVERLAY_VTABLE)
+    crate::layout::is_class(mem::read::<u64>(overlay, 0).unwrap_or(0), layout::system_overlay_vtable())
 }
 
 /// With the menus' trace (`HOS_MENU_TRACE=1`), the shown prompts' boxes and keys, logged when they change.
@@ -453,10 +467,13 @@ fn trace_prompts() {
     let mut line = String::new();
     for (overlay, guide, key, _) in keys {
         let r = (|| {
-            let (count_at, panes_at) = match mem::read::<u64>(overlay, 0) {
-                Some(layout::SYSTEM_OVERLAY_VTABLE) => layout::SYSTEM_OVERLAY_GUIDES,
-                Some(layout::PAUSE_OVERLAY_VTABLE) => layout::PAUSE_OVERLAY_GUIDES,
-                _ => return Err("gone".to_owned()),
+            let vt = mem::read::<u64>(overlay, 0).unwrap_or(0);
+            let (count_at, panes_at) = if crate::layout::is_class(vt, layout::system_overlay_vtable()) {
+                layout::SYSTEM_OVERLAY_GUIDES
+            } else if crate::layout::is_class(vt, layout::pause_overlay_vtable()) {
+                layout::PAUSE_OVERLAY_GUIDES
+            } else {
+                return Err("gone".to_owned());
             };
             let count = mem::read::<i32>(overlay, count_at).unwrap_or(-1);
             if i64::from(guide) >= i64::from(count) {
@@ -654,11 +671,14 @@ fn pause_screen() -> u64 {
 
 /// The panel's page a screen's vtable is (0 Key Items, 1 Threads of Time, 2 the Map), -1 none.
 fn panel_page_vt(vt: u64) -> i32 {
-    match vt {
-        layout::KEY_ITEMS_VTABLE => 0,
-        layout::THREADS_VTABLE => 1,
-        layout::PANEL_FRAME_VTABLE if MAP_PAGE.load(Ordering::Relaxed) => 2,
-        _ => -1,
+    if crate::layout::is_class(vt, layout::key_items_vtable()) {
+        0
+    } else if crate::layout::is_class(vt, layout::threads_vtable()) {
+        1
+    } else if crate::layout::is_class(vt, layout::panel_frame_vtable()) && MAP_PAGE.load(Ordering::Relaxed) {
+        2
+    } else {
+        -1
     }
 }
 
@@ -732,7 +752,7 @@ fn item_of_key(key: &[u8]) -> Option<usize> {
 /// position. Bit i of the first: item i found, at the positions given.
 fn item_panes(c: &mut impl Caller, screen: u64) -> (u32, [f32; 9], [f32; 9]) {
     let (mut found, mut px, mut py) = (0u32, [0f32; 9], [0f32; 9]);
-    let db = peek64(peek64(layout::ITEM_DB_SLOT));
+    let db = peek64(peek64(layout::item_db_slot()));
     let lay = layout::SCREEN_LAYOUT.read(screen).unwrap_or(0);
     if db == 0 || lay == 0 {
         return (found, px, py);
@@ -1047,7 +1067,7 @@ impl Mouse {
     #[allow(clippy::cast_precision_loss, reason = "pixels and the layout's units")]
     fn tick(&mut self, c: &mut impl Caller, screen: u64) {
         self.panel_turns(screen);
-        if peek64(screen) == layout::ITEM_CHOICE_VTABLE {
+        if crate::layout::is_class(peek64(screen), layout::item_choice_vtable()) {
             self.ldown = false;
             self.ldrag = false;
             self.item_choice();
@@ -1063,7 +1083,7 @@ impl Mouse {
         let (mut px, mut py, w, h, mut pressed, wheel) = (p.x, p.y, p.width, p.height, p.pressed, p.wheel);
         // (the cursor hidden while the pad is in use: the wheel only, no pointing)
         let hidden = p.hidden;
-        let pause = peek64(screen) == layout::PAUSE_BODY_VTABLE;
+        let pause = crate::layout::is_class(peek64(screen), layout::pause_body_vtable());
         let (selected_page, ready_page) = if pause { carousel::mouse_selection(screen) } else { (None, None) };
         let ready_id = if pause_registered::custom_controls_active() { None } else { ready_page };
         let scope = if pause { HitScope::Pause(ready_id) } else { HitScope::Screen };
@@ -1374,7 +1394,7 @@ impl Mouse {
         let want = k * step;
         // (the rows in view: the screen's height, or Threads of Time's list frame, y -756 to 594 (from the page as
         // shown): the game takes a row as shown once its centre is in it, and scrolls a focused row only that far)
-        let threads = peek64(screen) == layout::THREADS_VTABLE;
+        let threads = crate::layout::is_class(peek64(screen), layout::threads_vtable());
         let (view_lo, view_hi) = if threads { (-760.0f32, 598.0f32) } else { (-1080.0, 1080.0) };
         let (mut first, mut last) = (-1i32, -1i32);
         for (j, &row) in order[..n_rows].iter().enumerate() {
@@ -1654,6 +1674,13 @@ struct Screens {
 
 static SCREENS: Mutex<Screens> = Mutex::new(Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 });
 
+/// Whether a screen seen is one of the pause menu's own (its body or its overlay), rather than a foreground screen
+/// covering it. Both are one class in the game's tables, and a build whose table names neither sees no pause menu.
+#[must_use]
+fn is_pause_menu(vt: u64) -> bool {
+    crate::layout::is_any_class(vt, &[layout::pause_body_vtable(), layout::pause_overlay_vtable()])
+}
+
 /// Whether a foreground native screen is covering the pause body.
 #[must_use]
 pub fn pause_page_covered() -> bool {
@@ -1664,7 +1691,7 @@ pub fn pause_page_covered() -> bool {
             && s.screen == screens.front_was
             && s.running
             && now - s.seen_ns < 100_000_000
-            && !matches!(s.vt, layout::PAUSE_BODY_VTABLE | layout::PAUSE_OVERLAY_VTABLE)
+            && !is_pause_menu(s.vt)
     })
 }
 
@@ -1682,7 +1709,7 @@ impl Screens {
         }
         let vt = peek64(screen);
         self.seen[free] = Seen { screen, first_ns: now, vt, ..Seen::EMPTY };
-        if vt == layout::HUD_SCREEN_VTABLE {
+        if crate::layout::is_class(vt, layout::hud_screen_vtable()) {
             HUD_SCREEN.store(screen, Ordering::Relaxed);
         }
         if trace() {
@@ -1751,8 +1778,10 @@ impl Screens {
         let running = self.seen.iter().filter(|s| s.screen != 0 && s.running);
         let (mut frame, mut other) = (false, false);
         for s in running {
-            frame |= s.vt == layout::PANEL_FRAME_VTABLE;
-            other |= s.vt == layout::KEY_ITEMS_VTABLE || s.vt == layout::THREADS_VTABLE || s.screen == pause_screen();
+            frame |= crate::layout::is_class(s.vt, layout::panel_frame_vtable());
+            other |= crate::layout::is_class(s.vt, layout::key_items_vtable())
+                || crate::layout::is_class(s.vt, layout::threads_vtable())
+                || s.screen == pause_screen();
         }
         let map = frame && !other;
         if pointing && MAP_PAGE.swap(map, Ordering::Relaxed) != map && trace() {
@@ -1766,8 +1795,8 @@ impl Screens {
             let takes = s.focus
                 || now - s.lost_ns < 500_000_000
                 || panel_page_vt(s.vt) >= 0
-                || (map && s.vt == layout::PANEL_FRAME_VTABLE)
-                || s.vt == layout::ITEM_CHOICE_VTABLE;
+                || (map && crate::layout::is_class(s.vt, layout::panel_frame_vtable()))
+                || crate::layout::is_class(s.vt, layout::item_choice_vtable());
             if s.screen != 0
                 && takes
                 && s.running
@@ -1797,7 +1826,9 @@ impl Screens {
 
     /// The screen in front is the item carousel (L or R held in play), by its vtable as read when it came.
     fn front_is_item_choice(&self) -> bool {
-        self.seen.iter().any(|s| s.screen != 0 && s.screen == self.front_was && s.vt == layout::ITEM_CHOICE_VTABLE)
+        self.seen.iter().any(|s| {
+            s.screen != 0 && s.screen == self.front_was && crate::layout::is_class(s.vt, layout::item_choice_vtable())
+        })
     }
 }
 
@@ -1809,22 +1840,22 @@ pub fn tick(c: &mut impl Caller, screen: u64) {
     }
     let vt = peek64(screen);
     note_screen(vt);
-    if vt == layout::PANEL_FRAME_VTABLE {
+    if crate::layout::is_class(vt, layout::panel_frame_vtable()) {
         PANEL_FRAME.store(screen, Ordering::Relaxed);
         PANEL_FRAME_NS.store(host_sys::time::now_ns(), Ordering::Relaxed);
     }
     // (before the mouse menus' gate: the mouse's motion turns the item carousel on every platform, host/nn_hid.c)
     let now = host_sys::time::now_ns();
-    let pause = vt == layout::PAUSE_BODY_VTABLE;
+    let pause = crate::layout::is_class(vt, layout::pause_body_vtable());
     let tab_now = if pause { pause_registered::turn_time(now) } else { now };
     if pause {
         carousel::update(screen, tab_now);
     }
     pause_header::update(c, screen, vt, now);
-    if vt == layout::PAUSE_OVERLAY_VTABLE {
+    if crate::layout::is_class(vt, layout::pause_overlay_vtable()) {
         pause_pages::footer::update(c, screen);
     }
-    if vt == layout::ITEM_CHOICE_VTABLE {
+    if crate::layout::is_class(vt, layout::item_choice_vtable()) {
         host_sys::mouse::item_choice_shown();
     }
     let playing = (MOUSE_MENUS || pause) && host_sys::movie::playing();
@@ -1920,8 +1951,44 @@ pub(crate) const ENGINE_CALLBACKS: &[(&str, SiteFn)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::locations::fake as locations;
     use PageId::{Collection, Equipment, Items, System};
     use PauseTab::{Left, Page, Right};
+
+    // ---- the screens' classes, as a build's table gives them ----
+    //
+    // `layout::fake_classes` makes a fake build's classes out of a base address and loads them into the table the menus
+    // read: two bases, so one test can be either build and show the recognition follows the table.
+
+    /// A fake build's classes' base, and a second build's: the same screens, every one elsewhere.
+    const BUILD_A: u64 = 0x8f00_0000;
+    const BUILD_B: u64 = 0x8e00_0000;
+
+    #[test]
+    fn a_screen_is_what_the_loaded_build_s_table_says_it_is() {
+        locations::reset();
+        let a = layout::fake_classes(BUILD_A);
+        assert_eq!(panel_page_vt(a.key_items), 0, "Key Items' page");
+        assert_eq!(panel_page_vt(a.threads), 1, "Threads of Time's page");
+        assert_eq!(panel_page_vt(a.pause_body), -1, "the pause menu is not a panel page");
+        let b = layout::fake_classes(BUILD_B);
+        assert_eq!(panel_page_vt(b.key_items), 0, "the same page, read from the other build's table");
+        assert_eq!(panel_page_vt(a.key_items), -1, "and the first build's class is now nothing");
+        // Each screen of the set is the class the code of that name reads, so the two cannot drift apart.
+        assert!(crate::layout::is_class(b.title_screen, layout::title_screen_vtable()));
+        assert!(crate::layout::is_class(b.system_overlay, layout::system_overlay_vtable()));
+        assert!(crate::layout::is_class(b.item_choice, layout::item_choice_vtable()));
+        assert!(crate::layout::is_class(b.hud_screen, layout::hud_screen_vtable()));
+        assert!(crate::layout::is_class(b.pause_body, layout::pause_body_vtable()));
+        assert!(crate::layout::is_class(b.pause_overlay, layout::pause_overlay_vtable()));
+        assert!(crate::layout::is_class(b.key_items, layout::key_items_vtable()));
+        assert!(crate::layout::is_class(b.threads, layout::threads_vtable()));
+        // A build whose table names no class has no screens at all: the menus are off there rather than wrong.
+        locations::reset();
+        assert_eq!(panel_page_vt(a.key_items), -1, "a table with no class names no page");
+        assert!(!is_pause_menu(a.pause_body), "with no table loaded");
+        assert!(!is_pause_menu(0), "nor for a screen whose class was not read");
+    }
 
     #[test]
     fn a_guide_s_key_taps_its_button_and_the_last_fill_wins() {
@@ -1942,9 +2009,10 @@ mod tests {
         const PANES: u64 = 0x5200_1000;
         const PANE: u64 = 0x5200_2000;
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         host_sys::fake::map(OVERLAY, 0x4000);
         let (count_at, panes_at) = layout::SYSTEM_OVERLAY_GUIDES;
-        host_sys::fake::write_u64(OVERLAY, layout::SYSTEM_OVERLAY_VTABLE);
+        host_sys::fake::write_u64(OVERLAY, layout::system_overlay_vtable());
         host_sys::fake::write_u32(OVERLAY + count_at, 1);
         host_sys::fake::write_u64(OVERLAY + panes_at, PANES);
         host_sys::fake::write_u64(PANES, PANE);
@@ -2341,8 +2409,9 @@ mod tests {
         let _pause = lock(&PAUSE_TESTS);
         let open = || {
             host_sys::fake::reset();
+            layout::fake_classes(BUILD_A);
             host_sys::fake::map(0x8000_0000, 0x4000);
-            let body = screen(0x8000_0200, layout::PAUSE_BODY_VTABLE);
+            let body = screen(0x8000_0200, layout::pause_body_vtable());
             carousel::tests::mount_body(body, System);
             pause_scene_started(body);
             assert!(carousel::initial_focus(body, System));
@@ -2385,6 +2454,7 @@ mod tests {
         pause_registered::remove_page(129);
         pause_registered::remove_page(130);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
     }
 
     #[test]
@@ -2401,7 +2471,7 @@ mod tests {
         mouse.turn_tabs(screen, Some(TabTarget::Pause(Collection)), now);
         assert_eq!(pause_registered::step_page(), None);
         let reopen = now + 300_000_000;
-        pause_header::update(&mut crate::call::OwnThread, screen, layout::PAUSE_BODY_VTABLE, reopen);
+        pause_header::update(&mut crate::call::OwnThread, screen, layout::pause_body_vtable(), reopen);
         assert_eq!(pause_registered::step_page(), None);
         mouse.turn_tabs(screen, Some(TabTarget::Pause(Collection)), reopen);
         let word = pause_registered::filter_for_screen(0, true, reopen);
@@ -2416,6 +2486,7 @@ mod tests {
 
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         let now = 1_000_000_000;
         let screen = 7;
         let _pause = lock(&PAUSE_TESTS);
@@ -2465,11 +2536,12 @@ mod tests {
     fn the_wheel_turns_the_panels_pages_on_key_items_and_over_its_tab_bar() {
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         host_sys::fake::map(0x8000_0000, 0x1000);
         host_sys::fake::set_now(1_000_000_000_000);
-        let keys = screen(0x8000_0000, layout::KEY_ITEMS_VTABLE);
-        let panel = screen(0x8000_0200, layout::PANEL_FRAME_VTABLE);
-        let threads = screen(0x8000_0400, layout::THREADS_VTABLE);
+        let keys = screen(0x8000_0000, layout::key_items_vtable());
+        let panel = screen(0x8000_0200, layout::panel_frame_vtable());
+        let threads = screen(0x8000_0400, layout::threads_vtable());
         let mut m = Mouse::new();
         let run = |m: &mut Mouse, screen: u64, at: (i32, i32), wheel: i32, after_ns: i64| {
             host_sys::fake::advance(after_ns);
@@ -2526,8 +2598,9 @@ mod tests {
         // (as it opens, showing its choice: Longshot #2672)
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         host_sys::fake::map(0x8000_0000, 0x1000);
-        let choice = screen(0x8000_0000, layout::ITEM_CHOICE_VTABLE);
+        let choice = screen(0x8000_0000, layout::item_choice_vtable());
         let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
         // (past the half second in which any screen's focus gone counts)
         assert_eq!(s.update(choice, 10_000_000_000, true), (true, false, false));
@@ -2542,9 +2615,10 @@ mod tests {
         // still counts as a screen there (the next test), but `MAP_PAGE`, the pointing's, stays unset; #3501)
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         host_sys::fake::map(0x8000_0000, 0x1000);
         MAP_PAGE.store(false, Ordering::Relaxed);
-        let panel = screen(0x8000_0200, layout::PANEL_FRAME_VTABLE);
+        let panel = screen(0x8000_0200, layout::panel_frame_vtable());
         let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
         s.update(panel, 10_000_000_000, false);
         assert!(!MAP_PAGE.load(Ordering::Relaxed), "the panel's frame alone: no Map page told with no pointing");
@@ -2552,7 +2626,7 @@ mod tests {
         assert!(MAP_PAGE.load(Ordering::Relaxed), "... and told where the menus point (Windows)");
         MAP_PAGE.store(false, Ordering::Relaxed);
         // (the carousel by the vtable the tracker read as it came, not read again from the screen)
-        let choice = screen(0x8000_0000, layout::ITEM_CHOICE_VTABLE);
+        let choice = screen(0x8000_0000, layout::item_choice_vtable());
         let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
         assert!(s.update(choice, 10_000_000_000, false).0);
         host_sys::fake::write_u64(choice, 0x8400_0000);
@@ -2565,9 +2639,10 @@ mod tests {
         // long as it runs, and its close is the menus' close; #3501)
         let _alone = lock(&MENU_STATE);
         host_sys::fake::reset();
+        layout::fake_classes(BUILD_A);
         host_sys::fake::map(0x8000_0000, 0x1000);
         MAP_PAGE.store(false, Ordering::Relaxed);
-        let panel = screen(0x8000_0200, layout::PANEL_FRAME_VTABLE);
+        let panel = screen(0x8000_0200, layout::panel_frame_vtable());
         let mut s = Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 };
         let mut now = 10_000_000_000;
         for _ in 0..60 {
@@ -2577,7 +2652,7 @@ mod tests {
         }
         assert!(!MAP_PAGE.load(Ordering::Relaxed), "the pointing's Map page untold");
         // (with a page of its own running beside it, the frame is no screen in front by itself)
-        let keys = screen(0x8000_0400, layout::KEY_ITEMS_VTABLE);
+        let keys = screen(0x8000_0400, layout::key_items_vtable());
         s.update(keys, now, false);
         assert!(!s.update(panel, now, false).0, "Key Items over the frame: the page in front");
         // (closed: no screen runs; past 50 ms of others' updates the menus are gone)

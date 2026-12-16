@@ -426,25 +426,29 @@ mod tests {
 
         fake::reset();
         crate::locations::fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
+        crate::menus::forget_menus();
         fake::set_now(1);
-        crate::menus::note_screen(crate::layout::menus::TITLE_SCREEN_VTABLE);
+        crate::menus::note_screen(crate::layout::menus::title_screen_vtable());
         assert!(crate::flags::GameData::current().is_none());
         assert_eq!(Game::now().refusal(), Some(Why::Title));
     }
 
     #[test]
     fn without_the_pause_manager_only_the_pause_screen_counts() {
-        use crate::layout::menus::{KEY_ITEMS_VTABLE, PANEL_FRAME_VTABLE, PAUSE_SCREEN_VTABLE, THREADS_VTABLE};
+        use crate::layout::menus::{key_items_vtable, panel_frame_vtable, pause_screen_vtable, threads_vtable};
         use host_sys::fake;
 
         fake::reset();
         crate::locations::fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
+        crate::menus::forget_menus();
         fake::set_now(1);
         assert!(crate::pause::types().is_none());
-        for screen in [PANEL_FRAME_VTABLE, KEY_ITEMS_VTABLE, THREADS_VTABLE, PAUSE_SCREEN_VTABLE] {
+        for screen in [panel_frame_vtable(), key_items_vtable(), threads_vtable(), pause_screen_vtable()] {
             crate::menus::note_screen(screen);
             assert!(crate::menus::up_now());
-            assert_eq!(Game::now().paused, screen == PAUSE_SCREEN_VTABLE, "screen {screen:#x}");
+            assert_eq!(Game::now().paused, screen == pause_screen_vtable(), "screen {screen:#x}");
         }
         fake::advance(200_000_000);
         assert!(!Game::now().paused);

@@ -1444,15 +1444,18 @@ mod tests {
     use PagePlacement::{After, Before};
 
     fn next_page_press(visit: Option<u64>) -> PagePress {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         OverlayState::Visible.page_press(visit)
     }
 
     fn stock_turn(screen: u64, from: PageId, to: PageId, now: i64) {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         queue_stock_click(screen, to, now);
         advance_stock_click(screen, from, true, now);
     }
 
     fn page(key: u64, placement: PagePlacement) -> Page {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         Page {
             key,
             owner: "test".into(),
@@ -1470,6 +1473,7 @@ mod tests {
 
     #[test]
     fn lifecycle_follows_the_body_handoff_even_when_the_header_rebinds() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut r = Registry { session: 8, ..Registry::default() };
         r.scene.change(Some(5), true, Clock::Timed, 0);
         // Sample one 60 Hz update before the handoff, outside the easing curve's f32 rounding.
@@ -1487,6 +1491,7 @@ mod tests {
 
     #[test]
     fn a_slow_present_keeps_repeated_pad_edges_in_order_for_one_visit() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         started(31);
         native(31, Some(System), Some(System), None, 0);
@@ -1507,6 +1512,7 @@ mod tests {
 
     #[test]
     fn a_page_without_ui_ticks_forwards_back_and_does_not_queue_live_or_replayed_input() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 28;
         started(screen);
@@ -1538,6 +1544,7 @@ mod tests {
 
     #[test]
     fn pending_navigation_precedes_bound_confirm_and_back_even_without_a_present() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 28;
         started(screen);
@@ -1580,6 +1587,7 @@ mod tests {
 
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         started(31);
         native(31, Some(System), Some(System), None, 0);
         header_ready(true);
@@ -1620,6 +1628,7 @@ mod tests {
 
     #[test]
     fn the_last_recorded_read_precedes_the_first_live_read() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut scene = Scene::default();
         scene.presses.push_back(PagePress { buttons: 1, ..PagePress::default() });
         scene.sync_playback(true);
@@ -1636,6 +1645,7 @@ mod tests {
 
     #[test]
     fn covering_a_page_retires_body_and_footer_input_without_a_new_display() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         let screen = 32;
@@ -1647,7 +1657,12 @@ mod tests {
         assert!(choose(screen, Tab::Custom(132), 0));
         host_sys::fake::advance(SLIDE_END_NS);
         let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
-        super::super::header::update(&mut crate::call::OwnThread, screen, crate::layout::menus::PAUSE_BODY_VTABLE, now);
+        super::super::header::update(
+            &mut crate::call::OwnThread,
+            screen,
+            crate::layout::menus::pause_body_vtable(),
+            now,
+        );
         native(screen, Some(System), Some(System), None, now);
         let before = hosted_page().unwrap();
         let key = before.footer[0].input_key;
@@ -1674,6 +1689,7 @@ mod tests {
 
     #[test]
     fn a_transparent_pause_page_masks_shortcuts_until_a_fresh_visible_press() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         let screen = 30;
@@ -1685,7 +1701,12 @@ mod tests {
         assert!(choose(screen, Tab::Custom(125), 0));
         host_sys::fake::advance(SLIDE_END_NS);
         let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
-        super::super::header::update(&mut crate::call::OwnThread, screen, crate::layout::menus::PAUSE_BODY_VTABLE, now);
+        super::super::header::update(
+            &mut crate::call::OwnThread,
+            screen,
+            crate::layout::menus::pause_body_vtable(),
+            now,
+        );
         let fade = |alpha| native(screen, Some(System), Some(System), Some((alpha, 0.0)), now);
         let shortcut = 1 << host_sys::input::HID_BITS[2];
         filter_for_screen(0, false, now);
@@ -1719,6 +1740,7 @@ mod tests {
 
     #[test]
     fn a_covered_pause_footer_shortcut_is_consumed_until_released() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 29;
         crate::menus::pause_scene_started(screen);
@@ -1726,7 +1748,7 @@ mod tests {
         crate::menus::pause_header::update(
             &mut guest::GuestCtx::new(&mut raw),
             screen,
-            crate::layout::menus::PAUSE_BODY_VTABLE,
+            crate::layout::menus::pause_body_vtable(),
             host_sys::time::now_ns(),
         );
         native(screen, Some(System), Some(System), None, 0);
@@ -1764,6 +1786,7 @@ mod tests {
 
     #[test]
     fn a_stick_held_when_a_page_disappears_waits_for_neutral_on_system() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         let down = 1 << host_sys::input::HID_BITS[15];
@@ -1793,6 +1816,7 @@ mod tests {
 
     #[test]
     fn held_page_controls_stay_consumed_when_a_footer_action_leaves_the_page() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         let back = 1 << host_sys::input::HID_BITS[1];
@@ -1838,6 +1862,7 @@ mod tests {
 
     #[test]
     fn a_rebinding_pause_header_keeps_the_parked_system_controls_silent() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 30;
         let shortcut = 1 << host_sys::input::HID_BITS[6];
@@ -1884,6 +1909,7 @@ mod tests {
 
     #[test]
     fn a_shoulder_held_through_a_pause_page_turn_is_not_a_second_native_press() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         assert!(add_page(114, "test", "middle", "Middle", 100.0, After(Equipment)));
@@ -1912,6 +1938,7 @@ mod tests {
 
     #[test]
     fn a_recorded_shoulder_turn_uses_the_same_game_tick_despite_a_wall_clock_hitch() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         assert!(add_page(126, "test", "one", "One", 100.0, After(System)));
@@ -1954,6 +1981,7 @@ mod tests {
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         fake::reset();
         locations::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mgr = 0x8000_0100;
         let entry = mgr + 0x100;
         fake::map(0x8000_0000, 0x1000);
@@ -1979,7 +2007,7 @@ mod tests {
         header::scene_started(7);
         let seen = crate::player::seen_ns().unwrap_or_default();
         fake::advance(seen);
-        header::update(&mut crate::call::OwnThread, 7, crate::layout::menus::PAUSE_BODY_VTABLE, seen);
+        header::update(&mut crate::call::OwnThread, 7, crate::layout::menus::pause_body_vtable(), seen);
         at(60.0);
         let start = turn_time(0);
         native(7, Some(Collection), Some(Collection), None, start);
@@ -2005,7 +2033,7 @@ mod tests {
         native(7, Some(System), Some(System), None, turn_time(wall + 3));
         let visit = hosted_page().unwrap().visit;
         assert_eq!(filter_buttons(1, true, CANCEL_AFTER, 0, false, true).0, 0);
-        header::update(&mut crate::call::OwnThread, 8, crate::layout::menus::PAUSE_OVERLAY_VTABLE, seen + wall);
+        header::update(&mut crate::call::OwnThread, 8, crate::layout::menus::pause_overlay_vtable(), seen + wall);
         let stalled = header::overlay_state(true);
         assert!(stalled.hosted_page().unwrap().interactive);
         assert_eq!(stalled.page_press(Some(visit)).buttons, 0);
@@ -2029,11 +2057,13 @@ mod tests {
         header::scene_gone(7);
         gone(7);
         locations::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::reset();
     }
 
     #[test]
     fn a_late_first_read_still_gets_the_recorded_caption_turn() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         host_sys::fake::reset();
@@ -2061,6 +2091,7 @@ mod tests {
 
     #[test]
     fn only_a_matching_native_turn_consumes_the_requested_destination() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         started(screen);
@@ -2078,6 +2109,7 @@ mod tests {
 
     #[test]
     fn pause_footer_rejects_delayed_clicks_after_an_action_or_visit_ends() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         let show = || {
@@ -2147,6 +2179,7 @@ mod tests {
 
     #[test]
     fn releasing_a_page_drops_its_pose_and_unconsumed_input() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 0x8462_5000;
         started(screen);
@@ -2176,6 +2209,7 @@ mod tests {
 
     #[test]
     fn a_cached_pause_screen_cannot_intercept_or_inject_gameplay_buttons() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 0x8462_5000;
         // The native menu can keep its screen and header alive in gameplay.
@@ -2199,6 +2233,7 @@ mod tests {
 
     #[test]
     fn the_display_token_follows_the_body_through_handoff_and_reopening() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         let screen = 7;
@@ -2247,8 +2282,9 @@ mod tests {
     #[test]
     fn a_cached_close_cancels_an_unread_turn_even_from_a_stock_page() {
         use super::super::header;
-        use crate::layout::menus::PAUSE_BODY_VTABLE;
+        use crate::layout::menus::pause_body_vtable;
 
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
@@ -2260,7 +2296,7 @@ mod tests {
         assert!(choose(screen, Tab::Custom(121), now));
         // The script frame observes a closed menu without any intervening controller read.
         assert_eq!(step_page(), None);
-        header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now);
+        header::update(&mut crate::call::OwnThread, screen, pause_body_vtable(), now);
         assert_eq!(step_page(), None);
         let word = filter_for_screen(0, true, now + 1);
         let destination = native_turn(screen, Items, System, now + 2);
@@ -2274,8 +2310,9 @@ mod tests {
     #[test]
     fn a_page_detached_while_closed_returns_to_its_stock_origin_on_reopen() {
         use super::super::header;
-        use crate::layout::menus::PAUSE_BODY_VTABLE;
+        use crate::layout::menus::pause_body_vtable;
 
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
@@ -2301,7 +2338,7 @@ mod tests {
             let gameplay = filter_for_screen(0, false, now + 1);
             let reopen = now + REQUEST_NS * 2;
             native(screen, Some(System), Some(System), None, reopen);
-            header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, reopen);
+            header::update(&mut crate::call::OwnThread, screen, pause_body_vtable(), reopen);
             assert_eq!(step_page(), None);
             let shoulder = filter_for_screen(0, true, reopen);
             let destination = native_turn(screen, System, Items, reopen + 1);
@@ -2317,14 +2354,15 @@ mod tests {
     #[test]
     fn inspector_follows_the_painted_body_across_stock_and_custom_handoffs() {
         use super::super::header;
-        use crate::layout::menus::PAUSE_BODY_VTABLE;
+        use crate::layout::menus::pause_body_vtable;
 
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         host_sys::fake::reset();
         let screen = 7;
         crate::menus::pause_scene_started(screen);
         let now = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
-        header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, now);
+        header::update(&mut crate::call::OwnThread, screen, pause_body_vtable(), now);
         assert!(add_page(135, "test", "notes", "Notes", 100.0, After(Equipment)));
         header_ready(true);
         native(screen, Some(Collection), Some(Collection), None, now);
@@ -2362,14 +2400,15 @@ mod tests {
     #[test]
     fn an_unbound_body_keeps_stock_navigation_even_after_a_native_turn() {
         use super::super::{carousel, header};
-        use crate::layout::menus::PAUSE_BODY_VTABLE;
+        use crate::layout::menus::pause_body_vtable;
 
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let screen = 7;
         host_sys::fake::reset();
         crate::menus::pause_scene_started(screen);
         let seen = host_sys::time::now_ns().max(crate::player::seen_ns().unwrap_or_default());
-        header::update(&mut crate::call::OwnThread, screen, PAUSE_BODY_VTABLE, seen);
+        header::update(&mut crate::call::OwnThread, screen, pause_body_vtable(), seen);
         assert!(add_page(134, "test", "extra", "Extra", 100.0, After(Equipment)));
         assert!(carousel::initial_focus(screen, Collection));
         carousel::update(screen, 0);
@@ -2410,6 +2449,7 @@ mod tests {
 
     #[test]
     fn detaching_during_a_native_slide_waits_for_the_next_turn() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         let now = host_sys::time::now_ns();
         let screen = 7;
@@ -2429,6 +2469,7 @@ mod tests {
 
     #[test]
     fn mixed_tabs_follow_their_stock_anchors_and_keep_registration_order_within_a_gap() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let pages = vec![
             page(10, After(System)),
             page(11, Before(Items)),
@@ -2457,6 +2498,7 @@ mod tests {
 
     #[test]
     fn a_mod_page_waits_for_the_native_preview_category_to_leave() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         for (from, right) in [(Collection, true), (Equipment, true), (Items, false)] {
             let pages = vec![page(12, Before(Items))];
             let mut r = Registry {
@@ -2484,6 +2526,7 @@ mod tests {
 
     #[test]
     fn the_neighbours_of_an_inserted_page_are_the_stock_pages_on_either_side() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let pages = vec![page(12, After(Equipment))];
         let mut r = Registry {
             order: Arc::new(order(&pages)),
@@ -2519,6 +2562,7 @@ mod tests {
 
     #[test]
     fn custom_controls_cover_entry_and_the_outgoing_page_until_the_handoff() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut scene = Scene::default();
         assert!(!scene.custom_controls_active(0));
         scene.change(Some(12), true, Clock::Timed, 0);
@@ -2531,6 +2575,7 @@ mod tests {
 
     #[test]
     fn crossing_between_stock_and_mod_content_hands_off_during_one_native_turn() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut scene = Scene { native: Some(System), settled: true, ..Scene::default() };
         scene.change(Some(12), true, Clock::Timed, 0);
         assert_eq!(scene.selected, Some(12));
@@ -2557,6 +2602,7 @@ mod tests {
 
     #[test]
     fn another_turn_is_accepted_during_settling_and_preserves_the_outgoing_pose() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut scene = Scene { body_bound: true, ..Scene::default() };
         scene.native_turn(Items, System, 0);
         assert!(!scene.can_select(TURN_READY_NS - 1));

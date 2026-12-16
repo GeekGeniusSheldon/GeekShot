@@ -283,7 +283,9 @@ pub(in crate::menus) fn scene_gone(screen: u64) {
         if let Some(native) = &header.live {
             let overlay = native.screen;
             let table = at::SCREEN_LAYOUT.read_ptr(overlay).and_then(|layout| at::OVERLAY_TABLE.read_ptr(layout));
-            let current = table.filter(|_| mem::read::<u64>(overlay, 0) == Some(at::PAUSE_OVERLAY_VTABLE));
+            let current = table.filter(|_| {
+                crate::layout::is_class(mem::read::<u64>(overlay, 0).unwrap_or(0), at::pause_overlay_vtable())
+            });
             header.restore(overlay, current);
         }
         HIGHLIGHTS.store(false, Ordering::Relaxed);
@@ -324,45 +326,39 @@ pub(in crate::menus) fn focus(screen: u64, page: PageId) {
 }
 
 pub(in crate::menus) fn update(c: &mut impl Caller, screen: u64, vtable: u64, now: i64) {
-    match vtable {
-        at::PAUSE_BODY_VTABLE => {
-            let mut header = lock(&HEADER);
-            if header.body == screen {
-                header.body_seen = Some(now);
-            }
+    if crate::layout::is_class(vtable, at::pause_body_vtable()) {
+        let mut header = lock(&HEADER);
+        if header.body == screen {
+            header.body_seen = Some(now);
         }
-        at::PAUSE_OVERLAY_VTABLE => {
-            let labels = lock(&HEADER).update_overlay(screen, now);
-            // Guest calls may re-enter the menu. Publish only successful writes to the same live slot.
-            for job in labels {
-                if lock(&HEADER)
-                    .current_native()
-                    .is_none_or(|live| live.screen != screen || live.pending_slot(&job).is_none())
-                {
-                    break;
-                }
-                match set_tab_label(c, job.text, job.slot, &job.label) {
-                    Ok(true) => {
-                        if let Some(live) =
-                            lock(&HEADER).live.as_mut().filter(|live| live.screen == screen && live.is_current())
-                        {
-                            live.finish_caption(&job, now);
-                        }
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        static WARNED: std::sync::Once = std::sync::Once::new();
-                        WARNED
-                            .call_once(|| host_sys::log::warn(&format!("menu: retrying a mod pause caption: {error}")));
+    } else if crate::layout::is_class(vtable, at::pause_overlay_vtable()) {
+        let labels = lock(&HEADER).update_overlay(screen, now);
+        // Guest calls may re-enter the menu. Publish only successful writes to the same live slot.
+        for job in labels {
+            if lock(&HEADER)
+                .current_native()
+                .is_none_or(|live| live.screen != screen || live.pending_slot(&job).is_none())
+            {
+                break;
+            }
+            match set_tab_label(c, job.text, job.slot, &job.label) {
+                Ok(true) => {
+                    if let Some(live) =
+                        lock(&HEADER).live.as_mut().filter(|live| live.screen == screen && live.is_current())
+                    {
+                        live.finish_caption(&job, now);
                     }
                 }
-            }
-            if let Some(right) = registered::take_cue() {
-                calls::pause_tab_sound(c, screen, right);
+                Ok(false) => {}
+                Err(error) => {
+                    static WARNED: std::sync::Once = std::sync::Once::new();
+                    WARNED.call_once(|| host_sys::log::warn(&format!("menu: retrying a mod pause caption: {error}")));
+                }
             }
         }
-
-        _ => {}
+        if let Some(right) = registered::take_cue() {
+            calls::pause_tab_sound(c, screen, right);
+        }
     }
 }
 
@@ -1096,6 +1092,7 @@ mod tests {
         const ROW: u64 = SCREEN + 0x400;
         const PAPER: u64 = SCREEN + 0x600;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(SCREEN, 0x1000);
         let matrix = SCREEN + at::SCREEN_PROJECTION;
         fake::write_u32(matrix + 20, (1.0_f32 / 1080.0).to_bits());
@@ -1126,6 +1123,7 @@ mod tests {
         const PAPER: u64 = SCREEN + 0x600;
         let matrix = SCREEN + at::SCREEN_PROJECTION;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(SCREEN, 0x1000);
         // The 4:3 overlay retains its projection while the HUD changes the row's parent scale.
         fake::write_u32(matrix, (1.0_f32 / 1620.0).to_bits());
@@ -1153,6 +1151,7 @@ mod tests {
     }
 
     fn test_row(base: u64) -> Native {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         Native {
             screen: 1,
             table: base,
@@ -1173,6 +1172,7 @@ mod tests {
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         const BASE: u64 = 0x8460_0000;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(BASE, 0x1000);
         let gap = registered::PagePlacement::After(PageId::System);
         assert!(registered::add_page(21, "test", "clock", "Time 1", 200.0, gap));
@@ -1205,6 +1205,7 @@ mod tests {
         let _alone = lock(&crate::menus::PAUSE_TESTS);
         const BASE: u64 = 0x8460_0000;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(BASE, 0x1000);
         let pane = |offset| Pane::new(BASE + offset).unwrap();
         let caption = Caption {
@@ -1253,6 +1254,7 @@ mod tests {
 
     #[test]
     fn captions_keep_their_bindings_when_the_strip_scrolls_away_and_back() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let mut pool = [(0, Some(1)), (1, Some(2)), (2, Some(3)), (3, None)];
         order_captions(&mut pool, [3, 4].into_iter(), |caption| caption.1);
         assert_eq!(pool[..2], [(2, Some(3)), (3, None)]);
@@ -1270,6 +1272,7 @@ mod tests {
 
     #[test]
     fn a_stale_pause_body_cannot_show_chrome_after_gameplay_resumes() {
+        crate::layout::menus::fake_classes(0x8f00_0000);
         let header = Header { body: 1, body_seen: Some(50), ..Header::new() };
         assert!(header.body_is_up(51, Some(49)));
         assert!(!header.body_is_up(52, Some(51)));
@@ -1302,6 +1305,7 @@ mod tests {
         ];
         let pane = |i| PANES + i * at::OVERLAY_PANE_SIZE;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(BASE, 0x2000);
         fake::write_u64(BASE + 8, PART);
         fake::write_u64(TREE + at::OVERLAY_RESOURCE.offset(), RESOURCE);
@@ -1402,6 +1406,7 @@ mod tests {
         const STRINGS: u64 = BASE + 0x500;
         const PANES: u64 = BASE + 0x800;
         fake::reset();
+        crate::layout::menus::fake_classes(0x8f00_0000);
         fake::map(BASE, 0x2000);
         fake::write_u64(BASE + at::OVERLAY_RESOURCE.offset(), RESOURCE);
         fake::write_u64(BASE + at::OVERLAY_PANES.offset(), PANES);

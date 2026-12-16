@@ -106,7 +106,7 @@ fn mod_hides(screen: u64, vtable: u64) -> bool {
 /// "Conversation Log"), and the log with its backdrop once the player opens it.
 fn log_guide(screen: u64, vtable: u64) -> bool {
     use game_core::layout::pause as lp;
-    vtable == lp::MESSAGE_LOG_VTABLE
+    game_core::layout::is_class(vtable, lp::message_log_vtable())
         && (lp::MESSAGE_LOG_FLAGS.read(screen).is_some_and(|f| f & lp::MESSAGE_LOG_SHOWN == 0)
             || lp::MESSAGE_LOG_STATE.read(screen) == Some(lp::MESSAGE_LOG_CLOSING))
 }
@@ -135,8 +135,10 @@ pub fn hud_update_begin(screen: u64) -> HudUpdate {
     }
     // The common backdrop, page and overlay retain their own projections across HUD layout
     // changes. Fit each against its actual projection so all three keep the same edges.
-    if matches!(vtable, game_core::layout::menus::PAUSE_BODY_VTABLE | game_core::layout::menus::PAUSE_OVERLAY_VTABLE)
-        || (vtable != 0 && vtable == game_core::locations::Location::wide_keepCommon.addr())
+    if game_core::layout::is_any_class(
+        vtable,
+        &[game_core::layout::menus::pause_body_vtable(), game_core::layout::menus::pause_overlay_vtable()],
+    ) || (vtable != 0 && vtable == game_core::locations::Location::wide_keepCommon.addr())
     {
         let pause_fit = game_core::mem::read::<f32>(screen, crate::layout::HUD_PROJECTION)
             .filter(|&mx| mx.is_finite() && mx >= crate::layout::UI_M00)
@@ -282,6 +284,8 @@ mod tests {
 
     /// Another screen beside the map screen: its vtable, and its two projections as the game has them.
     const OTHER: u64 = 0x9400_0000;
+    /// UIMessageLogScreen's vtable, as the location `pause.messageLogVtable` names it in these tests.
+    const MESSAGE_LOG_VTABLE: u64 = 0x84c0_9a10;
 
     fn make_other_screen(vtable: u64) {
         fake::map(OTHER, 0x1000);
@@ -372,7 +376,9 @@ mod tests {
         for (i, running) in [false, true].into_iter().enumerate() {
             RUNNING.store(running, Ordering::Release);
             make_map_screen(true);
-            make_other_screen(0x84c0_9a10);
+            // (the log's class comes from the build's table now, so the test names it there too)
+            locations::set(Location::pause_messageLogVtable, MESSAGE_LOG_VTABLE);
+            make_other_screen(MESSAGE_LOG_VTABLE);
             // (the hearts' screen, UIPlayerStatusScreen, and the lock-on's, UIAttentionLockOnScreen, with the game's
             // projections)
             for (at, vtable) in [(HEARTS, 0x84c0_b710), (LOCK_ON, 0x84c0_3f50)] {
@@ -418,15 +424,18 @@ mod tests {
     fn pause_body_backdrop_and_hearts_keep_the_same_frame_when_the_hud_layout_changes() {
         use crate::panes::fake::FakeMem;
         use crate::ui::{TickIn, Ui};
-        use game_core::layout::menus::{PAUSE_BODY_VTABLE, PAUSE_OVERLAY_VTABLE};
+        use game_core::layout::menus::{pause_body_vtable, pause_overlay_vtable};
 
         let _switch = MOD_SWITCH.lock().unwrap_or_else(PoisonError::into_inner);
         fake::reset();
         fake::map(MAP, 0x3000);
         let common = 0x9200_0000;
         locations::set(Location::wide_keepCommon, common);
+        // (the pause screens' classes come from the build's table now, and these are only ever compared to what the
+        // test writes into the screen, never read at: one fake build of our own, out of the mapped range)
+        game_core::layout::menus::fake_classes(0x9c00_0000);
         for (vtable, name) in
-            [(PAUSE_OVERLAY_VTABLE, "MenuOverlay_00"), (PAUSE_BODY_VTABLE, "PlusMenu_00"), (common, "Common_00")]
+            [(pause_overlay_vtable(), "MenuOverlay_00"), (pause_body_vtable(), "PlusMenu_00"), (common, "Common_00")]
         {
             fake::write_u64(MAP, vtable);
             let mut ui = Ui::new();

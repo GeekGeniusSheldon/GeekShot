@@ -4630,6 +4630,10 @@ builds.b2881798 = { data = 0x84e950e8 }
 name = "pause.layerList"          # (the render layers' slot)
 builds.e0f3ccfa = { data = 0x84ea1cf0 }
 builds.b2881798 = { data = 0x84e81d20 }
+[[location]]
+name = "pause.messageLogVtable"   # (the conversation log's screen, UIMessageLogScreen01: game_core::pause, widescreen)
+builds.e0f3ccfa = { data = 0x84c09a10 }
+builds.b2881798 = { data = 0x84beab98 }
 # the player camera's mouse look (game_core::camera::mouse)
 [[location]]
 name = "camera.viewInputs"        # (the slot of the object the player camera's inputs are in: an input recording's)
@@ -5102,6 +5106,22 @@ builds.b2881798 = { fn = "f_80b77360" }
 name = "minimap.class" # UIMapMenuScreen vtable
 builds.e0f3ccfa = { data = 0x84c08300 }
 builds.b2881798 = { data = 0x84be9488 }
+[[location]]
+name = "menu.keyItemsVtable" # Key Items' page screen (game_core::menus)
+builds.e0f3ccfa = { data = 0x84c07798 }
+builds.b2881798 = { data = 0x84be8920 }
+[[location]]
+name = "menu.threadsVtable" # Threads of Time's page screen (game_core::menus)
+builds.e0f3ccfa = { data = 0x84c04a18 }
+builds.b2881798 = { data = 0x84be5ba0 }
+[[location]]
+name = "menu.itemChoiceVtable" # the R button's item choice carousel (game_core::menus)
+builds.e0f3ccfa = { data = 0x84c0d430 }
+builds.b2881798 = { data = 0x84bee5b8 }
+[[location]]
+name = "menu.titleScreenVtable" # the title and file select screen (game_core::menus)
+builds.e0f3ccfa = { data = 0x84c106e8 }
+builds.b2881798 = { data = 0x84bf1870 }
 [[location]]
 name = "navi.voicePlay" # Plays one of Navi's voice lines (game_core::map)
 builds.e0f3ccfa = { fn = "f_8045fbd0" }

@@ -75,7 +75,10 @@ pub const LAYERS_ARRAY: Field<u64> = Field::new(0x28);
 pub const LAYER_FLAGS: Field<u16> = Field::new(0x88);
 /// The conversation log's screen (UIMessageLogScreen01), by vtable: drawn on the 2D layer, with a backdrop it takes as a
 /// picture of the screen once as it opens (the screen update's slot-0x88 table below its type name's table).
-pub const MESSAGE_LOG_VTABLE: u64 = 0x84c0_9a10;
+#[must_use]
+pub fn message_log_vtable() -> u64 {
+    crate::locations::Location::pause_messageLogVtable.addr()
+}
 /// In the conversation log's screen: its flags. [`MESSAGE_LOG_SHOWN`] is set only while the player has the log open
 /// (seen in the game: 0x9 closed, 0x29 open, flipping as it opened and as it closed); closed, the screen draws the text
 /// box's button guide ("Hide", "Conversation Log").
