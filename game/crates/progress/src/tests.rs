@@ -965,7 +965,7 @@ fn each_mask_is_borrowed_then_sold_then_paid_for_before_the_next() {
         "Complete",
     ];
     let rank = |s: &str| steps.iter().position(|x| *x == s).unwrap();
-    // (the princess's letter, and what the Running Man waits for: the Zora's Sapphire, the Door of Time not yet opened)
+    // (the princess's letter, the open village gate, and what the Running Man waits for: the Zora's Sapphire, the Door of Time not yet opened)
     let flags = [
         (hash(b"IsGet.Item_ZeldaLetter"), 1),
         (hash(b"Npc_Hylia_Soldier_003_GateOpen"), 1),
