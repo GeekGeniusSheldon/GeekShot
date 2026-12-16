@@ -131,13 +131,20 @@ fn a_face_also_on_the_menus_button_clashes_as_it_fires() {
 }
 
 #[test]
-fn chords_the_menu_keeps_clash_with_none() {
-    // (Home the menu's: two home+r fire nothing, so neither is the other's clash; the action says so in the log)
-    let mut list = vec![binding("a/a", "x", None, Some("home+r")), binding("b/b", "y", None, Some("home+r"))];
+fn the_menus_button_alone_is_the_menus_and_with_another_an_actions() {
+    // (Home the menu's: two home alone fire nothing, so neither is the other's clash; the action says so in the log)
+    let mut list = vec![binding("a/a", "x", None, Some("home")), binding("b/b", "y", None, Some("home"))];
     find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
     assert!(list[0].clashes.is_empty() && list[1].clashes.is_empty());
     find_clashes(&mut list, binds::chord::NINTENDO_FACES, 0);
     assert_eq!(list[0].clashes, vec![1], "with Home an action's: the same chord");
+    // (Home with R fires: the menu opens as its one button is let go alone, so Start then A, Home then R, are chords)
+    let mut list = vec![binding("a/a", "x", None, Some("home+r")), binding("b/b", "y", None, Some("home+r"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    assert_eq!(list[0].clashes, vec![1], "home+r: an action's chord");
+    let mut list = vec![binding("a/a", "x", None, Some("plus+a")), binding("b/b", "y", None, Some("plus+east"))];
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 6);
+    assert_eq!(list[0].clashes, vec![1], "Start the menu's button: plus+a fires, as plus+east");
 }
 
 #[test]

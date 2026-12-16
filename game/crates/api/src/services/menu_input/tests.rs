@@ -136,15 +136,19 @@ fn the_controller_s_button_the_chord_and_the_touchpad() {
         (1 << pad::TOUCHPAD, 1 << pad::TOUCHPAD),
         (1 << pad::BACK | 1 << pad::RSTICK, 1 << pad::BACK | 1 << pad::RSTICK),
     ] {
+        // (a chord as it is pressed; one button as it is let go)
+        let one = row.count_ones() == 1;
         let mut r = Rig::new();
         r.at.menu_pad = row;
         r.at.pad = held;
-        assert!(r.tick(), "chord {row:#x} held {held:#x}");
-        assert!(r.tick(), "held: once");
+        assert_eq!(r.tick(), !one, "chord {row:#x} held {held:#x}");
+        assert_eq!(r.tick(), !one, "held: once");
         r.at.pad = 0;
-        assert!(r.tick());
+        assert!(r.tick(), "chord {row:#x}: open");
         r.at.pad = held;
-        assert!(!r.tick());
+        assert_eq!(r.tick(), one, "second press closes only a chord");
+        r.at.pad = 0;
+        assert!(!r.tick(), "chord {row:#x}: pressed again, closed");
     }
     let mut r = Rig::new();
     r.at.pad = 1 << pad::GUIDE;
@@ -183,7 +187,160 @@ fn the_touchpad_opens_it_only_as_the_controller_s_button() {
     r.at.pad = 0;
     assert!(!r.tick());
     r.at.pad = 1 << pad::TOUCHPAD;
-    assert!(r.tick(), "the next click opens it");
+    assert!(!r.tick());
+    r.at.pad = 0;
+    assert!(r.tick(), "the next click opens it, let go");
+}
+
+/// One button as the Open menu shortcut (Start): the menu opens as it is let go with no other button pressed while
+/// it was held, so a chord holding it with another (Start, then A) is that chord's, never the menu's.
+#[test]
+fn one_button_opens_it_let_go_alone_so_it_chords_with_others() {
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick(), "Start down: not yet");
+    r.at.pad |= 1 << pad::EAST;
+    assert!(!r.tick(), "then A: a chord");
+    r.at.pad = 0;
+    assert!(!r.tick(), "let go: the chord's, not the menu's");
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick());
+    r.at.pad = 0;
+    assert!(r.tick(), "Start alone, let go: open");
+    // (open: Start, then A, chooses in the menu and leaves it open; Start alone closes it, let go)
+    r.at.pad = 1 << pad::START;
+    r.tick();
+    r.at.pad |= 1 << pad::EAST;
+    r.tick();
+    r.at.pad = 0;
+    assert!(r.tick(), "still open");
+    r.at.pad = 1 << pad::START;
+    assert!(r.tick());
+    r.at.pad = 0;
+    assert!(!r.tick(), "Start alone, let go: closed");
+}
+
+/// The cold review's cases: what the one button's let-go must not take for a tap of it alone.
+#[test]
+fn the_one_buttons_let_go_is_no_second_toggle() {
+    // (Select, then Start as the menu's button: Select with Start opens it once, Start's let-go leaves it open)
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::BACK;
+    assert!(!r.tick());
+    r.at.pad |= 1 << pad::START;
+    assert!(r.tick(), "Select with Start: open");
+    r.at.pad = 0;
+    assert!(r.tick(), "Start let go: still open");
+    // (the palette's chord ending on the menu's button: R, then Home)
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::GUIDE;
+    r.at.palette_pad = 1 << pad::RSHOULDER | 1 << pad::GUIDE;
+    r.at.pad = 1 << pad::RSHOULDER;
+    assert!(!r.tick());
+    r.at.pad |= 1 << pad::GUIDE;
+    assert!(r.tick(), "the palette: open");
+    r.at.pad = 0;
+    assert!(r.tick(), "Home let go: still open");
+    // (a stick turning while Start is held is no other button)
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick());
+    r.at.pad |= 1 << 22;
+    assert!(!r.tick());
+    r.at.pad = 0;
+    assert!(r.tick(), "Start let go, the stick moved: open");
+    // (the window left behind while Start is held: no let-go)
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick());
+    r.at.front = false;
+    assert!(!r.tick(), "behind: nothing opens");
+    r.at.front = true;
+    r.at.pad = 0;
+    assert!(!r.tick(), "back in front, let go: still nothing");
+}
+
+/// Start held as the window goes behind and still held as it comes back: no new press, so its let-go is no tap.
+#[test]
+fn the_one_button_held_through_the_window_behind_is_no_tap() {
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick());
+    r.at.front = false;
+    assert!(!r.tick(), "behind");
+    r.at.front = true;
+    assert!(!r.tick(), "back in front, still held");
+    r.at.pad = 0;
+    assert!(!r.tick(), "then let go: nothing opens");
+    r.at.pad = 1 << pad::START;
+    r.tick();
+    r.at.pad = 0;
+    assert!(r.tick(), "its next tap opens it");
+    // (pressed behind, held as the window comes back, let go in front: no tap either)
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.front = false;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick(), "pressed behind");
+    r.at.front = true;
+    assert!(!r.tick(), "back in front, held");
+    r.at.pad = 0;
+    assert!(!r.tick(), "let go: nothing opens");
+}
+
+/// A mod's action fired on a chord holding Start (`plus+a`, the A tap between two presents): Start's let-go is the
+/// chord's, not a tap of the menu's.
+#[test]
+fn a_chord_a_mod_fired_on_the_one_button_is_no_tap() {
+    let mut r = Rig::new();
+    r.at.menu_pad = 1 << pad::START;
+    r.at.pad = 1 << pad::START;
+    assert!(!r.tick());
+    r.m.pad_chorded();
+    assert!(!r.tick(), "still held");
+    r.at.pad = 0;
+    assert!(!r.tick(), "let go: the chord's, the menu stays shut");
+    // (told as Start goes down, in the same present)
+    r.at.pad = 1 << pad::START;
+    r.m.pad_chorded();
+    assert!(!r.tick());
+    r.at.pad = 0;
+    assert!(!r.tick(), "the same");
+    r.at.pad = 1 << pad::START;
+    r.tick();
+    r.at.pad = 0;
+    assert!(r.tick(), "Start alone again: open");
+}
+
+/// Home as Open menu and R3 + Home as Compact menu, the menu open: R3 then Home makes it compact, and Home's let-go
+/// leaves it open.
+#[test]
+fn the_compact_menus_chord_on_the_one_button_leaves_the_menu_open() {
+    let mut r = Rig::new();
+    let home = 1u32 << pad::GUIDE;
+    let chord = 1u32 << pad::RSTICK | home;
+    r.at.menu_pad = home;
+    r.press(vk::F1);
+    assert!(r.tick());
+    let present = |r: &mut Rig, pad: u32| {
+        r.at.pad = pad;
+        r.begin();
+        r.frame(0, false);
+        let input = Input { pad, compact_pad: chord, bound: (pad::EAST, pad::SOUTH), ..Input::default() };
+        let compact = r.m.present(&input, &|_| false, &|_| true).nav & nav::COMPACT != 0;
+        (compact, r.m.is_open())
+    };
+    assert_eq!(present(&mut r, 1 << pad::RSTICK), (false, true), "R3");
+    assert_eq!(present(&mut r, chord), (true, true), "then Home: compact");
+    assert_eq!(present(&mut r, 1 << pad::RSTICK), (false, true), "Home let go: still open");
+    assert_eq!(present(&mut r, 0), (false, true));
+    assert_eq!(present(&mut r, home), (false, true));
+    assert_eq!(present(&mut r, 0), (false, false), "Home alone, let go: closed");
 }
 
 #[test]
@@ -204,7 +361,10 @@ fn a_text_field_does_not_hold_the_controller_in_the_menu() {
         r.at.menu_pad = row;
         r.at.pad = held;
         r.begin();
-        assert!(!r.m.is_open(), "chord {row:#x} held {held:#x}");
+        r.frame(out::TEXT, false);
+        r.at.pad = 0;
+        r.begin();
+        assert!(!r.m.is_open(), "chord {row:#x} held {held:#x}, let go");
     }
 }
 
@@ -247,11 +407,14 @@ fn the_controller_s_menu_button_is_a_pad_keybind_s_while_it_listens() {
         r.at.pad = held;
         r.begin();
         assert!(r.m.is_open(), "chord {row:#x}: a pad Keybind takes it");
-        // (let go, the field done: its next press closes the menu)
+        // (let go, the field done: its next press, let go, closes the menu)
         r.at.pad = 0;
         r.begin();
         r.frame(out::FOCUS, false);
         r.at.pad = held;
+        r.begin();
+        r.frame(out::FOCUS, false);
+        r.at.pad = 0;
         r.begin();
         assert!(!r.m.is_open(), "chord {row:#x}: the menu's again");
     }
@@ -504,10 +667,12 @@ fn a_shortcut_on_the_menus_own_input_leaves_it_to_the_open_menu() {
         let mut r = Rig::new();
         r.at.menu_pad = row;
         r.at.pad = row;
-        assert!(r.tick(), "{row:#x} opens it");
+        assert_eq!(r.tick(), row.count_ones() > 1, "{row:#x}: a chord opens it as pressed, one button as let go");
         r.at.pad = 0;
-        assert!(r.tick());
+        assert!(r.tick(), "{row:#x} opens it");
         r.at.pad = row;
+        r.tick();
+        r.at.pad = 0;
         assert_eq!(r.tick(), !closes, "{row:#x}, open");
         r.at.pad = 1 << pad::BACK | 1 << pad::START;
         if r.m.is_open() {

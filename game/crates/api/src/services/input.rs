@@ -167,8 +167,10 @@ impl Action {
 }
 
 /// The Insert menu's own chord (`HOS_PAD_*` bits): the Open menu shortcut's controller chord (Controls > Bindings,
-/// `menu_input.rs`; Home before the settings are read). A chord needing all of it is the menu's, never an action's: the
-/// menu opens on it; one input of its own is taken out of a face's alternatives ([`as_fired`]).
+/// `menu_input.rs`; Home before the settings are read). Several inputs: a chord needing all of them is the menu's, never
+/// an action's, the menu opens on it. One input: the menu opens as it is let go alone, so a chord holding it with
+/// another (Start, then A) is an action's; it alone is the menu's, and it is taken out of a face's alternatives
+/// ([`as_fired`]).
 pub(crate) fn menu_button_inputs() -> u32 {
     host_sys::settings_link::now().map_or(1 << 5, |s| s.menu_shortcut_pad.cast_unsigned())
 }
@@ -177,15 +179,23 @@ pub(crate) fn menu_button_inputs() -> u32 {
 const MENU_PAIR: u32 = 1 << 6 | 1 << 4;
 
 /// A chord as an action fires it, with the Insert menu's own chord `own` ([`menu_button_inputs`]): a face on its one
-/// input and on another held by the other; `None` for none, or the menu's (one needing its input, or all of its inputs
-/// when it is several, or Plus and Minus together). The action step and the Keybinds page's clashes both read it, so they agree.
+/// input and on another held by the other; `None` for none, or the menu's (its one input alone, all of its inputs when
+/// it is several, or Plus and Minus together). Its one input with another is the action's: the menu opens as that
+/// input is let go alone (`menu_input.rs`). The action step and the Keybinds page's clashes both read it, so they agree.
 pub(crate) fn as_fired(chord: &binds::chord::Chord, own: u32) -> Option<binds::chord::Chord> {
     if chord.is_empty() {
         return None;
     }
-    // (the Open menu chord: one input is taken out of the faces; several are the menu's when all held, as Plus and Minus)
+    // (the Open menu chord: one input is taken out of the faces, and held with others it is theirs; several are the
+    //  menu's when all held, as Plus and Minus)
     let (one, chorded) = if own.count_ones() == 1 { (own, 0) } else { (0, own) };
-    chord.without(one).filter(|c| [MENU_PAIR, chorded].iter().all(|&m| m == 0 || c.all & m != m))
+    let held = chord.all & one;
+    let rest = binds::chord::Chord { all: chord.all & !one, ..*chord }.without(one)?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(binds::chord::Chord { all: rest.all | held, ..rest })
+        .filter(|c| [MENU_PAIR, chorded].iter().all(|&m| m == 0 || c.all & m != m))
 }
 
 fn buttons_record(b: u32) -> PadButtons {
@@ -432,7 +442,10 @@ impl Services {
         // buttons of its word, not the player's pads; one read of the bindings for all of it)
         let generation = host_sys::bindings::generation();
         let slots = host_sys::bindings::PadSlots::now();
-        let raw = match host_sys::devices::pad_raw_player() {
+        let source = host_sys::devices::pad_raw_player();
+        // (the menu samples the player's pads: only a chord fired from them tells it, not a replay's or a bridge's)
+        let live = matches!(source, host_sys::devices::ChordSource::Pads(_));
+        let raw = match source {
             host_sys::devices::ChordSource::Pads(raw) => raw,
             host_sys::devices::ChordSource::Given(word) => slots.inputs_pressing(word),
             host_sys::devices::ChordSource::Game => slots
@@ -453,9 +466,10 @@ impl Services {
             let tapped = !a.key.is_empty() && presses.has(&a.key) && !f8_shifted;
             let held_key = !a.key.is_empty() && host_sys::input::key_held(&a.key) == Some(true) && !f8_shifted;
             let chord = a.chord_now(generation, &slots);
-            // (the menu's own button is the menu's: a face on it and on another input is held by the other; a chord that
-            // needs it, or Plus and Minus together, is the menu's, never an action's)
-            let usable = as_fired(&chord, *menu_inputs.get_or_insert_with(menu_button_inputs));
+            // (the menu's own button is the menu's: a face on it and on another input is held by the other; it alone, all
+            // of the menu's chord, or Plus and Minus together, is the menu's, never an action's)
+            let own = *menu_inputs.get_or_insert_with(menu_button_inputs);
+            let usable = as_fired(&chord, own);
             let menu = !chord.is_empty() && usable.is_none();
             if menu && !a.menu_said {
                 a.menu_said = true;
@@ -507,6 +521,11 @@ impl Services {
             a.held = held;
             if held {
                 log_first(a, owner, by_key);
+                // (its chord holds the menu's one button (Start, then A): that button's let-go is this chord's, not
+                //  a tap of the menu's, even if no present saw the other press)
+                if live && a.by_pad && own.count_ones() == 1 && usable.is_some_and(|c| c.all & own != 0) {
+                    super::menu_input::chorded();
+                }
             }
             fired.push((if held { EventId::ActionPressed } else { EventId::ActionReleased }, h));
         }
@@ -1205,21 +1224,72 @@ mod tests {
         assert_eq!(e.0, [(EventId::ActionPressed as u16, chord)], "the paddle with Minus: y+minus");
     }
 
+    /// The menu's state is the process's: the tests that read its taken flag run one at a time.
+    static MENU_FLAG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
-    fn a_chord_holding_the_menus_own_button_is_the_menus() {
-        // (the Controller menu button's default, Home, and Plus with Minus open the Insert menu: no action takes them)
+    fn the_menus_own_button_alone_is_the_menus_and_with_another_a_chord() {
+        let _one = MENU_FLAG.lock().unwrap_or_else(std::sync::PoisonError::into_inner); // (its chord tells the menu)
+        // (the Controller menu button's default, Home, alone, and Plus with Minus open the Insert menu: no action takes
+        // them. Home with L is a chord: the menu opens as Home is let go with nothing else pressed, menu_input.rs)
         use host_sys::fake;
         let main = MainThread::for_tests();
         let mut s = services();
         running(&mut s, "me/m");
-        let home = action_on_pad(&mut s, "me/m", "home", "home+l");
+        let home = action_on_pad(&mut s, "me/m", "home", "home");
+        let home_l = action_on_pad(&mut s, "me/m", "home_l", "home+l");
         let pair = action_on_pad(&mut s, "me/m", "pair", "plus+minus");
         let l = action_on_pad(&mut s, "me/m", "l", "l");
         fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
         fake::set_pad_raw(Some(1 << 5 | 1 << 9 | 1 << 6 | 1 << 4));
         let mut e = Fired::default();
         s.input_step(&main, &mut e);
-        assert_eq!(e.0, [(EventId::ActionPressed as u16, l)], "L alone, never {home:?} or {pair:?}");
+        assert_eq!(
+            e.0,
+            [(EventId::ActionPressed as u16, home_l), (EventId::ActionPressed as u16, l)],
+            "Home with L, and L; never {home:?} or {pair:?}"
+        );
+    }
+
+    #[test]
+    fn a_chord_holding_the_menus_one_button_tells_the_menu() {
+        let _one = MENU_FLAG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // (Home with L fired: Home's let-go is the chord's, so the menu, which a stalled present may have left blind to
+        // L, does not open on it)
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        action_on_pad(&mut s, "me/m", "home_l", "home+l");
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        fake::set_pad_raw(Some(1 << 5 | 1 << 9));
+        super::super::menu_input::with(|m| m.pad_taken = false); // (a neighbour's step may have left it set)
+        s.input_step(&main, &mut Fired::default());
+        assert!(super::super::menu_input::with(|m| std::mem::take(&mut m.pad_taken)), "the menu told");
+    }
+
+    #[test]
+    fn a_replayed_chord_on_the_menus_button_leaves_the_players_tap_alone() {
+        let _one = MENU_FLAG.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        // (Home held alone on the player's pad while a replay's word fires home+l: the action fires from the replay, and
+        // the menu, which samples the player's pads, still takes Home's let-go as a tap)
+        use host_sys::bindings::{Set, fake as binds};
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        running(&mut s, "me/m");
+        binds::bind(Set::Pad, 3, 0, 5); // (the game's Y on Home, so the replay's Y presses it)
+        binds::bind(Set::Pad, 6, 0, 9); // (L on the left shoulder)
+        let chord = action_on_pad(&mut s, "me/m", "home_l", "home+l");
+        fake::set_pad(Some(host_sys::ffi::HosPad { connected: 1, buttons: 0, stick: [0; 4] }));
+        fake::set_pad_raw(Some(1 << 5));
+        fake::set_pad_given(Some(1 << 3 | 1 << 6));
+        super::super::menu_input::with(|m| m.pad_taken = false);
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        fake::set_pad_given(None);
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, chord)], "the replay's chord fires");
+        assert!(!super::super::menu_input::with(|m| std::mem::take(&mut m.pad_taken)), "the menu not told");
     }
 
     #[test]

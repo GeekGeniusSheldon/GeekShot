@@ -35,8 +35,15 @@ of the mods' controller read instead (`PadSlots::inputs_pressing`); while a repl
 word the host gives the game, published in the same word at each read (`ChordSource::Given`). The player's pads neither
 hold nor fire an action then. `a`, `b`, `x` and `y` are the inputs the game's faces are on, both slots, either one holding the letter
 (resolved again when the bindings change, from one read of them: `host_sys::bindings::PadSlots`). A chord needing the
-Insert menu's Open menu chord (`menu_shortcut`'s pad; all of it when it is several inputs), or Plus and Minus together,
-is the menu's and never fires; a face also on its one input is held by its other input (`Chord::without`). An action with
+Insert menu's Open menu chord (`menu_shortcut`'s pad: its one input alone, all of it when it is several inputs), or Plus
+and Minus together, is the menu's and never fires; a face also on its one input is held by its other input
+(`Chord::without`). Its one input with others fires (`plus+a`): the menu opens as that input is let go with no other
+button pressed while it was held (`menu_input::HeldAlone`; a stick turning is none, Select with Start or the palette's
+chord made by its press is one, and so is the Compact menu's chord), not as it goes down. An action fired on a chord
+holding it tells the menu (`menu_input::chorded`), so its let-go is the chord's whatever the order and whether or not a
+present saw the other press: `a` then `plus` fires `plus+a` and the menu stays closed. A button held before it, with no
+action fired, is not counted: the menu opens at the let-go. Behind another window the input reads as it was, so a press
+held through it is no tap. An action with
 `consume` keeps from the game the Switch buttons its chord's held inputs press by the bindings now
 (`PadSlots::controls_pressed`), while the chord holds it. The Mods tab's clashes compare chords resolved the same way.
 

@@ -13,7 +13,10 @@ which settings to start with on your PC, and what every row does.
 
 - <kbd>F1</kbd>, and Select and Start together, always open the menu. On **Controls → Bindings**, **Open menu** takes
   another key or controller button (or none, leaving Insert to an overlay) and **Esc opens the menu** takes <kbd>Esc</kbd>
-  off the list.
+  off the list. A single **Open menu** button opens the menu as you let it go, if you pressed no other button while
+  holding it: so a mod's shortcut can hold it then another (**Start**, then **A**) without opening the menu. While the
+  menu is open, a button it uses itself (the face buttons, such as **A** to choose and **B** to go back, the D-pad, the
+  shoulder buttons and the triggers) keeps that job there.
 - Each row's help, beside the list, says what the row does and what the chosen value does.
 - **Search settings**, at the top of every tab, finds a row by its name, its choices or its help, on any tab and on the
   Mods tab. Press <kbd>Enter</kbd> to type (with a controller, the **ABC** button opens keys on the screen), then pick a
@@ -221,7 +224,7 @@ preset.
 | | Mouse turns items | Off, On: moving the mouse left or right turns the row of items while L or R is held | On |
 | | Walk mode | Hold, Toggle | Hold |
 | | Walk speed | 15% to 90%, in steps of 5 | 45% |
-| | Open menu | A key, and a controller's button or buttons pressed together (a chord, such as Minus + R3), that open and close the menu; F1 and Select + Start always do too. A profile from before had its Menu shortcut and Controller menu button here | Insert, Home |
+| | Open menu | A key, and a controller's button or buttons pressed together (a chord, such as Minus + R3), that open and close the menu; F1 and Select + Start always do too. Buttons pressed together act as they are pressed; one button acts as it is let go, if no other was pressed while it was held (so a mod's shortcut can hold it with another: Start, then A). While the menu is open, a button it uses itself (a face button, the D-pad, the shoulder buttons or the triggers) keeps its job there. A profile from before had its Menu shortcut and Controller menu button here | Insert, Home |
 | | Esc opens the menu | Off, On: Esc opens it too, as a PC game's pause menu (open, Esc still goes back) | On |
 | | Compact menu key | A key (as it is let go with nothing else pressed) and a controller's button or chord (as it is pressed) that make the menu compact, and full again (a controller's Y does too). A key the menu already uses (Enter, Esc, Backspace, Tab, Space, Delete, the arrows, W, A, S, D, Q, E, Home, End, Page Up, Page Down, a left click) keeps its job in the menu and makes nothing compact | Right Shift |
 | | Command palette | A key and a controller's button or chord that open the menu at the command palette, the commands your mods offer, while you play | None |

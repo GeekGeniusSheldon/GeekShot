@@ -157,8 +157,9 @@ pub fn same_key(key: i32, bound: i32) -> bool {
         }
 }
 
-/// The compact menu's key: it acts when let go, and only if it went down with the menu's page shown (`can`, all the
-/// while) and no other key was pressed while it was held (Right Shift+Tab is Shift+Tab).
+/// A key or button that acts when let go, and only if it went down while it could (`can`, all the while) and nothing
+/// else was pressed while it was held: the compact menu's key (Right Shift+Tab is Shift+Tab), and the Open menu
+/// shortcut's one controller button (Start, then A, is a chord).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HeldAlone {
     held: bool,
@@ -441,6 +442,15 @@ pub struct Menu {
     /// Moves the script made this present.
     script_nav: u32,
     compact: HeldAlone,
+    /// The Open menu shortcut's controller button when it is one ([`Begin::menu_pad`], 0 otherwise), and its press:
+    /// it opens or closes the menu as it is let go with no other button pressed meanwhile, so a chord that holds it
+    /// with another (Start, then A) is that chord's.
+    pad_alone: (u32, HeldAlone),
+    /// The last present had the window behind (none before the first): the first back in front drops a press of it.
+    pad_behind: bool,
+    /// A chord took that button's press since the last [`Menu::begin`] (a mod's action, [`chorded`]; the Compact menu's
+    /// chord): its let-go is the chord's, no tap.
+    pub(super) pad_taken: bool,
     /// Opened by Esc this present: the window had let its captured mouse go already.
     esc_opened: bool,
     mouse_told: bool,
@@ -464,6 +474,11 @@ impl Menu {
     #[must_use]
     pub fn palette_opened(&self) -> u32 {
         self.palette
+    }
+
+    /// A chord took the Open menu shortcut's one button: its let-go is the chord's, no tap ([`chorded`]).
+    pub(crate) fn pad_chorded(&mut self) {
+        self.pad_taken = true;
     }
 
     /// Whether the player closed it while the game holds the close.
@@ -550,6 +565,7 @@ impl Menu {
     /// `take`: one press of a key from the window's queue (0 none, `MKW_VK_KEY_PRESS_*`); `mod_keys`: the mods' keys
     /// as the game lists them.
     pub fn begin(&mut self, i: &Begin, take: &mut dyn FnMut(u16) -> i32, mod_keys: &dyn Fn() -> String) -> Shell {
+        let was_front = !std::mem::replace(&mut self.pad_behind, !i.front);
         self.front = i.front;
         self.offscreen = i.offscreen;
         self.script_nav = 0;
@@ -612,7 +628,18 @@ impl Menu {
         shell.pad_used = pressed != 0;
         let hit = |p: i32| pad_free && pressed >> p & 1 != 0;
         palette |= !self.open && chord_hit(i.palette_pad);
-        let mut toggle = f1 || insert || chord_hit(menu_pad) || chord_now || palette;
+        // (one button: as it is let go alone. Held as it became the shortcut, it waits for its next press)
+        let one = if menu_pad.count_ones() == 1 { menu_pad } else { 0 };
+        if self.pad_alone.0 != one {
+            self.pad_alone = (one, HeldAlone { held: begin_was & one != 0, alone: false });
+        }
+        // (another button pressed meanwhile, the press that made Select with Start or the palette's chord, or a chord
+        //  that took it (pad_taken): a stick turning is no button. A present behind, or the first back in front, drops
+        //  the press: leaving is no let-go, and a press made or held behind is no tap)
+        let taken = std::mem::take(&mut self.pad_taken);
+        let other = pressed & !one & binds::chord::INPUTS != 0 || chord_now || palette || taken;
+        let one_let_go = self.pad_alone.1.tick(pads & one != 0, pad_free && i.front && was_front, other);
+        let mut toggle = f1 || insert || (one == 0 && chord_hit(menu_pad)) || one_let_go || chord_now || palette;
         let (_, back_button) = confirm_back(i.bound.0, i.bound.1);
         let mut back = self.open && hit(back_button);
 
@@ -777,6 +804,10 @@ impl Menu {
             let m = i.compact_pad;
             if m != 0 && self.flags & out::LISTENS_PAD == 0 && i.pad & m == m && pressed & m != 0 {
                 p.nav |= nav::COMPACT;
+                // (a chord holding the menu's one button with others is no tap of it; the same button alone is both's)
+                if m != self.pad_alone.0 && m & self.pad_alone.0 != 0 {
+                    self.pad_chorded();
+                }
             }
         }
         // (the compact key, when it is let go and nothing else was pressed meanwhile; not while a text field is typed
@@ -847,6 +878,13 @@ pub fn with<R>(f: impl FnOnce(&mut Menu) -> R) -> R {
 /// Offscreen captures fill their target, unlike a window present with bars around the picture.
 pub(super) fn offscreen() -> bool {
     with(|m| m.offscreen)
+}
+
+/// A mod's action fired on a chord holding the Open menu shortcut's one button (the game's thread, `input.rs`): the
+/// renderer's presents may have missed the other button's tap (a stall between two), so that button's let-go is the
+/// chord's, never a tap of the menu's ([`Menu::pad_chorded`]).
+pub(crate) fn chorded() {
+    with(Menu::pad_chorded);
 }
 
 /// Whether the Insert menu is open. Any thread.
