@@ -29,11 +29,11 @@ import { areaMapChoices, areaMapChoicesNow, areaPlaces, areaPlacesNow, brokenWhy
   isMarked, load, markCount, markedSpot, onChange, onMarks, openWindow, placeName, statesNow, textsNow, toggleMark, windowOpen }
   from "./shared.ts";
 import type { AreaMap, Place } from "./shared.ts";
-import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf, fullName,
+import { KIND_ICONS, SHOWS, STORY, WINDOW_LEAST, areaMaps, bestMap, cell, current, drawnWith, firstView, fitted, floorAt, floorOf,
   groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints, nextStep, onFrame, placeIn, poeSpots, pointMarked, pointsIn, spotOf, WOODS, WOODS_AREA, woodsFit, woodsFlags, woodsHidden, woodsLabelBox, zones }
   from "./view.ts";
 import type { Catalogue, MapPoint, Show, State, Zone } from "./view.ts";
-import { hideCorner, named } from "./companions.tsx";
+import { hideCorner } from "./companions.tsx";
 import { pausePage } from "./pause.tsx";
 
 const ZONE_ROW = 44;
@@ -948,7 +948,7 @@ function markOf(c: Catalogue, states: State[], chosen: string, places: ReadonlyM
   return {
     on,
     spot: p !== undefined,
-    press: () => toggleMark(l.id, p ?? null, fullName(c, textsNow(), l, named), spotOf(c, line, spot)),
+    press: () => toggleMark(l.id, p ?? null, spotOf(c, line, spot)),
   };
 }
 

@@ -15,7 +15,7 @@ import { catalogue as progressCatalogue, changed, details, lists, states, text }
 import log from "longshot/log";
 import { registry } from "longshot/mods";
 import { save } from "longshot/storage";
-import { PlacementReads, STORY, Texts, areaMaps, areaOf, catalogueOf, mapAreaOf, markLabel, nearestArea, placeId }
+import { PlacementReads, STORY, Texts, areaMaps, areaOf, catalogueOf, mapAreaOf, nearestArea, placeId }
   from "./view.ts";
 import type { Catalogue, State } from "./view.ts";
 
@@ -341,11 +341,14 @@ export function areaPlaces(c: Catalogue, area: string): Promise<ReadonlyMap<stri
 /** The lines marked on the spot (in Longshot's registry `markers`, which the game draws in the world), by id: each
  *  until it is done or a save is loaded. While one is, Progress follows the lines' states (a read a second), so a mark
  *  goes once done */
-const marked = new Map<string, { remove(): void }>();
+const marked = new Map<string, { remove(): void; p: Place | null }>();
 
 export const isMarked = (id: string): boolean => marked.has(id);
 /** The lines marked, in the order they were (the corner panel shows them first, pinned) */
 export const markedIds = (): string[] => [...marked.keys()];
+/** The marks on the spot (the lines pinned alone left out): each line's id and its place */
+export const markedPlaces = (): [string, Place][] =>
+  [...marked].flatMap(([id, m]) => (m.p ? [[id, m.p] as [string, Place]] : []));
 export const markCount = (): number => marked.size;
 
 /** Who shows the marks (the window's header): told once a mark is set or taken away */
@@ -376,18 +379,20 @@ export function clearMarks(): void {
   marksChanged();
 }
 
-/** A line marked on the spot at `p` (at its spawn `spot`, for a line shown at several), labelled `label` (cut to what
- *  the marker layer takes: markLabel), or its mark taken away when it has one. With no `p` (a line placed nowhere: a
- *  story step, a trade), it is pinned alone: the corner panel shows it first, the world draws nothing */
-export function toggleMark(id: string, p: Place | null, label: string, spot?: number): void {
+/** A line marked on the spot at `p` (at its spawn `spot`, for a line shown at several), or its mark taken away when it
+ *  has one. Its entry in Longshot's `markers` has no label: the game's world layer draws its ring, a minimap or a
+ *  compass reads its point, and companions.tsx labels it in the world, in the look of its other labels. With no `p` (a
+ *  line placed nowhere: a story step, a trade), it is pinned alone: the corner panel shows it first, the world draws
+ *  nothing */
+export function toggleMark(id: string, p: Place | null, spot?: number): void {
   const had = marked.get(id);
   markSpots.delete(id);
   if (had) {
     had.remove();
     marked.delete(id);
   } else {
-    marked.set(id, p ? registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, label: markLabel(label),
-      color: MARK_COLOR }) : { remove: () => {} });
+    const ring = p ? registry("markers").add({ x: p.at[0], y: p.at[1], z: p.at[2], map: p.map, color: MARK_COLOR }) : null;
+    marked.set(id, { remove: () => ring?.remove(), p });
     if (spot !== undefined)
       markSpots.set(id, spot);
   }
@@ -411,7 +416,7 @@ onChange(() => {
     return;
   c.lines.forEach((l, i) => {
     if (now[i] === "done" && marked.has(l.id))
-      toggleMark(l.id, null, "");
+      toggleMark(l.id, null);
   });
 });
 

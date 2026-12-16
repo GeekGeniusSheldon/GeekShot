@@ -6,7 +6,9 @@
 // - the marks in the world: over the chests, Pieces of Heart and Gold Skulltulas feasible now in the map Link is in,
 //   the nearest MARKS_MAX to the camera within the progress_marks_distance setting of it, dimmed behind walls (not hidden: a Gold Skulltula
 //   is in a wall, a tree or a pipe, so its own place is behind the scene's depth). Their places are the map's
-//   placements (content.read), read once a map.
+//   placements (content.read), read once a map. Each is a chip: the game's map icon (else its kind's built-in one) and
+//   its name, a stem down to its place; a line marked in the window has a gold one with what it needs, in the map it
+//   is in, the labels on or off (the game's world layer draws the mark's ring under it).
 // Both look at the game every COMPANION_EVERY seconds, and follow the lines' changes (longshot/progress's) while they
 // show something: nothing is read otherwise.
 
@@ -18,10 +20,10 @@ import { state as cameraState } from "longshot/camera";
 import settings from "longshot/settings";
 import { after, every, now } from "longshot/time";
 import { lang, t } from "longshot/i18n";
-import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markedIds, onChange, onMarks, placeName, positionsNow,
-  statesNow, textsNow, windowOpen }
-  from "./shared.ts";
-import { KIND_ICONS, cornerLines, fullName, kindOf, mapIconOf, marks, nextStep, withoutPlace } from "./view.ts";
+import { areaKnown, catalogueNow, follow, hereNow, isMarked, load, markedIds, markedPlaces, onChange, onMarks, placeName,
+  positionsNow, statesNow, textsNow, windowOpen } from "./shared.ts";
+import type { Place } from "./shared.ts";
+import { KIND_ICONS, cornerLines, kindOf, mapIconOf, marks, nextStep, withoutPlace } from "./view.ts";
 import type { Catalogue, State } from "./view.ts";
 
 const CORNER_SECONDS = 8;
@@ -58,15 +60,21 @@ const s = styles({
   pageOn: { background: "$warn" },
   rule: { size: { height: 1 }, background: "$border" },
   next: { fontSize: 15, color: "$muted", flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
-  pin: { flexDirection: "column", alignItems: "center", gap: 2 },
-  pinDot: { size: { width: 44, height: 44 }, borderRadius: 22, background: "#120f0bd0", border: 3, borderColor: "$warn",
+  // (a label in the world: a chip, its icon then its name, a stem and a dot down to its place; marked, gold)
+  pin: { flexDirection: "column", alignItems: "center" },
+  chip: { flexDirection: "row", alignItems: "center", gap: 6, padding: { left: 5, right: 10, top: 4, bottom: 4 },
+    borderRadius: 16, background: "#120f0bd8", border: 2, borderColor: "#f3ead760", maxSize: { width: 300 } },
+  chipOn: { border: 3, borderColor: "$warn" },
+  chipIcon: { size: { width: 26, height: 26 }, borderRadius: 13, background: "#ffffff18", flexShrink: 0,
     justifyContent: "center", alignItems: "center" },
-  pinIcon: { fontSize: 24, color: "$ink" },
-  pinName: { fontSize: 16, color: "#ffffff", maxSize: { width: 280 } },
+  chipTexts: { flexDirection: "column", flexShrink: 1, minSize: { width: 0 } },
+  chipName: { fontSize: 15, color: "#ffffff" },
+  chipNeed: { fontSize: 12, color: "#d8cfb8" },
+  stem: { size: { width: 2, height: 14 }, background: "#f3ead760" },
+  tip: { size: { width: 8, height: 8 }, borderRadius: 4, background: "#f3ead7" },
+  gold: { background: "$warn" },
 });
 
-/** A short name with its kind's word, where no icon of the game's nor group says it (fullName) */
-export const named = (kind: string, name: string): string => t("{kind}: {name}", { kind, name });
 
 // ---- the corner panel ----
 
@@ -255,24 +263,38 @@ const pins = new Map<number, Mounted>();
 /** The distance the pins mounted show within (metres): another one mounts them again */
 let pinsReach = 0;
 
-function Pin({ c, line }: { c: Catalogue; line: number }): UiNode {
-  const l = c.lines[line];
+/** A label in the world: its icon says its kind and Link is in its area, so its name without either (withoutPlace);
+ *  `on`, a line marked: gold, and what it needs */
+function Pin({ c, line, on = false }: { c: Catalogue; line: number; on?: boolean }): UiNode {
+  const l = c.lines[line], icon = mapIconOf(c, l), tx = textsNow(), need = on ? tx.parts(l)[1] : "";
   return (
     <Box style={s.pin}>
-      <Box style={s.pinDot}><Icon name={KIND_ICONS[kindOf(c, l)] ?? "map-pin"} style={s.pinIcon} /></Box>
-      <Text style={s.pinName} maxLines={1}>{fullName(c, textsNow(), l, named)}</Text>
+      <Box style={[s.chip, on ? s.chipOn : null]}>
+        <Box style={s.chipIcon}>
+          {icon ? <Icon mapIcon={icon.icon} style={{ fontSize: 22 }} />
+            : <Icon name={KIND_ICONS[kindOf(c, l)] ?? "map-pin"} style={{ fontSize: 16, color: "$ink" }} />}
+        </Box>
+        <Box style={s.chipTexts}>
+          <Text style={s.chipName} maxLines={1}>{withoutPlace(tx.name(l), [placeName(l.area), tx.place(l.area)])}</Text>
+          {need ? <Text style={s.chipNeed} maxLines={1}>{need}</Text> : null}
+        </Box>
+      </Box>
+      <Box style={[s.stem, on ? s.gold : null]} />
+      <Box style={[s.tip, on ? s.gold : null]} />
     </Box>
   );
 }
 
 function showMarks(c: Catalogue, states: State[], reach: number): void {
   if (reach !== pinsReach) {
-    clearMarks();
+    clearPins();
     pinsReach = reach;
   }
   // (from the camera, as the labels are drawn within reach of it: the nearest MARKS_MAX of those, none past it)
   const eye = viewFrom();
-  const want = marks(c, states, positionsNow(c), eye, MARKS_MAX, reach);
+  // (a line marked has its gold label instead (showMarked), left out before the nearest are taken: its place among
+  //  them is the next one's; a mark with no gold label here (in another map) leaves its plain one)
+  const want = marks(c, states, positionsNow(c), eye, MARKS_MAX, reach, (i) => golden.has(c.lines[i].id));
   const keep = new Set(want.map((m) => m.line));
   for (const [line, h] of pins)
     if (!keep.has(line)) {
@@ -299,10 +321,53 @@ function viewFrom(): [number, number, number] | null {
   return p ? [p.x, p.y, p.z] : null;
 }
 
-function clearMarks(): void {
+function clearPins(): void {
   for (const h of pins.values())
     h.unmount();
   pins.clear();
+}
+
+function clearMarks(): void {
+  clearPins();
+  for (const h of golden.values())
+    h.unmount();
+  golden.clear();
+}
+
+/** The gold labels of the lines marked in the window, by id: those in the map Link is in, the labels on or off; the
+ *  nearest GOLDEN_MAX (a mod's roots in the world are counted: 64, MARKS_MAX of them the plain labels'), each shown up to
+ *  GOLDEN_REACH metres away (the world layer's most), over the mark's ring (the world layer draws its line to 2 m). The
+ *  ring and its line are the game's marker layer's, drawn within 150 m (MARKER_FAR): past it, the gold label alone */
+const golden = new Map<string, Mounted>();
+const GOLDEN_MAX = 40, GOLDEN_REACH = 1000, GOLDEN_OVER = 2.4;
+
+function showMarked(): void {
+  const g = state(), here = g.mode === "title" ? [] : markedPlaces().filter(([, p]) => p.map === g.map);
+  // (the camera read only when the nearest are to be picked: GOLDEN_MAX or fewer are all kept)
+  const eye = here.length > GOLDEN_MAX ? viewFrom() : null;
+  const away = (p: Place): number => eye ? (p.at[0] - eye[0]) ** 2 + (p.at[1] - eye[1]) ** 2 + (p.at[2] - eye[2]) ** 2 : 0;
+  const keep = new Map(here.sort((a, b) => away(a[1]) - away(b[1])).slice(0, GOLDEN_MAX));
+  for (const [id, h] of golden)
+    if (!keep.has(id)) {
+      h.unmount();
+      golden.delete(id);
+    }
+  const c = catalogueNow();
+  // (the catalogue not read yet, or again in the menu's new language: asked, the labels at a tick after it came)
+  if (!c) {
+    if (keep.size)
+      void load();
+    return;
+  }
+  for (const [id, p] of keep) {
+    const line = golden.has(id) ? -1 : c.lines.findIndex((l) => l.id === id);
+    if (line >= 0)
+      golden.set(id, mount(
+        <World at={{ x: p.at[0], y: p.at[1], z: p.at[2] }} offset={{ x: 0, y: GOLDEN_OVER, z: 0 }}
+          maxDistance={GOLDEN_REACH} occlude="fade">
+          <Pin c={c} line={line} on />
+        </World>));
+  }
 }
 
 /** The language the marks are in */
@@ -310,11 +375,14 @@ let marksLang = "";
 
 function updateMarks(): void {
   const on = settings.get("progress_marks") === true, g = state();
-  // (off, the title, or the language changed in the menu: gone, mounted again in it)
-  if (!on || g.mode === "title" || lang() !== marksLang) {
+  // (the title, or the language changed in the menu: gone, mounted again in it; the labels off: theirs gone)
+  if (g.mode === "title" || lang() !== marksLang) {
     clearMarks();
     marksLang = lang();
+  } else if (!on) {
+    clearPins();
   }
+  showMarked();
   if (!on || g.mode !== "play") {
     follow("marks", false);
     return;
@@ -377,5 +445,6 @@ onChange(() => tick(true));
 onMarks(() => {
   cornerArea = "";
   updateCorner(true);
+  updateMarks();
 });
 startLoop();

@@ -10,7 +10,9 @@ minigames...; `mapIconOf`): in colour when it is feasible, in grey when not yet,
 looks. The Heart Containers show in a group of their own, after the chests (their ids stay `heart.*`). The catalogue's
 names of the kinds an icon and a group say are short ("Cliff Chest"), in the corner panel too, beside their icon, and
 there without the area's name the panel's title already says ("Lost Woods, bridge" under Lost Woods: "Bridge",
-`withoutPlace`); the labels in the world put its kind's word before it ("Piece of Heart: Cliff Chest", `fullName`). The header has the totals (Gold Skulltulas and
+`withoutPlace`); the labels in the world (Labels over chests and Skulltulas) say them so too: a chip each, the game's map icon
+(else its kind's built-in one) and the short name with neither its kind's word nor its area, on a dark rounded box, a
+stem and a dot down to its place. The header has the totals (Gold Skulltulas and
 Pieces of Heart among them), Show (feasible now, what is left so far, or all) and the kinds of reward shown, both kept
 between openings. Its key (F2, or both stick presses on a controller; the player's own: the key on the Gameplay tab, the chord in the Mods tab) opens and closes it, and
 so does the game's pause menu: its Progress page, after Collection (`src/pause.tsx`), lists Link's area as the corner
@@ -29,7 +31,10 @@ list: the place in the map Link is in, else in his age's. Link is a white arrow,
 game gives no facing of his to read); it takes no click from the point under it. The D-pad and stick move from point
 to point (the engine's focus), the line chosen ringed and named beside its point, in full below; the mouse picks one
 too. The card's button (A on it, or a click) marks the line chosen on the spot, where its point is: an entry in
-Longshot's registry `markers`, which the game draws in the world, its label cut to the 64 bytes the game takes, kept
+Longshot's registry `markers` with no label: the game's marker layer draws its ring and line within 150 m, and a
+minimap or a compass reads its point. Over it, in the map Link is in, the labels on or off, a gold chip: the line's
+icon and short name, what it needs under it, up to 1000 m away (the world layer's most), the nearest 40; the line's
+plain label is left out, its place among the nearest 24 the next one's. A mark is kept
 until the line is done, the mark taken away or a save loaded. The List's card has the same button (A on the line chosen, or
 Right from the row then A, or a click), for a line with a place in the area's maps; a line placed nowhere there (a story
 step, a trade) is pinned alone ("Pin"; the pause menu's page lists the pins too, the corner panel Off): no mark in the world, the corner panel shows it first; a marked line has a dot in its icon's corner, on the

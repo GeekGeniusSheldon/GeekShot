@@ -8,9 +8,9 @@ import log from "longshot/log";
 import { LimitError } from "longshot";
 import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
-import { DOORS, MARK_LABEL_BYTES, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
-  bestMap, drawnWith, firstView, fitted, floorAt, floorOf, fullName, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  markLabel, marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
+import { DOORS, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
+  bestMap, drawnWith, firstView, fitted, floorAt, floorOf, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
+  marks, nearestArea, onFrame, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
   from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
 import s_de from "../strings/de.json" with { type: "json" };
@@ -65,6 +65,13 @@ async function markIt(game: FakeGame): Promise<void> {
 
 /** The entries of Longshot's registry `markers` (the marks on the spot the game draws in the world) */
 const markers = (): unknown[] => registry("markers").list().map((e) => e.entry);
+
+/** The labels in the world, their text each */
+const inWorld = (game: FakeGame): string[] => game.ui.tree().filter((r) => r.surface === "world" && !r.closed)
+  .map((r) => game.ui.text(r.node));
+/** How many texts `text` the window has (the labels in the world named so too left out) */
+const inWindow = (game: FakeGame, text: string): number =>
+  game.ui.findAll(text).length - inWorld(game).filter((t) => t === text).length;
 
 /** The text of the line chosen's mark on the spot button, on the card itself (the header's has "Remove the marks") */
 const cardMark = (game: FakeGame): string => game.ui.text(game.ui.find({ focusKey: "mark" }));
@@ -253,19 +260,13 @@ export default {
     assert.equal(catalogueOf(cat(lines).lines, lists()).beans.size, 0);
   },
 
-  "a short name gets its kind's word back where it shows alone, in the language's form": async (_game, assert) => {
+  "a line's name is short: its icon and its group say its kind": async (_game, assert) => {
     const c = cat([{ id: "heart.gerudo_valley.cliff_chest", kind: "heart" }, { id: "heart.inside_the_deku_tree.gohma", kind: "heart" },
       { id: "quest.kakariko_village.skulltula_house_10_tokens", kind: "quest" }, { id: "poe.a.x", kind: "poe" },
       { id: "quest.a.y", kind: "quest" }], ["heart.inside_the_deku_tree.gohma"]);
     const own = { "poe.a.x": "Big Poe 1", "quest.a.y": "The Race" };
-    const full = (tx: Texts, form: string): string[] =>
-      c.lines.map((l) => fullName(c, tx, l, (kind, name) => form.replace("{kind}", kind).replace("{name}", name)));
     assert.deepEqual(c.lines.map((l) => texts("en", own).name(l)).slice(0, 3), ["Cliff Chest", "Gohma", "10 tokens"],
       "short in the list: the icon and the group say the kind");
-    assert.deepEqual(full(texts("en", own), "{kind}: {name}"),
-      ["Piece of Heart: Cliff Chest", "Heart Container: Gohma", "Skulltula House: 10 tokens", "Big Poe 1", "The Race"]);
-    assert.deepEqual(full(texts("fr", own), "{kind} : {name}").slice(0, 3),
-      ["Fragment de cœur : Le coffre de la falaise", "Réceptacle de cœur : Gohma", "Maison des Skulltulas : 10 crânes d'or"]);
   },
 
   "a line's icon is the game's map icon of its kind or its name, a Heart Container a boss's in a group after the chests": async (_game, assert) => {
@@ -289,6 +290,17 @@ export default {
     assert.deepEqual(groups(c, states, "A", "all", new Set()).map((g) => g.kind),
       ["story", "quest", "minigame", "trade", "chest", "boss", "heart"], "the bosses after the chests, their ids still heart.*");
     assert.deepEqual(kindCount(c, states, "heart"), { done: 0, total: 3 }, "the header's hearts: containers too");
+  },
+
+  // (a line marked has its gold label: left out of the plain ones once the nearest 24 were taken, it left its place
+  //  empty, and the 25th nearest with no label)
+  "the plain labels leave the lines with a gold one out before taking the nearest": async (_game, assert) => {
+    const c = cat(Array.from({ length: 25 }, (_, i) => ({ placements: [(i + 1).toString(16).padStart(16, "0")] })));
+    const st: State[] = c.lines.map(() => "available");
+    const at = new Map(c.lines.map((l, i) => [l.placements[0], [i, 0, 0] as [number, number, number]]));
+    const got = marks(c, st, at, [0, 0, 0], 24, Infinity, (i) => i === 0).map((m) => m.line);
+    assert.equal(got.length, 24, "24 labels still");
+    assert.ok(!got.includes(0) && got.includes(24), "the nearest, marked, left out; the 25th in: " + got.join());
   },
 
   "the marks are the feasible lines with a placement in the map, nearest first": async (_game, assert) => {
@@ -505,26 +517,6 @@ export default {
     assert.equal(withoutPlace("Waterfall", woods), "Waterfall", "another name: as it is");
   },
 
-  // (a 69-byte label of the catalogue's: the registry took it, the marker layer drew no mark)
-  "a mark's label fits the marker layer's bytes, cut at a character's end": async (_game, assert) => {
-    // (UTF-8's length, as encodeURIComponent writes it: a lone half of a pair would throw)
-    const bytes = (s: string): number => encodeURIComponent(s).replace(/%[0-9A-F]{2}/g, "_").length;
-    assert.equal(MARK_LABEL_BYTES, 64);
-    assert.equal(markLabel("Piece of Heart: Cliff Chest"), "Piece of Heart: Cliff Chest", "short: as it is");
-    const exact = "x".repeat(64);
-    assert.equal(markLabel(exact), exact, "64 bytes: as it is");
-    // (the marker layer's font has ASCII and Latin-1 only: drawn, "œ" and "：" were "?")
-    assert.equal(markLabel("Fragment de cœur : Œuf"), "Fragment de coeur : OEuf", "œ and Œ in letters it has");
-    assert.equal(markLabel("宝箱：宝箱"), "宝箱:宝箱", "a full-width colon as ASCII's");
-    for (const long of ["Chest: Red Rupee Chest Away From the Pillar on the Far Side of the Room",
-      "Coffre : " + "é".repeat(40), "€".repeat(30), "Box: " + "\u{1F600}".repeat(20)]) {
-      const cut = markLabel(long);
-      assert.ok(bytes(cut) <= MARK_LABEL_BYTES, `${bytes(cut)} bytes: ${cut}`);
-      assert.ok(cut.endsWith("...") && long.startsWith(cut.slice(0, -3)), `cut, "..." after: ${cut}`);
-      assert.ok(bytes(cut) >= MARK_LABEL_BYTES - 4, `as much kept as fits: ${bytes(cut)} bytes`);
-    }
-  },
-
   "a map's placement is kept by its line's id, a facility's door by the name its map icon's anchor gives": async (_game, assert) => {
     const door = "Market_MiniGame_ChoiceTreasure_FirstTalk", wanted = new Set(["0000000000000001"]);
     assert.deepEqual([
@@ -575,16 +567,15 @@ export default {
     // (the D-pad moves from point to point, the line shown in full and named on the map with it)
     game.ui.click(fall);
     await drawn(game);
-    assert.equal(game.ui.findAll("Waterfall").length, 2, "named by its point and in full below");
+    assert.equal(inWindow(game, "Waterfall"), 2, "named by its point and in full below");
     game.ui.nav("up");
     await drawn(game);
     assert.equal(game.ui.focused().control, chest.id, "Up: the point above");
-    assert.equal(game.ui.findAll("Cliff Chest").length, 2, game.ui.text().slice(0, 900));
+    assert.equal(inWindow(game, "Cliff Chest"), 2, game.ui.text().slice(0, 900));
     // (its button: a mark in Longshot's markers, which the game draws in the world, until the chest is opened)
     await markIt(game);
-    assert.deepEqual(markers(), [{ x: 5, y: 0, z: 0, map: VALLEY, label: "Piece of Heart: Cliff Chest", color: "#e9b949" }]);
-    assert.deepEqual(game.markers, [{ x: 5, y: 0, z: 0, map: VALLEY, label: "Piece of Heart: Cliff Chest" }],
-      "drawn by the game's marker reader");
+    assert.deepEqual(markers(), [{ x: 5, y: 0, z: 0, map: VALLEY, color: "#e9b949" }], "its ring, no label: Progress labels it");
+    assert.deepEqual(game.markers, [{ x: 5, y: 0, z: 0, map: VALLEY, label: null }], "drawn by the game's marker reader");
     assert.equal(cardMark(game), "Remove the mark", "the card says it is marked");
     const point = game.ui.find({ kind: "Pressable", label: "Cliff Chest" });
     assert.equal(point.children?.length, 2, "its point marked too (its icon, the mark's dot)");
@@ -643,10 +634,10 @@ export default {
     `the arrow over the chest's point: ${JSON.stringify({ arrow, chest })}`);
     game.ui.click(point("Waterfall"));
     await drawn(game);
-    assert.equal(game.ui.findAll("Waterfall").length, 2, "the waterfall chosen: named by its point and in full below");
+    assert.equal(inWindow(game, "Waterfall"), 2, "the waterfall chosen: named by its point and in full below");
     game.ui.click(point("Cliff Chest"));
     await drawn(game);
-    assert.equal(game.ui.findAll("Cliff Chest").length, 2, "the chest under the arrow chosen: " + game.ui.text().slice(0, 600));
+    assert.equal(inWindow(game, "Cliff Chest"), 2, "the chest under the arrow chosen: " + game.ui.text().slice(0, 600));
   },
 
   "a dungeon's map shows the whole dungeon, or a floor whole over the whole dungeon faint, the views at its left": async (game, assert) => {
@@ -752,7 +743,7 @@ export default {
     const boxes = (): number => game.ui.findAll({ kind: "Box" }, { within: lines() }).length;
     const before = boxes();
     await markIt(game);
-    assert.deepEqual(game.markers, [{ x: 10, y: 0, z: 10, map: F, label: markLabel(`Chest: ${NAME}`) }],
+    assert.deepEqual(game.markers, [{ x: 10, y: 0, z: 10, map: F, label: null }],
       "marked from the List, at the place the map shows");
     assert.equal(boxes(), before + 1, "its row has the map's dot of a mark");
     assert.equal(cardMark(game), "Remove the mark", "its button now takes it away");
@@ -812,7 +803,7 @@ export default {
     await drawn(game);
     assert.equal(chosenRow(), heldRow, "the same row chosen once let go");
     assert.notEqual(cardMark(game), "Remove the mark", "the click's release marks nor pins its row");
-    assert.deepEqual(game.markers.map((m) => m.label), [markLabel(`Chest: ${NAME}`)], "the mark stays the chest's");
+    assert.deepEqual(game.markers.map((m) => [m.x, m.z]), [[10, 10]], "the mark stays the chest's");
     game.ui.change(lines(), 1);
     await drawn(game);
     // (the first heading, the way out above the list: A does nothing there, and the hint bar says nothing of a mark)
@@ -827,13 +818,14 @@ export default {
     game.ui.click(other!);
     await drawn(game);
     assert.ok(!under().startsWith(NAME), `another row chosen: ${under().slice(0, 60)}`);
-    assert.deepEqual(game.markers.map((m) => m.label), [markLabel(`Chest: ${NAME}`)], "the mark stays the chest's");
+    assert.deepEqual(game.markers.map((m) => [m.x, m.z]), [[10, 10]], "the mark stays the chest's");
   },
 
   // (a mark stayed in the registry from the title screen into another save, where its line's state is that save's)
   // (the catalogue's longest name, 69 bytes with its kind's word: the registry took it, the marker reader refused it
-  //  whole, and no mark showed in the world while the atlas said it was set)
-  "a line marked whose name is past the marker layer's bytes is taken by the game's marker reader, its label cut": async (game, assert) => {
+  //  whole, and no mark showed in the world while the atlas said it was set. The mark has no label now: Progress
+  //  draws its name)
+  "a line marked with the catalogue's longest name is taken by the game's marker reader": async (game, assert) => {
     const F = "FireTemple", NAME = "Red Rupee Chest on the Three-Chest Ledge, away from the Pillar";
     // (its chest the 11th of its kind on the map, by id: @FireTemple:Obj_TBox_A_01:11)
     const chests = Array.from({ length: 11 }, (_, i) => ({ id: (0xf0001 + i).toString(16).padStart(16, "0"),
@@ -854,9 +846,82 @@ export default {
     game.ui.click(game.ui.find({ kind: "Pressable", label: NAME }));
     await drawn(game);
     await markIt(game);
-    const label = markLabel(`Chest: ${NAME}`);
-    assert.ok(label.endsWith("..."), `cut: ${label}`);
-    assert.deepEqual(game.markers, [{ x: 10, y: 0, z: 10, map: F, label }], "the game's marker reader takes the mark, its label cut");
+    assert.deepEqual(game.markers, [{ x: 10, y: 0, z: 10, map: F, label: null }], "the game's marker reader takes the mark");
+  },
+
+  // (the plain labels took the nearest 24, then left the marked ones out: a line marked among them left a place empty,
+  //  and the 25th nearest with no label)
+  "a line marked among the nearest gives its place among the plain labels to the next one": async (game, assert) => {
+    // (two temples' lines placed in the Shadow Temple's map around Link, made feasible: 33 to label, 24 of them)
+    const TEMPLES: Record<string, Record<string, number>> = {
+      ShadowTemple: { Obj_TBox_A_01: 5, Obj_TBox_GlassTruth_A_01: 3, Enemy_Skulltula_Gold: 5, Obj_TBox_A_01_NoBake: 2,
+        Obj_TBox_A_02_NoBake: 3 },
+      ForestTemple: { Obj_TBox_A_01: 4, Enemy_Skulltula_Gold: 5, Obj_TBox_A_01_NoBake: 4, Obj_TBox_A_02_NoBake: 2 } };
+    let n = 0;
+    const of = (map: string) => Object.entries(TEMPLES[map]).flatMap(([actor, k]) => Array.from({ length: k }, () => ({
+      id: (0xd0000 + ++n).toString(16).padStart(16, "0"), actor, position: [n % 7, 0, n / 7] as [number, number, number] })));
+    const shadow = of("ShadowTemple"), forest = of("ForestTemple");
+    game.contentData({ mapIcons: MAP_ICONS, placements: { ShadowTemple: [...shadow, ...forest], ForestTemple: forest } });
+    for (const f of ["ForestTemple_DefeatMeg", "IsGet.Armor_Adult_HeavyBoot", "IsGet.Armor_Adult_HoverBoot", "IsGet.Armor_GlassTruth",
+      "IsGet.Item_BombBag_Small", "IsGet.Item_DinFire", "IsGet.Item_Hookshot", "IsGet.Item_Longshot",
+      "IsGet.Item_Melody_ScarecrowSong", "IsGet.Item_Melody_ShadowNocturne", "IsGet.Item_Melody_ZeldaLullaby",
+      "IsGet.Weapon_Range_Bow", "IsGet.Weapon_Sword_Master"])
+      game.setFlag(f, 1, { kind: "bool" });
+    game.setSetting("progress_corner", 1);
+    game.setSetting("progress_marks", true);
+    game.enterMap("ShadowTemple", { age: "adult" }).setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(READ);
+    const plain = inWorld(game);
+    assert.equal(plain.length, 24, "24 plain labels");
+    // (a Shadow Temple's line marked from the List: near Link, among the 24)
+    await pressKey(game);
+    const lines = (): UiTreeNode => game.ui.find({ focusKey: "lines" });
+    for (let k = 1; k < 40 && game.ui.query({ focusKey: "mark" }) === null; k++) {
+      game.ui.change(lines(), k);
+      await game.frames(3);
+    }
+    await markIt(game);
+    await pressKey(game);
+    await game.frames(READ);
+    // (the gold label: its name, then what it needs; the line's plain one gone, the next nearest's come)
+    const now = inWorld(game), gold = now.filter((t) => !plain.includes(t) && plain.some((p) => t.startsWith(`${p} `)));
+    assert.equal(gold.length, 1, "one gold label: " + JSON.stringify(now));
+    const marked = plain.filter((p) => gold[0].startsWith(`${p} `)).sort((a, b) => b.length - a.length)[0];
+    assert.ok(!now.includes(marked), `"${marked}" has no plain label`);
+    assert.equal(now.length, 25, "24 plain labels still, and the gold one: " + JSON.stringify(now));
+  },
+
+  // (the labels said the kind before the name beside its icon, and a mark was the game's ring and text, in a look
+  //  of its own: now one chip each, the short name by its icon, a mark's gold with what it needs, the labels on or off)
+  "the labels in the world give the short name by its icon, and a line marked has a gold one, the labels off too": async (game, assert) => {
+    valley(game);
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(READ);
+    assert.ok(inWorld(game).some((t) => t === "Cliff Chest"), "its short name: " + JSON.stringify(inWorld(game)));
+    assert.ok(!inWorld(game).some((t) => t.includes(":")), "no kind's word before it");
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    game.ui.click(game.ui.find({ kind: "Pressable", label: "Cliff Chest" }));
+    await drawn(game);
+    await markIt(game);
+    await pressKey(game);
+    game.setSetting("progress_marks", false);
+    await game.frames(READ);
+    const cliff = (): string[] => inWorld(game).filter((t) => t.startsWith("Cliff Chest"));
+    assert.deepEqual(cliff(), ["Cliff Chest A Cucco"], "the mark's label, the labels off, with what it needs: "
+      + JSON.stringify(inWorld(game)));
+    game.setSetting("progress_marks", true);
+    await game.frames(READ);
+    assert.deepEqual(cliff(), ["Cliff Chest A Cucco"], "once, the labels on: its gold one");
+    // (the menu's language changed, the labels and the panel off: the catalogue read again in it, for the mark's label)
+    game.setSetting("progress_marks", false);
+    game.menu.setLang("fr");
+    await game.frames(10 * 60);
+    assert.deepEqual(inWorld(game), ["Le coffre de la falaise Une cocotte"], "the mark's label again, in the menu's language");
   },
 
   "a save loaded takes the marks on the spot away": async (game, assert) => {

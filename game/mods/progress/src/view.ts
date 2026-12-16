@@ -148,17 +148,19 @@ export function mapIconOf(c: Catalogue, l: Line): MapIcon | null {
   return KIND_MAP_ICONS[kind] ?? NAMED_MAP_ICONS.find(([k, part]) => (k === "*" || k === kind) && name.includes(part))?.[2] ?? null;
 }
 
-/** The lines worth a mark in the world now: feasible, not done, with a placement in `positions` (by its id); at most
- *  `max`, the nearest to `from` first when it is known, and none farther than `reach` metres from it */
+/** The lines worth a mark in the world now: feasible, not done, with a placement in `positions` (by its id), not
+ *  `shown` otherwise (a line marked, with its gold label); at most `max`, the nearest to `from` first when it is known,
+ *  and none farther than `reach` metres from it */
 export function marks(c: Catalogue, states: State[], positions: ReadonlyMap<string, [number, number, number]>,
-  from: [number, number, number] | null, max: number, reach = Infinity): { line: number; at: [number, number, number] }[] {
+  from: [number, number, number] | null, max: number, reach = Infinity, shown: (line: number) => boolean = () => false):
+  { line: number; at: [number, number, number] }[] {
   // (each one's distance worked out once, not at every comparison of the sort; none farther than reach from `from`)
   const out: { line: number; at: [number, number, number]; d: number }[] = [];
   const far = from ? reach * reach : Infinity;
   for (let i = 0; i < c.lines.length; i++) {
     // (the Big Poes' points are for the Progress map: the save does not tell a Poe sold from one left, so a label
     // over a spawn could name one already gone)
-    if (states[i] !== "available" || c.lines[i].kind === "poe")
+    if (states[i] !== "available" || c.lines[i].kind === "poe" || shown(i))
       continue;
     // (a Gold Skulltula's placement is its second id (+2), not the first: both are listed)
     for (const id of c.lines[i].placements) {
@@ -868,17 +870,6 @@ export class Texts {
   }
 }
 
-/** A line's name where nothing beside it says its kind (the corner panel, the labels in the world): the catalogue's
- *  names of a chest, a Piece of Heart, a Heart Container, a Gold Skulltula, a Great Fairy, a magic bean, a trade (its
- *  item) or the Skulltula House's rewards are short (the list's icon and group say the rest), so the word of their kind
- *  (`named.<kind>`, the catalogue's) goes before them, in `form` (the menu's language's "{kind}: {name}"); the others'
- *  as they are */
-export function fullName(c: Catalogue, tx: Texts, l: Line, form: (kind: string, name: string) => string): string {
-  const name = tx.name(l), house = l.kind === "quest" && (l.id.split(".")[2] ?? "").startsWith("skulltula_house");
-  const word = tx.get(`named.${house ? "skulltula_house" : kindOf(c, l)}`);
-  return word ? form(word, name) : name;
-}
-
 /** A line's name under its area's (the corner panel, the pause menu's page): the area's name and its separator at its
  *  start are not said again ("Lost Woods, bridge" under Lost Woods: "Bridge"); as it is when nothing follows them */
 export function withoutPlace(name: string, places: string[]): string {
@@ -888,28 +879,6 @@ export function withoutPlace(name: string, places: string[]): string {
     if (rest && rest.length < name.length - p.length) return capital(rest);
   }
   return name;
-}
-
-/** The most bytes (UTF-8) of a mark's label the game's marker layer takes: a mark with a longer one is not drawn */
-export const MARK_LABEL_BYTES = 64;
-
-/** A mark's label (its line's fullName) as the marker layer takes it: the letters its font lacks (it has ASCII and
- *  Latin-1 only) written with those it has, "œ" as "oe" and a full-width "：" as ":"; as it is when it fits
- *  MARK_LABEL_BYTES, else cut at the end of a character, "..." after it, the whole within them */
-export function markLabel(text: string): string {
-  const label = text.replace(/[œŒ]/g, (c) => (c === "œ" ? "oe" : "OE"))
-    .replace(/[\uFF01-\uFF5E]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
-  // (its bytes counted character by character: `kept` the length of those that fit with "...", 3 bytes, after them)
-  let n = 0, kept = 0;
-  for (const ch of label) {
-    const cp = ch.codePointAt(0) ?? 0;
-    n += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-    if (n <= MARK_LABEL_BYTES - 3)
-      kept += ch.length;
-    else if (n > MARK_LABEL_BYTES)
-      return label.slice(0, kept).trimEnd() + "...";
-  }
-  return label;
 }
 
 /** What a value cell says, and how it reads */
