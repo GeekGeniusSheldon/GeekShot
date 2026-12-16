@@ -1,5 +1,5 @@
 // Grass's tests in the real game (python -I scripts/dev.py game-tests game/mods/grass): Grass distance's factor
-// follows the setting on the six scaled words, none at Game's, kept in the options file. It
+// follows the setting on the seven scaled words, none at Game's, kept in the options file. It
 // needs grass's own Rust code running, which the fake game of `Longshot.exe mod test` has not (it holds the built-in Rust
 // mods' manifests, not their code): there it is reported skipped. What runs without the game is the crate's own
 // tests (src/tests.rs: the reach, the hooks, the row).
@@ -9,6 +9,7 @@ import type { Tests } from "longshot/testing";
 const WORDS = [
   ["383a566958350efe", 75, false],
   ["b612216258832b9c", 75, false],
+  ["72de3bd84b077cc1", 75, false],
   ["43ec86f35fd937b9", 46, true],
   ["43ec86f35fd937b9", 47, true],
   ["8a8304edb7bdf4bf", 46, true],

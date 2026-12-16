@@ -20,7 +20,11 @@ fn each_word_is_a_hook_the_renderer_takes() {
         assert_eq!(k, ProgramHookKind::Constant { program, buffer: 3, word: w.word, factor: 4.0, power });
     }
     let radius: Vec<_> = PROGRAMS.iter().filter(|w| !w.reciprocal).map(|w| (w.program, w.word)).collect();
-    assert_eq!(radius, [("383a566958350efe", 75), ("b612216258832b9c", 75)]);
+    assert_eq!(
+        radius,
+        [("383a566958350efe", 75), ("b612216258832b9c", 75), ("72de3bd84b077cc1", 75)],
+        "the patch picker's and the GPU culling's radius, and its variant's on the frames a sword swing starts (#4186)"
+    );
 }
 
 #[test]
