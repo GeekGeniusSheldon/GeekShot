@@ -3708,7 +3708,7 @@ const SHARD_COST: [(&str, &str, u32); 14] = [
     ("menu", "layout: every tab draws its rows", 2_700),
     ("menu", "keys and pad reach every control of every tab and page", 1_900),
     ("menu", "layout: every page a link opens draws its rows", 1_850),
-    ("menu", "the Keyboard and Controller pages", 1_600),
+    ("menu", "the Bindings page: every control", 1_600),
     ("menu", "each tab and sub-page keeps its own scroll", 1_500),
     ("menu", "Page Up and Page Down go by sections", 1_350),
     ("menu", "a tab or page switched to is the page before", 1_200),

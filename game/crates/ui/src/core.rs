@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
 use crate::atlas::{Atlas, Miss};
-use crate::doc::{ImageRef, ModDoc};
+use crate::doc::{ImageRef, ModDoc, Node};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
 use crate::input::{Input, Output, PauseNavigation, PopoutAsk, button, flag, nav as navb, out, vk};
@@ -6178,16 +6178,22 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
-        let faces = inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES);
+        // (one input's Keybind, a game control's: its first input, by its place on the controller)
+        let one = self.listening_node().is_some_and(|n| n.props.pad_one);
+        let faces = if one { [0; 4] } else { inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES) };
         // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
         // every input it took go)
         let mut quiet = true;
         for pad in inp.pad_trail.iter().chain([inp.pad]) {
             let pad = pad & binds::chord::INPUTS;
-            let [got, held_before] = self.chord;
+            let [was, held_before] = self.chord;
             let held_before = held_before & pad;
             let held = pad & !held_before;
-            let got = got | held;
+            let mut got = was | held;
+            // (one input's: the first pressed, the lowest when several come together; the others only wait to be let go)
+            if one && got != 0 {
+                got = if was != 0 { was } else { got.isolate_lowest_one() };
+            }
             self.chord = [got, held_before];
             // (quiet: no input down at all, the one that started it too, which counts again once let go)
             quiet &= pad == 0;
@@ -6211,12 +6217,14 @@ impl Core {
         }
     }
 
+    /// The Keybind listening's node, if one listens.
+    fn listening_node(&self) -> Option<&Node> {
+        self.widgets.listening.and_then(|k| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)))
+    }
+
     /// The Keybind listening is a pad's (`pad`): it takes the controller's buttons, not keys.
     fn listens_pad(&self) -> bool {
-        self.widgets
-            .listening
-            .and_then(|k| self.mods.get(&k.0).and_then(|d| d.nodes.get(&k.1)))
-            .is_some_and(|n| n.props.pad)
+        self.listening_node().is_some_and(|n| n.props.pad)
     }
 
     /// A text being typed (`k`) takes the keys and the text.
@@ -6846,6 +6854,10 @@ impl Core {
             }
             if !p.options.is_empty() {
                 props.insert("options".into(), p.options.iter().map(|t| serde_json::Value::from(&**t)).collect());
+            }
+            // (a Keybind that takes a controller's button or chord: "one" for one input, a game control's)
+            if p.pad {
+                props.insert("pad".into(), if p.pad_one { "one".into() } else { true.into() });
             }
             if let Some(i) = p.selected_index {
                 props.insert("selected".into(), i.into());

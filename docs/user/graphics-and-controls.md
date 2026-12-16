@@ -7,18 +7,20 @@ which settings to start with on your PC, and what every row does.
 
 | Input | Open or close the menu | Move around it |
 |---|---|---|
-| **Keyboard** | <kbd>F1</kbd>, <kbd>Insert</kbd> or <kbd>Esc</kbd> | <kbd>Q</kbd> and <kbd>E</kbd> (or <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>) switch tabs, the arrow keys choose and change, <kbd>Enter</kbd> changes too, <kbd>Esc</kbd> goes back |
-| **Controller** | **Select** and **Start** together, or the button picked in **Controls → Controller menu button** (**Home** by default; a back button, or the touchpad's click on a DualShock 4 or DualSense) | LB and RB (or the triggers) switch tabs, the D-pad or the left stick chooses and changes, A changes and opens a page, B goes back |
+| **Keyboard** | <kbd>F1</kbd>, <kbd>Insert</kbd> or <kbd>Esc</kbd> (Insert is the **Open menu** key: **Controls → Bindings** takes any other) | <kbd>Q</kbd> and <kbd>E</kbd> (or <kbd>Tab</kbd> and <kbd>Shift</kbd>+<kbd>Tab</kbd>) switch tabs, the arrow keys choose and change, <kbd>Enter</kbd> changes too, <kbd>Esc</kbd> goes back |
+| **Controller** | **Select** and **Start** together, or the **Open menu** button of **Controls → Bindings** (**Home** by default; any button or buttons pressed together: a back button, the touchpad's click on a DualShock 4 or DualSense, Minus + R3) | LB and RB (or the triggers) switch tabs, the D-pad or the left stick chooses and changes, A changes and opens a page, B goes back |
 | **Mouse** | | Click a tab or a row's name, click the left or right half of a value to lower or raise it, drag a slider, turn the wheel to scroll, right-click to go back |
 
-- <kbd>F1</kbd> always opens the menu. **Controls → Menu shortcut** can take <kbd>Esc</kbd> or <kbd>Insert</kbd> off
-  the list.
+- <kbd>F1</kbd>, and Select and Start together, always open the menu. On **Controls → Bindings**, **Open menu** takes
+  another key or controller button (or none, leaving Insert to an overlay) and **Esc opens the menu** takes <kbd>Esc</kbd>
+  off the list.
 - Each row's help, beside the list, says what the row does and what the chosen value does.
 - **Search settings**, at the top of every tab, finds a row by its name, its choices or its help, on any tab and on the
   Mods tab. Press <kbd>Enter</kbd> to type (with a controller, the **ABC** button opens keys on the screen), then pick a
   result to go to it. A row hidden just now is not listed.
 - **Compact menu** shrinks the menu to the bottom left so you can watch the game while you change things. Right Shift
-  (**Controls → Compact menu key**) or a controller's Y switches it on and off.
+  (the **Compact menu** key of **Controls → Bindings**, which takes a controller's button or chord too) or a
+  controller's Y switches it on and off.
 - **Save, restart or quit** from the power button at the right of the menu's top bar.
 
 ### When a change applies
@@ -178,15 +180,13 @@ preset.
 | | Microphone gain | 0% to 400%, in steps of 10: the game's own input level, without changing the system's volume | 100% |
 | | Test microphone | Start/stop capture; the Microphone level line under it shows the level while it runs | Stopped |
 | | Microphone level | A live bar, shown while Test microphone runs: the level after the gain | |
-| Controls | Button mapping | Opens the Button mapping page | |
+| Controls | Bindings | Opens the Bindings page: every binding in one list, a row each with its key and its controller button or chord (Confirm on a field, then press the key, or the button or buttons together and let go; five seconds with none pressed, or Esc, cancels; Delete clears); **…** on a row opens its details: the second key and button, Toggle where there is one, Clear and Reset | |
 | | Layout preset | Auto follows the first controller. Confirm is on the right on Switch controllers and on the bottom on Xbox, PlayStation, Steam and other PC controllers. Nintendo, Xbox / PC, Swap Face and Switch 2 Pro select a fixed layout. A face-button rebind also selects a fixed layout. | Auto |
-| | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Button mapping page; changes at once where the game allows it, else after a restart) | Auto |
-| | Keyboard | Opens the Keyboard page (on the Button mapping page): each control's two keys (Confirm, then the key; Delete puts it back), its Reset, its Toggle where it has one, and Reset to defaults | |
-| | Controller | Opens the Controller page (on the Button mapping page): each control's two gamepad inputs (Delete on one puts the control's defaults back), its Toggle where it has one, and Reset to defaults | |
-| | Reset to defaults | an action, on the Keyboard and Controller pages: puts every binding back to its default, after asking first | — |
+| | Button prompts | Auto, Switch, Xbox, PlayStation 4, PlayStation 5, Steam Deck, Keyboard (on the Bindings page; changes at once where the game allows it, else after a restart) | Auto |
+| | Reset to defaults | an action, on the Bindings page: puts the game's controls and the shortcuts back to their defaults, after asking first (mods' keybinds stay) | — |
 | | Camera speed | 50% to 400%, in steps of 25 | 100% |
 | | Disable camera centering | Off, On | Off |
-| | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Keyboard and Controller pages' Sprint: Toggle checkbox, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
+| | Sprint | Off, On (a press of <kbd>Shift</kbd> or the left stick pressed in makes your character run, without rolling, until they stop or do something else; the Bindings page's Sprint: Toggle, on by default, turns off to sprint only while you hold it; turning Sprint on moves Shift and the left stick's press to Sprint) | Off |
 | | Controller in background | Off, On; off, and locked, while Pause in background (Gameplay) is on | Off |
 | | Stick dead zone | 0% to 50%, in steps of 1 | 20% |
 | | Stick range | 70% to 100%, in steps of 5 | 95% |
@@ -212,8 +212,7 @@ preset.
 | | Xbox direct: hit accents | 0% to 100%, in steps of 5 (shown while Xbox direct rumble is On) | 50% |
 | | Xbox direct: trigger rumble | 0% to 100%, in steps of 5 (shown while Xbox direct rumble is On) | 20% |
 | | Minimap button | Off, D-pad down. Hold for 0.35 s during gameplay to show or hide the minimap. This takes precedence over D-pad down Toggle. A tap changes boots on release. The profile remembers the choice. Off follows the in-game interface setting. | Off |
-| | Controller menu button | None, Home, Back left (GL), Back right (GR), Touchpad | Home |
-| | Keyboard | Auto (ignores the keyboard while a controller is connected), On, Off (ignores it too, except in the menu with no controller connected); F1 and the enabled Insert shortcut always open the menu. A Steam Deck played in Desktop Mode outside Steam wants Auto: Steam Input's Desktop layout sends its stick and buttons to the game as the arrow keys, Enter, Esc and Tab | On |
+| | Keyboard | Auto (ignores the keyboard while a controller is connected), On, Off (ignores it too, except in the menu with no controller connected); F1 and the Open menu key always open the menu. A Steam Deck played in Desktop Mode outside Steam wants Auto: Steam Input's Desktop layout sends its stick and buttons to the game as the arrow keys, Enter, Esc and Tab | On |
 | | Mouse camera | As the stick, Native, Off | Native |
 | | Mouse sensitivity | 0.10 to 5.00, in steps of 0.10 | 1.00 |
 | | Mouse aim sensitivity | 25% to 400% of Mouse sensitivity, in steps of 5; with Mouse camera on Native | 100% (as the camera) |
@@ -222,18 +221,21 @@ preset.
 | | Mouse turns items | Off, On: moving the mouse left or right turns the row of items while L or R is held | On |
 | | Walk mode | Hold, Toggle | Hold |
 | | Walk speed | 15% to 90%, in steps of 5 | 45% |
-| | Menu shortcut | Insert or F1; F1 only; Insert, F1 or Esc | Insert, F1 or Esc |
-| | Compact menu key | Any key: select it, press the key (Delete there clears it: no key). Makes the menu compact, and full again (a controller's Y does too). A key the menu already uses (Enter, Esc, Backspace, Tab, Space, Delete, the arrows, W, A, S, D, Q, E, Home, End, Page Up, Page Down, a left click) keeps its job in the menu and makes nothing compact | Right Shift |
-| | Command palette key | None, F2 to F9: the key opens the command palette, the commands your mods offer, over the game | None |
+| | Open menu | A key, and a controller's button or buttons pressed together (a chord, such as Minus + R3), that open and close the menu; F1 and Select + Start always do too. A profile from before had its Menu shortcut and Controller menu button here | Insert, Home |
+| | Esc opens the menu | Off, On: Esc opens it too, as a PC game's pause menu (open, Esc still goes back) | On |
+| | Compact menu key | A key (as it is let go with nothing else pressed) and a controller's button or chord (as it is pressed) that make the menu compact, and full again (a controller's Y does too). A key the menu already uses (Enter, Esc, Backspace, Tab, Space, Delete, the arrows, W, A, S, D, Q, E, Home, End, Page Up, Page Down, a left click) keeps its job in the menu and makes nothing compact | Right Shift |
+| | Command palette | A key and a controller's button or chord that open the menu at the command palette, the commands your mods offer, while you play | None |
+| | Fast-forward | A key and a controller's button or chord: fast-forward while held, or a press on and the next off with Fast-forward toggle (shown while Enable cheats is on; with it off there is no fast-forward; the game still gets the input: ZL and ZR also Z-target and use items). A profile from before keeps its Fast-forward trigger here (ZL, ZR, ZL + ZR or F3) | None |
+| | Your mods' keybinds | Each running mod's keybinds, the same as on its own page in the Mods tab: a change on one is a change on the other. One whose key or chord another binding uses says so in its help | |
+| | F1 or Select + Start: the menu. F11: full screen. | The keys that always work, under Always: F1, or Select and Start together, opens the menu; F11 switches full screen. They can't be changed, so the menu can't be locked away | |
 | NFC | NFC tag | None, then the tag files of your NFC folder, by their names | None |
 | | Tap tag | Holds the chosen tag to the game's reader | |
 | | Remove tag | Takes it off the reader | |
 | | Scan tag on controller | Reads a tag you own with the supported console's Pro Controller (USB) and saves it in your NFC folder | |
-| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward trigger, toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
+| Debug | Enable cheats | The only row of Debug's **Cheats** page while it is off: Off, On (while on, the cheats below it: Inventory, then your character's (Heart protection, Damage taken, Invincible, Movement speed, Fast-forward toggle and speed, Switch age), **Movement** (No-clip flight, Double-tap to fly, Free camera, Mark position, Return to mark) and **World** (Time of day, Teleport)) | Off |
 | | Autosave | On or Off. Turning Enable cheats on turns it off; turn it on again if you want it. Off skips supported autosaves, including the verified map transitions. You can still save manually. | On |
 | | Player: Damage taken | Half, Normal, Double, Quadruple (on the Cheats page, live, while Enable cheats is on; Half rounds damage up to a quarter heart; Heart protection wins) | Normal |
-| | Player: Fast-forward trigger | Off, ZL, ZR, ZL + ZR, F3: fast-forward while held (on the Cheats page, after Movement speed, while Enable cheats is on; with it off there is no fast-forward; ZL and ZR also Z-target and use items; F2 before, now the Progress window's key: a profile that had F2 here has F3) | Off |
-| | Player: Fast-forward toggle | On: a press of the trigger turns fast-forward on and the next one off, instead of holding it; opening the menu, a mod taking input, switching to another window, changing the trigger or turning Enable cheats off turns it off. Shown once a trigger is chosen | Off |
+| | Player: Fast-forward toggle | On: a press of the Fast-forward key or chord (Controls → Bindings) turns fast-forward on and the next one off, instead of holding it; opening the menu, a mod taking input, switching to another window, changing the binding or turning Enable cheats off turns it off | Off |
 | | Player: Fast-forward speed | 150% to 400%, in steps of 50% | 200% |
 | | Developer: Save my pipeline list | Saves a zip of the pipelines your play built into Downloads ([send your pipeline list](reporting-and-contributing.md#send-your-pipeline-list)) | |
 | | Developer: Frame pacing | Off, On | Off; a quality preset turns it on |
@@ -618,7 +620,7 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
 - **Walk mode** and **Walk speed:** while the Walk key is held (<kbd>Caps Lock</kbd> unless you change it), the movement
   keys tilt the stick only Walk speed of the way. With Toggle, one press walks and the next runs.
 - **Sprint** (Controls tab, off by default): your character runs the game's own run, the one after a roll, without the
-  roll. By default (its **Sprint: Toggle** checkbox on the Keyboard and Controller pages on), press <kbd>Shift</kbd>, or
+  roll. By default (its **Toggle** on the Bindings page's Sprint on), press <kbd>Shift</kbd>, or
   on a controller press the left stick in, and run: the sprint lasts until you stop (a few frames standing still, or a
   second and a half after a press made standing still, to start moving), or until you attack, target with ZL, use an
   item, talk, swim, climb or ride, or press it again. A roll, a jump or a turn, a U-turn too, keeps it. Opening the menu
@@ -629,7 +631,7 @@ results.json` to keep them as JSON). It exits with 0 when the run finished.
   as usual, sprinting or not. In a conversation or a cutscene the left stick's press is the game's again (it hides the
   text box) and starts no sprint. Sprint is disabled while the instrument is waiting for a note. Turning the row on moves <kbd>Shift</kbd> from B
   to Sprint (B goes to <kbd>V</kbd>, when no control has V) and the left stick's press from LS to Sprint; turning it off
-  puts them back. Controls you rebound yourself are left alone, and the Keyboard and Controller pages' **Sprint** rows rebind it.
+  puts them back. Controls you rebound yourself are left alone, and the Bindings page's **Sprint** row rebinds it.
 
 ### Discord status
 
@@ -657,15 +659,14 @@ Use a controller, or the keyboard and mouse. On the keyboard, <kbd>W</kbd> <kbd>
 (hold <kbd>Caps Lock</kbd> to walk), the arrow keys (or <kbd>I</kbd> <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd>) turn the
 camera, and <kbd>E</kbd> is A (it selects **New Game** on the title screen).
 
-The menu's **Controls** tab is in three sections. **General** applies to every way of playing: the **Button
-mapping** page, Camera speed, camera centering and Sprint. **Controller** changes a controller only, such as its sticks,
+The menu's **Controls** tab is in three sections. **General** applies to every way of playing: the **Bindings**
+page, Camera speed, camera centering and Sprint. **Controller** changes a controller only, such as its sticks,
 vibration and Motion. **Keyboard + Mouse** changes those alone, such as Mouse camera and Walk speed, which is how far
 the movement keys tilt the stick while you walk.
 
 **Plus (the game's pause) is <kbd>Tab</kbd>**, and the pad's Start is Plus.
 
-**Toggle HUD** starts unbound. Assign a key or controller input in **Button mapping**, on its **Keyboard** or **Controller**
-page, to hide or show the gameplay HUD during the current session. The dungeon's small-key count follows the minimap's
+**Toggle HUD** starts unbound. Assign a key or controller input on the **Bindings** page to hide or show the gameplay HUD during the current session. The dungeon's small-key count follows the minimap's
 placement and visibility. The full map stays available with its own small-key count and the Boss Key icon when owned. While assigned, the shortcut takes priority
 over any gameplay action on the same key or button.
 
@@ -677,22 +678,24 @@ over any gameplay action on the same key or button.
 
 If saving is delayed, the game may still save once Link reaches a safe position. For example, if he's climbing, try getting off the ladder or vine. A delayed save won't restart or quit the game. Wait for the game to finish saving, then choose **Save and Restart** or **Save and Quit** again.
 
-**Change a binding** on the Controls tab's **Button mapping** page, then **Keyboard** or **Controller**: each control is a
-row, its name, then its two keys (or its two gamepad inputs). On the Keyboard page choose a key's box,
-press <kbd>Enter</kbd> (or the bottom face button), then the new key; <kbd>Esc</kbd> cancels. On the Controller page
-each input is a list of the gamepad's inputs: with the keys or a controller, press Confirm on a control, choose one of
-its two inputs with the arrows or the D-pad, press Confirm again to open its list, and Back to leave the control.
+**Change a binding** on the Controls tab's **Bindings** page. Every binding is there, a row each: the game's controls
+(Game), the menu's shortcuts (Shortcuts), each running mod's keybinds (Mods), and last the keys that always work
+(Always). A row has a key field and a controller field; Left and Right move between them. Press <kbd>Enter</kbd> or
+Confirm on a field (or click it), then the key, or the controller's button: a game control takes one button, a
+shortcut or a mod's keybind a button or several held together (a chord, such as Minus + R3), saved once you let go of
+them all. <kbd>Esc</kbd>, a click elsewhere, or five seconds with nothing pressed cancels, so any button, B too, can be
+bound. <kbd>Delete</kbd> clears the field.
 
-**Reset one control** with <kbd>Delete</kbd> on one of its keys or inputs, on either page, or with the **Reset** button
-at the end of its row on the Keyboard page (disabled when the control already matches its defaults). It restores that
-control's default gamepad and keyboard bindings and its Toggle's default (on for Sprint, off for the buttons).
-**Reset to defaults** at the bottom of either page restores all controls together. Both resets ask for confirmation.
+**…** at the end of a row opens its details, with a controller as well as the keys: a game control's second key and
+second button, its **Toggle** where it has one, **Clear** and **Reset** (its defaults back, keys and buttons). A
+mod's keybind is the same setting as on the mod's own page in the Mods tab: a change on one is a change on the other.
+**Reset to defaults** at the bottom of the page puts the game's controls and the shortcuts back, after asking first;
+mods' keybinds stay as they are.
 
-If a new binding is already in use, the menu names
-the input and the affected control, and asks: Rebind removes the old assignment and applies the new one. A control's
-**Toggle** checkbox, under its row, makes a Switch button stay held from one press to the next (off by default), and
-Sprint run from a press until you stop or the next press instead of while held (on by default), when the Controls
-tab's Sprint setting is On. The five note rows (the
+If a new binding is already in use, the menu names the other and asks: Rebind removes it there and applies the new
+one. A row whose key or chord another binding uses says so in its help. A control's **Toggle** makes a Switch button
+stay held from one press to the next (off by default), and Sprint run from a press until you stop or the next press
+instead of while held (on by default), when the Controls tab's Sprint setting is On. The five note rows (the
 instrument's notes) are unset until you bind them to inputs of your own.
 
 **Mouse in the game's menus (Windows):** the title screen, the pause menu, the map and the save dialogs free the mouse.
@@ -732,7 +735,7 @@ Windows uses the WinUSB driver for it, the same one Dolphin asks for: in [Zadig]
 **Options → List All Devices**, pick **WUP-028**, choose **WinUSB** and press **Replace Driver**. Each controller in its
 four ports is a pad of its own; A, B, X and Y are the game's A, B, X and Y, Start is Plus, Z is R, and the L and R
 triggers are ZL and ZR. The controller has no L or Minus button: bind those to another input in
-**Button mapping → Controller**. A wired controller rumbles when the adapter's second (grey) plug is in too. Close
+**Controls → Bindings**. A wired controller rumbles when the adapter's second (grey) plug is in too. Close
 Dolphin or any program that reads the adapter first: only one program can have it.
 
 **NFC tags:** where the game asks for a figure's tag, the menu's **NFC** tab gives it one. The tags are dumps of tags you

@@ -5314,7 +5314,7 @@ import settingsHost from "longshot/settings-host";
 
 The game's settings as the Insert menu shows them: each setting's declaration (`decls`), each row's state now (`rows`), the texts of its values (`texts`), the player's changes made as the menu's own keys make them (`set`, `press`, `putText`, `bind`), and what the renderer does now (`status`: the question it waits on, the microphone test). For Longshot's own menu (the system mod `system/menu`), which lays them out (its tabs, pages and headings its own, each row where its declaration's place says) and draws all of it with `longshot/ui`. Every text comes in the menu's language, looked up in the calling mod's own strings (`longshot/i18n`'s `t` of the renderer's English key and its values). The engine pushes what moved: `changed` carries the generation, the menu's state and the status, `rowsChanged` the rows the mod watches whose state changed, so a mod never polls. Needs `settings.host`, which only Longshot's own system mods may hold. Each asynchronous call's Promise carries its `call` number and settles at the next acquire phase. Since 0.1.
 
-Exports: `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `status`, `open`, `answer`, `binding`, `bindQuestion`, `bind`, `reset`, `changed`, `rowsChanged`, and `default`.
+Exports: `state`, `decls`, `rows`, `texts`, `set`, `press`, `putText`, `putPad`, `putKeybind`, `status`, `open`, `answer`, `binding`, `bindQuestion`, `bind`, `reset`, `changed`, `rowsChanged`, and `default`.
 
 ### state()
 
@@ -5444,6 +5444,47 @@ A text row's text, applied at the menu's next tick as its Enter applies it; or a
 | Feature | `settingsHost.putText` |
 | `key` | `string`: The row's key. |
 | `text` | `string`: Its text (at most 4096 bytes), or a keybind's key's name. |
+| Returns | a Promise of `bool`: True once taken. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### putPad()
+
+```
+putPad(key: string, pad: string) -> Promise<bool>
+```
+
+A keybind row's controller button or chord, by the controller's own buttons' names joined with `+` (`"home"`, `"zl+zr"`; `""` none), as a pad Keybind writes it; its key stays. Rejects with `unknown_row` when the renderer took none (no such keybind row, or a name no button has), `closed` with no renderer.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `settingsHost.putPad` |
+| `key` | `string`: The row's key. |
+| `pad` | `string`: Its button or chord (at most 4096 bytes). |
+| Returns | a Promise of `bool`: True once taken. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### putKeybind()
+
+```
+putKeybind(key: string, keyName: string, pad: string) -> Promise<bool>
+```
+
+A keybind row's key and its controller button or chord, both in one edit (its Clear: `""` and `""`): `keyName` as `putText` takes it, `pad` as `putPad` does. Two edits of one row in a frame each keep the other's field as it was, so the second would undo the first. Rejects with `unknown_row` when the renderer took none (no such keybind row, a key or a button by no name), `closed` with no renderer.
+
+| | |
+|---|---|
+| Permission | `settings.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `settingsHost.putKeybind` |
+| `key` | `string`: The row's key. |
+| `keyName` | `string`: Its key's name (`""` none; at most 4096 bytes). |
+| `pad` | `string`: Its button or chord (`""` none; at most 4096 bytes). |
 | Returns | a Promise of `bool`: True once taken. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
@@ -10676,6 +10717,8 @@ A field's feature is the path of the function returning its record, then the fie
 | `settingsHost.decls` | function |
 | `settingsHost.open` | function |
 | `settingsHost.press` | function |
+| `settingsHost.putKeybind` | function |
+| `settingsHost.putPad` | function |
 | `settingsHost.putText` | function |
 | `settingsHost.reset` | function |
 | `settingsHost.rows` | function |

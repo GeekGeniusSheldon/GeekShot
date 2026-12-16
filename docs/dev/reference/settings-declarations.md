@@ -274,7 +274,7 @@ bar, laid out from the window's size, the Menu size's unit and margin (`menu_inp
   `$radius.card` (Classic's smaller). The page is inside it, 16 design px in. Its shadow is cut out under it (ui-draw-list.md, SHADOW).
 - **The help card**: the same look, right beside the card (16 design px), its bottom level with the card's, up to 720
   wide, as tall as its text up to 40% of the screen.
-- **Compact** (the Compact menu key row's key, a keybind kept as its name (`compact_menu_key=RShift`, its snapshot field the key's code; none: no key; a key the menu uses keeps its job: `menu_input::menu_uses`), a pad's Y: `MKW_UI_NAV_COMPACT`; the key as it is let go, nothing else pressed meanwhile: `menu_input::HeldAlone`): the card a
+- **Compact** (the Compact menu keybind's key, kept as its name (`compact_menu_key=RShift`, its snapshot field the key's code; none: no key; a key the menu uses keeps its job: `menu_input::menu_uses`), a pad's Y: `MKW_UI_NAV_COMPACT`; the key as it is let go, nothing else pressed meanwhile: `menu_input::HeldAlone`): the card a
   quarter of the window wide and half of it high, at the bottom left, its bottom margin the left one's; while the controller bar shows, the bar pushes it (and the help card, their bottoms level) up above it, eased as the bar slides (`Host::lift`), `$cardCompact` (70%), the help card at its right; the page, the banner, its tabs and the help card
   at 0.625 (`COMPACT_DENSITY`, `Host::density`), their text no smaller than 11 px. It is the Compact menu row's setting
   (`compact_menu`): UI counts the key's asks (`Output::compacts`), the present flips the setting once for each. It ignores the key while a text field is typed into or a Keybind listens, and

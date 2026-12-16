@@ -5,7 +5,7 @@
 //! hands to the renderer and the host.
 
 /// The fields' hash (`LS_SETTINGS_LAYOUT`): a snapshot of another layout is refused.
-pub const LAYOUT: u64 = 0xd0e7cb82e5077e0b;
+pub const LAYOUT: u64 = 0x7d77314e65f7fc3d;
 /// The bytes of a device's id field, its NUL included.
 pub const ID_BYTES: usize = 512;
 
@@ -121,6 +121,7 @@ pub struct LsSettings {
     pub fog_sky_emission: i32,
     pub game_speed: i32,
     pub fast_forward_trigger: i32,
+    pub fast_forward_trigger_pad: i32,
     pub fast_forward_toggle: i32,
     pub fast_forward_speed: i32,
     pub pause_in_background: i32,
@@ -198,9 +199,12 @@ pub struct LsSettings {
     pub compact_menu: i32,
     pub menu_theme: i32,
     pub menu_shortcut: i32,
-    pub controller_menu_button: i32,
+    pub menu_shortcut_pad: i32,
+    pub menu_esc: i32,
     pub compact_menu_key: i32,
+    pub compact_menu_key_pad: i32,
     pub command_palette_key: i32,
+    pub command_palette_key_pad: i32,
     pub hdr: i32,
     pub hdr_paper_white: i32,
     pub hdr_peak_brightness: i32,
@@ -443,7 +447,7 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 316] = [
     ("fog_sky_scattering", "int", &["renderer"], false),
     ("fog_sky_emission", "int", &["renderer"], false),
     ("game_speed", "int", &["renderer", "host"], false),
-    ("fast_forward_trigger", "int", &["host"], false),
+    ("fast_forward_trigger", "keybind", &["host"], false),
     ("fast_forward_toggle", "int", &["host"], false),
     ("fast_forward_speed", "int", &["host"], false),
     ("pause_in_background", "int", &["renderer", "host"], false),
@@ -517,10 +521,10 @@ pub static SETTINGS: [(&str, &str, &[&str], bool); 316] = [
     ("menu_size", "int", &["renderer"], false),
     ("compact_menu", "int", &["renderer"], false),
     ("menu_theme", "theme", &["renderer"], false),
-    ("menu_shortcut", "int", &["renderer", "host"], false),
-    ("controller_menu_button", "int", &["renderer", "host"], false),
-    ("compact_menu_key", "int", &["renderer", "host"], false),
-    ("command_palette_key", "int", &["renderer", "host"], false),
+    ("menu_shortcut", "keybind", &["renderer", "host"], false),
+    ("menu_esc", "int", &["renderer", "host"], false),
+    ("compact_menu_key", "keybind", &["renderer", "host"], false),
+    ("command_palette_key", "keybind", &["renderer", "host"], false),
     ("hdr", "int", &["renderer"], false),
     ("hdr_paper_white", "int", &["renderer"], false),
     ("hdr_peak_brightness", "int", &["renderer"], false),
@@ -773,6 +777,7 @@ impl LsSettings {
             fog_sky_emission: 0,
             game_speed: 0,
             fast_forward_trigger: 0,
+            fast_forward_trigger_pad: 0,
             fast_forward_toggle: 0,
             fast_forward_speed: 0,
             pause_in_background: 0,
@@ -850,9 +855,12 @@ impl LsSettings {
             compact_menu: 0,
             menu_theme: 0,
             menu_shortcut: 0,
-            controller_menu_button: 0,
+            menu_shortcut_pad: 0,
+            menu_esc: 0,
             compact_menu_key: 0,
+            compact_menu_key_pad: 0,
             command_palette_key: 0,
+            command_palette_key_pad: 0,
             hdr: 0,
             hdr_paper_white: 0,
             hdr_peak_brightness: 0,
@@ -1172,7 +1180,7 @@ impl LsSettings {
             "compact_menu" => self.compact_menu = v,
             "menu_theme" => self.menu_theme = v,
             "menu_shortcut" => self.menu_shortcut = v,
-            "controller_menu_button" => self.controller_menu_button = v,
+            "menu_esc" => self.menu_esc = v,
             "compact_menu_key" => self.compact_menu_key = v,
             "command_palette_key" => self.command_palette_key = v,
             "hdr" => self.hdr = v,
@@ -1496,7 +1504,7 @@ impl LsSettings {
             "compact_menu" => self.compact_menu,
             "menu_theme" => self.menu_theme,
             "menu_shortcut" => self.menu_shortcut,
-            "controller_menu_button" => self.controller_menu_button,
+            "menu_esc" => self.menu_esc,
             "compact_menu_key" => self.compact_menu_key,
             "command_palette_key" => self.command_palette_key,
             "hdr" => self.hdr,
@@ -1664,6 +1672,20 @@ impl LsSettings {
         if id.len() < ID_BYTES {
             field[..id.len()].copy_from_slice(id.as_bytes());
         }
+        true
+    }
+
+    /// A keybind's controller chord set (`<name>_pad`: a bit `1 << HOS_PAD_*` each, 0 none); false: no keybind of
+    /// that key. Its key's code is [`LsSettings::set_int`]'s.
+    pub fn set_pad(&mut self, key: &str, chord: u32) -> bool {
+        let field = match key {
+            "fast_forward_trigger" => &mut self.fast_forward_trigger_pad,
+            "menu_shortcut" => &mut self.menu_shortcut_pad,
+            "compact_menu_key" => &mut self.compact_menu_key_pad,
+            "command_palette_key" => &mut self.command_palette_key_pad,
+            _ => return false,
+        };
+        *field = i32::from_ne_bytes(chord.to_ne_bytes());
         true
     }
 }

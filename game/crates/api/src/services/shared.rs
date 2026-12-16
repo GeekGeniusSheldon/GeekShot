@@ -2,9 +2,10 @@
 //! through `longshot/mods` (`together.rs`), read and resolved by the game.
 //!
 //! - `keybinds`: every running mod's keybind settings (and its debug page's key, and a native system mod's keybind
-//!   settings, which the game's settings menu sets), with the entries mods add for keys bound another way, are one list
-//!   (the renderer adds Longshot's own keys to the page, and their clashes with these); two that share a key or a controller chord clash, and the Mods tab's Keybinds
-//!   page shows them, each rebound in place when it is a setting ([`KeyBinding`]).
+//!   settings, which the game's settings menu sets: the menu's shortcuts), with the entries mods add for keys bound
+//!   another way, then Longshot's own (the game's controls' inputs and the fixed keys: [`longshot_bindings`]), are one
+//!   list; two that share a key or the same controller chord clash (one that only holds another's input does not), and
+//!   the settings menu's Bindings page shows them, each rebound in place when it is a setting ([`KeyBinding`]).
 //! - `commands`: named commands with typed arguments, one command palette (the Mods tab's Commands page): the player's
 //!   choice is checked against the command's arguments and delivered to its mod at the next together step, as
 //!   `command(entry, run)` of `longshot/mods` hears it ([`Command`]).
@@ -79,6 +80,61 @@ pub struct KeyBinding {
     pub clashes: Vec<usize>,
 }
 
+/// The owner of the game's controls' entries of the keybinds list ([`longshot_bindings`]): their rows' mod.
+pub const CONTROLS: &str = "system/controls";
+/// The owner of the fixed keys' entries: Longshot itself, no mod.
+pub const FIXED: &str = "longshot";
+
+/// Longshot's own entries of the keybinds list, after the mods': each of the game's controls with an input (its first
+/// slot's key and gamepad input as one entry, `bind_<name>`, its second's as another, `bind_<name>:2`; owned by
+/// [`CONTROLS`], never set from the list: the Controls rows are), then the keys no setting changes ([`FIXED`]): F1 and
+/// Select with Start open the menu, F10 brings the menu's own theme back, F11 is fullscreen.
+#[must_use]
+pub fn longshot_bindings() -> Vec<KeyBinding> {
+    use host_sys::bindings::{self as hb, Set};
+    let mut out = Vec::new();
+    for (b, label) in (0..).zip(hb::LABELS) {
+        let Some(name) = hb::name_of(b) else { continue };
+        for slot in 0..2 {
+            // (a key by its keybind name, as the settings write it: `RShift`, not the row's `Right Shift`)
+            let key = u16::try_from(hb::binding(Set::Key, b, slot)).ok().filter(|&k| k > 0).and_then(key_names::name);
+            let pad = u32::try_from(hb::binding(Set::Pad, b, slot))
+                .ok()
+                .filter(|p| *p < 32)
+                .map(|p| binds::chord::name(1 << p, [0; 4]))
+                .filter(|p| !p.is_empty());
+            if key.is_none() && pad.is_none() {
+                continue;
+            }
+            out.push(KeyBinding {
+                mod_id: CONTROLS.to_owned(),
+                action: if slot == 0 { format!("bind_{name}") } else { format!("bind_{name}:2") },
+                label: label.to_owned(),
+                key,
+                pad,
+                setting: false,
+                clashes: Vec::new(),
+            });
+        }
+    }
+    for (action, label, key, pad) in [
+        ("open_menu", "Open menu", "F1", Some("minus+plus")),
+        ("menu_theme", "Menu theme back to Modern dark", "F10", None),
+        ("fullscreen", "Fullscreen", "F11", None),
+    ] {
+        out.push(KeyBinding {
+            mod_id: FIXED.to_owned(),
+            action: action.to_owned(),
+            label: label.to_owned(),
+            key: Some(key.to_owned()),
+            pad: pad.map(str::to_owned),
+            setting: false,
+            clashes: Vec::new(),
+        });
+    }
+    out
+}
+
 /// A chord's inputs, sorted and each once (`"l+rs"` and `"RS+L"` are one chord, `"LStick"` is `ls`): `None` for an
 /// empty one or a name that is no input (`binds::chord::normal`).
 #[must_use]
@@ -103,19 +159,48 @@ fn chord_key(p: &str, faces: binds::chord::Faces, own: u32) -> Option<ChordKey> 
     }
 }
 
+/// A chord as written, the menu's own inputs left in: what a chord the menu keeps is compared by against Longshot's own.
+fn written_key(p: &str, faces: binds::chord::Faces) -> Option<ChordKey> {
+    match binds::chord::parse(p, faces) {
+        Some(c) if !c.is_empty() => Some(ChordKey::Inputs(c)),
+        _ => chord(p).map(ChordKey::Names),
+    }
+}
+
 /// Each binding's clashes found: another binding with the same key (any case), or a chord of the same inputs as
-/// `input.action` fires them: with the game's faces `faces` and the Insert menu's own inputs `own`
-/// ([`super::input::menu_button_inputs`]).
+/// `input.action` fires them: with the game's faces `faces` and the Insert menu's own chord `own`
+/// ([`super::input::menu_button_inputs`]); none among the game's controls' own, or the fixed keys'. A chord the menu
+/// keeps fires no action, so it clashes with no other mod's; with Longshot's own of the same inputs (the fixed keys,
+/// the menu's shortcuts) it does, which says why it does nothing.
 pub fn find_clashes(list: &mut [KeyBinding], faces: binds::chord::Faces, own: u32) {
     let keys: Vec<Option<String>> = list.iter().map(|b| b.key.as_ref().map(|k| k.to_ascii_lowercase())).collect();
     let chords: Vec<Option<ChordKey>> =
         list.iter().map(|b| b.pad.as_deref().and_then(|p| chord_key(p, faces, own))).collect();
+    let written: Vec<Option<ChordKey>> =
+        list.iter().map(|b| b.pad.as_deref().and_then(|p| written_key(p, faces))).collect();
+    let longshot: Vec<bool> = list.iter().map(|b| b.mod_id == FIXED || b.mod_id.starts_with("system/")).collect();
+    // (the game's controls share inputs as their own rows allow (an ocarina note on a face button), and the fixed keys
+    // are no one's to change: no clash among either's own)
+    let group: Vec<Option<bool>> = list
+        .iter()
+        .map(|b| match b.mod_id.as_str() {
+            CONTROLS => Some(true),
+            FIXED => Some(false),
+            _ => None,
+        })
+        .collect();
+    let same_group = |i: usize, j: usize| group[i].is_some() && group[i] == group[j];
     for i in 0..list.len() {
         let mut c = Vec::new();
         for j in 0..list.len() {
             let same_key = keys[i].is_some() && keys[i] == keys[j];
-            let same_pad = chords[i].is_some() && chords[i] == chords[j];
-            if i != j && (same_key || same_pad) {
+            let same_pad = (chords[i].is_some() && chords[i] == chords[j])
+                || (chords[i].is_none()
+                    && chords[j].is_none()
+                    && written[i].is_some()
+                    && written[i] == written[j]
+                    && (longshot[i] || longshot[j]));
+            if i != j && (same_key || same_pad) && !same_group(i, j) {
                 c.push(j);
             }
         }
@@ -594,6 +679,7 @@ impl Services {
                 }
             }
         }
+        out.extend(longshot_bindings());
         find_clashes(&mut out, host_sys::bindings::faces(), super::input::menu_button_inputs());
         out
     }

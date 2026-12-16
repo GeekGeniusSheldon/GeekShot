@@ -166,30 +166,26 @@ impl Action {
     }
 }
 
-/// The inputs that are the Insert menu's own (`HOS_PAD_*` bits): its Controller menu button (the row's Home, back
-/// paddle or touchpad, `menu_input.rs`). A chord holding one is the menu's, never an action's: the menu opens on it.
+/// The Insert menu's own chord (`HOS_PAD_*` bits): the Open menu shortcut's controller chord (Controls > Bindings,
+/// `menu_input.rs`; Home before the settings are read). A chord needing all of it is the menu's, never an action's: the
+/// menu opens on it; one input of its own is taken out of a face's alternatives ([`as_fired`]).
 pub(crate) fn menu_button_inputs() -> u32 {
-    let row = host_sys::settings_link::now().map_or(1, |s| s.controller_menu_button);
-    match row {
-        1 => 1 << 5,
-        2 => 1 << 18,
-        3 => 1 << 17,
-        4 => 1 << 31,
-        _ => 0,
-    }
+    host_sys::settings_link::now().map_or(1 << 5, |s| s.menu_shortcut_pad.cast_unsigned())
 }
 
 /// Plus and Minus (`HOS_PAD_START`, `HOS_PAD_BACK`): held together, Select with Start, the menu's always.
 const MENU_PAIR: u32 = 1 << 6 | 1 << 4;
 
-/// A chord as an action fires it, with the Insert menu's own inputs `own` ([`menu_button_inputs`]): a face on one of
-/// them and on another input held by the other; `None` for none, or the menu's (one needing them, or Plus and Minus
-/// together). The action step and the Keybinds page's clashes both read it, so they agree.
+/// A chord as an action fires it, with the Insert menu's own chord `own` ([`menu_button_inputs`]): a face on its one
+/// input and on another held by the other; `None` for none, or the menu's (one needing its input, or all of its inputs
+/// when it is several, or Plus and Minus together). The action step and the Keybinds page's clashes both read it, so they agree.
 pub(crate) fn as_fired(chord: &binds::chord::Chord, own: u32) -> Option<binds::chord::Chord> {
     if chord.is_empty() {
         return None;
     }
-    chord.without(own).filter(|c| c.all & MENU_PAIR != MENU_PAIR)
+    // (the Open menu chord: one input is taken out of the faces; several are the menu's when all held, as Plus and Minus)
+    let (one, chorded) = if own.count_ones() == 1 { (own, 0) } else { (0, own) };
+    chord.without(one).filter(|c| [MENU_PAIR, chorded].iter().all(|&m| m == 0 || c.all & m != m))
 }
 
 fn buttons_record(b: u32) -> PadButtons {

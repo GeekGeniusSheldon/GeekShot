@@ -315,7 +315,7 @@ pub fn line_value(s: &SettingSpec, text: &str) -> Option<J> {
         }
         SettingType::Text { .. } | SettingType::Color => J::String(text.to_owned()),
         SettingType::Keybind => {
-            let (k, p) = text.split_once('+').map_or((text, None), |(k, p)| (k, Some(p)));
+            let (k, p) = key_names::split_keybind(text);
             setting::keybind((!k.is_empty()).then_some(k), p.filter(|p| !p.is_empty()))
         }
         SettingType::Button => return None,
@@ -1973,6 +1973,19 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    /// A keybind's line and its value, both ways: Num+'s name ends in the `+` its chord follows.
+    #[test]
+    fn a_keybinds_line_is_its_value_num_plus_too() {
+        let s = debug_key();
+        for (line, key, pad) in
+            [("Num+", Some("Num+"), None), ("Num++l", Some("Num+"), Some("l")), ("F6+l+r", Some("F6"), Some("l+r"))]
+        {
+            let v = line_value(&s, line).unwrap_or_else(|| panic!("{line:?}"));
+            assert_eq!(v, setting::keybind(key, pad), "{line:?}");
+            assert_eq!(options_text(&s, &v), line);
+        }
     }
 
     #[test]

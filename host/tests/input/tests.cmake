@@ -14,7 +14,7 @@ ls_test(key_press_queue SOURCES key_press_queue.c NO_DOCTEST CUTS kpq_api kpq_qu
         INCLUDES "${REPO}/host/posix" FLAGS -std=gnu11 -Wno-unused-function WARN NEEDS linux)
 ls_test(key_press_push SOURCES key_press_push.c NO_DOCTEST CUTS kpq_sdl_events
         INCLUDES "${REPO}/host/posix" FLAGS -std=gnu11 -Wno-unused-function WARN NEEDS linux)
-ls_test(keyboard_menu_option SOURCES keyboard_menu_option.cpp CUTS kmo_policy kmo_record FLAGS -Wno-unused-function WARN)
+ls_test(keyboard_menu_option SOURCES keyboard_menu_option.cpp CUTS kmo_policy kmo_record kmo_alt FLAGS -Wno-unused-function WARN)
 # (batch 29-30: the flight's double-tap, armed by its own row only)
 ls_test(flight_shortcut SOURCES flight_shortcut.c NO_DOCTEST CUTS input_flight FLAGS -Wno-unused-function WARN)
 # (batch 31-32: input recordings, issue 1113: the format, the glue a process a scenario, the callers' wiring)

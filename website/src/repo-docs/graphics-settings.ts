@@ -23,7 +23,8 @@ const STRICT = ['Display', 'Graphics'];
 // theirs, `setting-gameplay-<name>`)
 const CARD_PREFIX = { Display: 'setting-', Graphics: 'setting-', Gameplay: 'setting-gameplay-' };
 // (cards whose row was renamed: each keeps the anchor its first name gave it, so links to it still open)
-const KEPT_IDS = { 'setting-controls-button-mapping': 'setting-controls-controls' };
+const KEPT_IDS = { 'setting-controls-button-mapping': 'setting-controls-controls',
+  'setting-controls-bindings': 'setting-controls-controls' };
 // (rows that do a thing, with no choice to list: the banner's power menu's, as game/mods/menu/test/menu.test.ts's ACTIONS)
 const ACTIONS = new Set(['Save', 'Restart', 'Quit']);
 export const RESTART_BADGE = 'After a restart';
@@ -58,13 +59,14 @@ export const BADGES = [
   { test: /\bshown while HUD layout is Middle 16:9 or Custom\b/i, label: 'While HUD layout is Middle 16:9 or Custom', shown: true },
   { test: /\bshown while Labels over chests and Skulltulas is On\b/i, label: 'While chest and Skulltula labels are on', shown: true },
   { test: /\bshown while the FPS counter is on\b/i, label: 'While the FPS counter is on', shown: true },
+  { test: /\bshown while Enable cheats is on\b/i, label: 'While Enable cheats is on', shown: true },
   { test: /while HDR is on/i, label: 'While HDR is on', shown: true },
   { test: /\bwith HDR set to Native\b/i, label: 'With HDR on Native', shown: true },
   { test: /\bwith User selected\b/i, label: 'With User selected', shown: true },
   { test: /only in builds with/i, label: 'Depends on GPU and build', shown: true },
   { test: /\bonly once a benchmark has run\b/i, label: 'After a benchmark has run', shown: true },
   { test: /(?:quality )?preset (?:sets|turns) it/i, label: 'Set by quality presets', both: true },
-  { test: /on the Button mapping page/i, label: 'On the Button mapping page' },
+  { test: /on the Bindings page/i, label: 'On the Bindings page' },
 ];
 
 /// The system mods' manifests (each game/mods/*/mod.toml's text, read as TOML), in their folders' order: the menu's rows.

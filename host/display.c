@@ -12,7 +12,7 @@
    wheel for that menu (hos_mouse_game_pointer). */
 #include "hos.h"
 void hos_input_clear_toggles(void);
-void hos_fast_forward_key_down(void), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
+void hos_fast_forward_key_down(int vk), hos_fast_forward_focus_lost(void);   /* (Fast-forward toggle, host/nn_hid.c) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -968,17 +968,17 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         extern void hos_keyboard_note_dropped(void);
         const int first = !(lp & (1 << 30));
         const int counts = hos_keyboard_counts((int)wp);
-        /* (F1 and the enabled Insert shortcut stay ways out: a press they carry was not dropped) */
-        const int way_out = wp == VK_F1 || wp == VK_INSERT;
+        /* (F1 and the Open menu keybind's key (Insert by default) stay ways out: a press they carry was not dropped) */
+        const int way_out = wp == VK_F1 || (int)wp == HOS_SETTING(menu_shortcut, VK_INSERT);
         /* (the press is judged here, at the window event, and recorded only if it counts now: the Insert menu takes
            queued presses whenever it next runs, and the policy can flip in between (a pad hot-plugged or unplugged).
            Deciding at the drain lost keys the player was allowed (typed text dropped when a pad arrived mid-frame, an
            Escape that let the mouse capture go but never opened the menu) and replayed keys it had dropped (an Escape
-           recorded while suppressed, delivered after unplugging). One decision, at the event: F1 and Insert recorded
-           either way, the menu still honours its Insert-shortcut row when it takes them) */
+           recorded while suppressed, delivered after unplugging). One decision, at the event: F1 and the Open menu
+           key recorded either way) */
         if (first && (counts || way_out)) hos_vk_note_key_press((unsigned)wp);
         if (first && !counts && !way_out) hos_keyboard_note_dropped();
-        if (first && counts && wp == VK_F3) hos_fast_forward_key_down();   /* (Fast-forward toggle: this window's presses alone) */
+        if (first && counts) hos_fast_forward_key_down((int)wp);   /* (Fast-forward toggle: this window's presses alone) */
         if (wp == VK_ESCAPE && counts) {   /* (it may open the Insert menu too: a capture let go here comes back. Suppressed, it must not let the capture go: nothing would open the menu to give it back) */
             if (!menu_open && !game_menu_open && __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED)) esc_had_capture = 1;
             mouse_capture(w, 0);
@@ -1010,6 +1010,10 @@ static LRESULT CALLBACK wndproc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_SYSKEYDOWN:   /* Alt+Enter, as on Linux (display_sdl.c); other Alt keys (Alt+F4) go on to Windows */
+        if (wp == VK_MENU) {   /* (Alt alone comes here, not to WM_KEYDOWN: Fast-forward's key may be it) */
+            int hos_keyboard_counts(int key);
+            if (!(lp & (1 << 30)) && hos_keyboard_counts(VK_MENU)) hos_fast_forward_key_down(VK_MENU);
+        }
         if (wp == VK_F10 && !(lp & (1 << 29))) {
             extern void hos_vk_note_key_press(unsigned key);
             if (!(lp & (1 << 30))) hos_vk_note_key_press(VK_F10);

@@ -85,7 +85,7 @@ The log's `vk: headset:` lines say whether it started, and why not.
 
 **The headset's controllers** play as a gamepad: A and B on the right controller, X and Y on the left, the triggers ZL and
 ZR, the grips L and R, the sticks and their clicks, and the left Menu button Plus. They have no Minus and no D-pad: the
-Controls page's **Button mapping** rebinds their buttons as it does any controller's, for example Minus (the map) onto a
+Controls tab's **Bindings** page rebinds their buttons as it does any controller's, for example Minus (the map) onto a
 stick click. The Insert menu opens from the keyboard (Insert) as before: the controllers have no Back and Start pair for
 it. **Aim hand** (Controls > Motion) picks the controller that aims where the game uses motion, as a gyroscope does; Off
 turns that off. The game's rumble plays on them.

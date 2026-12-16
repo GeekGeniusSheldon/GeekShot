@@ -55,7 +55,7 @@ runtime binds the one in the player's hands; the log names it (`vk: headset: con
 thread reads them at each frame it runs and keeps a copy; with no frame for 200 ms (the headset taken off) there are none.
 
 `host/headset_pad.c` takes that copy as a pad's (`mkwvk_headset_pad`, looked up by name, `host/rx_backend.c`), in
-`host/nn_hid.c pads_read`, before the player's Button mapping, so its page binds them as any pad's:
+`host/nn_hid.c pads_read`, before the player's bindings, so its page binds them as any pad's:
 
 | Controller | Pad | The game, by default |
 |---|---|---|
@@ -67,7 +67,7 @@ thread reads them at each frame it runs and keeps a copy; with no frame for 200 
 | Left Menu | Start | Plus |
 
 The sticks take the Controls page's Stick dead zone, Stick range and Invert camera as a pad's do. They give no Back
-(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Button mapping page puts the game's Minus
+(Minus) and no D-pad, so not the Insert menu's Back and Start pair either: the Bindings page puts the game's Minus
 or D-pad on one of their buttons, and the menu opens from the keyboard. While they are there the pads count with the
 game's window behind another one (unless `HOS_INPUT_BACKGROUND` says otherwise): the player is in the headset. The
 ocarina's note rows then play from the pads there too, the keyboard's not (`oc_pad_word`). The right trigger's pull is a

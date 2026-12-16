@@ -3,7 +3,8 @@
 // `place` says (game/mods/<area>/mod.toml for Longshot's own rows, any mod's the same way), laid out by view.ts
 // laidOut. A link or line here is placed as a row is: in the section of the heading before it (the page's top before
 // the first), after or before a row or link of its page, by its order. Two lines are the menu's own: the Microphone
-// level meter (the renderer's status) and the empty Play recording page's line.
+// level meter (the renderer's status), the empty Play recording page's line, and on the Bindings page the mods' keybinds
+// and the keys that always do one thing.
 // Pure data: view.ts reads it, the tests check it.
 
 /** Where a link or one of the menu's own lines goes, as a row's place says it: after or before a row or link of its
@@ -27,7 +28,7 @@ export type Entry =
       /** With shownWith: the link shows while that row is shown, whatever its value (Ray tracing settings, while the
        *  Ray tracing row is: the GPU can trace rays) */
       readonly whateverValue?: boolean }
-  | Placed & { readonly own: "microphone_level" | "no_recordings" };
+  | Placed & { readonly own: "microphone_level" | "no_recordings" | "mod_bindings" | "fixed_keys" };
 
 /** A tab of the strip, or a page a link opens: its id, its title (a key in English), its own lines. */
 export interface Panel {
@@ -106,11 +107,11 @@ export const TABS: readonly Panel[] = [
     { own: "microphone_level", after: "test_microphone" },
   ] },
   // (a section for each input a row changes: General what every way of playing shares, its first line the page of
-  //  every binding; the keyboard's and the mouse's rows are one section, the menu's keys with them)
+  //  every binding; the keyboard's and the mouse's rows are one section)
   { key: "controls", label: "Controls", entries: [
     { heading: "general", label: "General" },
-    { link: "controls_page", opens: "controls_page", label: "Button mapping", value: "layout_preset",
-      help: "The layout preset, the button prompts, and which gamepad button and which keys press each of the Switch's buttons." },
+    { link: "controls_page", opens: "controls_page", label: "Bindings", value: "layout_preset",
+      help: "Every key and controller button the game, the menu and your mods use, on one page: the layout preset, the button prompts, each control's key and button, the menu's shortcuts and your mods' keybinds." },
     { heading: "controller", label: "Controller" },
     { link: "motion", opens: "motion", label: "Motion", order: 100, value: "motion_controls",
       help: "Motion controls: aiming with the controller's gyroscope, its sensitivity and its inverts." },
@@ -153,14 +154,16 @@ export const PAGES: readonly Panel[] = [
   ] },
   { key: "ray_tracing_settings", label: "Ray tracing settings", entries: [] },
   { key: "discord_settings", label: "Discord status", entries: [] },
-  // (the bindings on two pages of their own, the keyboard's and the controller's (the grid of every input on one line
-  //  did not fit); the Button mapping page keeps the general rows, and Reset to defaults and the toggles at its end)
-  { key: "controls_page", label: "Button mapping", entries: [
-    { link: "controls_keys", opens: "controls_keys", label: "Keyboard", after: "button_prompts",
-      help: "Which two keys press each of the Switch's buttons, and each control's Toggle." },
-    { link: "controls_pad", opens: "controls_pad", label: "Controller", after: "controls_keys",
-      help: "Which two gamepad buttons press each of the Switch's buttons, and each control's Toggle." },
-    { heading: "bindings", label: "Controls" },
+  // (every binding on one page, a line each: its key and its button side by side, its … the rest of it (a second key
+  //  and button, its Toggle, Clear, Reset: the binding's own page, main.tsx); the game's controls, then the menu's
+  //  shortcuts (system mods' keybinds placed in "shortcuts"), the mods' keybinds, and the keys that are always the same)
+  { key: "controls_page", label: "Bindings", entries: [
+    { heading: "bindings", label: "Game" },
+    { heading: "shortcuts", label: "Shortcuts" },
+    { heading: "mod_bindings", label: "Mods" },
+    { own: "mod_bindings" },
+    { heading: "fixed_keys", label: "Always" },
+    { own: "fixed_keys" },
   ] },
   // (the cheats grouped by what they act on, the inventory on pages of its own, one a category)
   { key: "cheats", label: "Cheats", entries: [
@@ -194,8 +197,6 @@ export const PAGES: readonly Panel[] = [
     { heading: "songs", label: "Songs" },
     { heading: "other", label: "Other" },
   ] },
-  { key: "controls_keys", label: "Keyboard", entries: [] },
-  { key: "controls_pad", label: "Controller", entries: [] },
 ];
 
 /** The picking buttons whose row shows the value of the choice they pick from, by the button's key: its page checks
@@ -208,6 +209,10 @@ export const OWN = {
     + "- First percentage: incoming peak before gain.\n"
     + "- Second percentage: peak after Microphone gain, also shown by the bar.\n\n"
     + "At 100% gain they match. Increasing gain also raises noise and can clip the signal." },
+  mod_bindings: { label: "Your mods' keybinds",
+    help: "Each mod's keys and buttons, the same as on its own page in the Mods tab: a change here is a change there." },
+  fixed_keys: { label: "F1 or Select + Start: the menu. F11: full screen.",
+    help: "These always do the same, whatever is bound above, so the menu can always be opened." },
   no_recordings: {
     label: "No recordings yet",
     help: "Record input, on the Debug tab, records what you do from Link's next update until you press it again (here too: "

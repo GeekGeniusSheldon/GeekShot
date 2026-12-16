@@ -20,7 +20,7 @@ use api::settings::{Codec, SettingDecl, SettingKind, Store};
 use host_sys::settings_abi::LsSettings;
 
 /// The `options_version` the renderer writes (`gpu/vk/settings/` `save`): a file of a lower one is moved by [`migrate`].
-pub const OPTIONS_VERSION: i64 = 9;
+pub const OPTIONS_VERSION: i64 = 10;
 
 /// One line of the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,9 +176,11 @@ pub enum Saved {
     /// with none) and its id (`audio_output_device_id=`, `fullscreen_monitor_id=`, `microphone_device=`,
     /// `gpu_device_id=`), empty for none.
     Device(i64, String),
-    /// A keybind's key (the Compact menu key), its line the key's name (`compact_menu_key=RShift`, `key_names`; empty:
-    /// none, 0), its field the key's code.
-    Key(u16),
+    /// A keybind (a menu shortcut): its key's code (0 none) and its controller chord's names (`binds::chord`, joined
+    /// with `+` as [`binds::chord::normal`] orders them; empty: none). Its line is the key's name, then `+` and the chord
+    /// when it has one (`compact_menu_key=RShift`, `menu_shortcut=Insert+home`, `fast_forward_trigger=+zl+zr`; empty:
+    /// neither), its fields the key's code and the chord's inputs.
+    Key(u16, String),
     /// The ReShade preset: its place in the list of presets installed (`api::reshade`; 0 Off, also one not installed)
     /// and its line's id.
     Preset(i64, String),
@@ -228,8 +230,9 @@ fn range(d: &SettingDecl) -> (Option<i64>, Option<i64>) {
 
 /// The value a setting starts with, as the file holds it.
 fn default_saved(d: &SettingDecl) -> Saved {
-    if let api::settings::SettingValue::Keybind { key, .. } = &d.default {
-        return Saved::Key(key.as_deref().and_then(key_names::vk).unwrap_or(0));
+    if let api::settings::SettingValue::Keybind { key, pad } = &d.default {
+        let pad = pad.as_deref().and_then(chord_text).unwrap_or_default();
+        return Saved::Key(key.as_deref().and_then(key_names::vk).unwrap_or(0), pad);
     }
     let v = match d.default {
         api::settings::SettingValue::Bool(b) => i64::from(b),
@@ -345,10 +348,9 @@ pub fn read_values(doc: &OptionsDoc, decls: &[SettingDecl]) -> BTreeMap<String, 
                     *n = held(d, atoi(t));
                 }
             }
-            (Saved::Key(vk), _) => {
-                // (its key's name, before a controller part's `+`; a name that is none: no key)
+            (Saved::Key(vk, pad), _) => {
                 if let Some(t) = doc.value_text(line) {
-                    *vk = key_names::vk(t.split_once('+').map_or(t, |(k, _)| k).trim()).unwrap_or(0);
+                    (*vk, *pad) = keybind_of(t);
                 }
             }
         }
@@ -396,7 +398,11 @@ pub fn write_values(doc: &mut OptionsDoc, decls: &[SettingDecl], values: &BTreeM
             Saved::Int(n) => Some(n.to_string()),
             Saved::Size(w, h) => Some(format!("{w}x{h}")),
             Saved::Device(n, _) => d.native.codec.has_line().then(|| n.to_string()),
-            Saved::Key(vk) => Some(key_names::name(*vk).unwrap_or_default()),
+            // (a line that reads as the same keybind is kept as it is: `RShift+L` is not written again as `RShift+l`)
+            Saved::Key(vk, pad) => {
+                let same = doc.value_text(key).is_some_and(|t| keybind_of(t) == (*vk, pad.clone()));
+                (!same).then(|| keybind_line(*vk, pad))
+            }
             // (the id, never the place: a preset not installed now keeps its line)
             Saved::Preset(_, id) => Some(id.clone()),
         };
@@ -471,7 +477,7 @@ pub fn migrate(doc: &OptionsDoc, values: &mut BTreeMap<String, Saved>, aspect: O
     if version.is_none_or(|v| v < 9)
         && let Some(vk) = doc.value_text("compact_menu_key").and_then(old_compact_menu_key).and_then(key_names::vk)
     {
-        values.insert("compact_menu_key".to_owned(), Saved::Key(vk));
+        values.insert("compact_menu_key".to_owned(), Saved::Key(vk, String::new()));
     }
     let Some(version) = version else {
         // (no options_version at all: a file from before version 2, whose Game speed was the old default)
@@ -492,6 +498,158 @@ pub fn old_compact_menu_key(text: &str) -> Option<&'static str> {
     let t = text.trim_start();
     t.starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '+')
         .then(|| if atoi(t) <= 0 { "RShift" } else { "RCtrl" })
+}
+
+/// A keybind's line read: its key's code (a name that is none: no key) and its chord's names (one that is no chord:
+/// none). The chord follows the `+` that ends the key's name (`Insert+home`, `+zl`, `F3`, `Num++l`:
+/// `key_names::split_keybind`).
+#[must_use]
+pub fn keybind_of(text: &str) -> (u16, String) {
+    let (k, p) = key_names::split_keybind(text);
+    (key_names::vk(k.trim()).unwrap_or(0), p.and_then(chord_text).unwrap_or_default())
+}
+
+/// A keybind's line: its key's name, then `+` and its chord when it has one; empty for neither.
+#[must_use]
+pub fn keybind_line(vk: u16, pad: &str) -> String {
+    let key = key_names::name(vk).unwrap_or_default();
+    if pad.is_empty() { key } else { format!("{key}+{pad}") }
+}
+
+/// A chord's names as a keybind keeps them (`binds::chord::normal`, joined with `+`), `None` for one that is no chord.
+fn chord_text(text: &str) -> Option<String> {
+    binds::chord::normal(text).map(|names| names.join("+"))
+}
+
+/// The menu shortcuts' old choices (before `OPTIONS_VERSION` 10, Longshot 4.x), each row's options in order: the Menu
+/// shortcut, the Controller menu button (retired: its button is the Open menu keybind's chord now), the Command palette
+/// key and the Fast-forward trigger. Each is a keybind now (`menu_shortcut`, `command_palette_key`,
+/// `fast_forward_trigger`), and the Menu shortcut's Esc is a toggle of its own, `menu_esc`.
+pub const OLD_SHORTCUTS: [(&str, &[&str]); 4] = [
+    ("menu_shortcut", &["Insert or F1", "F1 only", "Insert, F1 or Esc"]),
+    ("controller_menu_button", &["None", "Home", "Back left (GL)", "Back right (GR)", "Touchpad"]),
+    ("command_palette_key", &["None", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9"]),
+    ("fast_forward_trigger", &["Off", "ZL", "ZR", "ZL + ZR", "F3"]),
+];
+
+/// What an older file's menu shortcuts chose, each row's option by its place in [`OLD_SHORTCUTS`] (`None`: the file had
+/// no line for it).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct OldShortcuts {
+    /// The Menu shortcut: 0 Insert or F1, 1 F1 only, 2 Insert, F1 or Esc.
+    pub menu: Option<usize>,
+    /// The Controller menu button: 0 None, 1 Home, 2 GL, 3 GR, 4 the touchpad.
+    pub button: Option<usize>,
+    /// The Command palette key: 0 None, 1 to 8 F2 to F9.
+    pub palette: Option<usize>,
+    /// The Fast-forward trigger: 0 Off, 1 ZL, 2 ZR, 3 ZL + ZR, 4 F3.
+    pub fast_forward: Option<usize>,
+}
+
+impl OldShortcuts {
+    fn slot(&mut self, key: &str) -> Option<(&mut Option<usize>, usize)> {
+        let n = OLD_SHORTCUTS.iter().find(|(k, _)| *k == key)?.1.len();
+        let slot = match key {
+            "menu_shortcut" => &mut self.menu,
+            "controller_menu_button" => &mut self.button,
+            "command_palette_key" => &mut self.palette,
+            _ => &mut self.fast_forward,
+        };
+        Some((slot, n))
+    }
+
+    /// An older options file's lines (`version`: its `options_version`, below 10 or none), each a choice's number held
+    /// to its options as the row read it (a Menu shortcut of 0 from before version 5 is Esc too, as that version moved
+    /// it). A file of version 10 or later has none.
+    #[must_use]
+    pub fn of_lines(doc: &OptionsDoc, version: Option<i64>) -> Self {
+        let mut old = Self::default();
+        if version.is_some_and(|v| v >= 10) {
+            return old;
+        }
+        for (key, _) in OLD_SHORTCUTS {
+            if let Some(t) = doc.value_text(key) {
+                old.take(key, Some(atoi(t)), None);
+            }
+        }
+        if version.is_none_or(|v| v < 5) && old.menu == Some(0) {
+            old.menu = Some(2);
+        }
+        old
+    }
+
+    /// One value of the profile's file (`settings.toml`) for `key`: an old choice when it is a number (`number`), or
+    /// one of the row's options by its name, as the file wrote it (`name`; any case), but for a name that is its
+    /// keybind's line already (`F4`, `F3`: read as it is). True: taken, the line is not a keybind's own. The Controller
+    /// menu button's line is always taken (a name it had none of: its default, Home).
+    pub fn take(&mut self, key: &str, number: Option<i64>, name: Option<&str>) -> bool {
+        let options = OLD_SHORTCUTS.iter().find(|(k, _)| *k == key).map(|(_, o)| *o);
+        let button = key == "controller_menu_button";
+        let Some((_, n)) = self.slot(key) else { return false };
+        let last = i64::try_from(n - 1).unwrap_or(0);
+        let at = match (number, name) {
+            (Some(v), _) => usize::try_from(v.clamp(0, last)).ok(),
+            (None, Some(t)) => options.and_then(|o| o.iter().position(|x| x.eq_ignore_ascii_case(t.trim()))),
+            (None, None) => None,
+        };
+        if let (None, Some(t), Some(i)) = (number, name, at)
+            && Self::line_of(key, i).is_some_and(|l| l == t.trim())
+        {
+            return false;
+        }
+        let Some((slot, _)) = self.slot(key) else { return false };
+        match at {
+            Some(i) => *slot = Some(i),
+            None if button => *slot = Some(1),
+            None => return false,
+        }
+        true
+    }
+
+    /// The keybinds' lines the choices were, written into `doc` (and `menu_esc`'s from the Menu shortcut), and the
+    /// retired Controller menu button's line taken out: true when one changed. Insert (or none for F1 only) and the
+    /// controller's button, Home where the file had none; F2 to F9 for the palette; ZL, ZR, both or F3.
+    pub fn apply(&self, doc: &mut OptionsDoc) -> bool {
+        let mut moved = doc.remove("controller_menu_button");
+        if self.menu.is_some() || self.button.is_some() {
+            let menu = self.menu.unwrap_or(2);
+            let pad = ["", "home", "gl", "gr", "touchpad"][self.button.unwrap_or(1).min(4)];
+            doc.set("menu_shortcut", &keybind_line(if menu == 1 { 0 } else { vk::INSERT }, pad));
+            if self.menu.is_some() {
+                doc.set("menu_esc", if menu == 2 { "1" } else { "0" });
+            }
+            moved = true;
+        }
+        for (key, choice) in [("command_palette_key", self.palette), ("fast_forward_trigger", self.fast_forward)] {
+            if let Some(line) = choice.and_then(|i| Self::line_of(key, i)) {
+                doc.set(key, &line);
+                moved = true;
+            }
+        }
+        moved
+    }
+
+    /// The keybind's line the old choice `i` of the Command palette key or the Fast-forward trigger was (`None` for
+    /// another row): F2 to F9; ZL, ZR, both or F3; empty for None and Off.
+    fn line_of(key: &str, i: usize) -> Option<String> {
+        Some(match (key, i) {
+            ("command_palette_key", 1..=8) => keybind_line(vk::F1 + u16::try_from(i).unwrap_or(0), ""),
+            ("fast_forward_trigger", 1) => keybind_line(0, "zl"),
+            ("fast_forward_trigger", 2) => keybind_line(0, "zr"),
+            ("fast_forward_trigger", 3) => keybind_line(0, "zl+zr"),
+            ("fast_forward_trigger", 4) => keybind_line(vk::F1 + 2, ""),
+            ("command_palette_key" | "fast_forward_trigger", _) => String::new(),
+            _ => return None,
+        })
+    }
+}
+
+/// Windows' virtual-key codes the old shortcuts named.
+mod vk {
+    /// Insert.
+    pub const INSERT: u16 = 0x2D;
+    /// F1 (F2 to F9 follow it).
+    pub const F1: u16 = 0x70;
 }
 
 /// The moves of an older file's controls' lines (`options_version` below 3 and 8), in the
@@ -537,9 +695,6 @@ fn move_old(
     if version < 4 {
         set(values, "descriptor_reuse", 1);
     }
-    if version < 5 && matches!(values.get("menu_shortcut"), Some(Saved::Int(0))) {
-        set(values, "menu_shortcut", 2);
-    }
     if version < 6
         && matches!(values.get("ultrawide"), Some(Saved::Int(0)))
         && aspect.is_some_and(|a| a > 1.0 && a < 16.0 / 9.0 * 0.99)
@@ -548,9 +703,16 @@ fn move_old(
     }
 }
 
-/// The snapshot of the values: each natively read setting's field (`host_sys::settings_abi`), as the file holds it.
+/// The snapshot of the values: each natively read setting's field (`host_sys::settings_abi`), as the file holds it. A
+/// keybind's chord is the controller's own inputs, its `a`, `b`, `x` and `y` where the game's faces are (`faces`, the
+/// bindings' now: `binds::Table::faces`).
 #[must_use]
-pub fn snapshot(values: &BTreeMap<String, Saved>, generation: u64) -> LsSettings {
+pub fn snapshot(values: &BTreeMap<String, Saved>, generation: u64, faces: binds::chord::Faces) -> LsSettings {
+    /// A shortcut's chord as the snapshot's one mask of inputs held together: its own, and of a face the game has on
+    /// two inputs, the first by position (the host reads a plain mask; a face's other input is a mod action's only).
+    fn shortcut_mask(c: &binds::chord::Chord) -> u32 {
+        c.any.iter().filter(|&&m| m != 0).fold(c.all, |all, m| all | m.isolate_lowest_one())
+    }
     let mut s = LsSettings::new(generation);
     for (key, v) in values {
         match v {
@@ -567,8 +729,9 @@ pub fn snapshot(values: &BTreeMap<String, Saved>, generation: u64) -> LsSettings
                 s.set_int(key, i32::try_from(*n).unwrap_or(0));
                 s.set_id(key, id);
             }
-            Saved::Key(vk) => {
+            Saved::Key(vk, pad) => {
                 s.set_int(key, i32::from(*vk));
+                s.set_pad(key, binds::chord::parse(pad, faces).map_or(0, |c| shortcut_mask(&c)));
             }
         }
     }
@@ -622,7 +785,7 @@ mod tests {
             ("fullscreen_monitor".to_owned(), Saved::Device(2, long.clone())),
             ("output_device".to_owned(), Saved::Device(1, too_long)),
         ]);
-        let s = snapshot(&values, 1);
+        let s = snapshot(&values, 1, binds::chord::NINTENDO_FACES);
         assert_eq!(id_of(&s.fullscreen_monitor_id), long);
         assert_eq!(id_of(&s.output_device_id), "");
     }
@@ -658,7 +821,8 @@ mod tests {
         assert_eq!(v["menu_size"], Saved::Int(3), "its first is 1: 1 to 3 as the file holds it");
         assert_eq!(v["frame_rate_cap"], Saved::Int(-1), "30, after 45's -2, its first");
         assert_eq!(v["vsync"], Saved::Int(0), "no line: its default");
-        assert_eq!(v["menu_shortcut"], Saved::Int(2), "its default, Insert, F1 or Esc");
+        assert_eq!(v["menu_shortcut"], Saved::Key(0x2D, "home".into()), "its default, Insert and Home");
+        assert_eq!(v["menu_esc"], Saved::Int(1), "its default: Esc opens the menu too");
         assert!(!v.contains_key("dynamic_resolution"), "views");
         assert_eq!(v["game_language"], Saved::Int(0), "no line: none chosen, the build's language");
         let held = read_values(&OptionsDoc::parse("menu_size=9\nvsync=-4\nsharpness=1000\n"), &area_decls());
@@ -762,23 +926,25 @@ mod tests {
 
     #[test]
     fn an_older_files_values_move_as_the_renderer_moved_them() {
-        let doc = OptionsDoc::parse(
+        let mut doc = OptionsDoc::parse(
             "options_version=3\nmenu_shortcut=0\nultrawide=0\ndescriptor_reuse=0\nrumble_strength=60\n",
         );
+        OldShortcuts::of_lines(&doc.clone(), Some(3)).apply(&mut doc);
         let mut v = read_values(&doc, &area_decls());
         migrate(&doc, &mut v, Some(1.5));
         assert_eq!(v["descriptor_reuse"], Saved::Int(1), "4: on by default");
-        assert_eq!(v["menu_shortcut"], Saved::Int(2), "5: Esc too");
+        assert_eq!(v["menu_esc"], Saved::Int(1), "5: Esc too");
         assert_eq!(v["ultrawide"], Saved::Int(1), "6: a screen narrower than 16:9");
         assert_eq!(v["rumble_strength"], Saved::Int(50), "the arrows' steps");
         let none = OptionsDoc::parse("game_speed=0\n");
         let mut v = read_values(&none, &area_decls());
         migrate(&none, &mut v, None);
         assert_eq!(v["game_speed"], Saved::Int(1), "before version 2: Real time");
-        let now = OptionsDoc::parse("options_version=8\nmenu_shortcut=0\ngame_speed=0\n");
+        let mut now = OptionsDoc::parse("options_version=8\nmenu_shortcut=0\ngame_speed=0\n");
+        OldShortcuts::of_lines(&now.clone(), Some(8)).apply(&mut now);
         let mut v = read_values(&now, &area_decls());
         migrate(&now, &mut v, Some(1.5));
-        assert_eq!((&v["menu_shortcut"], &v["game_speed"]), (&Saved::Int(0), &Saved::Int(0)), "chosen: kept");
+        assert_eq!((&v["menu_esc"], &v["game_speed"]), (&Saved::Int(0), &Saved::Int(0)), "chosen: kept");
     }
 
     #[test]
@@ -830,11 +996,117 @@ mod tests {
     #[test]
     fn the_snapshot_holds_each_value_as_the_file_does() {
         let v = read_values(&OptionsDoc::parse(FILE), &area_decls());
-        let s = snapshot(&v, 7);
+        let s = snapshot(&v, 7, binds::chord::NINTENDO_FACES);
         assert_eq!((s.layout, s.generation), (host_sys::settings_abi::LAYOUT, 7));
+        assert_eq!((s.menu_shortcut, s.menu_shortcut_pad), (0x2D, 1 << 5), "Insert and Home, by their defaults");
         assert_eq!((s.output_res_w, s.output_res_h), (3840, 2160));
         assert_eq!((s.autosave, s.amd_anti_lag_2, s.menu_size), (0, 1, 3));
         assert_eq!(&s.microphone_id[..8], b"USB Mic\0");
         assert_eq!(s.int("frame_rate_cap"), Some(-1));
+    }
+
+    /// The menu shortcuts' old choices (Longshot 4.x) read as the keybinds they were, from an older options file (a
+    /// number each) and from the profile's file (a number, or the option's name), and none of a current file's lines
+    /// taken for one.
+    #[test]
+    fn the_menu_shortcuts_old_choices_are_the_keybinds_they_were() {
+        let moved = |text: &str| {
+            let mut doc = OptionsDoc::parse(text);
+            let version = doc.value_text("options_version").map(atoi);
+            OldShortcuts::of_lines(&doc.clone(), version).apply(&mut doc);
+            let v = read_values(&doc, &area_decls());
+            let key = |k: &str| match &v[k] {
+                Saved::Key(vk, pad) => keybind_line(*vk, pad),
+                other => panic!("{k}: {other:?}"),
+            };
+            (key("menu_shortcut"), v["menu_esc"].clone(), key("command_palette_key"), key("fast_forward_trigger"), doc)
+        };
+        let (menu, esc, palette, ff, doc) = moved("options_version=9\nmenu_shortcut=1\ncontroller_menu_button=3\n");
+        assert_eq!((menu.as_str(), esc, palette.as_str(), ff.as_str()), ("+gr", Saved::Int(0), "", ""), "F1 only, GR");
+        assert_eq!(doc.value_text("controller_menu_button"), None, "the retired row's line taken out");
+        let (menu, esc, ..) = moved("options_version=9\nmenu_shortcut=0\ncontroller_menu_button=0\n");
+        assert_eq!((menu.as_str(), esc), ("Insert", Saved::Int(0)), "Insert or F1, no button");
+        let (menu, esc, ..) = moved("options_version=9\ncontroller_menu_button=4\n");
+        assert_eq!((menu.as_str(), esc), ("Insert+touchpad", Saved::Int(1)), "the touchpad, the shortcut's default");
+        let (menu, esc, ..) = moved("options_version=9\nmenu_shortcut=7\ncontroller_menu_button=-2\n");
+        assert_eq!((menu.as_str(), esc), ("Insert", Saved::Int(1)), "held to the rows' ends, as they were read");
+        for (n, want) in [(0, ""), (1, "F2"), (8, "F9"), (12, "F9")] {
+            let (_, _, palette, ..) = moved(&format!("options_version=9\ncommand_palette_key={n}\n"));
+            assert_eq!(palette, want, "palette {n}");
+        }
+        for (n, want) in [(0, ""), (1, "+zl"), (2, "+zr"), (3, "+zl+zr"), (4, "F3")] {
+            let (.., ff, _) = moved(&format!("options_version=9\nfast_forward_trigger={n}\n"));
+            assert_eq!(ff, want, "fast-forward {n}");
+        }
+        // (a current file's lines are the keybinds' own: the digit key 2 is a key, not an old choice)
+        let (menu, esc, palette, ff, _) = moved(
+            "options_version=10\nmenu_shortcut=2+minus+rs\nmenu_esc=0\ncommand_palette_key=1\nfast_forward_trigger=F3+zl\n",
+        );
+        assert_eq!((menu.as_str(), esc, palette.as_str(), ff.as_str()), ("2+minus+rs", Saved::Int(0), "1", "F3+zl"));
+        // (the profile's file: the options' names as it wrote them, or a number)
+        let mut old = OldShortcuts::default();
+        assert!(old.take("menu_shortcut", None, Some("Insert, F1 or Esc")));
+        assert!(old.take("controller_menu_button", None, Some("Back left (GL)")));
+        assert!(old.take("command_palette_key", Some(4), None));
+        assert!(!old.take("command_palette_key", None, Some("F5")), "F5: the keybind's line already");
+        assert!(!old.take("fast_forward_trigger", None, Some("F3")));
+        assert!(old.take("fast_forward_trigger", None, Some("zl + zr")), "any case");
+        assert!(old.take("fast_forward_trigger", Some(3), None));
+        assert!(!old.take("command_palette_key", None, Some("F5+l")), "a keybind's own line");
+        assert!(!old.take("fast_forward_trigger", None, Some("+zl")));
+        assert!(!old.take("compact_menu_key", Some(1), None), "not one of the old choices (#3747 has its own)");
+        let mut doc = OptionsDoc::default();
+        assert!(old.apply(&mut doc));
+        assert_eq!(
+            doc.render(),
+            "menu_shortcut=Insert+gl\nmenu_esc=1\ncommand_palette_key=F5\nfast_forward_trigger=+zl+zr\n"
+        );
+        let mut unknown = OldShortcuts::default();
+        assert!(unknown.take("controller_menu_button", None, Some("Steam button")), "taken, as Home");
+        assert_eq!(unknown.button, Some(1));
+        assert!(!OldShortcuts::default().apply(&mut OptionsDoc::parse("a=1\n")), "nothing to move");
+    }
+
+    /// A keybind's chord is kept with its key: read, written back the same, and in the snapshot as the controller's
+    /// own inputs, its face letters where the game's faces are.
+    #[test]
+    fn a_keybinds_chord_is_kept_and_in_the_snapshot() {
+        let decls = area_decls();
+        let doc = OptionsDoc::parse("compact_menu_key=RShift+L\nmenu_shortcut=+Minus+RS\nfast_forward_trigger=F3+a\n");
+        let v = read_values(&doc, &decls);
+        assert_eq!(v["compact_menu_key"], Saved::Key(0xA1, "l".into()));
+        assert_eq!(v["menu_shortcut"], Saved::Key(0, "minus+rs".into()));
+        let mut out = doc.clone();
+        write_values(&mut out, &decls, &v);
+        assert_eq!(out.render(), doc.render(), "a line that reads the same is not written again");
+        let s = snapshot(&v, 1, binds::chord::NINTENDO_FACES);
+        assert_eq!((s.compact_menu_key, s.compact_menu_key_pad), (0xA1, 1 << 9));
+        assert_eq!((s.menu_shortcut, s.menu_shortcut_pad), (0, 1 << 4 | 1 << 8));
+        assert_eq!((s.fast_forward_trigger, s.fast_forward_trigger_pad), (0x72, 1 << 1), "a: the game's A, east");
+        let xbox = [1, 1 << 1, 1 << 3, 1 << 2];
+        assert_eq!(snapshot(&v, 2, xbox).fast_forward_trigger_pad, 1, "a: the game's A on the bottom button");
+        let none = read_values(&OptionsDoc::parse("menu_shortcut=\ncompact_menu_key=Nope+q\n"), &decls);
+        assert_eq!(none["menu_shortcut"], Saved::Key(0, String::new()), "an empty line: neither");
+        assert_eq!(none["compact_menu_key"], Saved::Key(0, String::new()), "no key's name, no chord's");
+    }
+
+    /// Num+'s name ends in the `+` a chord follows: the key is read whole, alone or with a chord, and written back.
+    #[test]
+    fn num_plus_is_a_keybinds_key_alone_or_with_a_chord() {
+        let decls = area_decls();
+        let doc = OptionsDoc::parse(
+            "compact_menu_key=Num+
+menu_shortcut=Num++l
+",
+        );
+        let v = read_values(&doc, &decls);
+        assert_eq!(v["compact_menu_key"], Saved::Key(0x6B, String::new()));
+        assert_eq!(v["menu_shortcut"], Saved::Key(0x6B, "l".into()));
+        assert_eq!((keybind_line(0x6B, ""), keybind_line(0x6B, "l")), ("Num+".to_owned(), "Num++l".to_owned()));
+        let mut out = doc.clone();
+        write_values(&mut out, &decls, &v);
+        assert_eq!(out.render(), doc.render());
+        let s = snapshot(&v, 1, binds::chord::NINTENDO_FACES);
+        assert_eq!((s.compact_menu_key, s.menu_shortcut, s.menu_shortcut_pad), (0x6B, 0x6B, 1 << 9));
     }
 }

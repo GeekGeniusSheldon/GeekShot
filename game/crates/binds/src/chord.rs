@@ -192,8 +192,9 @@ pub fn parse(text: &str, faces: Faces) -> Option<Chord> {
 
 /// A chord's inputs as its text, what the capture writes: a face button (`south`, `east`, `west`, `north`) by the
 /// letter of the game's face on it (A, B, X, Y order), every other input by its own name in [`NAMED`]'s order, a
-/// shoulder or a paddle the game's A is on too (so `l` stays the shoulder when A moves again). Bits past [`INPUTS`] are
-/// left out; `""` for none.
+/// shoulder or a paddle the game's A is on too (so `l` stays the shoulder when A moves again). A face button whose
+/// game face is on two face buttons is its own position (`east`): the letter would name either, and a Longshot
+/// shortcut's chord, one mask of inputs, would take the other. Bits past [`INPUTS`] are left out; `""` for none.
 #[must_use]
 pub fn name(mask: u32, faces: Faces) -> String {
     let mask = mask & INPUTS;
@@ -202,7 +203,7 @@ pub fn name(mask: u32, faces: Faces) -> String {
     let mut names = Vec::new();
     for (i, m) in faces.iter().enumerate() {
         let b = left & positions & m;
-        if b != 0 {
+        if b != 0 && (positions & m).count_ones() == 1 {
             names.push(FACE_NAMES[i]);
             left &= !b;
         }
@@ -312,5 +313,14 @@ mod tests {
         assert_eq!(name(1 << 9, faces), "l", "the shoulder, which A moving again leaves where it is");
         assert_eq!(name(1 << 18, faces), "gl");
         assert_eq!(name(1 << WEST | 1 << 9, faces), "y+l", "a face position by its letter");
+    }
+
+    #[test]
+    fn a_face_on_two_face_buttons_is_written_by_the_buttons_position() {
+        // (the game's A on the right face button and, its second slot, the bottom one)
+        let faces = [1 << EAST | 1 << SOUTH, 1 << SOUTH, 1 << NORTH, 1 << WEST];
+        assert_eq!(name(1 << EAST, faces), "east", "which of A's two buttons it was");
+        assert_eq!(name(1 << SOUTH | 1 << 9, faces), "b+l", "B is on the bottom one alone");
+        assert_eq!(parse(&name(1 << EAST, faces), faces), all(1 << EAST));
     }
 }

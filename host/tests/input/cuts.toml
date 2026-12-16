@@ -252,9 +252,29 @@ block = "static int keyboard_counts("
 source = "host/display.c"
 between = ["        const int first = !(lp & (1 << 30));\n        const int counts", "if (first && !counts && !way_out)"]
 
+[kmo_alt]
+source = "host/display.c"
+between = ["        if (wp == VK_MENU) {   /* (Alt alone", "        if (wp == VK_F10 && !(lp & (1 << 29)))"]
+
+[[kmo_alt.mutant]]
+name = "Alt alone no press for Fast-forward on Windows"
+replace = [["hos_fast_forward_key_down(VK_MENU);", ";"]]
+
+[[kmo_alt.mutant]]
+name = "Alt's repeat a press on Windows"
+replace = [["if (!(lp & (1 << 30)) && hos_keyboard_counts(VK_MENU))", "if (hos_keyboard_counts(VK_MENU))"]]
+
+[[kpq_key_down.mutant]]
+name = "Alt alone no press for Fast-forward on Linux"
+replace = [["(!(mod & 0x300) || alt_key)", "!(mod & 0x300)"]]
+
 [[kmo_record.mutant]]
 name = "a refused press recorded for the drain to judge"
 replace = [["if (first && (counts || way_out)) hos_vk_note_key_press", "if (first) hos_vk_note_key_press"]]
+
+[[kmo_record.mutant]]
+name = "Insert the way out whatever the Open menu key"
+replace = [["(int)wp == HOS_SETTING(menu_shortcut, VK_INSERT)", "wp == VK_INSERT"]]
 
 # (batch 29-30, flight_shortcut: the buttons and the flight's double-tap)
 [input_flight]
@@ -517,8 +537,12 @@ source = "host/nn_hid.c"
 between = ["static uint64_t ff_events;", "/* Fast-forward trigger/key state (#2800)."]
 
 [[ff_latch.mutant]]
+name = "Shift by its side is not a Shift keybind's key"
+replace = [["!ff_key_is(vk, ff_key())", "vk != ff_key()"]]
+
+[[ff_latch.mutant]]
 name = "the toggle works with Enable cheats off"
-replace = [["HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? mode : 0", "HOS_SETTING(fast_forward_toggle, 0) ? mode : 0"]]
+replace = [["HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? trigger : 0", "HOS_SETTING(fast_forward_toggle, 0) ? trigger : 0"]]
 
 [[ff_latch.mutant]]
 name = "a focus lost between two presents leaves it on"
@@ -546,7 +570,7 @@ replace = [["if (changed) ff_toggle_for = trigger;", "if (changed) ff_toggle_for
 
 [[ff_latch.mutant]]
 name = "a pad's press while the menu holds input counts"
-replace = [["mode <= 3 && !menu) ff_press(", "mode <= 3) ff_press("]]
+replace = [["mode && !menu) ff_press(", "mode) ff_press("]]
 
 [[ff_latch.mutant]]
 name = "three presses within one frame leave it as it was"
@@ -562,7 +586,7 @@ replace = [["    ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its press
 
 [[ff_held.mutant]]
 name = "the hold works with Enable cheats off"
-replace = [["if (mode <= 0 || hos_input_held() || !ff_cheats_on()) return 0;", "if (mode <= 0 || hos_input_held()) return 0;"]]
+replace = [["if ((!vk && !chord) || hos_input_held() || !ff_cheats_on()) return 0;", "if ((!vk && !chord) || hos_input_held()) return 0;"]]
 
 # (the motion filter's readings from a VR controller's poses: host/tests/input/motion_pose.c)
 [motion_filter]

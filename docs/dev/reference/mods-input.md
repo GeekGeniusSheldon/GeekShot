@@ -35,8 +35,8 @@ of the mods' controller read instead (`PadSlots::inputs_pressing`); while a repl
 word the host gives the game, published in the same word at each read (`ChordSource::Given`). The player's pads neither
 hold nor fire an action then. `a`, `b`, `x` and `y` are the inputs the game's faces are on, both slots, either one holding the letter
 (resolved again when the bindings change, from one read of them: `host_sys::bindings::PadSlots`). A chord needing the
-Insert menu's Controller menu button, or Plus and Minus together, is the menu's and never fires; a face also on that button
-is held by its other input (`Chord::without`). An action with
+Insert menu's Open menu chord (`menu_shortcut`'s pad; all of it when it is several inputs), or Plus and Minus together,
+is the menu's and never fires; a face also on its one input is held by its other input (`Chord::without`). An action with
 `consume` keeps from the game the Switch buttons its chord's held inputs press by the bindings now
 (`PadSlots::controls_pressed`), while the chord holds it. The Mods tab's clashes compare chords resolved the same way.
 

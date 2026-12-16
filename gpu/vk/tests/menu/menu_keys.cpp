@@ -75,16 +75,22 @@ TEST_CASE("A and B confirm and go back; held keys repeat") {
     }
 }
 
-TEST_CASE("the Menu shortcut row, an older file's moved to Esc too, held keys repeat, presses by their moment") {
-    const std::string row = mod_setting(read_repo_file("game/mods/interface/mod.toml"), "menu_shortcut");
-    CHECK(toml_options(row) == std::vector<std::string>{"Insert or F1", "F1 only", "Insert, F1 or Esc"});
-    CHECK(toml_line(row, "default") == "2");
+TEST_CASE("the Open menu keybind and Esc's row, an older file's choices moved to them, held keys repeat, presses by their moment") {
+    const std::string mods = read_repo_file("game/mods/interface/mod.toml");
+    const std::string row = mod_setting(mods, "menu_shortcut");
+    CHECK(toml_line(row, "type") == "\"keybind\"");
+    CHECK(toml_line(row, "default") == "\"Insert\"");
+    CHECK(toml_line(row, "pad") == "\"home\"");
     CHECK(toml_line(row, "presetExempt") == "true");
-    CHECK(src_has(toml_line(row, "place"), "tab = \"controls\""));
-    CHECK(src_has(read_repo_file("game/crates/longshot-game/src/options_store.rs"),
-                  "if version < 5 && matches!(values.get(\"menu_shortcut\"), Some(Saved::Int(0))) {"));
+    CHECK(src_has(toml_line(row, "place"), "tab = \"controls_page\""));
+    const std::string esc = mod_setting(mods, "menu_esc");
+    CHECK(toml_line(esc, "default") == "true");
+    const std::string store = read_repo_file("game/crates/longshot-game/src/options_store.rs");
+    CHECK(src_has(store, "(\"menu_shortcut\", &[\"Insert or F1\", \"F1 only\", \"Insert, F1 or Esc\"]),"));
+    CHECK(src_has(store, "if version.is_none_or(|v| v < 5) && old.menu == Some(0) {"));
     CHECK(std::regex_search(read_repo_file("gpu/vk/vk_ui.cpp"), std::regex(R"(take_keys\(in, keys\);\s*repeat_keys\(in, keys, front, now\);)")));
     CHECK(src_has(read_repo_file("host/display.c"), "if (first && (counts || way_out)) hos_vk_note_key_press((unsigned)wp);"));
+    CHECK(src_has(read_repo_file("host/display.c"), "const int way_out = wp == VK_F1 || (int)wp == HOS_SETTING(menu_shortcut, VK_INSERT);"));
 }
 
 LS_SELF_MAIN(run_case)

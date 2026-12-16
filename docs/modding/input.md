@@ -53,9 +53,9 @@ if (turbo.held()) { /* ... */ }
   them when the player gave one a second (a paddle as a second Y holds `"y"` too). So a chord
   stays where it is when the player moves a control, or turns Sprint on (which moves the left stick's press to Sprint):
   `"ls+rs"` is still both sticks' presses. The action is held while the key is down or every button of the chord is.
-  The Insert menu's own buttons are never an action's: a chord holding the Controller menu button (Home by default, or
-  the back paddle or touchpad chosen there) or Plus and Minus together opens the menu, and the log says so once; a face
-  letter whose button is also bound to that one is held by its other button alone. With
+  The Insert menu's own buttons are never an action's: a chord holding the Open menu shortcut's controller button
+  (Controls → Bindings; Home by default), or all of its chord when it is several, or Plus and Minus together, opens the
+  menu, and the log says so once; a face letter whose button is also that one is held by its other button alone. With
   Touchpad Map and Pause on, the touchpad's click with a finger on it is the game's Map or Pause, not `touchpad`. While
   the control bridge's exclusive input or a replay drives the game, the chord is read from the buttons the game is
   given (a replay's recorded ones), not the player's controllers. A mod

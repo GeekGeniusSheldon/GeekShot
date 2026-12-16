@@ -1074,7 +1074,9 @@ time, and the game's and the control bridge's threads read it or ask it to hold 
   `game/mods/menu/test/menu.test.ts`).
 - **Its texts are the translations' keys**: a setting moved keeps its label, help and choices to the character.
 - **The game hands its values over as a typed snapshot** (`LsSettings`, [`game/settings_abi.h`](../../../game/settings_abi.h),
-  generated from the declarations). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
+  generated from the declarations; a keybind is two fields, its key's virtual-key code `<name>` and its controller chord
+  `<name>_pad`, a bit `1 << HOS_PAD_*` each of the controller's own inputs, the chord's `a`, `b`, `x` and `y` where the
+  game's faces are bound). The host reads a field per use (`HOS_SETTING(field, otherwise)`,
   `host/game_settings.h`; `HOS_SETTING_START` for one read once for the run). The renderer reads them where they are
   used: `settings_now().<field>`, or `settings_start().<field>` for one that takes a restart or is read once for the run
   (`gpu/vk/settings/settings.h`). A feature's file of `gpu/vk/settings/` registers an applier (`ON_SETTINGS`) only for an

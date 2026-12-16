@@ -21,7 +21,7 @@ const DEVELOPER_MODS: [&str; 3] = ["developer", "fps-counter", "mod-inspector"];
 const DEVELOPER_TABS: [&str; 2] = ["debug", "recordings"];
 
 /// Names: the same in every language.
-const NAMES: [&str; 58] = [
+const NAMES: [&str; 49] = [
     "A",
     "B",
     "X",
@@ -30,15 +30,6 @@ const NAMES: [&str; 58] = [
     "R",
     "ZL",
     "ZR",
-    "ZL + ZR",
-    "F2",
-    "F3",
-    "F4",
-    "F5",
-    "F6",
-    "F7",
-    "F8",
-    "F9",
     "HDR",
     "V-Sync",
     "NVIDIA",

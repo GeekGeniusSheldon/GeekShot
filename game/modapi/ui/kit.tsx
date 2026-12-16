@@ -208,7 +208,12 @@ const s = styles({
   wellTall: { ...WELL, minSize: { width: 0, height: 180 } },
   // (a Keybind: its key's name bold in the middle; while it waits for a key (selected), "Press a key" in the accent)
   keybind: { ...WELL, justifyContent: "center" },
+  // (a BindingRow's two Keybinds: halves of its control's room, each giving way to the label; its … the size it is)
+  bindCells: { flexDirection: "row", alignItems: "center", gap: "$space.2" },
+  bindCell: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  bindMore: { flexShrink: 0 },
   keyName: { fontWeight: "bold", textWrapMode: "noWrap", selected: { display: "none" } },
+  keyWarn: { color: "$warn" },
   keyWait: {
     display: "none", fontWeight: "bold", color: "$accent", textWrapMode: "noWrap", selected: { display: "flex" },
   },
@@ -698,10 +703,24 @@ const SliderFace = memo(function SliderFace(p: { text: boolean }): UiNode {
   );
 });
 
-const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean }): UiNode {
+/** The labels of a controller chord's names (`binds::chord`'s, any case), as the controller's buttons say them. */
+const CHORD_LABELS: Readonly<Record<string, string>> = {
+  a: "A", b: "B", x: "X", y: "Y", l: "L", r: "R", zl: "ZL", zr: "ZR", plus: "Plus", minus: "Minus", ls: "L3", rs: "R3",
+  dpadleft: "D-pad Left", dpadup: "D-pad Up", dpadright: "D-pad Right", dpaddown: "D-pad Down", home: "Home", gl: "GL",
+  gr: "GR", gl2: "GL2", gr2: "GR2", touchpad: "Touchpad", south: "Bottom button", east: "Right button",
+  west: "Left button", north: "Top button", lstick: "L3", rstick: "R3",
+};
+
+/** A controller chord's text (`ls+rs`, as a keybind setting's `pad` holds it) as the player reads it: `L3 + R3`. A
+ *  name it does not know, or a text with no `+` that is no name (a label already), is kept as it is. */
+export function chordLabel(text: string): string {
+  return text.split("+").map((n) => CHORD_LABELS[n.trim().toLowerCase()] ?? n).join(" + ");
+}
+
+const KeybindFace = memo(function KeybindFace(p: { name: string; pad?: boolean | "one" }): UiNode {
   return (
     <>
-      <Text style={s.keyName} maxLines={1}>{p.name}</Text>
+      <Text style={s.keyName} maxLines={1}>{p.pad ? chordLabel(p.name) : p.name}</Text>
       <Text style={s.keyWait} maxLines={1}>{p.pad ? "Press a button" : "Press a key"}</Text>
     </>
   );
@@ -722,9 +741,46 @@ export function Slider(p: InputProps & { value: number; min: number; max: number
 /** A key (or with `pad`, a controller's button) the player binds: its name; A or a click waits for the next key
  *  ("Press a key", "Press a button": the controller's own buttons, held together for a chord; five seconds with none
  *  pressed stops it), Delete clears it. Its look is the kit's, over longshot/ui's KeybindBase */
-export function Keybind(p: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode {
+export function Keybind(p: InputProps & { value: string; pad?: boolean | "one"; onChange?: (key: string) => void }): UiNode {
   return (
     <KeybindBase {...p} style={withStyle(s.keybind, p.style)}><KeybindFace name={p.value === "" ? "-" : p.value} pad={p.pad} /></KeybindBase>
+  );
+}
+
+/** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
+ *  controller's button or chord (`pad: "one"`: one input, a game control's), and with onMore a … button that opens
+ *  the rest of it (a second key, a Toggle, Reset). Each cell listens as a Keybind does; Delete on one clears it, or
+ *  with onReset puts the default back. Its focus keys are `focusKey` (the key's cell), `<focusKey>:pad` and
+ *  `<focusKey>:more`; `keyOff` or `padOff` shows that cell's value, not focusable (a binding with no such input). */
+export function BindingRow(p: { label: string; focusKey: string; help?: string; disabled?: boolean; autoFocus?: boolean;
+  keyValue: string; padValue: string; pad?: true | "one"; keyOff?: boolean; padOff?: boolean; moreLabel?: string;
+  warn?: boolean; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+  onMore?: () => void; style?: StyleRef }): UiNode {
+  // (a cell with no Keybind: its value read-only, in the warning colour with warn, as it has no focus to show its help)
+  const off = (value: string) => (
+    <Box style={[s.keybind, s.bindCell]}>
+      <Text style={p.warn ? [s.keyName, s.keyWarn] : s.keyName} maxLines={1}>{value || "-"}</Text>
+    </Box>
+  );
+  // (a chord's names as their buttons' labels, as the cell that listens shows them)
+  return (
+    <Field label={p.label} style={p.style}>
+      <Box style={s.bindCells}>
+        {p.keyOff ? off(p.keyValue) : (
+          <Keybind label={p.label} focusKey={p.focusKey} help={p.help} disabled={p.disabled} autoFocus={p.autoFocus}
+            style={s.bindCell} value={p.keyValue} onChange={p.onKey} onReset={p.onReset} />
+        )}
+        {p.padOff ? off(chordLabel(p.padValue)) : (
+          <Keybind label={p.label} focusKey={`${p.focusKey}:pad`} help={p.help} disabled={p.disabled}
+            autoFocus={p.keyOff ? p.autoFocus : undefined} style={s.bindCell} pad={p.pad ?? true} value={p.padValue}
+            onChange={p.onPad} onReset={p.onReset} />
+        )}
+        {p.onMore ? (
+          <Button label={p.moreLabel ?? p.label} focusKey={`${p.focusKey}:more`} help={p.help} variant="ghost"
+            style={s.bindMore} onPress={p.onMore}><Text>{"…"}</Text></Button>
+        ) : null}
+      </Box>
+    </Field>
   );
 }
 
@@ -842,11 +898,12 @@ const sameState = (a: RowState, b: RowState) =>
 
 /** One of the mod's declared settings (its manifest's "settings", by id) as its standard row, bound to its value as
  *  useSetting binds it: a toggle a Checkbox, a choice a Choice, a slider a Slider (its value times its `displayScale`,
- *  its unit beside it), a keybind a Keybind; a number, a text and a colour a TextInput whose Enter sets it. Its control
- *  is named by the setting's label and says what the Insert menu's row says: its help, then a choice's line of help of
- *  the option shown (`hints`, `setHints`), then why it is locked (`lockedBy`, `setLocked`), that last kept whole when
- *  they are too long; while locked it is greyed out, takes no change of the player's (one already on its way too) and
- *  shows the lock's value (a HelpLine shows them in a window of the mod's own) */
+ *  its unit beside it), a keybind a BindingRow (its key and its controller's button or chord); a number, a text and a
+ *  colour a TextInput whose Enter sets it. Its control is named by the setting's label and says what the Insert menu's
+ *  row says: its help, then a choice's line of help of the option shown (`hints`, `setHints`), then why it is locked
+ *  (`lockedBy`, `setLocked`), that last kept whole when they are too long; while locked it is greyed out, takes no change
+ *  of the player's (one already on its way too) and shows the lock's value (a HelpLine shows them in a window of the
+ *  mod's own) */
 export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
   const spec = settingSpec(p.id);
   const [kept, set] = useSetting(p.id) as [Kept, (v: Kept) => void];
@@ -928,10 +985,11 @@ export function SettingRow(p: { id: string; style?: StyleRef }): UiNode {
     case "keybind": {
       const bound = value !== null && typeof value === "object" ? value : null;
       return (
-        <Field label={label} style={p.style}>
-          <Keybind label={label} help={help} disabled={disabled} value={bound && bound.key ? bound.key : ""}
-            onChange={(k: string) => playerSet({ key: k === "" ? null : k, pad: bound ? bound.pad : null })} />
-        </Field>
+        // (its key and its controller's button or chord, as the Bindings page shows it)
+        <BindingRow label={label} focusKey={`@setting:${p.id}`} help={help} disabled={disabled} style={p.style}
+          keyValue={bound && bound.key ? bound.key : ""} padValue={bound && bound.pad ? bound.pad : ""}
+          onKey={(k: string) => playerSet({ key: k === "" ? null : k, pad: bound ? bound.pad : null })}
+          onPad={(b: string) => playerSet({ key: bound ? bound.key : null, pad: b === "" ? null : b })} />
       );
     }
     case "number": {

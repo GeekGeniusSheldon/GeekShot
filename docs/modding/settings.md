@@ -373,7 +373,8 @@ The Mods tab is the list of mods; the player opens your mod's page from its line
 first, then **Permissions**, which opens a page of their own, then its settings under "Settings", one row each, drawn as
 the menu's own: a toggle's two halves, a choice's arrows,
 a slider, a number changed a step with Left and Right (Enter types one), a text field, a color typed as `#rrggbb`, a
-keybind that waits for a key after Enter (Backspace: none; Esc: no change). Delete puts back a setting's default, and a
+keybind as a line of its key and its controller's button or chord (the kit's `BindingRow`; each cell waits for a key, or
+a button, after Enter; Esc: no change). Delete puts back a setting's default, and a
 row changed from its default is marked. Its help box shows `help`, then a choice's line of help of the option chosen
 (`hints`, [`setHints`](#setting-the-hints)), then why its row is locked; a locked row is greyed out, shows the lock's
 `value` and takes no change of the player's, as in the Insert menu ([Locked by another
@@ -399,7 +400,10 @@ field, so it is never cut short by an edit). A keybind's key is set from the key
 button or a chord: press it (or click it), then press the button, or hold the chord's buttons, and let go (`l+r`). Esc,
 or five seconds with no button down (the A that started it counts as down until let go), cancels; Delete clears. A
 face button is saved by the game's letter on it (`a`), any other button by its own name, even with a face moved onto it
-(`l`); with Touchpad Map and Pause on, the touchpad's click is Map's or Pause's and records nothing. A change reaches the mod's [action](input.md) at once.
+(`l`); with Touchpad Map and Pause on, the touchpad's click is Map's or Pause's and records nothing. A change reaches
+the mod's [action](input.md) at once. Every mod's keybinds are also on **Controls → Bindings**, under Mods, beside the
+game's controls and the menu's shortcuts: the same value, so a change on one page is one on the other; there, one whose
+key or chord another binding uses says so in its help.
 
 ### In the player's language
 

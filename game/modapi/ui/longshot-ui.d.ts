@@ -406,8 +406,10 @@ declare module "longshot/ui" {
   export function ChoiceBase(props: InputProps & { options: readonly string[]; value: number;
     onChange?: (index: number) => void; banner?: boolean; name?: IconName }): UiNode;
   /** The behaviour of the kit's Keybind, with no look of its own: A or a click waits for the next key (or with pad, a
-   *  controller's button), Delete clears it (""). Its children are its look; they are `selected` while it waits. */
-  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean;
+   *  controller's button or chord: the controller's own buttons held, named once all are let go, `"l+r"`; with
+   *  `pad: "one"`, one input, named by its place, `"south"`, `"l"`), Delete clears it (""). Five seconds with no button
+   *  pressed stops a pad one. Its children are its look; they are `selected` while it waits. */
+  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one";
     onChange?: (key: string) => void }): UiNode;
   /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
   export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
@@ -792,8 +794,21 @@ declare module "longshot/ui/kit" {
   export function Slider(props: InputProps & { value: number; min: number; max: number; step?: number; unit?: string;
     displayScale?: number; options?: readonly string[]; commitOnRelease?: boolean; onChange?: (value: number) => void }):
     UiNode;
-  /** A key (or with pad, a controller's button) the player binds: its name; "Press a key" while it waits. */
-  export function Keybind(props: InputProps & { value: string; pad?: boolean; onChange?: (key: string) => void }): UiNode;
+  /** A controller chord's text (a keybind setting's `pad`, `ls+rs`) as the player reads it, `L3 + R3`: each name as its
+   *  button's label. A Keybind with pad and a BindingRow's button show their value so. */
+  export function chordLabel(text: string): string;
+  /** A key (or with pad, a controller's button or chord, shown by chordLabel; `pad: "one"`, one input) the player
+   *  binds: its name; "Press a key" or "Press a button" while it waits. */
+  export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; onChange?: (key: string) => void }): UiNode;
+  /** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
+   *  controller's button or chord (`pad: "one"`: one input), and with onMore a … button that opens the rest of it.
+   *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
+   *  or `padOff` shows that cell's value with no Keybind, in the warning colour with `warn` (it shares an input with
+   *  another binding: a cell with a Keybind says so in its help). */
+  export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
+    autoFocus?: boolean; keyValue: string; padValue: string; pad?: true | "one"; keyOff?: boolean; padOff?: boolean;
+    warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
+    onMore?: () => void; style?: StyleRef }): UiNode;
   /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. */
   export function TextInput(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
     multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;

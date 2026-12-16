@@ -22,7 +22,7 @@ const fn k(vk: u16, name: &'static str, shown: Option<&'static str>) -> Named {
 }
 
 /// The keys named by a word or a sign (the mouse's buttons too: a binding may be one).
-pub const NAMED: [Named; 44] = [
+pub const NAMED: [Named; 45] = [
     k(0x01, "MouseLeft", Some("Left click")),
     k(0x02, "MouseRight", Some("Right click")),
     k(0x04, "MouseMiddle", Some("Middle click")),
@@ -44,6 +44,8 @@ pub const NAMED: [Named; 44] = [
     k(0x26, "Up", Some("Up")),
     k(0x27, "Right", Some("Right")),
     k(0x28, "Down", Some("Down")),
+    // (Insert: the Open menu keybind's key by default, any other's once that is another (#2928's name))
+    k(0x2D, "Insert", Some("Insert")),
     k(0x2E, "Delete", None),
     k(0x6A, "Num*", Some("Num *")),
     k(0x6B, "Num+", Some("Num +")),
@@ -109,6 +111,23 @@ pub fn vk(name: &str) -> Option<u16> {
     }
 }
 
+/// A keybind's line split: its key's name, then the chord after the `+` that ends it (`"Insert+home"` is Insert and
+/// `home`, `"+zl"` no key and `zl`, `"F3"` F3 alone). A name ends at the line's first `+`, unless it is one that ends in
+/// `+` itself: `"Num+"` is that key alone, `"Num++l"` that key and `l`. Every reader of a keybind's line splits it here.
+#[must_use]
+pub fn split_keybind(line: &str) -> (&str, Option<&str>) {
+    let t = line.trim_start();
+    for n in NAMED.iter().filter(|n| n.name.ends_with('+')) {
+        if let Some(rest) = t.strip_prefix(n.name)
+            && (rest.trim().is_empty() || rest.starts_with('+'))
+        {
+            let (key, rest) = t.split_at(n.name.len());
+            return (key, rest.strip_prefix('+'));
+        }
+    }
+    line.split_once('+').map_or((line, None), |(k, p)| (k, Some(p)))
+}
+
 /// Whether `name` is a key's name.
 #[must_use]
 pub fn is_name(name: &str) -> bool {
@@ -148,6 +167,23 @@ mod tests {
         }
         assert_eq!(vk("F24"), Some(0x87));
         assert_eq!((vk("F25"), vk("F0"), vk("a"), vk("")), (None, None, None, None));
+    }
+
+    #[test]
+    fn a_keybinds_line_splits_after_its_keys_whole_name() {
+        for (line, key, chord) in [
+            ("Insert+l+r", "Insert", Some("l+r")),
+            ("+zl", "", Some("zl")),
+            ("F3", "F3", None),
+            ("", "", None),
+            ("Num+", "Num+", None),
+            ("Num++l", "Num+", Some("l")),
+            ("Num++l+r", "Num+", Some("l+r")),
+            ("Num-+l", "Num-", Some("l")),
+        ] {
+            assert_eq!(split_keybind(line), (key, chord), "{line:?}");
+        }
+        assert_eq!(vk(split_keybind("Num++zl").0), Some(0x6B));
     }
 
     #[test]

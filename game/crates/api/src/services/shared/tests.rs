@@ -85,6 +85,39 @@ fn a_shared_key_or_chord_is_a_clash() {
     assert!(list[5].clashes.is_empty() && list[6].clashes.is_empty());
 }
 
+/// The game's controls and the fixed keys are in the one list: a mod's key on a control's key, or its chord on a
+/// control's one input, clashes, by the controller's inputs (`l` is the left shoulder whatever the face letters); a
+/// chord that only holds a control's input with another does not, nor the controls' own sharing, nor the fixed keys'.
+#[test]
+fn the_games_controls_and_the_fixed_keys_are_in_the_clash_list() {
+    use host_sys::bindings::{Set, fake};
+    fake::reset();
+    fake::bind(Set::Key, 0, 0, i32::from(b'E')); // (A on E)
+    fake::bind(Set::Pad, 6, 0, 9); // (L on the left shoulder)
+    fake::bind(Set::Pad, 26, 1, 9); // (the ocarina's A there too, its second slot)
+    let mut list = vec![
+        binding("a/a", "x", Some("e"), None),
+        binding("b/b", "y", None, Some("L")),
+        binding("c/c", "z", None, Some("l+r")),
+        binding("d/d", "w", Some("F11"), Some("plus+minus")),
+    ];
+    list.extend(longshot_bindings());
+    find_clashes(&mut list, binds::chord::NINTENDO_FACES, 1 << 5);
+    let at = |m: &str, a: &str| list.iter().position(|b| b.mod_id == m && b.action == a).expect(a);
+    let (a, l, note) = (at(CONTROLS, "bind_a"), at(CONTROLS, "bind_l"), at(CONTROLS, "bind_note_a:2"));
+    let (menu, full) = (at(FIXED, "open_menu"), at(FIXED, "fullscreen"));
+    assert_eq!(list[a].key.as_deref(), Some("E"));
+    assert_eq!(list[l].pad.as_deref(), Some("l"), "a control's input by its place");
+    assert_eq!(list[0].clashes, vec![a]);
+    assert_eq!(list[1].clashes, vec![l, note]);
+    assert!(list[2].clashes.is_empty(), "a chord holding L with R is no clash with L");
+    assert_eq!(list[3].clashes, vec![menu, full]);
+    assert_eq!(list[l].clashes, vec![1], "L and the note share the shoulder: no clash of the controls' own");
+    assert_eq!(list[menu].clashes, vec![3]);
+    assert_eq!(list.iter().filter(|b| b.mod_id == CONTROLS).count(), 3, "only the controls with an input");
+    fake::reset();
+}
+
 #[test]
 fn a_face_also_on_the_menus_button_clashes_as_it_fires() {
     // (the game's Y on the left face button and on Home, the menu's: y+r fires from the left face button and R alone,
@@ -198,9 +231,11 @@ fn the_keybinds_page_lists_every_mods_keys_and_their_clashes() {
     add(&s, &main, "app/one", "keybinds", json!({"id": "idle", "label": "Idle"}));
     add(&s, &main, "app/two", "keybinds", json!({"id": "bad", "label": "Bad", "key": "NotAKey"}));
     type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);
+    // (the mods' own: the list holds Longshot's after them, for the clashes)
     fn listed(v: &SharedView) -> Vec<Row<'_>> {
         v.keybinds
             .iter()
+            .filter(|b| b.mod_id.starts_with("app/"))
             .map(|b| (b.mod_id.as_str(), b.action.as_str(), b.key.as_deref(), b.pad.as_deref(), b.setting))
             .collect()
     }

@@ -1080,50 +1080,81 @@ static int pads_in_background(const char *env, int menu) {
     return env ? !env_value_off(env) : menu != 0 || hos_headset_live();
 }
 
-/* Fast-forward toggle's latch (gameplay's Fast-forward toggle row, on with any trigger): a press of the trigger turns
-   fast-forward on, the next one turns it off. It is driven by the trigger's own presses as they come, not by sampling
+/* Fast-forward toggle's latch (gameplay's Fast-forward toggle row, on with the Fast-forward keybind bound): a press of
+   the trigger (its key, or its chord) turns fast-forward on, the next one turns it off. It is driven by the trigger's own presses as they come, not by sampling
    it at a present, so a tap within one long frame still counts and a focus lost and won back between two presents
    still clears it. ff_events is one word so the present that reads it knows which came last: its high half counts the
    game window's focus losses (host/display.c's WM_KILLFOCUS, host/posix/display_sdl.c's focus-lost event), its low
    half the presses since the last one, with the trigger they were made for (FF_FOR) and how many times that changed
    (FF_ERA): the present counts only those for its trigger, so a press made just before another trigger is chosen
-   never counts for it, and one made just after does. A press is F3's first key-down in the game window (WM_KEYDOWN, SDL's key-down:
-   never a held key's repeats) or, for ZL, ZR and ZL + ZR, the poll of the pads where the trigger goes down (both, for
-   ZL + ZR: ff_pad_poll, from pads_read), so a key or trigger held through a clear or across a focus regained is no
-   press. One counts only while it is gameplay's: the toggle on with that trigger chosen, Enable cheats on, neither the
-   menu nor a mod holding input, and the trigger the game's (the Keyboard row for F3; for a pad, the hold's own masks
-   and the pads read at all, so behind another window only with Controller in background).
+   never counts for it, and one made just after does. The trigger is the keybind as it is (ff_trigger: its key and its
+   chord, another of either another trigger). A press is its key's first key-down in the game window (WM_KEYDOWN, SDL's
+   key-down: never a held key's repeats) or the poll of the pads where its chord is complete, its last input going down
+   (ff_pad_poll, from pads_read), so a key or chord held through a clear or across a focus regained is no press. One
+   counts only while it is gameplay's: the toggle on with that trigger bound, Enable cheats on, neither the menu nor a
+   mod holding input, and the trigger the game's (the Keyboard row for a key alone; for a pad, the hold's own masks and
+   the pads read at all, so behind another window only with Controller in background).
    host/tests/input/fast_forward_toggle.c */
 static uint64_t ff_events;
-#define FF_COUNT(low) ((low) & 0xFFFFFFu)    /* (the presses: parity is all the present reads) */
-#define FF_ERA(low) ((low) >> 24 & 0xFu)     /* (the times the trigger changed since the last focus loss, wrapping) */
-#define FF_FOR(low) ((low) >> 28)            /* (the trigger they were made for, 1 to 4) */
+#define FF_COUNT(low) ((low) & 0xFFFFFu)     /* (the presses: parity is all the present reads) */
+#define FF_ERA(low) ((low) >> 20 & 0xFu)     /* (the times the trigger changed since the last focus loss, wrapping) */
+#define FF_FOR(low) ((low) >> 24)            /* (the trigger they were made for, 1 to 255: ff_trigger) */
 /* A press for trigger t (any thread): counted, or the first for a new trigger, in its new era */
 static void ff_press(uint32_t t) {
     uint64_t was = __atomic_load_n(&ff_events, __ATOMIC_RELAXED), now;
     do {
         const uint32_t low = (uint32_t)was;
-        now = FF_FOR(low) == t ? (was & ~0xFFFFFFull) | FF_COUNT(low + 1)
-                               : (was >> 32 << 32) | t << 28 | ((FF_ERA(low) + 1) & 0xFu) << 24 | 1u;
+        now = FF_FOR(low) == t ? (was & ~0xFFFFFull) | FF_COUNT(low + 1)
+                               : (was >> 32 << 32) | t << 24 | ((FF_ERA(low) + 1) & 0xFu) << 20 | 1u;
     } while (!__atomic_compare_exchange_n(&ff_events, &was, now, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED));
 }
 /* (Fast-forward is one of the cheats (its rows are on Debug's Cheats page, after Movement speed): it works only while
    Enable cheats is on, as Damage taken; the cheats system mod's setting, game/game.h by key) */
 static int ff_cheats_on(void) { return game_setting_get("debug_tools") != 0; }
-static int ff_toggle_trigger(void) {   /* (the trigger the toggle is on for, 0 none: Off, the row off, or cheats off) */
-    const int mode = HOS_SETTING(fast_forward_trigger, 0);
-    return mode >= 1 && mode <= 4 && HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? mode : 0;
+/* The Fast-forward keybind (system/gameplay's fast_forward_trigger, the Bindings page's): its key, a virtual-key code (0
+   none), and its chord, 1 << HOS_PAD_* each, the controller's own inputs (0 none) */
+static int ff_key(void) {
+    const int vk = HOS_SETTING(fast_forward_trigger, 0);
+    return vk > 0 && vk < 256 ? vk : 0;
 }
-void hos_fast_forward_key_down(void) {   /* (F3's first key-down in the game window, the window's thread) */
-    if (ff_toggle_trigger() != 4 || hos_input_held()) return;
-    ff_press(4);
+static uint64_t ff_chord(void) { return (uint64_t)(uint32_t)HOS_SETTING(fast_forward_trigger_pad, 0); }
+/* The keybind as one trigger, 1 to 255 (0: none bound): the presses its key and its chord make count for it, and a
+   change of either is another trigger. A mix of the two, so any thread finds it from the settings alone (two keybinds
+   one in 255 apart might share it: the latch is then not cleared by that change) */
+static int ff_trigger(void) {
+    const uint64_t vk = (uint64_t)ff_key(), chord = ff_chord();
+    if (!vk && !chord) return 0;
+    uint64_t h = (vk << 32 | chord) * 0x9E3779B97F4A7C15ull;
+    h ^= h >> 31;
+    return 1 + (int)(h % 255u);
+}
+static int ff_toggle_trigger(void) {   /* (the trigger the toggle is on for, 0 none: none bound, the row off, or cheats off) */
+    const int trigger = ff_trigger();
+    return trigger && HOS_SETTING(fast_forward_toggle, 0) && ff_cheats_on() ? trigger : 0;
+}
+/* Whether a key-down's code is the keybind's key: the same, or Shift, Ctrl or Alt by either side. The capture keeps
+   the generic one where SDL's queue gives it (Shift) and the sided one where Windows' does (RShift), and the
+   key-downs come the other way (SDL's sided, ui_key_vk; WM_KEYDOWN's generic) */
+static int ff_key_is(int vk, int bound) {
+    if (vk == bound) return 1;
+    for (int g = 0x10; g <= 0x12; g++) {   /* (VK_SHIFT, VK_CONTROL, VK_MENU; their sides VK_LSHIFT 0xA0 on) */
+        const int left = 0xA0 + 2 * (g - 0x10);
+        const int is_g = vk == g || vk == left || vk == left + 1;
+        if (is_g && (bound == g || ((vk == g) && (bound == left || bound == left + 1)))) return 1;
+    }
+    return 0;
+}
+void hos_fast_forward_key_down(int vk) {   /* (a key's first key-down in the game window, the window's thread) */
+    const int trigger = ff_toggle_trigger();
+    if (!trigger || !ff_key_is(vk, ff_key()) || hos_input_held()) return;
+    ff_press((uint32_t)trigger);
 }
 void hos_fast_forward_focus_lost(void) {   /* (the presses before it are dropped with it) */
     uint64_t was = __atomic_load_n(&ff_events, __ATOMIC_RELAXED);
     while (!__atomic_compare_exchange_n(&ff_events, &was, ((was >> 32) + 1) << 32, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
     }
 }
-/* A poll of the pads (pads_read, the input thread; raw: 1 << HOS_PAD_*): the chosen trigger going down is a press. Its
+/* A poll of the pads (pads_read, the input thread; raw: 1 << HOS_PAD_*): the keybind's chord complete is a press. Its
    held state is followed whatever the rows say, so turning the toggle on, or choosing the trigger, with it held is no
    press: it has to be let go and pressed. So is the first poll after a focus loss (the pads aren't read behind
    another window without Controller in background: a trigger pressed meanwhile, or held while coming back, is no
@@ -1132,16 +1163,15 @@ void hos_fast_forward_focus_lost(void) {   /* (the presses before it are dropped
 static void ff_pad_poll(uint64_t raw) {
     static int was, menu_was;
     static uint64_t was_want, was_lost;   /* (the inputs was is for, and the focus losses it has seen) */
-    const int mode = ff_toggle_trigger(), pad = HOS_SETTING(fast_forward_trigger, 0), menu = hos_input_held();
-    const uint64_t zl = 1ULL << HOS_PAD_LTRIGGER, zr = 1ULL << HOS_PAD_RTRIGGER;
-    const uint64_t want = pad == 1 ? zl : pad == 2 ? zr : pad == 3 ? zl | zr : 0;
+    const int mode = ff_toggle_trigger(), menu = hos_input_held();
+    const uint64_t want = ff_chord();
     const uint64_t lost = __atomic_load_n(&ff_events, __ATOMIC_ACQUIRE) >> 32;
     raw &= ~(__atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED) | hud_pad_mask());
     const int held = want && (raw & want) == want;
     if (want != was_want) was = held, was_want = want;
     if (lost != was_lost) was = held, was_lost = lost;
     if (menu_was) was = held;
-    if (held && !was && mode >= 1 && mode <= 3 && !menu) ff_press((uint32_t)mode);
+    if (held && !was && mode && !menu) ff_press((uint32_t)mode);
     was = held, menu_was = menu;
 }
 /* The latch, stepped by the game thread alone, once a present (nn_vi.c, through hos_fast_forward_percent). clear: the
@@ -1151,47 +1181,49 @@ static void ff_pad_poll(uint64_t raw) {
    before never do. A focus loss since the last present turns it off too, and only the
    presses after it count. So it never stays on behind the menu or another window, and a menu closed or a window come
    back finds it off. */
-static int ff_toggle_on, ff_toggle_for;
-static uint64_t ff_events_seen;
+static int ff_toggle_on, ff_toggle_for, ff_on_key;
+static uint64_t ff_events_seen, ff_on_chord;   /* (the keybind that turned it on, for the log) */
 static int ff_toggle(int trigger, int clear) {
-    static const char *const names[] = {"", "ZL", "ZR", "ZL + ZR", "F3"};
     const uint64_t now = __atomic_load_n(&ff_events, __ATOMIC_ACQUIRE), seen = ff_events_seen;
     ff_events_seen = now;
-    const int was_on = ff_toggle_on, was_for = ff_toggle_for, lost = (now >> 32) != (seen >> 32);
+    const int was_on = ff_toggle_on, lost = (now >> 32) != (seen >> 32);
     const int changed = trigger != ff_toggle_for;
     if (changed) ff_toggle_for = trigger;
     if (clear || lost || changed) ff_toggle_on = 0;
     const uint32_t low = (uint32_t)now, low_seen = (uint32_t)seen;
     const uint32_t presses = clear || FF_FOR(low) != (uint32_t)trigger ? 0
-                             : lost || low >> 24 != low_seen >> 24  ? FF_COUNT(low)
+                             : lost || low >> 20 != low_seen >> 20  ? FF_COUNT(low)
                                                                     : FF_COUNT(low - low_seen);
     if (presses & 1) ff_toggle_on = !ff_toggle_on;
+    if (ff_toggle_on && !was_on) ff_on_key = ff_key(), ff_on_chord = ff_chord();
     if (ff_toggle_on != was_on)
-        hos_log("hid: fast-forward %s (toggle, %s%s)", ff_toggle_on ? "on" : "off", names[ff_toggle_on ? trigger : was_for],
+        hos_log("hid: fast-forward %s (toggle, key 0x%02x, chord 0x%llx%s)", ff_toggle_on ? "on" : "off", ff_on_key,
+                (unsigned long long)ff_on_chord,
                 ff_toggle_on ? "" : clear || changed ? ", cleared" : lost ? ", cleared: the window lost the focus" : "");
     return ff_toggle_on;
 }
 
 /* Fast-forward trigger/key state (#2800). Defined here, after pads_in_background(), so it can share the same
    background-pad gate as read_input() and motion_counts() without a forward declaration.
-   Modes:
-   0 = Off, 1 = ZL, 2 = ZR, 3 = ZL + ZR, 4 = F3 key (VK_F3 = 0x72); any but Off with the Fast-forward toggle row on:
-   ff_toggle's latch.
-   Returns 1 while the configured input is held (or, with the toggle, while the latch is on), the menu/mods are not
-   holding input, and the input counts in the current window-focus state. */
+   The Fast-forward keybind: its key (ff_key) and its chord (ff_chord), either; bound, with the Fast-forward toggle row
+   on: ff_toggle's latch.
+   Returns 1 while the keybind's key or whole chord is held (or, with the toggle, while the latch is on), the menu/mods
+   are not holding input, and the input counts in the current window-focus state. */
 int hos_fast_forward_held(void) {
-    const int mode = HOS_SETTING(fast_forward_trigger, 0), toggled = ff_toggle_trigger();
-    /* (the toggle: the latch, stepped by the trigger's presses as they came; F3's only while the Keyboard row gives the
-       game the keyboard) */
-    if (toggled) return ff_toggle(toggled, hos_input_held() || (toggled == 4 && !keyboard_counts(0x72)));
+    const int vk = ff_key(), toggled = ff_toggle_trigger();
+    const uint64_t chord = ff_chord();
+    /* (the toggle: the latch, stepped by the trigger's presses as they came; a key alone only while the Keyboard row
+       gives the game the keyboard) */
+    if (toggled) return ff_toggle(toggled, hos_input_held() || (!chord && !keyboard_counts(vk)));
     ff_toggle(0, 1);   /* (no toggle, or cheats off: off, its presses dropped) */
     /* Suppress fast-forward while the menu or a mod owns input (replaces the
        pre-mod-api rx_option(1, 0) check), and while Enable cheats is off. */
-    if (mode <= 0 || hos_input_held() || !ff_cheats_on()) return 0;
+    if ((!vk && !chord) || hos_input_held() || !ff_cheats_on()) return 0;
     const int front = game_in_front();
-    /* F3 is a keyboard shortcut, so it only counts while the game window is in
+    /* A key is a keyboard shortcut, so it only counts while the game window is in
        front (avoid triggering fast-forward from another application). */
-    if (mode == 4) return front && key(0x72);
+    if (vk && front && key(vk)) return 1;
+    if (!chord) return 0;
     /* Controller triggers follow the same foreground / Controller-in-background
        gate as read_input(); otherwise pad_raw_now retains stale bits from
        before the window lost focus. */
@@ -1202,12 +1234,7 @@ int hos_fast_forward_held(void) {
        (pad_bind_lock was removed in #3108), so a plain read would be a data race. */
     const uint64_t after_menu = __atomic_load_n(&pad_after_menu, __ATOMIC_RELAXED);
     const uint64_t raw = (uint64_t)(uint32_t)pad_raw_now & ~(after_menu | hud_pad_mask());
-    switch (mode) {
-    case 1: return (raw & (1ULL << HOS_PAD_LTRIGGER)) != 0;
-    case 2: return (raw & (1ULL << HOS_PAD_RTRIGGER)) != 0;
-    case 3: return (raw & (1ULL << HOS_PAD_LTRIGGER)) != 0 && (raw & (1ULL << HOS_PAD_RTRIGGER)) != 0;
-    default: return 0;
-    }
+    return (raw & chord) == chord;
 }
 
 /* Effective fast-forward speed multiplier in percent (100 = normal, 150..400 while held or toggled on). */

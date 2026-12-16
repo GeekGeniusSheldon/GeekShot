@@ -11,7 +11,8 @@
 //! dropped (`amd_anti-lag_2` is `amd_anti_lag_2`, `autosave:` is `autosave`). Its type by the setting's `"codec"`:
 //! a whole number (`int32_t`), a size's two (`<name>_w`, `<name>_h`), or a device's choice and its id (`<name>` and
 //! `<name>_id`, a NUL-ended UTF-8 text of [`ID_BYTES`] bytes at most). A binding (the Controls page's) is its Toggle's
-//! whole number.
+//! whole number. A keybind (a menu shortcut) is two: its key's Windows virtual-key code (`<name>`, 0 none) and its
+//! controller chord (`<name>_pad`, a bit `1 << HOS_PAD_*` each, the controller's own inputs, 0 none).
 
 use std::fmt::Write as _;
 
@@ -53,6 +54,8 @@ impl Field {
             "device" | "monitor" | "mic" | "gpu" => {
                 vec![(self.name.clone(), "int32_t", 0), (format!("{}_id", self.name), "char", ID_BYTES)]
             }
+            // (the chord's bits as the int32_t's: the touchpad's, 1 << 31, is its sign)
+            "keybind" => vec![(self.name.clone(), "int32_t", 0), (format!("{}_pad", self.name), "int32_t", 0)],
             _ => vec![(self.name.clone(), "int32_t", 0)],
         }
     }
@@ -97,11 +100,10 @@ pub fn fields(root: &std::path::Path) -> Result<Vec<Field>, SchemaError> {
                 key: key.to_owned(),
                 name: field_name(key),
                 area: area.to_owned(),
-                // (a binding's codec is its type's own: its Toggle's toggle_<name> line)
-                codec: if s.get("type").and_then(J::as_str) == Some("binding") {
-                    "binding".to_owned()
-                } else {
-                    s.get("codec").and_then(J::as_str).unwrap_or("int").to_owned()
+                // (a binding's codec is its type's own: its Toggle's toggle_<name> line; a keybind's its key and chord)
+                codec: match s.get("type").and_then(J::as_str) {
+                    Some(t @ ("binding" | "keybind")) => t.to_owned(),
+                    _ => s.get("codec").and_then(J::as_str).unwrap_or("int").to_owned(),
                 },
                 readers,
                 restart: s.get("restart").and_then(J::as_bool).unwrap_or(false),
@@ -184,6 +186,12 @@ pub fn header(fields: &[Field]) -> String {
         "Every control's Toggle (the Controls page's bindings, the host's), 1 on",
         "LS_SETTINGS_BINDINGS",
         &["binding"],
+    );
+    list(
+        &mut o,
+        "Every keybind, its fields <name> (a key's virtual-key code, 0 none) and <name>_pad (1 << HOS_PAD_* each, 0 none)",
+        "LS_SETTINGS_KEYBINDS",
+        &["keybind"],
     );
     // (one newline at the end, as the end-of-file check keeps it: the last list's blank line dropped)
     o.truncate(o.trim_end().len());
@@ -286,7 +294,18 @@ pub fn rust(fields: &[Field]) -> String {
     o.push_str(
         "            _ => return false,\n        };\n        *field = [0; ID_BYTES];\n        \
          if id.len() < ID_BYTES {\n            field[..id.len()].copy_from_slice(id.as_bytes());\n        }\n        \
-         true\n    }\n}\n",
+         true\n    }\n\n",
+    );
+    o.push_str(
+        "    /// A keybind's controller chord set (`<name>_pad`: a bit `1 << HOS_PAD_*` each, 0 none); false: no keybind of\n    \
+         /// that key. Its key's code is [`LsSettings::set_int`]'s.\n    \
+         pub fn set_pad(&mut self, key: &str, chord: u32) -> bool {\n        let field = match key {\n",
+    );
+    for f in fields.iter().filter(|f| f.codec == "keybind") {
+        let _ = writeln!(o, "            {:?} => &mut self.{}_pad,", f.key, f.name);
+    }
+    o.push_str(
+        "            _ => return false,\n        };\n        *field = i32::from_ne_bytes(chord.to_ne_bytes());\n        true\n    }\n}\n",
     );
     o
 }
@@ -322,7 +341,14 @@ mod tests {
         let a = layout_hash(&[size.clone(), gpu.clone()]);
         assert_ne!(a, layout_hash(&[gpu.clone(), size.clone()]), "the order is the layout");
         assert_ne!(a, layout_hash(std::slice::from_ref(&size)));
-        let h = header(&[size, gpu, field("vsync", "int")]);
+        let keybind = field("menu_shortcut", "keybind");
+        assert_eq!(
+            keybind.parts().iter().map(|p| p.0.as_str()).collect::<Vec<_>>(),
+            ["menu_shortcut", "menu_shortcut_pad"]
+        );
+        let h = header(&[size, gpu, field("vsync", "int"), keybind]);
+        assert!(h.contains("int32_t menu_shortcut_pad;"));
+        assert!(h.contains("#define LS_SETTINGS_KEYBINDS(X) \\\n    X(menu_shortcut, \"menu_shortcut\")"));
         assert!(h.contains("int32_t output_res_w;"));
         assert!(h.contains("char gpu_device_id[LS_SETTINGS_ID_BYTES];"));
         assert!(h.contains("X(vsync, \"vsync\")") && h.contains("X(output_res, \"output_res\")"));

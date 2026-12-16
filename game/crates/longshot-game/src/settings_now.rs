@@ -131,6 +131,10 @@ impl DocOptions {
         Self::legacy_turf(&mut doc);
         let fog_replaced = fog_profiles::discard_replaced(&mut doc);
         let legacy_moved = options_store::migrate_legacy_choices(&mut doc, &decls);
+        // (the menu shortcuts' old choices, before OPTIONS_VERSION 10: the keybinds they were)
+        let old =
+            options_store::OldShortcuts::of_lines(&doc, doc.value_text("options_version").map(options_store::atoi));
+        let legacy_moved = old.apply(&mut doc) || legacy_moved;
         let mut values = options_store::read_values(&doc, &decls);
         let had = doc.has_options();
         let version = doc.value_text("options_version").map_or(0, options_store::atoi);
@@ -174,6 +178,10 @@ impl DocOptions {
                 // (the number an older Longshot left: its key, written back)
                 if let Some(name) = r.old_compact_menu_key {
                     r.doc.set("compact_menu_key", name);
+                    repaired = true;
+                }
+                // (the menu shortcuts an older Longshot kept as choices: the keybinds they were, written back)
+                if r.old_shortcuts.apply(&mut r.doc) {
                     repaired = true;
                 }
                 (r.doc, r.owners)
@@ -465,7 +473,10 @@ impl DocOptions {
                 values.insert(d.key.to_string(), v);
             }
         }
-        options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
+        // (the overrides' lock let go first: a binding's edit takes the bindings', then the overrides')
+        drop(overrides);
+        let faces = self.with_binds(binds::Table::faces);
+        options_store::snapshot(&values, self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1), faces)
     }
 
     /// The lines as the renderer and the host read them (never the run's values over them).
@@ -1208,7 +1219,7 @@ fn held_text(d: &SettingDecl, text: &str) -> Option<String> {
         Saved::Int(n) | Saved::Device(n, _) => Some(n.to_string()),
         Saved::Size(w, h) => Some(format!("{w}x{h}")),
         Saved::Preset(_, id) => Some(id),
-        Saved::Key(vk) => Some(key_names::name(vk).unwrap_or_default()),
+        Saved::Key(vk, pad) => Some(options_store::keybind_line(vk, &pad)),
     }
 }
 
@@ -2557,7 +2568,7 @@ fog_sky_scattering_percent = 150
                 Saved::Device(n, _) if d.native.codec.has_line() => text.push_str(&format!("{}={n}\n", d.key)),
                 Saved::Device(..) => continue,
                 Saved::Preset(_, id) => text.push_str(&format!("{}={id}\n", d.key)),
-                Saved::Key(vk) => text.push_str(&format!("{}={}\n", d.key, key_names::name(*vk).unwrap_or_default())),
+                Saved::Key(vk, pad) => text.push_str(&format!("{}={}\n", d.key, options_store::keybind_line(*vk, pad))),
             }
             held += 1;
         }
@@ -2581,7 +2592,7 @@ fog_sky_scattering_percent = 150
         text.push_str(
             "audio_output_device_id={0.0.1.00000000}.{abc}\naudio_output_device_name=Speakers\nfullscreen_monitor_id=DISPLAY2\n\
              fullscreen_monitor_name=LG\nmicrophone_device=USB Mic\ngpu_device_id=10de:2204\n\
-             auto_for=00ab00cd00ef0012\nauto_tuned=00ab00cd00ef0012\nauto_steps=2,1\noptions_version=9\n\
+             auto_for=00ab00cd00ef0012\nauto_tuned=00ab00cd00ef0012\nauto_steps=2,1\noptions_version=10\n\
              pad_a=1,2\ntoggle_a=0\nkey_a=65,0\ntoggle_sprint=1\nsprint_auto_bind=3\nfrom_a_mod=hello\n",
         );
         for key in ["autosave:", "amd_anti-lag_2", "output_res", "menu_size", "frame_rate_cap"] {
@@ -2590,6 +2601,30 @@ fog_sky_scattering_percent = 150
         let d = doc(&text, &[]);
         assert!(!d.dirty.load(Ordering::Acquire), "nothing to move");
         assert_eq!(d.text(), text);
+    }
+
+    /// A profile's file an older Longshot wrote keeps the menu shortcuts' choices by their options' names: read as the
+    /// keybinds they were, the Controller menu button's line gone into the Open menu's chord, and written back.
+    #[test]
+    fn a_profiles_old_menu_shortcuts_are_the_keybinds_they_were() {
+        let text = "[\"system/interface\"]\nmenu_shortcut = \"F1 only\"\ncontroller_menu_button = \"Back right (GR)\"\n\
+                    command_palette_key = \"F4\"\n\n[\"system/gameplay\"]\nfast_forward_trigger = \"ZL + ZR\"\n";
+        let d = DocOptions::from_file(text, None, options_store::area_decls(), &[]);
+        let lines: &dyn api::settings::OptionsFile = &d;
+        assert_eq!(lines.line("menu_shortcut").as_deref(), Some("+gr"), "F1 only: no key; GR");
+        assert_eq!(lines.line("menu_esc").as_deref(), Some("0"));
+        assert_eq!(lines.line("command_palette_key").as_deref(), Some("F4"));
+        assert_eq!(lines.line("fast_forward_trigger").as_deref(), Some("+zl+zr"));
+        assert_eq!(lines.line("controller_menu_button"), None);
+        let s = d.snapshot();
+        assert_eq!((s.menu_shortcut, s.menu_shortcut_pad), (0, 1 << 17), "no key; the right back button");
+        assert_eq!((s.command_palette_key, s.fast_forward_trigger_pad), (0x73, 1 << 15 | 1 << 16));
+        assert!(d.dirty.load(Ordering::Acquire), "written back as the keybinds");
+        let again = d.file_text();
+        assert!(again.contains("menu_shortcut = \"+gr\"") && !again.contains("controller_menu_button"), "{again}");
+        let next = DocOptions::from_file(&again, None, options_store::area_decls(), &[]);
+        assert!(!next.dirty.load(Ordering::Acquire), "the next start: nothing to move");
+        assert_eq!(next.snapshot().menu_shortcut_pad, 1 << 17);
     }
 
     #[test]
@@ -2602,8 +2637,9 @@ fog_sky_scattering_percent = 150
             &[],
         );
         for line in [
-            "options_version=9",
-            "menu_shortcut=2",
+            "options_version=10",
+            "menu_shortcut=Insert+home",
+            "menu_esc=1",
             "ultrawide=1",
             "descriptor_reuse=1",
             "toggle_sprint=1",

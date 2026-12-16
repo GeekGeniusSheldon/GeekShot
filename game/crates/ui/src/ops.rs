@@ -481,7 +481,11 @@ pub struct NodeProps {
     pub commit_on_release: bool,
     /// A Choice's options, a Tabs' titles.
     pub options: Arc<[Arc<str>]>,
+    /// A Keybind of the controller's (`pad`: true, or `"one"`).
     pub pad: bool,
+    /// A pad Keybind of one input (`pad: "one"`): its first input pressed is its value, named by its place on the
+    /// controller (`south`, `l`, never a face letter): a game control's input.
+    pub pad_one: bool,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
@@ -1202,7 +1206,9 @@ impl NodeProps {
                 }
                 "pad" => {
                     only(&[K::Keybind])?;
-                    self.pad = !off && boolean(v, k)?;
+                    self.pad_one = !off && v.as_str() == Some("one");
+                    self.pad = self.pad_one
+                        || (!off && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
                 }
                 "placeholder" => {
                     only(&[K::TextInput])?;

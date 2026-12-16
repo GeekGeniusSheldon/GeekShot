@@ -1,22 +1,25 @@
 // A page's rows, each drawn as the game declares it (longshot/settings-host), from the store's rows
 // (longshot/settings-host/store): a line reads its own row (useRow) and is drawn again only when that row changes.
 
-import { Text, memo, styles, useMemo, useState } from "longshot/ui";
+import { Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
 import type { StyleRef, UiNode } from "longshot/ui";
-import { Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
+import { BindingRow as KitBindingRow, Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
   TextInput } from "longshot/ui/kit";
 import type { ChecklistItem } from "longshot/ui/kit";
 import * as host from "longshot/settings-host";
 import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
+import * as mods from "longshot/mods-host";
+import type { ModsHostTab } from "longshot/mods-host";
 import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "longshot/settings-host/store";
 import { t } from "longshot/i18n";
-import { BIND, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
+import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
   bindValue,
   countPageOf, fitHelp, helpOf, isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage,
-  resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine,
+  modBindingOf, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
 import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
+import { isModsKeybind } from "./mods.ts";
 
 // A mod row must distinguish Reset from choosing a value equal to today's default.
 // Built-in settings keep their own reset actions, including device and renderer choices.
@@ -40,8 +43,6 @@ interface RowProps {
   readonly go: Go;
   /** Its Field's style. */
   readonly style?: StyleRef;
-  /** A binding's page: its keys' row (the Keyboard page) or its gamepad's (the Controller page). */
-  readonly bind?: "keys" | "pad";
   /** Whether the Upscaler (`dlss`) row is declared on the menu, enabling upscaler-aware fixed Render resolution stops. */
   readonly hasDlss?: boolean;
   /** A search led to it: its input takes the focus (true, else not given). */
@@ -282,62 +283,230 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   );
 }
 
-/** A binding's row on the Keyboard or the Controller page (`bind`): its name, then in the one control width its two
- *  keys (Keybinds: a press listens for the next key or mouse button, Delete there clears it; Delete on a key not
- *  listening puts its default back) or its gamepad's two inputs (choices
- *  of the renderer's inputs; the row is one stop: Confirm enters it, the directions go between the two, Confirm again
- *  opens the one's list, Back leaves it), and Reset (its defaults back, asked first), off while they are its defaults; a binding
- *  with a toggle has it as a checkbox row under it. An input another control uses is asked first (Rebind or Cancel). */
-function BindingRow({ d, s, go, bind, focus }: RowProps) {
+/** A control's input of a slot set: asked first when another control uses it (Rebind or Cancel), as the game's rules
+ *  say (bindQuestion). `input`: a key's name (key slots), a gamepad input's name or code (pad slots), null none. */
+function bindSlot(d: SettingsHostDecl, go: Go, slot: number, input: number | string | null) {
+  const question = host.bindQuestion(d.key, slot, input);
+  if (question)
+    go({ kind: "ask", asking: swapOf(d, question, slot, input, t) });
+  else
+    settle(d.key, host.bind(d.key, slot, input, false));
+}
+
+/** A binding's own page's address (bindingOf): its … opens it. */
+const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
+  ({ kind: "open", id: `binding:${binding}`, label });
+
+/** A game control's line on the Bindings page: its name, its first key and its first gamepad input (a Keybind each:
+ *  a press listens for the next key, or the next button, the controller's own; Delete there puts its defaults back,
+ *  asked first), and its … (its own page: the second key and input, its Toggle, Clear and Reset). An input another
+ *  control uses is asked first (Rebind or Cancel). */
+function BindingRow({ d, s, go, focus }: RowProps) {
   const b = host.binding(d.key);
   if (!b)
     return null;
   const disabled = s.fixed || s.locked !== "";
-  const set = (slot: number, input: number | string | null) => {
-    const question = host.bindQuestion(d.key, slot, input);
-    if (question) {
-      go({ kind: "ask", asking: swapOf(d, question, slot, input, t) });
-    } else
-      settle(d.key, host.bind(d.key, slot, input, false));
-  };
-  const onText = b.toggle === null ? "" : host.texts(d.key, [bindValue(BIND.toggle, 1)])[0] ?? "";
-  const names = b.inputs.map((x) => x.name);
-  const reset = () => press(d, go);
-  const inputs = bind === "pad"
-    ? (b.pad ? BIND.pad.map((slot, k) => (
-      <Choice key={`pad${slot}`} style={st.bindInput} label={d.label} focusKey={`${d.key}:pad${slot}`} arrows={false}
-        autoFocus={k === 0 ? focus : undefined}
-        disabled={disabled} options={names} value={Math.max(names.indexOf(b.pad?.[k] ?? ""), 0)} onReset={reset}
-        onChange={(i) => { const x = b.inputs[i]; if (x) set(slot, x.code); }} />
-    )) : null)
-    : BIND.keys.map((slot, k) => (
-      <Keybind key={`key${slot}`} style={st.bindInput} label={d.label} focusKey={`${d.key}:key${slot}`}
-        autoFocus={k === 0 ? focus : undefined}
-        disabled={disabled} value={b.keys[k] ?? ""} onReset={reset}
-        onChange={(name) => set(slot, name === "" ? null : name)} />
-    ));
-  if (!inputs)
+  return (
+    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
+      keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" padOff={!b.pad}
+      onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
+      onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
+      onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
+  );
+}
+
+/** A keybind row (a menu shortcut, a Longshot mod's key): its key and its controller's button or chord, the
+ *  controller's own buttons held together (Start, then A: `plus+a`); Delete puts its default back; its … its own page
+ *  (Clear, Reset). */
+function KeybindRow({ d, s, go, focus }: RowProps) {
+  const disabled = s.fixed || s.locked !== "";
+  return (
+    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
+      keyValue={s.text} padValue={s.pad ?? ""} padOff={s.pad === undefined}
+      onKey={(name) => { if (takesKey(d.key, name)) settle(d.key, host.putText(d.key, name)); }}
+      onPad={(name) => settle(d.key, host.putPad(d.key, name))}
+      onReset={() => resetRow(d)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
+  );
+}
+
+/** A binding's own page (its … on the Bindings page): a game control's two keys and two gamepad inputs, its Toggle,
+ *  Clear (none of its inputs) and Reset (its defaults, asked first); a mod's keybind's key and button, and Clear. Every
+ *  one of them reachable by the controller alone, as Delete is not. */
+export function BindingPage({ decls, binding, go }: { decls: readonly SettingsHostDecl[]; binding: string; go: Go }) {
+  const mod = modBindingOf(binding);
+  if (mod)
+    return <ModBindingPage modId={mod.modId} action={mod.action} go={go} />;
+  const d = decls.find((x) => x.key === binding);
+  const s = useRow(binding);
+  if (!d || !s)
     return null;
+  return d.kind === "keybind" ? <KeybindPage d={d} s={s} /> : <ControlPage d={d} s={s} go={go} />;
+}
+
+/** A keybind row's own page: its key, its button or chord, Clear and Reset. */
+function KeybindPage({ d, s }: { d: SettingsHostDecl; s: SettingsHostRow }) {
+  const disabled = s.fixed || s.locked !== "";
+  // (one edit of both: two in a frame each keep the other's field as the row had it)
+  const clear = () => settle(d.key, host.putKeybind(d.key, "", ""));
   return (
     <>
-      <Field label={d.label} enter={bind === "pad"}>
-        <Row gap="$space.2">
-          {inputs}
-          {/* (beside the keys, Reset; beside the gamepad's choices none. Delete on an input resets the control, as the
-              page's hint says) */}
-          {bind === "pad" ? null : (
-            <Button label={d.label} focusKey={`${d.key}:reset`} disabled={b.isDefault} onPress={reset}>
-              {d.verb || t("Reset")}
-            </Button>
-          )}
-        </Row>
+      <Field label={t("Key")}>
+        <Keybind label={`${d.label}: ${t("Key")}`} focusKey={`${d.key}:key`} autoFocus disabled={disabled} value={s.text}
+          onReset={() => resetRow(d)}
+          onChange={(name) => { if (takesKey(d.key, name)) settle(d.key, host.putText(d.key, name)); }} />
       </Field>
+      {s.pad !== undefined ? (
+        <Field label={t("Button")}>
+          <Keybind label={`${d.label}: ${t("Button")}`} focusKey={`${d.key}:pad`} pad disabled={disabled} value={s.pad}
+            onReset={() => resetRow(d)} onChange={(name) => settle(d.key, host.putPad(d.key, name))} />
+        </Field>
+      ) : null}
+      <Button variant="row" label={t("Clear")} focusKey={`${d.key}:clear`} disabled={disabled || (!s.text && !s.pad)}
+        onPress={clear}>
+        {t("Clear")}
+      </Button>
+      <Button variant="row" label={t("Reset")} focusKey={`${d.key}:reset`} disabled={disabled} onPress={() => resetRow(d)}>
+        {t("Reset")}
+      </Button>
+    </>
+  );
+}
+
+function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go: Go }) {
+  const b = host.binding(d.key);
+  if (!b)
+    return null;
+  const disabled = s.fixed || s.locked !== "";
+  const onText = b.toggle === null ? "" : host.texts(d.key, [bindValue(BIND.toggle, 1)])[0] ?? "";
+  const reset = () => press(d, go);
+  const clear = () => {
+    for (const slot of [...BIND.keys, ...(b.pad ? BIND.pad : [])])
+      settle(d.key, host.bind(d.key, slot, null, false));
+  };
+  return (
+    <>
+      <Field label={t("Keys")}>
+        {BIND.keys.map((slot, k) => (
+          <Keybind key={`key${slot}`} style={st.bindInput} label={`${d.label}: ${t("Keys")}`} focusKey={`${d.key}:key${slot}`}
+            autoFocus={k === 0 ? true : undefined} disabled={disabled} value={b.keys[k] ?? ""} onReset={reset}
+            onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
+        ))}
+      </Field>
+      {b.pad ? (
+        <Field label={t("Buttons")}>
+          {BIND.pad.map((slot, k) => (
+            <Keybind key={`pad${slot}`} style={st.bindInput} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
+              pad="one" disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
+              onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
+          ))}
+        </Field>
+      ) : null}
       {b.toggle !== null ? (
-        // (the whole row the control, as every checkbox's: Down reaches it from any of the inputs over it)
         <Checkbox label={`${d.label}: ${t("Toggle")}`} focusKey={`${d.key}:toggle`} disabled={disabled}
           value={b.toggle === onText} help={TOGGLE_HELP[d.key] ? t(TOGGLE_HELP[d.key]) : undefined}
-          onChange={(on) => set(BIND.toggle, on ? 1 : 0)} />
+          onChange={(on) => bindSlot(d, go, BIND.toggle, on ? 1 : 0)} />
       ) : null}
+      <Button variant="row" label={t("Clear")} focusKey={`${d.key}:clear`} disabled={disabled} onPress={clear}>
+        {t("Clear")}
+      </Button>
+      <Button variant="row" label={d.verb || t("Reset")} focusKey={`${d.key}:reset`} disabled={disabled || b.isDefault}
+        onPress={reset}>
+        {d.verb || t("Reset")}
+      </Button>
+    </>
+  );
+}
+
+/** The mods' keybind settings, edited as the Mods tab edits them (the same value: a change here is one there). */
+const editModKey = (tab: ModsHostTab, modId: string, action: string, key: string | null, pad: string | null) =>
+  settle(`${modId}:${action}`, mods.edit("setting", { id: modRowIdOf(tab, modId), key: action, value: { key, pad } }));
+
+/** A manifest id's row id in the Mods tab's list (what an edit names), system/mods-tab's view.ts rowIdOf. */
+const modRowIdOf = (tab: ModsHostTab, id: string) => tab.mods.find((m) => m.page?.id === id)?.id ?? id;
+
+/** A keybind's label as the Mods tab says it: one the game gives a mod (its action `$debugKey`: Open debug page) in the
+ *  menu's language, a mod's own as the mod wrote it (system/mods-tab's view.ts hostWord). */
+const keybindLabel = (k: { readonly action: string; readonly label: string }) =>
+  k.action.startsWith("$") && k.label ? t(k.label) : k.label;
+
+/** A mod's name as the Mods tab says it. */
+const modNameOf = (tab: ModsHostTab, id: string) => {
+  const r = tab.mods.find((m) => m.page?.id === id);
+  return r ? r.page?.name || r.folder || r.id : id;
+};
+
+/** The Mods section's lines drawn at once (as the Mods tab's long lists, a part at a time): a mod may declare hundreds of
+ *  keybinds, and a line each at once would take the page past the UI's nodes. */
+export const MOD_LINES_A_PART = 32;
+
+/** The Bindings page's Mods section: each mod's keybinds by its name, a keybind setting a line (its key, its button or
+ *  chord, its …), an action of no setting its keys as it has them; none of `skip` (`<mod>:<setting>`: a row of this
+ *  page already, a shortcut). One sharing a key with another binding says so. */
+function ModBindings({ go, skip }: { go: Go; skip: ReadonlySet<string> }) {
+  const tab = useHost(mods.tab, [mods.stateChanged, mods.profileChanged]);
+  // (read-only while the game holds no channel to the builder, as the Mods tab is: an edit would be refused)
+  const writable = useHost(mods.state, [mods.stateChanged, mods.profileChanged]).channel;
+  const [asked, setPart] = useState(0);
+  const all = tab.keybinds.filter((k) => isModsKeybind(k) && !skip.has(`${k.modId}:${k.action}`));
+  if (!all.length)
+    return <Note tone="muted" style={st.line}>{t("No mod has a keybind.")}</Note>;
+  const parts = Math.ceil(all.length / MOD_LINES_A_PART);
+  const part = Math.min(asked, parts - 1);
+  const lines = all.slice(part * MOD_LINES_A_PART, (part + 1) * MOD_LINES_A_PART);
+  return (
+    <>
+      {lines.map((k) => {
+        const label = `${modNameOf(tab, k.modId)}: ${keybindLabel(k)}`;
+        const help = k.clashes.length ? t("It shares a key or a button with another binding.") : undefined;
+        const at = `@mod:${k.modId}:${k.action}`;
+        return k.setting ? (
+          <KitBindingRow key={at} label={label} focusKey={at} help={help} disabled={!writable}
+            keyValue={k.key ?? ""} padValue={k.pad ?? ""}
+            onKey={(key) => editModKey(tab, k.modId, k.action, key === "" ? null : key, k.pad)}
+            onPad={(pad) => editModKey(tab, k.modId, k.action, k.key, pad === "" ? null : pad)}
+            onMore={() => go(bindingPage(at, label))} moreLabel={`${label}: ${t("More")}`} />
+        ) : (
+          <KitBindingRow key={at} label={label} focusKey={at} help={help} keyValue={k.key ?? ""} padValue={k.pad ?? ""}
+            keyOff padOff warn={k.clashes.length > 0} />
+        );
+      })}
+      {parts > 1 ? (
+        <Row style={st.line}>
+          <Button focusKey="@mod_bindings:previous" disabled={part === 0} onPress={() => setPart(part - 1)}>
+            {t("Previous page")}
+          </Button>
+          <Note tone="muted">{t("Page {n} of {all}", { n: part + 1, all: parts })}</Note>
+          <Button focusKey="@mod_bindings:next" disabled={part === parts - 1} onPress={() => setPart(part + 1)}>
+            {t("Next page")}
+          </Button>
+        </Row>
+      ) : null}
+    </>
+  );
+}
+
+/** A mod's keybind's own page: its key, its button or chord, Clear. */
+function ModBindingPage({ modId, action }: { modId: string; action: string; go: Go }) {
+  const tab = useHost(mods.tab, [mods.stateChanged, mods.profileChanged]);
+  const writable = useHost(mods.state, [mods.stateChanged, mods.profileChanged]).channel;
+  const k = tab.keybinds.find((x) => x.modId === modId && x.action === action && x.setting);
+  if (!k)
+    return <Note tone="muted" style={st.line}>{t("No mod has a keybind.")}</Note>;
+  const at = `@mod:${modId}:${action}`;
+  return (
+    <>
+      <Field label={t("Key")}>
+        <Keybind label={`${keybindLabel(k)}: ${t("Key")}`} focusKey={`${at}:key`} autoFocus disabled={!writable} value={k.key ?? ""}
+          onChange={(key) => editModKey(tab, modId, action, key === "" ? null : key, k.pad)} />
+      </Field>
+      <Field label={t("Button")}>
+        <Keybind label={`${keybindLabel(k)}: ${t("Button")}`} focusKey={`${at}:pad`} pad disabled={!writable} value={k.pad ?? ""}
+          onChange={(pad) => editModKey(tab, modId, action, k.key, pad === "" ? null : pad)} />
+      </Field>
+      <Button variant="row" label={t("Clear")} focusKey={`${at}:clear`} disabled={!writable || (!k.key && !k.pad)}
+        onPress={() => editModKey(tab, modId, action, null, null)}>
+        {t("Clear")}
+      </Button>
     </>
   );
 }
@@ -477,15 +646,7 @@ function SettingLineOf(props: RowProps): UiNode {
         </Field>
       );
     case "keybind":
-      // (a key the engine reads (the Compact menu key): a press listens for the next key or mouse button, Delete
-      //  there clears it; Delete on it not listening puts its default back)
-      return (
-        <Field label={d.label}>
-          <Keybind label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled} value={s.text}
-            onReset={() => resetRow(d)}
-            onChange={(name) => settle(d.key, host.putText(d.key, name))} />
-        </Field>
-      );
+      return <KeybindRow {...props} />;
     case "line":   // (a line with a range is a meter: its text, then its level as the kit's bar, lo to hi; the Microphone level's)
       return d.hi > d.lo ? (
         <Column gap="$space.1" style={st.line}>
@@ -561,7 +722,6 @@ export function ChecklistRows({ decls, page, target }: { decls: readonly Setting
 export const POWER_KEYS: readonly string[] = ["save", "restart", "quit"];
 
 /** The Controls page's Reset to defaults (every binding's): on the Keyboard and Controller pages, at their end. */
-const BINDINGS_RESET = "bindings_reset";
 
 /** A row's look, drawn again only when its declaration or its state changed (memo). */
 const SettingLine = memo(SettingLineOf);
@@ -593,10 +753,10 @@ function NoRecordings({ d }: { d: SettingsHostDecl }) {
 }
 
 /** A row's line: its row (useRow), drawn again only when that row changed or its declaration did. */
-function RowLineOf({ d, go, bind, hasDlss, focus, custom, customFocus }: { d: SettingsHostDecl; go: Go;
-  bind?: "keys" | "pad"; hasDlss?: boolean; focus?: true; custom?: SettingsHostDecl; customFocus?: true }): UiNode {
+function RowLineOf({ d, go, hasDlss, focus, custom, customFocus }: { d: SettingsHostDecl; go: Go;
+  hasDlss?: boolean; focus?: true; custom?: SettingsHostDecl; customFocus?: true }): UiNode {
   const s = rowState(d, useRow(d.key));
-  return s ? <SettingLine d={d} s={s} go={go} bind={bind} hasDlss={hasDlss} focus={focus} custom={custom}
+  return s ? <SettingLine d={d} s={s} go={go} hasDlss={hasDlss} focus={focus} custom={custom}
     customFocus={customFocus} /> : null;
 }
 const RowLine = memo(RowLineOf);
@@ -607,8 +767,8 @@ const own = styles({ firstSection: { margin: { top: "$space.1" } } });
 /** A page's rows, its headings made sections; a section with no row shown is left out. Laid out again only when
  *  `layout` (what of the rows is shown: the menu's useRows) or the microphone test changed; each line reads its own
  *  row. */
-function PageRowsOf({ decls, page, go, bind, target }: { decls: readonly SettingsHostDecl[]; layout: string;
-  page: string; go: Go; bind?: "keys" | "pad"; target?: string }) {
+function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostDecl[]; layout: string;
+  page: string; go: Go; target?: string }) {
   const out: UiNode[] = [];
   let section: UiNode[] | null = null;
   let title = "";
@@ -626,10 +786,10 @@ function PageRowsOf({ decls, page, go, bind, target }: { decls: readonly Setting
   const recordings = () => RECORDING_ROWS.some((k) => keptRow(k)?.shown);
   const testing = useStatusOf((s) => (s.mic.state & 1) !== 0);
   const hasDlss = decls.some((d) => d.key === "dlss");
+  // (the Bindings page's Mods section leaves out the keybinds that are rows of the page: the shortcuts)
+  const rowKeys = new Set(decls.filter((d) => d.kind === "keybind").map((d) => `${d.mod}:${d.key}`));
   for (const l of pageLines(decls, page, keptRow)) {
     if ("heading" in l) {
-      if (bind)
-        continue;   // (the bindings' pages: their rows alone, under the page's title)
       flush();
       section = [];
       title = l.heading.label;
@@ -638,13 +798,8 @@ function PageRowsOf({ decls, page, go, bind, target }: { decls: readonly Setting
     const key = l.row.key;
     if ((key === "no_recordings" && recordings()) || (key === "microphone_level" && !testing))
       continue;   // (the meter only while the test runs)
-    // (the bindings and their Reset to defaults on the Keyboard and Controller pages alone; those pages show nothing else)
     if (POWER_KEYS.includes(key))
       continue;   // (Save, Restart and Quit: the banner's power menu's, main.tsx)
-    const binds = l.row.kind === "binding" || key === BINDINGS_RESET;
-    if (binds !== (bind !== undefined))
-      continue;
-    // (a binding's focus key is its first input's)
     if (key === CUSTOM_OUTPUT_SIZE)
       continue;   // (its field is the Output resolution's line's: OutputResRow)
     const focus = target === key || target?.startsWith(`${key}:`) ? true : undefined;
@@ -653,7 +808,9 @@ function PageRowsOf({ decls, page, go, bind, target }: { decls: readonly Setting
     wanted ||= (focus === true || customFocus === true) && section !== null;
     const line = key === "microphone_level" ? <MicLine key={key} d={l.row} />
       : key === "no_recordings" ? <NoRecordings key={key} d={l.row} />
-      : <RowLine key={key} d={l.row} go={go} bind={bind} hasDlss={hasDlss} focus={focus}
+      : key === "mod_bindings" ? <ModBindings key={key} go={go} skip={rowKeys} />
+      : key === "fixed_keys" ? <Note key={key} tone="muted" style={st.line}>{l.row.label}</Note>
+      : <RowLine key={key} d={l.row} go={go} hasDlss={hasDlss} focus={focus}
         custom={key === OUTPUT_RES ? decls.find((x) => x.key === CUSTOM_OUTPUT_SIZE) : undefined}
         customFocus={customFocus} />;
     (section ?? out).push(line);

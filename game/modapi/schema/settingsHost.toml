@@ -113,6 +113,9 @@ export interface SettingsHostStatus {
   /** A mod's permission prompt waits for the player: the menu shows the Mods tab, which draws it (the renderer opens the
    *  menu for it once; a close the player makes stands). */
   readonly prompt: boolean;
+  /** The Command palette shortcut's presses in play that opened the menu, counted from 1 (0: none yet): at a new one the
+   *  menu shows the palette, the Mods tab's Commands page. */
+  readonly palette: number;
 }
 /** The vendor's upscaler the renderer runs now: NVIDIA DLSS (DLAA too), AMD FSR (3.1 and 4), Intel XeSS. */
 export type SettingsHostUpscaler = "dlss" | "fsr" | "xess";
@@ -130,6 +133,9 @@ export interface SettingsHostRow {
   /** A choice's note for each of its values from `lo` (`""` none), shown after the value's text: Render resolution's
    *  3D size, `1920x1080`. Absent on a row with none. */
   readonly notes?: readonly string[];
+  /** A keybind row's controller button or chord, the controller's own buttons by name (`"home"`, `"ls+rs"`; `""`
+   *  none). Absent on a row that is no keybind. */
+  readonly pad?: string;
 }
 /** A control's inputs, each the input's name (`""` none). */
 export interface SettingsHostBinding {
@@ -240,6 +246,35 @@ params = [
 ]
 returns = { type = "bool", async = true, doc = "True once taken." }
 ts = "putText(key: string, text: string): Promise<boolean> & { readonly call: number }"
+
+[[function]]
+name = "putPad"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """A keybind row's controller button or chord, by the controller's own buttons' names joined with `+` (`"home"`, \
+`"zl+zr"`; `""` none), as a pad Keybind writes it; its key stays. Rejects with `unknown_row` when the renderer took \
+none (no such keybind row, or a name no button has), `closed` with no renderer."""
+params = [
+  { name = "key", type = "string", doc = "The row's key." },
+  { name = "pad", type = "string", doc = "Its button or chord (at most 4096 bytes)." },
+]
+returns = { type = "bool", async = true, doc = "True once taken." }
+ts = "putPad(key: string, pad: string): Promise<boolean> & { readonly call: number }"
+
+[[function]]
+name = "putKeybind"
+since = "0.1"
+permission = "settings.host"
+contexts = ["mod"]
+doc = """A keybind row's key and its controller button or chord, both in one edit (its Clear: `""` and `""`): `keyName` as `putText` takes it, `pad` as `putPad` does. Two edits of one row in a frame each keep the other's field as it was, so the second would undo the first. Rejects with `unknown_row` when the renderer took none (no such keybind row, a key or a button by no name), `closed` with no renderer."""
+params = [
+  { name = "key", type = "string", doc = "The row's key." },
+  { name = "keyName", type = "string", doc = "Its key's name (`\"\"` none; at most 4096 bytes)." },
+  { name = "pad", type = "string", doc = "Its button or chord (`\"\"` none; at most 4096 bytes)." },
+]
+returns = { type = "bool", async = true, doc = "True once taken." }
+ts = "putKeybind(key: string, keyName: string, pad: string): Promise<boolean> & { readonly call: number }"
 
 [[function]]
 name = "status"

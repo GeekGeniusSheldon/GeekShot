@@ -139,15 +139,16 @@ export default {
     assert.equal(game.ui.text(key(game, "local/grass")), "grass On", "the fake's folder: the id's last part");
   },
 
-  "the list: Keybinds first, then each mod's line, no switch on it; no Mods title": async (game: Game, assert: Assert) => {
+  "the list: each mod's line, no switch on it, and no Keybinds line (Controls > Bindings has them); no Mods title": async (
+    game: Game, assert: Assert) => {
     await start(game, { mods: MODS.map((m) => m.id === "local/lib" ? { ...m, enabled: false } : m),
       keybinds: [{ modId: "local/heart-log", action: "log", label: "Log", key: "L", pad: null, clashes: [], setting: false }] });
-    assert.deepEqual(keys(game), ["@keybinds", "local/heart-log", "local/lib", "local/cheats"],
+    assert.deepEqual(keys(game), ["local/heart-log", "local/lib", "local/cheats"],
       "the player's mods; Longshot's own in the Built-in section, shut");
     assert.equal(all(game, "Mods").length, 0, "no title over them");
     assert.equal(all(game, "!").length, 0, "no ! marker");
     assert.equal(game.ui.text(key(game, "local/lib")), "Lib Off", "an off mod says so");
-    assert.equal(game.ui.text(key(game, "local/heart-log")), "Heart Log On", "its state where Keybinds has its count");
+    assert.equal(game.ui.text(key(game, "local/heart-log")), "Heart Log On", "its state");
     assert.equal(game.ui.text(key(game, "@section:@builtin")), "Built-in", "nothing of its needs the player: no count");
     await press(game, "@section:@builtin");
     assert.ok(keys(game).includes("system/settings"), "opened: Longshot's own mods");
@@ -427,7 +428,8 @@ export default {
     // (a key bound for it still opens one it mounts later, in play: the page lists neither)
     assert.equal(all(game, { focusKey: "@debug-page" }).length, 0, "no debug page mounted: no line");
     assert.equal(all(game, { focusKey: "@setting:$debugKey" }).length, 0, "nor its key's row");
-    // (#4048: in French, the line and the game's own row of its key; the Keybinds page's line of that key)
+    // (#4048: in French, the line and the game's own row of its key; the Bindings page's line of that key is the menu's
+    //  test)
     await press(game, "@back");
     game.menu.setLang("fr");
     await start(game, { mods: [...MODS.slice(0, 1),
@@ -439,17 +441,12 @@ export default {
     const row = key(game, "@setting:$debugKey");
     assert.equal(row.props.label, "Ouvrir la page de débogage", "the game's row of its key");
     assert.match(row.props.help, /^Une touche qui ouvre la page de débogage de ce mod/);
-    await press(game, "@back");
-    await press(game, "@keybinds");
-    assert.equal(all(game, "Pager: Ouvrir la page de débogage").length, 1, "the Keybinds page's line");
     game.menu.setLang("en");
   },
 
-  "a long list in parts: a mod's settings and the Keybinds page, Next page and Previous page": async (game: Game, assert: Assert) => {
+  "a long list in parts: a mod's settings, Next page and Previous page": async (game: Game, assert: Assert) => {
     const settings = Array.from({ length: 100 }, (_, i) => ({ kind: "toggle", key: `s${i}`, label: `S${i}` }));
-    await start(game, { mods: [{ id: "local/many", name: "Many", page: { settings } }],
-      keybinds: Array.from({ length: 60 }, (_, i) => ({ modId: "local/many", action: `a${i}`, label: `A${i}`, key: null,
-        pad: null, clashes: [], setting: false })) });
+    await start(game, { mods: [{ id: "local/many", name: "Many", page: { settings } }] });
     await press(game, "local/many");
     const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
     assert.equal(shown().length, 48, "the first part");
@@ -462,11 +459,6 @@ export default {
     assert.ok(key(game, "@part-next").props.disabled, "nothing after the last");
     await press(game, "@part-previous");
     assert.equal(shown()[0], "@setting:s48");
-    await press(game, "@back");
-    await press(game, "@keybinds");
-    assert.equal(all(game, /: A\d+$/).length, 48, "the Keybinds page in parts too");
-    await press(game, "@part-next");
-    assert.equal(all(game, /: A\d+$/).length, 12);
   },
 
   "a setting's help says its option's line and why it is locked, and a locked row is greyed out": async (game: Game,

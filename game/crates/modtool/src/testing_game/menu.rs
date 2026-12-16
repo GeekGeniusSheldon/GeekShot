@@ -731,7 +731,7 @@ fn status_of(name: &str) -> PageStatus {
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
 /// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
 /// mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
-/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
+/// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting?, clashes? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
 /// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
 /// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
@@ -846,7 +846,14 @@ pub fn put(a: &J) -> Result<J, String> {
                     key: k.get("key").and_then(J::as_str).map(str::to_owned),
                     pad: k.get("pad").and_then(J::as_str).map(str::to_owned),
                     setting: b(k, "setting").unwrap_or(false),
-                    clashes: Vec::new(),
+                    // (the others it shares an input with, by their place in the list, as the game finds them)
+                    clashes: k
+                        .get("clashes")
+                        .and_then(J::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|n| usize::try_from(n.as_u64()?).ok())
+                        .collect(),
                 })
                 .collect(),
             commands: a

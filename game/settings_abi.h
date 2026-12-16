@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-#define LS_SETTINGS_LAYOUT 0xd0e7cb82e5077e0bull   /* the fields' hash: a snapshot of another is refused */
+#define LS_SETTINGS_LAYOUT 0x7d77314e65f7fc3dull   /* the fields' hash: a snapshot of another is refused */
 #define LS_SETTINGS_ID_BYTES 512
 
 /* The game's settings a native side reads, as the game holds them now: the renderer gets one at its start and at
@@ -117,6 +117,7 @@ typedef struct LsSettings {
     int32_t fog_sky_emission;                /* fog_sky_emission (fog: renderer) */
     int32_t game_speed;                      /* game_speed (gameplay: renderer, host) */
     int32_t fast_forward_trigger;            /* fast_forward_trigger (gameplay: host) */
+    int32_t fast_forward_trigger_pad;        /* fast_forward_trigger (gameplay: host) */
     int32_t fast_forward_toggle;             /* fast_forward_toggle (gameplay: host) */
     int32_t fast_forward_speed;              /* fast_forward_speed (gameplay: host) */
     int32_t pause_in_background;             /* pause_in_background (gameplay: renderer, host) */
@@ -194,9 +195,12 @@ typedef struct LsSettings {
     int32_t compact_menu;                    /* compact_menu (interface: renderer) */
     int32_t menu_theme;                      /* menu_theme (interface: renderer) */
     int32_t menu_shortcut;                   /* menu_shortcut (interface: renderer, host) */
-    int32_t controller_menu_button;          /* controller_menu_button (interface: renderer, host) */
+    int32_t menu_shortcut_pad;               /* menu_shortcut (interface: renderer, host) */
+    int32_t menu_esc;                        /* menu_esc (interface: renderer, host) */
     int32_t compact_menu_key;                /* compact_menu_key (interface: renderer, host) */
+    int32_t compact_menu_key_pad;            /* compact_menu_key (interface: renderer, host) */
     int32_t command_palette_key;             /* command_palette_key (interface: renderer, host) */
+    int32_t command_palette_key_pad;         /* command_palette_key (interface: renderer, host) */
     int32_t hdr;                             /* hdr (hdr: renderer) */
     int32_t hdr_paper_white;                 /* hdr_paper_white (hdr: renderer) */
     int32_t hdr_peak_brightness;             /* hdr_peak_brightness (hdr: renderer) */
@@ -422,7 +426,6 @@ typedef struct LsSettings {
     X(fog_sky_scattering, "fog_sky_scattering") \
     X(fog_sky_emission, "fog_sky_emission") \
     X(game_speed, "game_speed") \
-    X(fast_forward_trigger, "fast_forward_trigger") \
     X(fast_forward_toggle, "fast_forward_toggle") \
     X(fast_forward_speed, "fast_forward_speed") \
     X(pause_in_background, "pause_in_background") \
@@ -492,10 +495,7 @@ typedef struct LsSettings {
     X(menu_size, "menu_size") \
     X(compact_menu, "compact_menu") \
     X(menu_theme, "menu_theme") \
-    X(menu_shortcut, "menu_shortcut") \
-    X(controller_menu_button, "controller_menu_button") \
-    X(compact_menu_key, "compact_menu_key") \
-    X(command_palette_key, "command_palette_key") \
+    X(menu_esc, "menu_esc") \
     X(hdr, "hdr") \
     X(hdr_paper_white, "hdr_paper_white") \
     X(hdr_peak_brightness, "hdr_peak_brightness") \
@@ -666,4 +666,12 @@ typedef struct LsSettings {
     X(bind_left, "bind_left") \
     X(bind_right, "bind_right") \
     X(bind_sprint, "bind_sprint") \
+    /* (end) */
+
+/* Every keybind, its fields <name> (a key's virtual-key code, 0 none) and <name>_pad (1 << HOS_PAD_* each, 0 none), as X(name, key) */
+#define LS_SETTINGS_KEYBINDS(X) \
+    X(fast_forward_trigger, "fast_forward_trigger") \
+    X(menu_shortcut, "menu_shortcut") \
+    X(compact_menu_key, "compact_menu_key") \
+    X(command_palette_key, "command_palette_key") \
     /* (end) */

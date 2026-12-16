@@ -437,6 +437,9 @@ pub struct Read {
     /// The key an older file's Compact menu key chose, where this one holds its number ([`old_choice`]): for the
     /// profile's own file to take. The lines hold the number, which in a file of the run's own is the digit key.
     pub old_compact_menu_key: Option<&'static str>,
+    /// The menu shortcuts an older Longshot kept as choices (`options_store::OLD_SHORTCUTS`), for the profile's own
+    /// file to take as the keybinds they were (`OldShortcuts::apply`); their lines left out of `doc`.
+    pub old_shortcuts: options_store::OldShortcuts,
 }
 
 /// The number a slider that was a choice (`legacyChoice`) holds for its old line `old`'s value `v`: the option's name the
@@ -477,6 +480,10 @@ pub(crate) fn read_profile(text: &str, schema: &Schema, inactive: Option<&mut Ta
             continue;
         };
         for (key, v) in t {
+            // (a menu shortcut an older Longshot kept as a choice, its number or its option's name: the keybind it was)
+            if out.old_shortcuts.take(key, v.as_integer(), v.as_str()) {
+                continue;
+            }
             // (a setting's value under its id before a rename, and none under its id now: read as its own once, and
             // written back under its id)
             let renamed = schema.owner(key).is_none().then(|| schema.renamed(table, key)).flatten();
@@ -669,7 +676,7 @@ pub fn list(schema: &Schema) -> String {
         let default_text = match values.get(d.key.as_ref()) {
             Some(options_store::Saved::Int(n)) => encode(d, &n.to_string()).to_string(),
             Some(options_store::Saved::Size(w, h)) => format!("\"{w}x{h}\""),
-            Some(options_store::Saved::Key(vk)) => format!("\"{}\"", key_names::name(*vk).unwrap_or_default()),
+            Some(options_store::Saved::Key(vk, pad)) => format!("\"{}\"", options_store::keybind_line(*vk, pad)),
             _ => String::from("-"),
         };
         let kinds = match (&d.kind, choice_names(d)) {

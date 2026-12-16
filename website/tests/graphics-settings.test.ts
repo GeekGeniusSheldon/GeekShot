@@ -95,9 +95,9 @@ test('the fullscreen monitor selector keeps the table\'s choices and default and
   assert.equal(setting.id, 'setting-fullscreen-monitor');
 });
 
-test('the Button mapping card keeps the anchor it had as Controls', () => {
+test('the Bindings card keeps the anchor it had as Controls and Button mapping', () => {
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
-    .find(setting => setting.name === 'Button mapping');
+    .find(setting => setting.name === 'Bindings');
   assert.equal(setting.id, 'setting-controls-controls');
 });
 

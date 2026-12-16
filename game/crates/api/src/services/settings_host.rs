@@ -950,6 +950,18 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
                 .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))?;
             Some(vk)
         }
+        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl")
+        J::String(name) if bind::PAD.contains(&slot) => Some(
+            binds::chord::parse(&name, [0; 4])
+                .map(|c| c.all)
+                .filter(|m| m.count_ones() == 1)
+                .map(u32::trailing_zeros)
+                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N))
+                .and_then(|c| u16::try_from(c).ok())
+                .ok_or_else(|| {
+                    ApiError::argument(format!("{name:?} is no gamepad input a control takes (\"south\", \"l\")"))
+                })?,
+        ),
         J::Bool(on) if slot == bind::TOGGLE => Some(u16::from(on)),
         J::Number(n) if !bind::KEY.contains(&slot) => Some(
             n.as_u64()
@@ -959,7 +971,7 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
         ),
         _ => {
             return Err(ApiError::argument(
-                "input: a gamepad's code (slots 0 and 1), a key's name (2 and 3), 0 or 1 (4), or null",
+                "input: a gamepad's code or input's name (slots 0 and 1), a key's name (2 and 3), 0 or 1 (4), or null",
             ));
         }
     };
@@ -1113,7 +1125,15 @@ fn service_state_json_in(
     } else {
         r.locked.clone()
     };
-    json!({ "value": value, "shown": shown, "fixed": false, "text": text, "hint": hint, "locked": text_json(&locked) })
+    let mut row = json!({ "value": value, "shown": shown, "fixed": false, "text": text, "hint": hint,
+        "locked": text_json(&locked) });
+    // (a keybind's controller button or chord, binds::chord's names, `""` none)
+    if let SettingValue::Keybind { pad, .. } = &r.value
+        && let J::Object(o) = &mut row
+    {
+        o.insert("pad".to_owned(), J::String(pad.clone().unwrap_or_default()));
+    }
+    row
 }
 
 /// A settings service's row's value for the renderer's number `v` (a choice's `first` plus its index), `None` for one
@@ -1191,6 +1211,8 @@ pub fn status_json(s: Option<&host_sys::settings_link::LsRendererStatus>) -> J {
         },
         "upscaler": s.and_then(|s| upscaler_id(s.upscaler)),
         "menuOpen": host_sys::settings_link::menu_open(),
+        // (the Command palette keybind's presses that opened the menu: at a new one it shows the palette)
+        "palette": super::menu_input::palette_opened(),
     })
 }
 
@@ -1598,6 +1620,36 @@ impl Services {
             _ => return false,
         };
         self.settings.borrow().menu().set(&row.mod_id, &row.key, value);
+        true
+    }
+
+    /// The settings service's keybind row of `key` given the controller's button or chord `pad` names (`""`: none):
+    /// true when it is one and takes it.
+    fn put_service_pad(&self, key: &str, pad: &str) -> bool {
+        let Some(row) = self.service_row(key) else { return false };
+        let SettingValue::Keybind { key: k, .. } = &row.value else { return false };
+        self.put_service_keybind(key, k.as_deref().unwrap_or(""), pad)
+    }
+
+    /// The settings service's keybind row of `key` given its key's name and its button or chord, both at once (`""`:
+    /// none): true when it is one and takes them. (Two edits of one row in a frame each read the row as it was: the
+    /// second's would put the first's field back.)
+    fn put_service_keybind(&self, key: &str, name: &str, pad: &str) -> bool {
+        let Some(row) = self.service_row(key) else { return false };
+        if !matches!((&row.kind, &row.value), (SettingKind::Keybind, SettingValue::Keybind { .. }))
+            || !(name.is_empty() || key_names::is_name(name))
+        {
+            return false;
+        }
+        let pad = if pad.is_empty() {
+            None
+        } else if let Some(names) = binds::chord::normal(pad) {
+            Some(names.join("+"))
+        } else {
+            return false;
+        };
+        let key = (!name.is_empty()).then(|| name.to_owned());
+        self.settings.borrow().menu().set(&row.mod_id, &row.key, SettingValue::Keybind { key, pad });
         true
     }
 
@@ -2109,6 +2161,39 @@ impl SettingsHostApi for Services {
         Ok(())
     }
 
+    fn put_pad(&self, _cx: &mut CallCx<'_>, key: &str, pad: &str, promise: Promise) -> ApiResult<()> {
+        if pad.len() > TEXT_MAX {
+            return Err(ApiError::argument(format!("pad: {} bytes, at most {TEXT_MAX}", pad.len())));
+        }
+        if self.put_service_pad(key, pad) {
+            promise.resolve(Value::Bool(true));
+        } else {
+            promise.reject(ApiError::settings_host("unknown_row", format!("The menu took no button of \"{key}\".")));
+        }
+        Ok(())
+    }
+
+    fn put_keybind(
+        &self,
+        _cx: &mut CallCx<'_>,
+        key: &str,
+        key_name: &str,
+        pad: &str,
+        promise: Promise,
+    ) -> ApiResult<()> {
+        for (what, text) in [("keyName", key_name), ("pad", pad)] {
+            if text.len() > TEXT_MAX {
+                return Err(ApiError::argument(format!("{what}: {} bytes, at most {TEXT_MAX}", text.len())));
+            }
+        }
+        if self.put_service_keybind(key, key_name, pad) {
+            promise.resolve(Value::Bool(true));
+        } else {
+            promise.reject(ApiError::settings_host("unknown_row", format!("The menu took no keybind of \"{key}\".")));
+        }
+        Ok(())
+    }
+
     fn status(&self, cx: &mut CallCx<'_>) -> ApiResult<Json> {
         Json::from_value(&self.status_said(cx.mod_id, self.status_raw()))
     }
@@ -2287,6 +2372,45 @@ mod tests {
         assert_eq!(options.line("audio_output_device_name").as_deref(), Some("A"));
         CAPS_WINDOW_HERE.with(|w| w.set(false));
         fake_set(None, None);
+    }
+
+    /// A keybind row's Clear is one edit of its key and its chord: two in a frame (its key, then its chord) each kept
+    /// the other's field as the row had it, and the chord's put the key back.
+    #[test]
+    fn a_keybinds_clear_takes_its_key_and_its_chord_at_once() {
+        use crate::manifest::{Reader, Version, parse_toml};
+        use crate::settings::decl::{SettingDecl, decl_of};
+        use crate::settings::options::{MemOptions, OptionsFile};
+
+        let _one = FAKE_RENDERER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let path = format!("{}/../../mods/interface/mod.toml", env!("CARGO_MANIFEST_DIR"));
+        let man = parse_toml(&std::fs::read(path).expect("interface mod.toml"), Reader::System).expect("parse");
+        let decls: Vec<SettingDecl> = man.settings.iter().map(decl_of).collect();
+        let options = Arc::new(MemOptions::with(&[("menu_shortcut", "Insert+l+r")]));
+        let services = Services::for_tests(Arc::new(crate::disk::MemDisk::new()));
+        *services.settings.borrow_mut() =
+            crate::settings::service::Settings::new(options.clone(), Box::new(|_, _| None));
+        services.settings.borrow_mut().declare_native("system/interface", Version::new(1, 0, 0), &decls);
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        let row = |key: &str| services.service_row(key).map(|r| r.value);
+        assert_eq!(
+            row("menu_shortcut"),
+            Some(SettingValue::Keybind { key: Some("Insert".into()), pad: Some("l+r".into()) })
+        );
+        assert!(services.put_service_keybind("menu_shortcut", "", ""), "Clear");
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        assert_eq!(row("menu_shortcut"), Some(SettingValue::Keybind { key: None, pad: None }));
+        assert_eq!(options.line("menu_shortcut").as_deref().unwrap_or(""), "", "neither, as the file has it");
+        // (one field at a time keeps the other)
+        assert!(services.put_service_pad("menu_shortcut", "home"));
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        assert!(services.put_service("menu_shortcut", "F6"));
+        services.settings.borrow_mut().fire(&main, &mut services.storage.borrow_mut(), &[]);
+        assert_eq!(options.line("menu_shortcut").as_deref(), Some("F6+home"));
+        assert!(!services.put_service_keybind("menu_shortcut", "Nope", ""), "no key by that name");
+        assert!(!services.put_service_keybind("menu_shortcut", "", "q"), "no button by that name");
     }
 
     #[test]

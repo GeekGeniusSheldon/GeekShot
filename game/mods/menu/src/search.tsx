@@ -166,7 +166,7 @@ function FinderOf({ onShow }: { onShow: (shown: Shown) => void }) {
       const settings = at.query.trim() === "" || !at.tab ? { entries: [], more: 0 }
         : settingEntries(at.tab, at.query, MOST, at.skip, at.pages, t);
       const shown = modsPart(settings.entries).entries;
-      // (a keybind setting the game found, its help with it, in the place of the Keybinds page's entry for it)
+      // (a keybind setting the game found, its help with it, in the place of modEntries' entry for it)
       const again = new Set(shown.map((e) => e.id));
       const found = searchItems(at.query, [...items.filter((e) => !again.has(e.id)), ...shown]);
       const out = { rows: found.slice(0, MOST).map((r) => ({ r, path: placeOf(r).path })),
