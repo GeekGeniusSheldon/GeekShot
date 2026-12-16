@@ -24,6 +24,10 @@ between = ["const bool update = prepare_is_update();   // (an update, RX_VK_PREP
 name = "the screen's worker leaves out the state list"
 replace = [["if (update) state_list_run();   // (the shipped list's pipelines, as a start with no screen makes them)", ""]]
 
+[[prepare_screen_steps.mutant]]
+name = "the upscalers left to the start-up screen, which a launcher start never sets (#4114)"
+replace = [["        upscalers_probe_start();", ""]]
+
 [prepare_console_steps]
 source = "gpu/vk/vk_main.cpp"
 parts = [{between = ["const bool update = prepare_is_update();   // (an update: what", "        if (update) prepare_background();"]},

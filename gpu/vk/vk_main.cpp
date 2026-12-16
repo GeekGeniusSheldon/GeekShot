@@ -2129,6 +2129,10 @@ void prepare_with_screen() {
     prep_running.store(true);
     thread_stack::thread worker([] {
         const bool update = prepare_is_update();   // (an update, RX_VK_PREPARE_BACKGROUND=1: what the notes name now, the rest in play)
+        // (the upscalers asked on a thread of their own while the shaders are prepared, whoever shows the bar: a start the
+        // launcher shows (LONGSHOT_LAUNCHER_STARTUP=1) never calls startup_screen, and NGX's start then fell into the menu's
+        // first open and held that frame about 1.5 s, #4114)
+        upscalers_probe_start();
         {
             size_t guess[3];
             prepare_guess(guess);
