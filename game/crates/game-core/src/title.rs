@@ -223,6 +223,13 @@ pub mod fake {
     pub const CAPTIONS: u64 = 0x8400_0000;
     /// The game data's blackboard.
     pub const BLACKBOARD: u64 = 0x8500_0000;
+    /// Where this fake build's record reader, struct finder and int setter stand (never mapped: the fake host answers
+    /// them by name, as it does every function a test registers).
+    pub const RECORD_FN: u64 = 0x9d00_2000;
+    /// ... the struct finder's.
+    pub const FIND_FN: u64 = 0x9d00_2100;
+    /// ... and the int setter's.
+    pub const SET_INT_FN: u64 = 0x9d00_2200;
 
     /// The game as the pick sees it: the title's flag (`opened`), the caption manager's records (slot 4 at index 1,
     /// usable, with its screenshot) and the blackboard; the int set noted in `set`.
@@ -253,6 +260,10 @@ pub mod fake {
         // (the two holders are named locations now: this test's build names its own pair, as each game build does)
         locations::set(Location::saves_manager, CAPTIONS_SLOT);
         locations::set(Location::title_blackboardHolder, BLACKBOARD_SLOT);
+        // (and its three functions, so the pick can call them through the fake host)
+        locations::set(Location::title_captionRecord, RECORD_FN);
+        locations::set(Location::title_blackboardFind, FIND_FN);
+        locations::set(Location::title_blackboardSetInt, SET_INT_FN);
         let places = layout::places_for(build).expect("the places of the build under test");
         for (at, len) in [(MGR, 0x10_0000), (HOLDER, 0x1000), (STACK, 0x1_0000), (REC, 0x1000), (CAPTIONS, 0x1000)] {
             fake::map(at, len);
@@ -515,10 +526,12 @@ mod tests {
         assert_eq!(set.get(), Some((4, u64::from(layout::SELECTED_SAVE))));
     }
 
+    /// The pick follows the build's table, not the build's name: a run whose table names no save list is never picked,
+    /// which is what an unsupported build's table looks like, since nothing in it is named.
     #[test]
-    fn another_build_is_never_picked() {
+    fn a_build_that_names_no_holders_is_never_picked() {
         let set = game(true);
-        fake::set_build("test", "0000000000000000000000000000000000000000");
+        crate::locations::fake::reset();
         assert!(!this_build());
         assert!(matches!(pick_on(4), Pick::Cannot(_)));
         assert_eq!(set.get(), None, "nothing set");

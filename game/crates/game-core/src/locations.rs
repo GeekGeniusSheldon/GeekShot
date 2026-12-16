@@ -152,8 +152,15 @@ locations! {
     actors_cctVtable = "actors.cctVtable",
     /// What the event's clean-up writes into an actor link before releasing it.
     travel_linkReleased = "travel.linkReleased",
+    travel_argMake = "travel.argMake",
+    travel_eventRequest = "travel.eventRequest",
+    travel_linkSet = "travel.linkSet",
+    travel_linkRelease = "travel.linkRelease",
     /// The slot of the game data's blackboard (the title skip reads the caption manager from saves.manager).
     title_blackboardHolder = "title.blackboardHolder",
+    title_captionRecord = "title.captionRecord",
+    title_blackboardFind = "title.blackboardFind",
+    title_blackboardSetInt = "title.blackboardSetInt",
     /// The music manager's class.
     sound_musicVtable = "sound.musicVtable",
     /// The song playbacks' note module's class.

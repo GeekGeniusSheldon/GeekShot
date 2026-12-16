@@ -1,7 +1,8 @@
 //! The layout the title screen's skip reads (`crate::title`): the save list's caption records and the game data's
-//! CaptionData, and the functions of the game's it calls (builds e0f3ccfa and b2881798; the first as #1577 and #2464
-//! read them).  Every offset, value and hash below holds in both builds; the two holders and the three functions are
-//! the only addresses that moved, and [`places_for`] gives those of the build a run is on.
+//! CaptionData, and the functions of the game's it calls (the first build's read as #1577 and #2464 read them).  Every
+//! offset, value and hash below holds in both builds; the two holders and the three functions are the only addresses
+//! that moved between them, and all five are named locations now, so [`places_for`] gives the run's build's own and
+//! says nothing about a build that names no holders.
 
 use guest::GameFn;
 
@@ -13,18 +14,6 @@ pub const BUILD: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
 pub const BUILD_B2881798: &str = "b28817987aebb30dd74f48b5868d084771b9fcfa";
 /// The game data flag the title's graph sets at its first node (`UI_Debug_IsOpenedTitle`).
 pub const TITLE_OPENED: &str = "UI_Debug_IsOpenedTitle";
-/// `CaptionMgr_Record` on the other build this skip was read for (the same contract: 40 instructions).
-pub const RECORD_B2881798: GameFn = GameFn(0x833a_4ed0);
-/// The blackboard's struct lookup by name there (41 instructions).
-pub const FIND_STRUCT_B2881798: GameFn = GameFn(0x8094_d010);
-/// The blackboard's int setter there (110 instructions).
-pub const SET_INT_B2881798: GameFn = GameFn(0x8094_cb00);
-/// `CaptionMgr_Record(captions, &out, i)`: the i-th record into `out`, bit 0 of x0 when there is one.
-pub const RECORD: GameFn = GameFn(0x833c_d490);
-/// The blackboard's struct lookup by name (`blackboard, &out, hash`): bit 0 of x0 when found.
-pub const FIND_STRUCT: GameFn = GameFn(0x809d_3eb0);
-/// The blackboard's int setter (`blackboard, value, &struct, field hash`).
-pub const SET_INT: GameFn = GameFn(0x809d_39e0);
 /// The manager's state byte: 4 once it and every record of both arrays are read (the save slots mod's
 /// `MGR_STATE`/`MGR_READY`).
 pub const MANAGER_STATE: u64 = 140;
@@ -69,25 +58,26 @@ pub struct Places {
     pub set_int: GameFn,
 }
 
-/// The places of `build` (its id, or its first eight hex digits), or None on a build the skip does not read.
+/// The places the skip reads on the build a run is on, or None when that build names neither holder.
 ///
-/// The two holders are named locations, so they are the run's build's own: `saves.manager` for the caption manager
-/// (the save list already names that slot) and `title.blackboardHolder` for the blackboard. The three functions are
-/// still the ones whose contracts and sizes were read for that build, which is why a build outside the pair stays
-/// None: reading the blackboard through functions nobody checked is not something this skip does.
+/// All five are named locations now: `saves.manager` and `title.blackboardHolder` for the two holders (the save list
+/// already named the first), and `title.captionRecord`, `title.blackboardFind` and `title.blackboardSetInt` for the
+/// three functions it calls. A build that names no holders is not a build whose save list this skip knows, so it gets
+/// None. A build that names the holders but not a function still gets its places, because the caller asks whether each
+/// function is in the build before calling it and does nothing when it is not: the same answer every other part of
+/// this code gives when the build does not say.
 #[must_use]
-pub fn places_for(build: &str) -> Option<Places> {
-    let (record, find_struct, set_int) = if build.starts_with("e0f3ccfa") {
-        (RECORD, FIND_STRUCT, SET_INT)
-    } else if build.starts_with("b2881798") {
-        (RECORD_B2881798, FIND_STRUCT_B2881798, SET_INT_B2881798)
-    } else {
-        return None;
-    };
+pub fn places_for(_build: &str) -> Option<Places> {
+    use crate::locations::Location;
     let (captions_holder, blackboard_holder) =
-        (crate::locations::Location::saves_manager.addr(), crate::locations::Location::title_blackboardHolder.addr());
+        (Location::saves_manager.addr(), Location::title_blackboardHolder.addr());
     if captions_holder == 0 || blackboard_holder == 0 {
         return None;
     }
+    let (record, find_struct, set_int) = (
+        GameFn(Location::title_captionRecord.addr()),
+        GameFn(Location::title_blackboardFind.addr()),
+        GameFn(Location::title_blackboardSetInt.addr()),
+    );
     Some(Places { captions_holder, blackboard_holder, record, find_struct, set_int })
 }

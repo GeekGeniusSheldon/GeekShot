@@ -59,14 +59,50 @@ pub fn link_released() -> u64 {
     crate::locations::Location::travel_linkReleased.addr()
 }
 
-/// The arg made empty (`EventRequestArg`'s constructor): (arg).
-pub const MAKE_ARG: GameFn = GameFn(0x80d9_9f10);
-/// The event request itself (`SeqOneShotRequestEvent`'s call, `f_80d9a820`): (event manager, arg), its answer in x0.
-pub const REQUEST: GameFn = GameFn(0x80d9_a820);
-/// An actor link set: (link, actor, 0).
-pub const SET_LINK: GameFn = GameFn(0x802d_c440);
-/// An actor link released: (link).
-pub const RELEASE_LINK: GameFn = GameFn(0x8022_b6f0);
+/// The arg made empty (`EventRequestArg`'s constructor): (arg). (0: this build names none, and the callers refuse.)
+pub fn make_arg() -> GameFn {
+    GameFn(crate::locations::Location::travel_argMake.addr())
+}
+
+/// The event request itself (`SeqOneShotRequestEvent`'s call): (event manager, arg), its answer in x0. (0: this build
+/// names none, and the callers refuse.)
+pub fn request() -> GameFn {
+    GameFn(crate::locations::Location::travel_eventRequest.addr())
+}
+
+/// An actor link set: (link, actor, 0). (0: this build names none, and the callers refuse.)
+pub fn set_link() -> GameFn {
+    GameFn(crate::locations::Location::travel_linkSet.addr())
+}
+
+/// An actor link released: (link). (0: this build names none, and the callers refuse.)
+pub fn release_link() -> GameFn {
+    GameFn(crate::locations::Location::travel_linkRelease.addr())
+}
+
+/// The four functions of a fake build, named in the table the way a real build's table names its own. Tests only: a
+/// test that drives a teleport names them here and then registers what they answer.
+#[cfg(test)]
+pub fn fake_functions() {
+    for (at, f) in [
+        (crate::locations::Location::travel_argMake, FAKE_ARG_MAKE),
+        (crate::locations::Location::travel_eventRequest, FAKE_REQUEST),
+        (crate::locations::Location::travel_linkSet, FAKE_SET_LINK),
+        (crate::locations::Location::travel_linkRelease, FAKE_RELEASE_LINK),
+    ] {
+        crate::locations::fake::set(at, f);
+    }
+}
+
+/// Where a fake build's four functions stand (nobody maps these: they are only ever called through the fake host).
+#[cfg(test)]
+pub const FAKE_ARG_MAKE: u64 = 0x9d00_1000;
+#[cfg(test)]
+pub const FAKE_REQUEST: u64 = 0x9d00_1100;
+#[cfg(test)]
+pub const FAKE_SET_LINK: u64 = 0x9d00_1200;
+#[cfg(test)]
+pub const FAKE_RELEASE_LINK: u64 = 0x9d00_1300;
 
 // ---- the teleport's strings: guest memory that stays, since the event reads them after the request returns ----
 

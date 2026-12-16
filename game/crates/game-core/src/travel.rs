@@ -2224,6 +2224,7 @@ mod tests {
             fake::write_u64(HOLDERS + 0x108, EVENTS);
             crate::locations::fake::set(Location::flags_manager, HOLDERS);
             crate::locations::fake::set(Location::state_eventMgr, HOLDERS + 8);
+            layout::fake_functions();
             fake::write_u64(EVENTS + layout::EVENT_PLAYING.offset(), u64::from(playing));
             let c = FlagKind::Bool.container();
             assert_eq!(c.value, Self::VALUE);
@@ -2234,7 +2235,7 @@ mod tests {
             fake::write_u32(TABLE + u64::from(layout::SEQ_IS_CHILDHOOD % 4) * 8, layout::SEQ_IS_CHILDHOOD);
             fake::write(ENTRIES + Self::VALUE, &[u8::from(child), u8::from(child)]);
             // (the event request's arg: four arguments and a name, in buffers past it)
-            fake::add_function(layout::MAKE_ARG.0, |a| {
+            fake::add_function(layout::make_arg().0, |a| {
                 let (arg, room) = (a[0], 0x8400_9000);
                 fake::write_u32(arg + layout::ARG_CAPACITY.offset(), 4);
                 fake::write_u64(arg + layout::ARG_ENTRIES.offset(), room);
@@ -2248,14 +2249,14 @@ mod tests {
                 fake::write_u32(arg + layout::ARG_EVENT_NAME_CAP.offset(), 0x80);
                 host_sys::call::CallResult::default()
             });
-            fake::add_function(layout::SET_LINK.0, |_| host_sys::call::CallResult::default());
-            fake::add_function(layout::RELEASE_LINK.0, |_| host_sys::call::CallResult::default());
+            fake::add_function(layout::set_link().0, |_| host_sys::call::CallResult::default());
+            fake::add_function(layout::release_link().0, |_| host_sys::call::CallResult::default());
             let requests = std::rc::Rc::new(std::cell::Cell::new(0));
             let answer = std::rc::Rc::new(std::cell::Cell::new(1));
             let queued = std::rc::Rc::new(std::cell::Cell::new(None));
             let queued_first = std::rc::Rc::new(std::cell::Cell::new(false));
             let seen = (requests.clone(), answer.clone(), queued.clone(), queued_first.clone());
-            fake::add_function(layout::REQUEST.0, move |_| {
+            fake::add_function(layout::request().0, move |_| {
                 seen.0.set(seen.0.get() + 1);
                 seen.3.set(seen.2.get().is_some());
                 host_sys::call::CallResult { x0: seen.1.get(), ..Default::default() }

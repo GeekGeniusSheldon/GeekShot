@@ -9,32 +9,32 @@ use crate::layout::travel as layout;
 /// Whether this build has every function the teleport calls.
 #[must_use]
 pub fn has_event_request() -> bool {
-    [layout::MAKE_ARG, layout::REQUEST, layout::SET_LINK, layout::RELEASE_LINK].iter().all(|f| f.exists())
+    [layout::make_arg(), layout::request(), layout::set_link(), layout::release_link()].iter().all(|f| f.exists())
 }
 
 /// Makes the request's arg at `arg` empty (`EventRequestArg`'s constructor).
 pub fn make_arg(caller: &mut impl Caller, arg: u64) -> Result<(), GameCallError> {
-    let f = fixed(layout::MAKE_ARG, "the event request's arg")?;
+    let f = fixed(layout::make_arg(), "the event request's arg")?;
     caller.call_at(f, arg, &[arg])?;
     Ok(())
 }
 
 /// Links the actor into the arg's link at `link` (`(link, actor, 0)`).
 pub fn set_link(caller: &mut impl Caller, arg: u64, link: u64, actor: u64) -> Result<(), GameCallError> {
-    let f = fixed(layout::SET_LINK, "the actor link's set")?;
+    let f = fixed(layout::set_link(), "the actor link's set")?;
     caller.call_at(f, arg, &[link, actor, 0])?;
     Ok(())
 }
 
 /// Sends the request in `arg` to the event manager: its answer (0 when it did not take it, which may yet be slow).
 pub fn request(caller: &mut impl Caller, events: u64, arg: u64) -> Result<u64, GameCallError> {
-    let f = fixed(layout::REQUEST, "the event request")?;
+    let f = fixed(layout::request(), "the event request")?;
     Ok(caller.call_at(f, arg, &[events, arg])?)
 }
 
 /// Releases the arg's actor link at `link`.
 pub fn release_link(caller: &mut impl Caller, arg: u64, link: u64) -> Result<(), GameCallError> {
-    let f = fixed(layout::RELEASE_LINK, "the actor link's release")?;
+    let f = fixed(layout::release_link(), "the actor link's release")?;
     caller.call_at(f, arg, &[link])?;
     Ok(())
 }
@@ -48,8 +48,9 @@ mod tests {
     #[test]
     fn the_request_is_called_with_the_manager_and_the_arg() {
         fake::reset();
+        layout::fake_functions();
         assert!(!has_event_request());
-        fake::add_function(layout::REQUEST.0, |a| CallResult { x0: a[0] ^ a[1], ..CallResult::default() });
+        fake::add_function(layout::request().0, |a| CallResult { x0: a[0] ^ a[1], ..CallResult::default() });
         let mut raw = guest::Ctx::zeroed();
         let mut g = guest::GuestCtx::new(&mut raw);
         assert_eq!(request(&mut g, 0x10, 0x01), Ok(0x11));
