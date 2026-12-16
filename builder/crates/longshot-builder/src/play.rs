@@ -401,6 +401,36 @@ pub fn profile_for(dir: &Path, set: &Settings, pick: &dyn Fn() -> SetUp) -> Resu
     Ok(p)
 }
 
+/// Profile `dir`'s game from RecompLauncher's earlier profile ([`build_driver::play::former_profile`]) when `dir` names
+/// none: the earlier profile.json's copy, when it is still there. A profile with a game already is kept as it is.
+pub fn seed_from_former(dir: &Path, get: &dyn Fn(&str) -> Option<String>) {
+    let Some(former) = build_driver::play::former_profile(get) else { return };
+    if std::path::absolute(&former).ok() == std::path::absolute(dir).ok() {
+        return;
+    }
+    let had = Profile::read(dir).ok().flatten();
+    if had.as_ref().is_some_and(|p| p.game.is_some()) {
+        return;
+    }
+    let Ok(Some(old)) = Profile::read(&former) else { return };
+    let Some(game) = old.game_in(&former).filter(|g| g.exists()) else { return };
+    let _lock = match launcher_profile::edit_lock(dir) {
+        Ok(l) => l,
+        Err(_) => return,
+    };
+    // (read again under the lock: a profile that got a game meanwhile is kept)
+    let mut p = match Profile::read(dir) {
+        Ok(Some(p)) if p.game.is_some() => return,
+        Ok(Some(p)) => p,
+        Ok(None) => Profile { game: None, ..old.clone() },
+        Err(_) => return,
+    };
+    p.game = Some(game);
+    if std::fs::create_dir_all(dir).is_ok() {
+        let _ = p.write(dir);
+    }
+}
+
 /// main.rs's build or update with options `o`, said in a format on stdout and in the logs, every event told to an
 /// observer when one is given: the error's text when it stopped.
 pub type RunBuild = fn(&BuildOptions, Format, Option<build_core::report::Observer>, bool) -> Result<(), String>;
@@ -1090,6 +1120,9 @@ pub fn run_with(
     };
     // (a person looking: the builder's setup window, the player's .nup and the optional modules)
     let pick = || crate::after::setup(&version, upscalers.as_deref());
+    // (RecompLauncher without Easy Setup starts the program with no prepare step: an install set up under the earlier
+    // profile, `{config}/Longshot`, names its copy there only)
+    seed_from_former(&profile, &|k| std::env::var(k).ok());
     let mut p = match profile_for(&profile, &Settings::default(), &pick) {
         Ok(p) => p,
         Err((CANCELLED, _)) => return CANCELLED,
@@ -1477,6 +1510,35 @@ mod tests {
         assert_eq!(status, FAILED);
         assert!(!prof.join(play::PROFILE_FILE).exists());
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_profile_with_no_game_takes_the_one_the_earlier_launcher_profile_names() {
+        let root = std::env::temp_dir().join(format!("seed-former-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (cfg, nup) = (root.join(".config/Longshot"), root.join("g.nup"));
+        std::fs::create_dir_all(&cfg).unwrap();
+        std::fs::write(&nup, b"x").unwrap();
+        let home = root.to_string_lossy().into_owned();
+        let get = |k: &str| match k {
+            "HOME" | "APPDATA" => Some(home.clone()),
+            _ => None,
+        };
+        if cfg!(windows) {
+            return; // (APPDATA's Longshot: the Linux layout is the one the fixture makes)
+        }
+        Profile::new(nup.clone()).write(&cfg).unwrap();
+        let (new, other) = (root.join("profile"), root.join("other"));
+        seed_from_former(&new, &get);
+        assert_eq!(Profile::read(&new).unwrap().unwrap().game, Some(nup.clone()));
+        // (one that names a game already is kept)
+        let kept = root.join("g2.nup");
+        std::fs::write(&kept, b"y").unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        Profile::new(kept.clone()).write(&other).unwrap();
+        seed_from_former(&other, &get);
+        assert_eq!(Profile::read(&other).unwrap().unwrap().game, Some(kept));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

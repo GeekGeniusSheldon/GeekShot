@@ -231,4 +231,6 @@ Longshot can also run without the launcher, from a folder holding a release's `L
 - **Always start `Longshot.exe`**: the game it builds in `builds/default/` can't start by itself.
 - **Your profile** (saves in `saves/save/`, settings) is `profile/` beside the program, or the folder given with
   `--profile <folder>` ([command line](advanced.md#the-builder-from-the-command-line)). RecompLauncher uses
-  `%APPDATA%\Longshot` (`~/.config/Longshot` on Linux). Older saves found there are copied in on first start.
+  the same `profile/` in the install folder. Saves its earlier releases kept in `%APPDATA%\Longshot`
+  (`~/.config/Longshot` on Linux), with their settings, are copied in on the first start of a profile that has no saves
+  yet, and left where they were. A profile that has saves keeps them.

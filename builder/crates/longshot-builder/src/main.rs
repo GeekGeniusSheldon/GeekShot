@@ -2408,7 +2408,7 @@ mod tests {
             line.extend(fill(&o["args"]));
         }
         let a = parse(&line, false).ok().unwrap_or_else(|| panic!("{line:?} is not taken"));
-        assert_eq!((a.command.as_str(), a.profile.as_deref()), ("build", Some("/c/Longshot")));
+        assert_eq!((a.command.as_str(), a.profile.as_deref()), ("build", Some("/i/profile")));
         assert_eq!(format(&a), Format::Lines);
         let options = m["prepare"]["options"].as_array().unwrap();
         let upscalers = options.iter().filter(|o| o["args"][0] == "--upscaler").count();
@@ -2427,7 +2427,7 @@ mod tests {
         assert_eq!(start, programs, "the one program players start, and the one that builds");
         // (its arguments: the same profile as prepare's)
         let start_args = fill(&m["start"]["args"]);
-        assert_eq!(start_args, ["--profile", "/c/Longshot"]);
+        assert_eq!(start_args, ["--profile", "/i/profile"]);
         assert_eq!(play::wanted(name, &start_args), Some(start_args.clone()));
         assert!(play::wanted(name, &[]).is_some());
         assert_eq!(m["exit_codes"][play::NOT_BUILT.to_string()].as_str().map(|t| t.contains("Easy Setup")), Some(true));
@@ -2439,7 +2439,11 @@ mod tests {
         let game = build_driver::play::game_folder(Path::new("{install}"), None);
         assert_eq!(m["folders"]["game"][0]["path"], slashed(&game));
         assert_eq!(m["prepare"]["done"][0], slashed(&game.join(build_driver::folder::RECORD_FILE)));
-        let saves = build_driver::play::saves(Path::new("{config}/Longshot"));
+        let saves = build_driver::play::saves(Path::new("{install}/profile"));
         assert_eq!(m["saves"][0], slashed(&saves.join("save")));
+        assert_eq!(m["folders"]["saves"][0]["path"], slashed(&saves.join("save")));
+        // (the earlier profile's saves stay in the list: RecompLauncher backs them up, and restores older backups there)
+        let former = build_driver::play::saves(Path::new("{config}/Longshot"));
+        assert_eq!(m["saves"][1], slashed(&former.join("save")));
     }
 }

@@ -609,6 +609,9 @@ fn nonempty_dir(dir: &Path) -> std::io::Result<bool> {
 /// none).
 const OPTIONS_FILE: &str = "longshot_options.ini";
 
+/// A saves folder's per-save mod data (`storage.save`, the item grant queue), carried with its `save/`.
+const MODSTORE: &str = "modstore";
+
 /// Copies a player's earlier saves into profile `profile`'s empty `saves/`, once, keeping them where they were: from
 /// the first of `from` that has a save (a game folder's `user/` an earlier play made, the per-user place a game moved
 /// them to). Its `save/` into `saves/save/`, and its settings (`longshot_options.ini`) as the profile's
@@ -616,7 +619,9 @@ const OPTIONS_FILE: &str = "longshot_options.ini";
 /// anything else. Where they came from, when they did.
 pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<PathBuf>> {
     let to = saves(profile);
-    if nonempty_dir(&to)? {
+    // (saves are what `save/` holds: the empty `saves/save` and `saves/save-work` a start that saved nothing made are
+    // no saves, and the import goes into them)
+    if nonempty_dir(&to.join("save"))? {
         return Ok(None);
     }
     let mut source = None;
@@ -627,6 +632,24 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
         }
     }
     let Some(old) = source else { return Ok(None) };
+    // (a former RecompLauncher profile, `{config}/Longshot/saves`: its save lock held while the snapshot is taken, as an
+    // older release's game holds it; busy, the import waits for the next start)
+    let former = (old.file_name().is_some_and(|n| n == "saves")).then(|| old.parent()).flatten();
+    let _hold = match former.filter(|f| f.join(build_core::lock::SAVE_FILE).exists()) {
+        Some(f) => match SaveLock::take_within(f, build_core::lock::SAVE_WAIT) {
+            Ok(Some(l)) => Some(l),
+            // (a distinct outcome, not "nothing to import": the game must not start and save into the profile, which
+            // would end the import for good)
+            Ok(None) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::WouldBlock,
+                    format!("the former profile in {} is in use", f.display()),
+                ));
+            }
+            Err(e) => return Err(std::io::Error::other(e.to_string())),
+        },
+        None => None,
+    };
     std::fs::create_dir_all(profile)?;
     let part = build_core::fsx::temporary(&profile.join(".saves-copying"));
     std::fs::create_dir(&part)?;
@@ -649,7 +672,25 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
         Ok(())
     }
     let done = copy_tree(&old.join("save"), &part.join("save")).and_then(|_| {
+        // (the per-save mod data beside the slots: `storage.save` and the item grant queue)
+        if old.join(MODSTORE).is_dir() && !nonempty_dir(&to.join(MODSTORE))? {
+            copy_tree(&old.join(MODSTORE), &part.join(MODSTORE))?;
+        }
+        Ok(())
+    });
+    let done = done.and_then(|_| {
         // (the settings first, whole: the saves' folder renamed in is what says the copy was done)
+        // (a former profile's own settings.toml first: what the player set in the game, and the launcher rows last read)
+        if let Some(f) = former {
+            let (from, to) = (settings(f), settings(profile));
+            if from.is_file() && !to.exists() && !settings_old(profile).exists() {
+                let bytes = std::fs::read(&from)?;
+                if let Some(dir) = to.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                build_core::fsx::write_atomic(&to, &bytes).map_err(|e| std::io::Error::other(e.to_string()))?;
+            }
+        }
         let (from, to) = (old.join(OPTIONS_FILE), settings_old(profile));
         if from.is_file() && !to.exists() && !settings(profile).exists() {
             let bytes = std::fs::read(&from)?;
@@ -669,8 +710,19 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
                 format!("{} is there and is not a folder", to.display()),
             ));
         }
-        let _ = std::fs::remove_dir(&to);
-        std::fs::rename(&part, &to)
+        // (each imported folder renamed in over what is there: nothing, or the empty folder a start made)
+        std::fs::create_dir_all(&to)?;
+        // (`save` last: it is what says the import was done, so a stop between renames is retried at the next start)
+        let mut names = Vec::new();
+        for e in std::fs::read_dir(&part)? {
+            names.push(e?.file_name());
+        }
+        names.sort_by_key(|n| n == "save");
+        for name in names {
+            let _ = std::fs::remove_dir(to.join(&name));
+            std::fs::rename(part.join(&name), to.join(&name))?;
+        }
+        std::fs::remove_dir(&part)
     });
     if let Err(error) = done {
         let _ = std::fs::remove_dir_all(&part);
@@ -679,13 +731,37 @@ pub fn carry_saves(profile: &Path, from: &[PathBuf]) -> std::io::Result<Option<P
     Ok(Some(old.clone()))
 }
 
-/// Where a player's saves were before profiles, for [`carry_saves`]: the user folders of the game folders an earlier
-/// builder made in the version folder at `version` (`Longshot/`, `game/`, `builds/default/`), then the per-user place
+/// RecompLauncher's earlier profile folder, `{config}/Longshot` (`%APPDATA%\Longshot`, `$XDG_CONFIG_HOME` or `~/.config`
+/// on Linux), `get` the environment: its `saves/` is [`earlier_saves`]' RecompLauncher place, its `profile.json` names
+/// the copy a start with no setup has to find.
+pub fn former_profile(get: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if cfg!(windows) {
+        get("APPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).map(|a| a.join("Longshot"))
+    } else {
+        let config = get("XDG_CONFIG_HOME").filter(|x| x.starts_with('/')).map(PathBuf::from);
+        let home = || get("HOME").filter(|h| h.starts_with('/')).map(|h| Path::new(&h).join(".config"));
+        config.or_else(home).map(|d| d.join("Longshot"))
+    }
+}
+
+/// Where a player's saves were before this profile, for [`carry_saves`]: the user folders of the game folders an earlier
+/// builder made in the version folder at `version` (`Longshot/`, `game/`, `builds/default/`), then RecompLauncher's
+/// earlier profile (`{config}/Longshot/saves`: `%APPDATA%\Longshot\saves`, `$XDG_CONFIG_HOME` or `~/.config` on Linux), then the per-user place
 /// the game moved them to (`%APPDATA%\Longshot` on Windows, `$XDG_DATA_HOME/longshot` or `~/.local/share/longshot` on
 /// Linux), `get` the environment.
 pub fn earlier_saves(version: &Path, get: impl Fn(&str) -> Option<String>) -> Vec<PathBuf> {
-    let mut v: Vec<PathBuf> =
-        ["Longshot", "game", "builds/default"].iter().map(|f| version.join(f).join("user")).collect();
+    let mut v: Vec<PathBuf> = Vec::new();
+    v.extend(["Longshot", "game", "builds/default"].iter().map(|f| version.join(f).join("user")));
+    // (after the install's own, RecompLauncher's earlier profile, `{config}/Longshot`: its `saves/` holds `save/`)
+    if cfg!(windows) {
+        v.extend(
+            get("APPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).map(|a| a.join("Longshot").join("saves")),
+        );
+    } else {
+        let config = get("XDG_CONFIG_HOME").filter(|x| x.starts_with('/')).map(PathBuf::from);
+        let home = || get("HOME").filter(|h| h.starts_with('/')).map(|h| Path::new(&h).join(".config"));
+        v.extend(config.or_else(home).map(|d| d.join("Longshot").join("saves")));
+    }
     if cfg!(windows) {
         v.extend(get("APPDATA").map(|a| Path::new(&a).join("Longshot")));
     } else {
@@ -1103,6 +1179,12 @@ pub fn play(
                 host.log(&format!("your saves in {} copied into the profile (kept there too)", from.display()));
             }
             Ok(None) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                return Played::SavesBusy(format!(
+                    "Longshot did not start the game: your earlier saves are still being used by another program \
+                     ({error}). Close it, then play again to bring them in."
+                ));
+            }
             Err(error) => {
                 return Played::ProfileUnusable(format!(
                     "Could not import earlier saves into {}: {error}",
@@ -2062,14 +2144,78 @@ mod tests {
             _ => None,
         };
         let places = earlier_saves(Path::new("/v"), env);
+        // (after the install's own, the saves of RecompLauncher's earlier profile, {config}/Longshot: its saves/ holds save/)
+        let config = if cfg!(windows) {
+            Path::new("C:\\A").join("Longshot").join("saves")
+        } else {
+            PathBuf::from("/home/p/.config/Longshot/saves")
+        };
+        assert_eq!(places[3], config);
         assert_eq!(
             places[..3],
             [PathBuf::from("/v/Longshot/user"), "/v/game/user".into(), "/v/builds/default/user".into()]
         );
         let last =
             if cfg!(windows) { Path::new("C:\\A").join("Longshot") } else { "/home/p/.local/share/longshot".into() };
-        assert_eq!(places[3], last);
+        assert_eq!(places[4], last);
+        // (on Linux {config} is $XDG_CONFIG_HOME when absolute)
+        if !cfg!(windows) {
+            let xdg = |k: &str| match k {
+                "HOME" => Some("/home/p".to_string()),
+                "XDG_CONFIG_HOME" => Some("/c".to_string()),
+                _ => None,
+            };
+            assert_eq!(earlier_saves(Path::new("/v"), xdg)[3], PathBuf::from("/c/Longshot/saves"));
+        }
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_former_launcher_profile_is_imported_into_empty_folders_with_its_mod_data_and_settings() {
+        let d = scratch("play-saves-former");
+        let (former, profile) = (d.join("config/Longshot"), d.join("profile"));
+        std::fs::create_dir_all(former.join("saves/save/0000")).unwrap();
+        std::fs::write(former.join("saves/save/0000/file"), b"slot").unwrap();
+        std::fs::create_dir_all(former.join("saves/modstore")).unwrap();
+        std::fs::write(former.join("saves/modstore/storage.save"), b"mod").unwrap();
+        std::fs::create_dir_all(former.join("settings")).unwrap();
+        std::fs::write(settings(&former), b"x=1\n").unwrap();
+        // (a start that saved nothing: prepare_profile made the empty folders)
+        prepare_profile(&profile).unwrap();
+        assert!(nonempty_dir(&saves(&profile)).unwrap());
+        let from = [former.join("saves")];
+        assert_eq!(carry_saves(&profile, &from).unwrap(), Some(former.join("saves")));
+        assert_eq!(std::fs::read(saves(&profile).join("save/0000/file")).unwrap(), b"slot");
+        assert_eq!(std::fs::read(saves(&profile).join("modstore/storage.save")).unwrap(), b"mod");
+        assert_eq!(std::fs::read(settings(&profile)).unwrap(), b"x=1\n");
+        assert!(saves(&profile).join("save-work").is_dir());
+        assert!(former.join("saves/save/0000/file").is_file(), "kept where it was");
+        // (the profile has saves now: the former one is not read again)
+        assert_eq!(carry_saves(&profile, &from).unwrap(), None);
+        // (a source whose save lock is held is left for the next start)
+        let other = d.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let _held = SaveLock::take(&former).unwrap().unwrap();
+        let busy = carry_saves(&other, &from).unwrap_err();
+        assert_eq!(busy.kind(), std::io::ErrorKind::WouldBlock);
+        assert!(!saves(&other).exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn the_installs_own_earlier_saves_come_before_the_launcher_s() {
+        let env = |k: &str| match k {
+            "HOME" => Some("/home/p".to_string()),
+            "APPDATA" if cfg!(windows) => Some("C:\\Users\\p\\AppData\\Roaming".to_string()),
+            _ => None,
+        };
+        let places = earlier_saves(Path::new("/v"), env);
+        let own = places.iter().position(|p| p == Path::new("/v/game/user")).unwrap();
+        let launcher = places.iter().position(|p| p.ends_with("Longshot/saves")).unwrap();
+        assert!(own < launcher);
+        // (a relative APPDATA or none is no place)
+        let rel = earlier_saves(Path::new("/v"), |k| (k == "APPDATA").then(|| "rel".to_string()));
+        assert!(!rel.iter().any(|p| p.ends_with("Longshot/saves") || p.ends_with("Longshot\\saves")));
     }
 
     /// A host that records what it was asked, the game's statuses given in turn.
