@@ -315,7 +315,7 @@
  "How fast the letters of dialogue and other messages appear.": "Hoe snel de letters van dialogen en andere berichten verschijnen.",
  "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "Hoe snel de rechterstick de camera draait, in procenten van de eigen snelheid van het spel; ook de cameratoetsen, en de muis met Muiscamera op Als de stick. De eigen instelling voor camerasnelheid van het spel geldt nog steeds.",
  "How large the text of dialogue, Navi and signs is drawn.": "Hoe groot de tekst van dialogen, Navi en borden wordt getekend.",
- "How large this menu, the FPS counter and the start-up screen are drawn.": "Hoe groot dit menu, de FPS-teller en het opstartscherm worden getekend.",
+ "How large this menu, the FPS counter and the start-up screen are drawn. At Large the Progress window also fills the screen, its text a third larger.": "Hoe groot dit menu, de FPS-teller en het opstartscherm worden getekend. Bij Groot vult het voortgangsvenster ook het hele scherm, met een derde grotere tekst.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Hoe hard de luidspreker van de controller speelt. Als je dit wijzigt, klinkt daar een korte toon.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Hoe hard het spel klinkt. De geluidsinstellingen van het spel en het systeemvolume gelden nog steeds.",
  "How loud the headphones in the controller's jack play.": "Hoe hard de koptelefoon op de controller speelt.",

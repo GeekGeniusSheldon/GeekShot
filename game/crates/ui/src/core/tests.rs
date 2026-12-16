@@ -4225,6 +4225,20 @@ fn a_windows_density_scales_its_box_and_its_controls() {
 }
 
 #[test]
+fn a_fullscreen_windows_density_above_one_lays_it_out_in_the_screen_over_it() {
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": 200, "height": 60}}],
+        ["create", 1, "Window", {"title": "W", "fullscreen": true, "density": 1.25}],
+        ["create", 2, "Pressable", {"style": 1, "onPress": true}], ["insert", 1, 2, 0], ["mount", 1, "window", null]]));
+    u.tick(&Input::default());
+    let w = u.core.windows();
+    assert_eq!((w[0]["x"].as_f64(), w[0]["y"].as_f64()), (Some(0.0), Some(0.0)), "{w}");
+    assert_eq!((w[0]["width"].as_f64(), w[0]["height"].as_f64()), (Some(1920.0), Some(1080.0)), "the screen: {w}");
+    let h = u.core.hit((1, 2)).unwrap().rect;
+    assert!(((h[2] - h[0]) - 250.0).abs() < 0.01 && ((h[3] - h[1]) - 75.0).abs() < 0.01, "its control larger: {h:?}");
+}
+
+#[test]
 fn an_inert_boxs_controls_take_no_focus_and_no_pointer() {
     let mut u = Ui::new();
     u.commit(json!([["style", 1, {"size": {"width": 200, "height": 60}}], ["create", 1, "Window", {"title": "W"}],
@@ -5221,6 +5235,32 @@ fn the_pop_in_box_brings_a_popped_out_window_back_and_a_host_that_cannot_any_win
     u.tick(&Input { popouts: shown.popouts.clone(), ..Input::default() });
     assert!(u.core.output().popouts.is_empty());
     assert_eq!(u.core.window_frame((1, 1)), Some(was));
+}
+
+#[test]
+fn a_popped_out_window_made_fullscreen_without_pop_out_comes_back_over_the_whole_screen() {
+    // (the Progress window at the Large Menu size: popped out at Medium, then popOut off, fullscreen and denser)
+    let mut u = Ui::new();
+    window(&mut u);
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: 1.5, close: false, size: None, size_gen: 0 }],
+        ..can.clone()
+    };
+    u.tick(&shown);
+    assert_eq!(u.core.output().popouts.len(), 1, "out");
+    u.commit(
+        json!([["set", 1, {"title": "W", "onClose": true, "popOut": false, "fullscreen": true, "density": 1.25}]]),
+    );
+    u.tick(&shown);
+    assert!(u.core.output().popouts.is_empty(), "asked no more: its host closes its system window");
+    u.tick(&can);
+    let s = u.core.scale;
+    let f = u.core.window_frame((1, 1)).unwrap();
+    assert_eq!([f[0], f[1]], [0.0, 0.0]);
+    assert!((f[2] - 1920.0 * s).abs() < 0.5 && (f[3] - 1080.0 * s).abs() < 0.5, "the whole screen: {f:?}");
 }
 
 #[test]

@@ -871,7 +871,7 @@ impl NodeProps {
                 "autoFocus" => self.auto_focus = flag(INPUTS)?,
                 "hints" => self.hints = given(!off, || hints(v, k))?,
                 "banner" => self.banner = flag(&[K::Choice, K::Box])?,
-                "density" => self.density = f32_of(&[K::Window, K::Box], 0.5, 1.0)?,
+                "density" => self.density = f32_of(&[K::Window, K::Box], 0.5, 1.5)?,
                 "page" => self.page = text_of(&[K::Box, K::Scroll], 128)?,
                 "cursor" => self.cursor = given(on(POINTED)?, || pick(v, k, &crate::input::cursor::NAMES))?,
                 "part" => self.part = given(on(&[K::Box, K::Text])?, || pick(v, k, &PARTS))?,

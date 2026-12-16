@@ -7,7 +7,8 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["state.read", "ui.window", "ui.hud", "ui.pausemenu", "gfx.world", "content.read", "input.read", "storage"]
+permissions = ["state.read", "ui.window", "ui.hud", "ui.pausemenu", "gfx.world", "content.read", "input.read", "storage", "settings.read"]
+reads = ["system/interface:menu_size"]
 requires = ["input.action", "content.read.placements"]
 system = { enabled = "always", required = false }
 

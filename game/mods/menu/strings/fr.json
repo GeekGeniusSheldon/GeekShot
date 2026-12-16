@@ -320,7 +320,7 @@
  "How fast the letters of dialogue and other messages appear.": "La vitesse d'apparition des lettres des dialogues et autres messages.",
  "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "La vitesse à laquelle le stick droit tourne la caméra, en pourcentage de la vitesse propre au jeu ; les touches de caméra aussi, et la souris avec Caméra souris sur Comme le stick. Le réglage de vitesse de caméra du jeu s'applique toujours.",
  "How large the text of dialogue, Navi and signs is drawn.": "La taille d'affichage du texte des dialogues, de Navi et des panneaux.",
- "How large this menu, the FPS counter and the start-up screen are drawn.": "La taille d'affichage de ce menu, du compteur FPS et de l'écran de démarrage.",
+ "How large this menu, the FPS counter and the start-up screen are drawn. At Large the Progress window also fills the screen, its text a third larger.": "La taille d'affichage de ce menu, du compteur FPS et de l'écran de démarrage. En Grande, la fenêtre de progression occupe en plus tout l'écran, son texte un tiers plus grand.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "Le volume du haut-parleur de la manette. Un bref signal y est joué quand vous changez cette valeur.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "Le volume du jeu. Les réglages sonores du jeu et le volume du système s'appliquent toujours.",
  "How loud the headphones in the controller's jack play.": "Le volume du casque branché sur la manette.",

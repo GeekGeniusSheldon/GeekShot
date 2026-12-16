@@ -1053,6 +1053,28 @@ export default {
     assert.ok(!game.ui.window(TITLE)?.open, "its key again closes it");
   },
 
+  "at the Large Menu size the window fills the screen, its text a third larger; Small and Medium keep its size": async (game,
+    assert) => {
+    const menu = game.systemMod("interface");
+    game.toTitle();
+    const look = () => {
+      const w = game.ui.window(TITLE)!;
+      return { width: w.width, height: w.height, text: game.ui.layout("No save loaded").height };
+    };
+    await pressKey(game);
+    await untilText(game, "No save loaded");
+    const medium = look();
+    assert.equal(medium.width, 1520, `Medium: ${JSON.stringify(medium)}`);
+    menu.setSetting("menu_size", 2);
+    await game.frames(4);
+    const large = look();
+    assert.deepEqual([large.width, large.height], [1920, 1080], `Large, the window open: ${JSON.stringify(large)}`);
+    assert.ok(Math.abs(large.text / medium.text - 4 / 3) < 0.01, `a third larger: ${JSON.stringify([medium, large])}`);
+    menu.setSetting("menu_size", 0);
+    await game.frames(4);
+    assert.deepEqual(look(), medium, "Small: as at Medium");
+  },
+
   "in play, the window lists the story and the areas, and a chest opened shows done": async (game, assert) => {
     valley(game);
     await catalogueRead(game);

@@ -318,7 +318,7 @@
  "How fast the letters of dialogue and other messages appear.": "对话和其他消息中文字显示的速度。",
  "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "右摇杆转动镜头的速度，以游戏自身速度的百分比表示；也适用于镜头键，以及鼠标视角为“同摇杆”时的鼠标。游戏自身的镜头速度设置仍然有效。",
  "How large the text of dialogue, Navi and signs is drawn.": "对话、纳维和告示牌文字的显示大小。",
- "How large this menu, the FPS counter and the start-up screen are drawn.": "此菜单、FPS计数器和启动画面的显示尺寸。",
+ "How large this menu, the FPS counter and the start-up screen are drawn. At Large the Progress window also fills the screen, its text a third larger.": "此菜单、FPS计数器和启动画面的显示尺寸。选择“大”时，进度窗口还会占满整个屏幕，文字放大三分之一。",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "手柄扬声器的音量。更改时手柄会播放一声短促的提示音。",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "游戏的音量。游戏自身的声音设置和系统音量仍然有效。",
  "How loud the headphones in the controller's jack play.": "插在手柄上的耳机的音量。",

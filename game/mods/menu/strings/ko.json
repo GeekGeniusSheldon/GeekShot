@@ -319,7 +319,7 @@
  "How fast the letters of dialogue and other messages appear.": "대화와 다른 메시지의 글자가 나타나는 속도입니다.",
  "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "오른쪽 스틱으로 카메라가 도는 속도를 게임 자체 속도 대비 백분율로 정합니다. 카메라 키에도 적용되며, 마우스 카메라가 스틱처럼이면 마우스에도 적용됩니다. 게임 자체 카메라 속도 설정도 그대로 적용됩니다.",
  "How large the text of dialogue, Navi and signs is drawn.": "대화, 나비, 표지판의 글자를 그리는 크기입니다.",
- "How large this menu, the FPS counter and the start-up screen are drawn.": "이 메뉴, FPS 카운터, 시작 화면을 그리는 크기입니다.",
+ "How large this menu, the FPS counter and the start-up screen are drawn. At Large the Progress window also fills the screen, its text a third larger.": "이 메뉴, FPS 카운터, 시작 화면을 그리는 크기입니다. 큼에서는 진행 상황 창도 화면 전체를 채우고 글자가 3분의 1 커집니다.",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "컨트롤러 스피커의 음량입니다. 값을 바꾸면 짧은 확인음이 납니다.",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "게임의 음량입니다. 게임 자체의 사운드 설정과 시스템 음량도 적용됩니다.",
  "How loud the headphones in the controller's jack play.": "컨트롤러 단자에 꽂은 헤드폰의 음량.",

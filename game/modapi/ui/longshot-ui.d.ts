@@ -327,7 +327,7 @@ declare module "longshot/ui" {
    *  Compare and a Tabs keep them, and a List keeps Up and Down until its ends. */
   /** onOpen: at a slot filler's root, the slot it fills chosen again by its host (its `epoch` moved on: the Insert
    *  menu's Mods tab chosen again), to go back to its top. */
-  /** density: at a HUD root, everything in it at this scale, 0.5 to 1 (as a Window's density). inert: the controls in it
+  /** density: at a HUD root, everything in it at this scale, 0.5 to 1.5 (as a Window's density). inert: the controls in it
    *  are drawn, and take no focus and no pointer (a Section's shut rows). page: its name (128 bytes) as a page: the Scroll
    *  it is in keeps where it was scrolled on it, and it the control focused last in it (by its focusKey), while the game
    *  runs; another page in the same Scroll starts at its own place. */
@@ -466,9 +466,9 @@ declare module "longshot/ui" {
      *  which the game's covers when the player clicks the game (in full screen on one monitor it is gone from view
      *  until Alt+Tab). A change applies to the window out. */
     popOutOnTop?: boolean;
-    /** Everything in it at this scale, 0.5 to 1 (1 left out): its text, controls, paddings and its own width and
-     *  height, as the compact Insert menu's page is. No text goes under 11 px of the screen for it: it wraps, is cut or
-     *  scrolls instead. */
+    /** Everything in it at this scale, 0.5 to 1.5 (1 left out): its text, controls, paddings and its own width and
+     *  height, as the compact Insert menu's page is (smaller) or a window for a TV across the room (larger). No text
+     *  goes under 11 px of the screen for it: it wraps, is cut or scrolls instead. */
     density?: number;
     /** One of the mod's own actions (a keybind setting's id): its key or chord, pressed while the window has the
      *  focus, closes it (and does nothing else); Esc, B and the close box close it too. */

@@ -20,6 +20,7 @@ import type { Draw, UiNode } from "longshot/ui";
 import { Divider, HintBar, Tabs } from "longshot/ui/kit";
 import { t } from "longshot/i18n";
 import { action } from "longshot/input";
+import settings, { readChanged } from "longshot/settings";
 import { flags, flagsChanged, state as gameState } from "longshot/game";
 import { state as playerState } from "longshot/player";
 import { state as cameraState } from "longshot/camera";
@@ -287,8 +288,23 @@ function Counts({ done, feasible, total, style, words }: { done: number; feasibl
   );
 }
 
+/** The Interface mod's Menu size (0 Small, 1 Medium, 2 Large; mod.toml's "reads"), read only: Medium while that mod
+ *  does not run. At Large, for a TV across the room, the window fills the screen and everything in it is a third
+ *  larger, as the menu is (its unit 1.2 a 720th of the height there, Medium's 0.9). */
+const MENU_SIZE = "system/interface:menu_size";
+const LARGE_DENSITY = 1.2 / 0.9;
+const largeMenu = (): boolean => settings.get(MENU_SIZE as never) === 2;
+
 function Progress({ onClose }: { onClose: () => void }): UiNode {
   const [c, setC] = useState(catalogueNow());
+  const [large, setLarge] = useState(largeMenu);
+  useEffect(() => {
+    const sub = readChanged.on(({ mod, id }) => {
+      if (`${mod}:${id}` === MENU_SIZE)
+        setLarge(largeMenu());
+    });
+    return () => sub.off();
+  }, []);
   // (the read over: a failure leaves c null, as it was, so the window draws again on this, the error with it)
   const [, setSettled] = useState(false);
   useEffect(() => {
@@ -299,7 +315,8 @@ function Progress({ onClose }: { onClose: () => void }): UiNode {
   }, []);
   return (
     // (no title of its own: the title bar is the mod's name alone, "Progress")
-    <Window width={1520} height={880} popOut style={s.win} closeOn="progress_open" onClose={onClose}>
+    <Window width={1520} height={880} popOut={!large} fullscreen={large} density={large ? LARGE_DENSITY : 1} style={s.win}
+      closeOn="progress_open" onClose={onClose}>
       <Box style={s.page}>
         {c ? <Atlas c={c} />
           : <Box style={s.empty}>

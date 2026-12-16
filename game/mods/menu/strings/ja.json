@@ -318,7 +318,7 @@
  "How fast the letters of dialogue and other messages appear.": "会話などのメッセージの文字が表示される速さです。",
  "How fast the right stick turns the camera, in percent of the game's own speed; the camera keys too, and the mouse with Mouse camera As the stick. The game's own camera speed setting still applies.": "右スティックでカメラが回る速さを、ゲーム本来の速さに対する割合で決めます。カメラのキーにも、マウスカメラがスティック式のときはマウスにも適用されます。ゲーム内のカメラ速度の設定も適用されます。",
  "How large the text of dialogue, Navi and signs is drawn.": "会話、ナビィ、看板の文字を表示する大きさです。",
- "How large this menu, the FPS counter and the start-up screen are drawn.": "このメニュー、FPS表示、起動画面の表示サイズです。",
+ "How large this menu, the FPS counter and the start-up screen are drawn. At Large the Progress window also fills the screen, its text a third larger.": "このメニュー、FPS表示、起動画面の表示サイズです。大では進行状況ウィンドウも画面全体に表示され、文字が3分の1大きくなります。",
  "How loud the controller's speaker plays. A short tone plays on it when you change this.": "コントローラーのスピーカーの音量です。変更すると短い確認音が鳴ります。",
  "How loud the game plays. The game's own sound settings and the system's volume still apply.": "ゲームの音量です。ゲーム内の音声設定とシステムの音量も適用されます。",
  "How loud the headphones in the controller's jack play.": "コントローラーに挿したヘッドホンの音量。",

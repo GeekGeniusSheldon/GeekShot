@@ -571,11 +571,14 @@ What each part gives, and where it lives:
 
 ## Density
 
-A `Window`'s `density` (a HUD root `Box`'s too) is a scale of everything in it, 0.5 to 1: its text, its controls and
+A `Window`'s `density` (a HUD root `Box`'s too) is a scale of everything in it, 0.5 to 1.5: its text, its controls and
 their rows, its paddings, gaps, corners and its own width and height, as the compact Insert menu's page is. Nothing in the
-tree changes: every length in it is still its own virtual px, the engine lays it out and draws it smaller, and the focus,
+tree changes: every length in it is still its own virtual px, the engine lays it out and draws it at that scale, smaller
+or larger, and the focus,
 the hover and the highlight follow. A text is never drawn under 11 px of the screen for the density's sake (or under what
-it is at 1, when that is less): its box wraps it, cuts it or scrolls instead.
+it is at 1, when that is less): its box wraps it, cuts it or scrolls instead. Above 1 everything is larger, for a screen
+seen from afar: the Progress window is at 1.2 / 0.9 (a third larger) at the Large Menu size, as the menu is, and
+`fullscreen` with it, its layout's room the screen over that.
 
 ```tsx
 function Tracker({ small }: { small: boolean }) {
