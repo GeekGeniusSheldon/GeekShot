@@ -520,10 +520,13 @@ declare module "longshot/testing" {
      *  host/game/sites.toml; without a checkout, a test gives it here (before the first frame). */
     define(engine: string, def: { thread: "serial" | "worker"; shape: "event" | "filter" | "data"; at?: string;
       canReturn?: boolean; args?: string[] }): FakeSites;
-    /** The game reaches the site: a serial site's listeners run now, in the order they listened, each filter seeing the
-     *  arguments as the one before left them and the answer so far (`answer`: an earlier mod's, false when left out); the
-     *  changed arguments and the last answer given come back. A worker site's are told at the next frame. `off` when
-     *  nothing listens. */
+    /** The game reaches the site: the site's rules run now and may change its arguments, which come back when they
+     *  did (else null); its listeners, serial or worker, are told at the next frame (the fake game has no in-place
+     *  visit, so a filter neither answers nor changes the arguments of this hit; `options.answer` is not used yet).
+     *  `answer` is the rules' when one answered, else what the game's code would do (true at an `allow` site, its
+     *  branch left to the game's own test). `off` when the site is off (nothing listens and no rule is there) or the
+     *  build left it out: the hook is not in the game's code, so `answer` means nothing (the game's own test decides at
+     *  an `allow`). */
     reach(name: string, args?: { [arg: string]: number | bigint | boolean }, options?: { answer?: boolean }): {
       answer: boolean; args: { [arg: string]: number | bigint | boolean } | null; off?: true };
     /** What hooks.setValue set for a data rule site (0: off). */

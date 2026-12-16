@@ -13,11 +13,15 @@
 //!   without waiting). An event gets a frozen record of the named arguments; a filter a sealed draft, whose fields are
 //!   read back after it returns (a value of the wrong type is a fault, and nothing is written) and written back into
 //!   the registers, and whose answer (`true` or `false`) is the site's for the forms that ask one. Reached while a
-//!   script runs (a host call of a script's that reached the game's code), the visit is missed: counted, not told, and
-//!   the site answers 0;
+//!   script runs (a host call of a script's that reached the game's code), the visit is missed: counted and not told,
+//!   so no listener answers it or changes its arguments;
 //! - a **worker** site, or a serial one reached on any other thread: the visit is recorded (at most [`HOOKS_RING`] a
-//!   frame, the rest counted) and told to the site's listeners at the next frame's hooks point, frozen; the site
-//!   answers 0 and changes nothing;
+//!   frame, the rest counted) and told to the site's listeners at the next frame's hooks point, frozen, so no listener
+//!   answers that hit or changes it. A worker site never answers (the build refuses `branch`, `allow` and
+//!   `can_return` at a worker event site); a serial one reached elsewhere can be any form. Missed or recorded, the
+//!   slot's rules still run on the thread that reached it (game-sites' `hos_modsite_call`) and may answer at a serial
+//!   site; with no answer from them either, the site answers as the game's code would (0; 1 at an `allow`, its branch
+//!   left to its own test);
 //! - a **data rule** (`mul_f32`, `scale_f32`) has no listener: `setValue` stores the factor the slot's value holds,
 //!   which the game's C reads on any thread; the mod's stop sets it back to 0 (off).
 //!
@@ -2031,8 +2035,13 @@ mod tests {
         }
     }
 
+    /// The tests whose mod's call runs into a site: one at a time in one process (the slots' handler, their listened
+    /// flags and the acquire phase's thread are the process's).
+    static CALLS_INTO_A_SITE: Mutex<()> = Mutex::new(());
+
     #[test]
     fn a_serial_site_a_call_reaches_is_missed_and_changes_nothing() {
+        let _one = CALLS_INTO_A_SITE.lock().unwrap_or_else(PoisonError::into_inner);
         let main = MainThread::for_tests();
         let (mut s, id) = started(&main, "\"hooks.unsafe\", \"hooks.call\"", "");
         let in_place = Arc::new(RuntimeInUse(AtomicU32::new(0)));
@@ -2073,6 +2082,54 @@ mod tests {
         assert_eq!(*answered.lock().unwrap(), Some((0, 7)), "the site answers 0, its argument as it was");
         assert_eq!(in_place.0.load(Ordering::Relaxed), 1);
         assert_eq!(s.hooks.borrow().shared.missed.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn an_allow_site_a_call_reaches_is_missed_and_leaves_the_games_test() {
+        let _one = CALLS_INTO_A_SITE.lock().unwrap_or_else(PoisonError::into_inner);
+        let main = MainThread::for_tests();
+        let (mut s, id) = started(&main, "\"hooks.unsafe\", \"hooks.call\"", "");
+        let in_place = Arc::new(RuntimeInUse(AtomicU32::new(0)));
+        s.set_hosts(crate::services::host::Hosts { in_place: Some(in_place.clone()), ..Default::default() });
+        let (rows, bad) =
+            read_list("# mod_sites.txt 2: test\na/x\th\tgate\t9\tserial\tfilter\tallow\t0\t-\tw0:u32:n\t-\t\n")
+                .unwrap();
+        assert_eq!(bad, 0);
+        {
+            let mut h = s.hooks.borrow_mut();
+            h.install(rows);
+            h.functions.push(calls::parse_function_line("a/x\th\tpoke\tcall\tf_80020000\t-\t-\t").unwrap());
+        }
+        let mut host = Host(Arc::default());
+        let mut cx = CallCx::on_main(&main, &id, &mut host);
+        HooksApi::listen(&s, &mut cx, "gate", CallbackId(1)).unwrap();
+        host_sys::fake::map(0x7100_0000, 0x2000);
+        host_sys::fake::set_own_sp(Some(0x7100_2000));
+        // (the function the mod calls runs into the `allow` site it listens to)
+        let answered = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&answered);
+        host_sys::fake::add_regs_function(0x8002_0000, move |_, _| {
+            let mut c = host_sys::Ctx::zeroed();
+            c.x[0] = 7;
+            let answer = modsite::fake_call(&mut c, 9);
+            *seen.lock().unwrap() = Some((answer, c.x[0]));
+            host_sys::call::Returned::default()
+        });
+        let added = phase::add(Phase::Acquire, 0, Arc::new(|_: &MainThread, _| {}));
+        phase::run(Phase::Acquire, 1);
+        phase::remove(added);
+        let promise = crate::call::CallHost::promise(&mut host);
+        HooksApi::call(&s, &mut CallCx::on_main(&main, &id, &mut host), "poke", &Json::parse("{}").unwrap(), promise)
+            .unwrap();
+        s.memory_step(&main);
+        assert_eq!(
+            *answered.lock().unwrap(),
+            Some((1, 7)),
+            "no listener told: 1, the branch left to the game's own test, its argument as it was"
+        );
+        assert_eq!(in_place.0.load(Ordering::Relaxed), 1, "the visit reached the in-place path");
+        assert_eq!(s.hooks.borrow().shared.missed.load(Ordering::Relaxed), 1);
+        modsite::set_unanswered(9, 0);
     }
 
     #[test]

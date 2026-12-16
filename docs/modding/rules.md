@@ -382,10 +382,12 @@ by   = 7
 
 The rule runs in the game's code on whatever thread reaches the site, at once: on a worker site, where a listener hears
 the hit only at the next frame, a rule changes the value before the game reads it. It runs after your site's listeners
-(they hear the game's values), and has the last word. A worker site's rules change registers and fields, never the
-site's answer; `answer` is for a serial site that can return. A rule at a site the build left out ("Waits for a build",
-"Not available for your game version") stops your mod's start with why, as does one at a data rule or a `[[function]]`.
-A name your `sites.toml` has is your site's, as for `hooks.listen`, even when one of the game's sites has it too.
+(they hear the game's values), and has the last word on the site's arguments. A worker site's rules change registers and
+fields, never the site's answer; `answer` is for a serial site whose form reads one (`branch`, `allow`, or one that can
+return), and is the site's only when none of its listeners answered. A rule at a site the build left out ("Waits for a
+build", "Not available for your game version") stops your mod's start with why, as does one at a data rule or a
+`[[function]]`. A name your `sites.toml` has is your site's, as for `hooks.listen`, even when one of the game's sites
+has it too.
 
 ## Not yet
 

@@ -578,7 +578,7 @@ capture = { name = "line", text = { at = "text", max = 64, utf16 = true } }
 | `when` | an AND of up to four comparisons (`eq`, `ne`, `lt`, `le`, `gt`, `ge`) of places with operands; a place that cannot be read (a null pointer on the way) is false |
 | `keep` | f32 fields scaled from the game's own value, given back when no rule keeps them (when the table's last program goes, once no hit runs it); one engine table a field of a site (`program::KeepTable`), so several mods' factors multiply |
 | `capture` | up to four places and a bounded string (UTF-8, or UTF-16 converted; at most 64 bytes, never a cut character) into the capture's buffer: `kind` `last` (the default), `count` or `ring`; the script reads it with `captures(name)` |
-| `answer` | the site's answer, over the rest of the chain's: a serial site whose form reads one only |
+| `answer` | the site's answer, over the rest of the chain's but under a listener's that answered (at one of the game's sites the listeners are outside the rules' link; at a mod's slot they run first): a serial site whose form reads one only |
 
 A **place** is an argument, by its name or its register (`"time"`, `"s0"`), or a field: a pointer argument plus an
 offset, read at a type (`"anim+0x08:u32"`), through one pointer more in brackets at most (`"[anim+0x28]+0x38:f32"`):
@@ -606,14 +606,16 @@ and `answer` only where the site is serial and its form reads an answer (a worke
 and fields, never its answer). A slot's program is not a chain link: it is published per slot (`modsite::set_program`,
 an `Arc<Program>`'s pointer swapped whole, read under the slot's own `SiteReaders` and retired as a chain is) and run in
 `hos_modsite_call` on the thread that reached the slot, after the listeners: as at the game's sites, a listener hears
-the game's values (a serial filter's write-back first), the rules have the last word, and the answer is a listener's
-when one gave it, else the rules', else 0 (with no listener, an `allow` slot's 1: its branch left to its own test,
-while a rule's `answer = 0` still vetoes it). A slot is on while it has a listener or a program, and its call takes the
-hooks service's handler only while it has a listener, so a slot with rules alone records no visits. A hit now reads
-two flags after its stats start (its listener's, acquire, and its program's, relaxed); with a program, the reader
-count around `Program::apply` too. `Longshot.exe mod check` checks
-such rules against the mod's own `sites.toml` before any build. The inline value templates (`scale_f32`, the damage rules: a load and a
-branch built into the slot) are unchanged: still the fastest form for the hottest sites.
+the game's values (a serial filter's write-back first), the rules have the last word on the arguments, and the
+answer is a listener's when one gave it, else the rules', else what leaves the game's code as it was: 0, or 1 at an
+`allow` slot, its branch left to its own test (`UNANSWERED`), however many listeners heard it without answering. A
+listener's `false` vetoes it; a rule's `answer = 0` does when no listener answered (the rules run after the listeners'
+write-back, and their answer is the slot's only then). A slot is on while it has a listener or a program, and its call
+takes the hooks service's handler only while it has a listener, so a slot with rules alone records no visits. A hit now
+reads two flags after its stats start (its listener's, acquire, and its program's, relaxed); with a program, the reader
+count around `Program::apply` too. `Longshot.exe mod check` checks such rules against the mod's own `sites.toml` before
+any build. The inline value templates (`scale_f32`, the damage rules: a load and a branch built into the slot) are
+unchanged: still the fastest form for the hottest sites.
 
 ## The site runtime
 

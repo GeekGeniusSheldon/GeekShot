@@ -214,14 +214,21 @@ type's range), the rest as numbers and booleans.
   the rest are counted and dropped).
 - A **filter** (serial only) gets a sealed draft: change its fields and they are written back into the registers when it
   returns (a value of the wrong type is a fault, and nothing is written). Its answer, `true` or `false`, is the site's
-  for the forms that ask one: `can_return` returns from the function, `branch` takes the branch, `allow` lets it be taken.
+  for the forms that ask one: `can_return` returns from the function, `branch` takes the branch (`false` leaves it to
+  the game's own test), `allow` lets it be taken.
 - A serial site reached while a script is running (a host call of yours that reached the game's code) is not told to
-  its listeners, which change nothing there. Its rules still run, and may change its arguments; the site's answer is
-  theirs when one answers, else 0 (an `allow` site with no listener: 1, its branch left to the game's own test).
+  its listeners, which change nothing there; one reached on another of the game's threads is told to them at the next
+  frame, as a worker site is, and they don't answer that hit. Its rules still run, and may change its arguments; the
+  site's answer is theirs when one answers, else what leaves the game's code as it was (at `branch` and `allow` the
+  game's own test decides, and `can_return` does not return).
 - Several listeners a site (at most 8), called in the order they listened; `off()` stops one. A filter's listener gets
   the answer so far as its second argument (`false` when none has answered yet), and returns `true` or `false`, or
-  nothing to pass that answer on: the last answer given is the site's. A **data rule** has no listener:
-  `hooks.setValue(site, factor)` sets what the game applies from then on (0 is off), and your mod's stop sets it back to 0.
+  nothing to pass that answer on: the last answer given is the site's, over any rule's. When neither a listener
+  (events only, filters that return nothing) nor a rule answers, the site leaves the game's code as it was: at
+  `branch` and `allow` the game's own test decides, and `can_return` does not return. At `allow`, `false` stops the
+  branch, so a filter that means to leave it alone returns nothing, not the `false` it was handed. A **data rule**
+  has no listener: `hooks.setValue(site, factor)` sets what the game applies from then on (0 is off), and your mod's
+  stop sets it back to 0.
 - **Rules** (`rules.toml`, or `hooks.setRules`) may name your site by its name here: they run in the game's code on the
   thread that reached it, at once, after its listeners, so a worker site's value can be changed before the game reads
   it ([rules at hook sites](rules.md#rules-at-hook-sites-rulestoml)). A worker site's rules never answer.
@@ -390,7 +397,8 @@ game.memory.map(0x84000000, 256, { kind: "data" });      // a part of memory: co
 game.memory.poke(0x84000000, [1, 2, 3]);                // what the game writes; peek(address, n) what is there
 game.romfs.add("UI/a.txt", "hello");                     // a file the game is served (a .zs one's decoded bytes);
                                                           // romfs.remove(path) takes it away
-game.sites.reach("letterStep", { anim: 0x85001000 });    // the game reaches your site: { answer, args } of a serial one
+game.sites.reach("letterStep", { anim: 0x85001000 });    // the game reaches your site: its rules run now and
+                                                          // give { answer, args }; its listeners hear it next frame
 game.sites.notBuilt("letterStep", "not found");          // the build did not take it (before the first frame)
 game.sites.define("items.pouchAdd", { thread: "worker", shape: "event", args: ["w3:i32:count"] });   // a game's site by
                                                           // name, where the fake game has no Longshot checkout to read

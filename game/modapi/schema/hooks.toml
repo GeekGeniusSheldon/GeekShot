@@ -37,7 +37,7 @@ the mods' come in load order, one chain: each filter sees the arguments as the o
 answer so far, and returns its own (true or false) or nothing to pass that one on."""
 params = [
   { name = "site", type = "string", doc = "The site's name, as the mod's `sites.toml` gives it." },
-  { name = "fn", type = "callback", ts = "(args: Record<string, number | bigint | boolean>, answer: boolean) => boolean | void", doc = "The listener: the arguments, and the answer so far (false when none has answered yet)." },
+  { name = "fn", type = "callback", ts = "(args: Record<string, number | bigint | boolean>, answer: boolean) => boolean | void", doc = "The listener: the arguments, and the answer so far (false when none has answered yet). Return nothing to pass it on; a listener's answer is the site's, over the site's rules'. When neither a listener nor a rule answers, the site leaves the game's code as it was (at a branch or allow site, the game's own test decides)." },
 ]
 returns = { type = "subscription", doc = "Stops listening." }
 throws = ["UnknownNameError", "LimitError"]

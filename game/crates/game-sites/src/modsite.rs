@@ -18,8 +18,9 @@
 //!
 //! A slot may also have a [`Program`]: the rules (`rules.toml`) of the mods whose sites it is, run in the call on the
 //! thread that reached it, after the listeners (as at the engine's sites, where the rules are inside every listener):
-//! a listener hears the game's values, and the rules have the last word. The slot's answer is a listener's when one
-//! gave it, else the rules', else 0. A slot is on while it has a listener or a program.
+//! a listener hears the game's values, and the rules have the last word on them. The slot's answer is a listener's
+//! when one gave it, else the rules', else what leaves the game's code as it was (0; 1 at an `allow`, its branch left
+//! to its own test). A slot is on while it has a listener or a program.
 
 #![allow(non_upper_case_globals)]
 
@@ -195,7 +196,8 @@ pub struct Visit {
 pub struct Answer {
     /// The site's answer.
     pub answer: i32,
-    /// A listener gave the answer (over the slot's rules'); else the rules' is used when one answered.
+    /// A listener gave the answer (over the slot's rules'); else the rules' is used when one answered, else the
+    /// slot's answer that leaves the game's code as it was ([`set_unanswered`]).
     pub given: bool,
     /// Write the visit's values back.
     pub write_back: bool,
@@ -213,8 +215,8 @@ static LISTENED: [AtomicU8; SLOTS] = [const { AtomicU8::new(0) }; SLOTS];
 static PROGRAMS: [AtomicPtr<Program>; SLOTS] = [const { AtomicPtr::new(core::ptr::null_mut()) }; SLOTS];
 /// Each slot's readers of its program, so a program replaced is let go only once no call still runs it.
 static READERS: [SiteReaders; SLOTS] = [const { SiteReaders::new() }; SLOTS];
-/// Each slot's answer when its rules run and none answers, and no listener is there to: what leaves the game's code
-/// as it was (1 at an `allow`, which takes its branch only on its own test and a non-zero answer; 0 elsewhere).
+/// Each slot's answer when nothing answers, neither a listener nor a rule: what leaves the game's code as it was (1
+/// at an `allow`, which takes its branch only on its own test and a non-zero answer; 0 elsewhere).
 static UNANSWERED: [AtomicI32; SLOTS] = [const { AtomicI32::new(0) }; SLOTS];
 
 /// Defines a slot's arguments, before it is turned on (main thread).
@@ -243,13 +245,14 @@ pub fn define(slot: u32, args: &[Arg]) -> Result<(), DefineError> {
     Ok(())
 }
 
-/// The handler of every slot (`None`: none, every slot answers 0).
+/// The handler of every slot (`None`: none, every slot answering as the game's code would, as [`set_unanswered`]
+/// sets it).
 pub fn set_handler(h: Option<ModsiteHandler>) {
     *HANDLER.write().unwrap_or_else(std::sync::PoisonError::into_inner) = h;
 }
 
-/// The answer that leaves the game's code as it was at `slot`, given when its rules answer nothing and it has no
-/// listener: 1 for an `allow` site, else 0 (main thread, with [`define`]).
+/// The answer that leaves the game's code as it was at `slot`, given when neither a listener nor a rule answers: 1
+/// for an `allow` site, else 0 (main thread, with [`define`]).
 pub fn set_unanswered(slot: u32, answer: i32) {
     if let Some(u) = UNANSWERED.get(slot as usize) {
         u.store(answer, Ordering::Release);
@@ -366,10 +369,10 @@ pub unsafe extern "C" fn hos_modsite_call(c: *mut Ctx, slot: u32) -> c_int {
     match ruled {
         _ if heard.given => heard.answer,
         Some(a) => a,
-        // (rules alone, none answering: the game's code as it was, an `allow`'s branch to its own test; an explicit
-        // answer of 0 is a rule's veto)
-        None if !listened => UNANSWERED[s].load(Ordering::Acquire),
-        None => heard.answer,
+        // (none answered: no listener did, an event, a filter passing on, a visit missed or recorded, and no rule did:
+        // the game's code as it was, an `allow`'s branch to its own test; a listener's `false`, or with none given a
+        // rule's 0, is a veto)
+        None => UNANSWERED[s].load(Ordering::Acquire),
     }
 }
 
@@ -540,6 +543,36 @@ mod tests {
         enable(211, false);
         set_handler(None);
         assert_eq!(called.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn an_allow_slots_listeners_that_answer_nothing_leave_its_branch_to_its_own_test() {
+        let _turn = crate::turn();
+        define(213, &[Arg { reg: b'w', n: 1, ty: ArgType::U32 }]).unwrap();
+        set_unanswered(213, 1);
+        enable(213, true);
+        let mut raw = Ctx::zeroed();
+        // SAFETY: a context of ours (each call below).
+        let call = |raw: &mut Ctx| unsafe { hos_modsite_call(raw, 213) };
+        set_handler(Some(Arc::new(|_v: &mut Visit, _g: &mut GuestCtx<'_>| Answer::default())));
+        assert_eq!(
+            call(&mut raw),
+            1,
+            "a listener that gives no answer (an event, a filter passing on, a missed visit)"
+        );
+        set_handler(None);
+        assert_eq!(call(&mut raw), 1, "no handler to tell");
+        set_handler(Some(Arc::new(|_v: &mut Visit, _g: &mut GuestCtx<'_>| Answer {
+            answer: 0,
+            given: true,
+            write_back: false,
+        })));
+        assert_eq!(call(&mut raw), 0, "a listener's `false` is a veto");
+        set_handler(Some(Arc::new(|_v: &mut Visit, _g: &mut GuestCtx<'_>| Answer::default())));
+        set_unanswered(213, 0);
+        assert_eq!(call(&mut raw), 0, "elsewhere (`branch`, `can_return`), nothing answered is 0 as before");
+        enable(213, false);
+        set_handler(None);
     }
 
     #[test]

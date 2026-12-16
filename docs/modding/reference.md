@@ -4236,7 +4236,7 @@ Listens to one of the mod's sites: one of the game's sites named in `sites.toml`
 | Since | 0.1 |
 | Feature | `hooks.listen` |
 | `site` | `string`: The site's name, as the mod's `sites.toml` gives it. |
-| `fn` | [`callback`](#callbacks): The listener: the arguments, and the answer so far (false when none has answered yet). |
+| `fn` | [`callback`](#callbacks): The listener: the arguments, and the answer so far (false when none has answered yet). Return nothing to pass it on; a listener's answer is the site's, over the site's rules'. When neither a listener nor a rule answers, the site leaves the game's code as it was (at a branch or allow site, the game's own test decides). |
 | Returns | [`Subscription`](#subscription): Stops listening. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `LimitError` |
 

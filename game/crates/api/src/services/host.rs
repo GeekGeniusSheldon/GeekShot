@@ -771,7 +771,9 @@ impl StageReader for ReaderStage {
 pub trait InPlace: Send + Sync {
     /// Row `row`'s visit (a slot's first row: its whole chain) told now: the site's answer, `visit` holding the values
     /// to write back and the answer passed on. `None`: missed (inside the phase's run, inside another visit, or the
-    /// runtime in use further up this thread: a script's host call reached the game's code), not told, answering 0.
+    /// runtime in use further up this thread: a script's host call reached the game's code), not told: the caller
+    /// decides the site's answer (at a slot: its rules', else what leaves the game's code as it was; at one of the
+    /// game's sites: the rest of its chain's).
     fn visit(&self, row: usize, visit: &mut super::hooks::HookVisit) -> Option<game_sites::modsite::Answer>;
 }
 
