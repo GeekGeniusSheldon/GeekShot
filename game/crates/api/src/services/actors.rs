@@ -1044,7 +1044,7 @@ impl Services {
         let mut i = 0;
         while i < s.spawned.len() {
             let x = &mut s.spawned[i];
-            if x.owner.as_ref().is_some_and(|o| !running.contains(o)) && !x.removing {
+            if x.owner.as_ref().is_some_and(|o| !owner_runs(o, &running)) && !x.removing {
                 game_core::spawn::remove(x.slot);
                 x.removing = true;
                 x.promise = None;
@@ -1102,6 +1102,16 @@ impl Services {
             }
         }
     }
+}
+
+/// Whether the owner id names a mod that is running now: a mod's tests call as `tests:<id>`, and the mod they belong
+/// to is the one the name is of (the same reading the gfx service makes of a caller for its owner check). Without this a
+/// test's `actors.spawn` reads as a gone mod's: the request is removed and the Promise dropped unresolved, so it never
+/// settles in the test.
+fn owner_runs(owner: &ModId, running: &[ModId]) -> bool {
+    let s = owner.as_str();
+    let id = s.strip_prefix("tests:").unwrap_or(s);
+    running.iter().any(|r| r.as_str() == id)
 }
 
 fn query_name(q: game_core::queries::Query) -> &'static str {
@@ -1873,5 +1883,17 @@ mod tests {
         assert!(!query_matches(&a, &q), "3 m away, within 2");
         q.near.as_mut().unwrap().within = Some(3.0);
         assert!(query_matches(&a, &q));
+    }
+    /// A test's `actors.spawn` is its mod's own: the owner id it is filed under is `tests:<id>` and the mod that has to be
+    /// running is the one the name is of.
+    #[test]
+    fn a_tests_spawn_is_filed_under_its_mod() {
+        let running = [ModId::new("probe/layout"), ModId::new("local/b")];
+        assert!(owner_runs(&ModId::new("tests:probe/layout"), &running), "its mod runs");
+        assert!(owner_runs(&ModId::new("probe/layout"), &running), "a plain id");
+        assert!(
+            !owner_runs(&ModId::new("tests:probe/gone"), &running),
+            "a mod that is not running is not saved by the prefix"
+        );
     }
 }
