@@ -21,7 +21,8 @@ fn fixture(name: &str) -> (Scratch, FakeBuilder) {
                "defaultText": "3 (normal)", "place": {"tab": "gameplay", "order": 5}, "presetExempt": true},
               {"id": "zoom", "type": "toggle", "label": "Zoom", "store": "options"},
               {"id": "lap", "type": "toggle", "label": "Lap", "scope": "save"},
-              {"id": "mode", "type": "choice", "label": "Mode", "options": ["Calm", "Wild"]}]}"#,
+              {"id": "mode", "type": "choice", "label": "Mode", "options": ["Calm", "Wild"]},
+              {"id": "dash", "type": "toggle", "label": "Dash", "store": "run"}]}"#,
         ),
     );
     s.write(
@@ -280,6 +281,16 @@ fn settings_are_shown_and_changed_as_the_mods_tab_does() {
     assert_eq!((r["settings"][3]["value"].as_u64(), r["settings"][3]["text"].as_str()), (Some(1), Some("Wild")));
     let (e, _) = b.run(&["settings", "me/good", "--user", &user, "--set", "mode=Wild"]);
     assert!(e.is_err(), "an option's label is not its value");
+
+    // (--reset with no key: every setting it changes back, a save's and a run's left to the game, not a refusal)
+    let r = result(&b, &["settings", "me/good", "--user", &user, "--reset"]);
+    assert_eq!(r["settings"][1]["value"], false, "{r}");
+    assert_eq!(r["settings"][3]["value"], 0, "{r}");
+    let changed = r["changed"].as_array().unwrap();
+    assert!(
+        changed.contains(&json!("zoom")) && !changed.contains(&json!("lap")) && !changed.contains(&json!("dash")),
+        "{r}"
+    );
 }
 
 #[test]

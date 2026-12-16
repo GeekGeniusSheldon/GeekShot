@@ -192,7 +192,8 @@ fn confirmation(asked: &Asked, code_hash: Option<&str>, unsafe_had: &[String], t
              game's sandbox. Accept only if you trust where it comes from.",
         );
     }
-    if !to_grant.is_empty() {
+    // (granted on Accept: safe permissions too, which this is not said of)
+    if to_grant.iter().any(|p| is_unsafe(p)) {
         body.push_str(" It needs permissions of the unsafe tier, which reach past what a mod is normally allowed.");
     }
     body.push_str(" The game asked for this; the answer is yours, in Longshot's own window.");

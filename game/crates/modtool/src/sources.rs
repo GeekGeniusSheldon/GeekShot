@@ -8,8 +8,8 @@
 //! - **an HTTPS URL to a `longshot-repo.json`** (a static site): a repo, its signature at the same URL + `.sig`;
 //! - **an HTTPS URL to an `.lsmod`**: a single mod with one release, a new release when the URL's content changes.
 //!
-//! A single git mod's releases are its tags: a tag named as a version (`v1.2.0`, `1.2.0`) is that version, any other
-//! tag the version its `mod.toml` has at that commit (the newest [`TAGS_MAX`] tags). With "follow the branch" the
+//! A single git mod's releases are its tags, each the version its `mod.toml` has at that commit (the newest
+//! [`TAGS_MAX`] tags); a tag named as a version (`v1.2.0`, `1.2.0`) is one only when its `mod.toml` says that version. With "follow the branch" the
 //! default branch's newest commit is offered too, as a pre-release. A single mod's releases carry the content hash
 //! of their files, computed here, so what is installed later is checked against what was listed; it has no
 //! signature ("not from a repo").
@@ -371,7 +371,7 @@ impl Fetcher<'_> {
             let known = before
                 .and_then(|b| b.commits.get(commit))
                 .filter(|r| r.git.as_ref().is_some_and(|g| g == &pin(commit)));
-            let mut release = match known {
+            let release = match known {
                 Some(r) => r.clone(),
                 None if *commit == head => Release { git: Some(pin(commit)), ..head_mod.release(head_mod.size) },
                 None => {
@@ -386,10 +386,13 @@ impl Fetcher<'_> {
                     Release { git: Some(pin(&got)), ..m.release(m.size) }
                 }
             };
-            commits.insert(commit.clone(), release.clone());
-            if let Some(v) = tag_version(tag) {
-                release.version = v.to_string();
+            // (a tag named as another version than its mod.toml's is no release: its install, which checks the
+            // mod.toml, would always be refused)
+            if tag_version(tag).is_some_and(|v| v.to_string() != release.version) {
+                continue;
             }
+            // (kept by commit only for a tag that is a release)
+            commits.insert(commit.clone(), release.clone());
             if !releases.iter().any(|r| r.version == release.version) {
                 releases.push(release);
             }
@@ -879,22 +882,27 @@ impl Place {
         let read = |dir: PathBuf| -> Option<Listing> {
             std::fs::read(dir.join(LISTING)).ok().and_then(|b| serde_json::from_slice(&b).ok())
         };
-        if let Some(l) = read(self.dir_of(s)) {
-            return l;
-        }
-        // (a default repo that moved, its listing not carried to its new folder yet (a drive without hard links): the
-        // one last verified at a former URL, until its new address answers)
-        if s.path.is_none()
-            && let Some(d) = defaults().into_iter().find(|d| d.url == s.url)
-        {
-            for former in d.former {
-                let at = Source { url: (*former).to_owned(), ..s.clone() };
-                if let Some(l) = read(self.dir_of(&at)) {
-                    return l;
+        let mut l = read(self.dir_of(s))
+            .or_else(|| {
+                // (a default repo that moved, its listing not carried to its new folder yet (a drive without hard links):
+                // the one last verified at a former URL, until its new address answers)
+                if s.path.is_some() {
+                    return None;
                 }
-            }
+                let d = defaults().into_iter().find(|d| d.url == s.url)?;
+                d.former.iter().find_map(|former| read(self.dir_of(&Source { url: (*former).to_owned(), ..s.clone() })))
+            })
+            .unwrap_or_default();
+        // (a single git mod's listing fetched before a tag named as another version than its mod.toml was left out:
+        // such a release, whose commit's mod.toml says another version, left out here too)
+        let Listing { mods, commits, .. } = &mut l;
+        for m in mods {
+            m.releases.retain(|r| {
+                r.prerelease
+                    || r.git.as_ref().and_then(|g| commits.get(&g.commit)).is_none_or(|c| c.version == r.version)
+            });
         }
-        Listing::default()
+        l
     }
 
     /// Whether the source has a listing of its own (one fetched by this builder's format).

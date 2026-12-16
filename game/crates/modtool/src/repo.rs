@@ -301,7 +301,16 @@ fn check_mod(m: &RepoMod) -> Result<(), String> {
 
 /// A release's own rules (an index's, and the ones a single mod's source makes).
 pub fn check_release(r: &Release) -> Result<(), String> {
-    if !version_ok(&r.version) {
+    // (a followed commit's release is listed as `1.2.0-<commit>` when a tag has `1.2.0` already)
+    let base = match r.version.split_once('-') {
+        Some((v, c))
+            if r.git.is_some() && r.prerelease && !c.is_empty() && c.bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            v
+        }
+        _ => r.version.as_str(),
+    };
+    if !version_ok(base) {
         return Err("not a version (1.2.0)".into());
     }
     if !hash_ok(&r.sha256) {
