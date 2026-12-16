@@ -3241,6 +3241,24 @@ export default {
     assert.equal(last(), "audio", "opened again on Audio: told");
   },
 
+  "the Mods tab tells the renderer no settings page is shown, so the mic test stops": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "audio", label: "Audio", opens: "" },
+      { page: "audio", kind: "button", key: "test_microphone", label: "Test microphone", opens: "" },
+    ]);
+    const last = () => (game.menu.pagesTold as string[]).at(-1);
+    await showTabOf(game, "audio");
+    assert.equal(last(), "audio", "Audio shown: told");
+    const before = (game.menu.pagesTold as string[]).length;
+    await showTabOf(game, "mods");
+    assert.equal(last(), "", "the Mods tab: no page told, the renderer's Audio work stops");
+    await game.frames(4);
+    assert.equal((game.menu.pagesTold as string[]).length, before + 1, "told once");
+    await showTabOf(game, "audio");
+    assert.equal(last(), "audio", "back to Audio: told again");
+  },
+
   "no row is read while the menu is closed": async (game: Game, assert: Assert) => {
     game.menu.declare([{ page: "", kind: "tab", key: "display", label: "Display", opens: "" },
       { page: "display", kind: "toggle", key: "vsync", label: "VSync", opens: "" }]).open(false);

@@ -78,7 +78,7 @@ function menuNow(): MenuState {
 }
 
 /** The key whose read last told the game the page shown (`rows` tells it by its first key); null: none since the menu
- *  opened or the generation moved on. */
+ *  opened, the generation moved on or `showing([])` said no page is shown. */
 let told: string | null = null;
 /** The first key of the page shown, as `showing` last said (null: none). */
 let shown: string | null = null;
@@ -211,12 +211,17 @@ function lineRow(key: string): Row {
 }
 
 /** The page shown is the one whose rows `keys` are: the game is told by a read of its first row (`rows` tells the
- *  renderer the page, which runs the microphone test while it is Audio), unless the last read told it already. */
+ *  renderer the page, which runs the microphone test while it is Audio), unless the last read told it already. No
+ *  keys: no settings page is shown (the Mods tab), told by a read of no row. */
 export function showing(keys: readonly string[]) {
   const first = keys[0];
   shown = first ?? null;
-  if (first !== undefined && first !== told)
+  if (first === undefined) {
+    host.rows([]);   // (the game says it once: a page told before is no longer shown)
+    told = null;
+  } else if (first !== told) {
     read([first]);
+  }
 }
 
 /** The page shown while it is read: `decls`' last asked with `shown`. */

@@ -5291,7 +5291,7 @@ The declarations of `keys` and of the rows whose place is on one of `pages`, in 
 rows(keys: value) -> value
 ```
 
-The rows of `keys` as they are now, in the same order: each its value, whether it is shown, fixed on this PC, its value's text, its hint and why it is locked (`""` for none), or null for a key the renderer has no row of. The rows read are watched until the generation moves on: `rowsChanged` carries each one whose state changed.
+The rows of `keys` as they are now, in the same order: each its value, whether it is shown, fixed on this PC, its value's text, its hint and why it is locked (`""` for none), or null for a key the renderer has no row of. The rows read are watched until the generation moves on: `rowsChanged` carries each one whose state changed. A read also tells the renderer which settings page is shown, by the first placed row with a page, if any; an empty `keys` says no settings page is shown, which clears the page told before (the renderer stops the work bound to it, such as the microphone test). A later read of rows can tell a page again.
 
 | | |
 |---|---|

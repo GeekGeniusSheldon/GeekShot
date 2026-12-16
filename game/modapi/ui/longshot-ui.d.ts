@@ -903,7 +903,8 @@ declare module "longshot/settings-host/store" {
   /** Pages to have laid out by `lay` before they are wanted: one a frame while the menu is closed, again after each new
    *  generation (their rows read as they are shown). */
   export function warm(list: readonly string[], lay?: Lay, keysOf?: KeysOf): void;
-  /** The page shown is the one whose rows are `keys`: the renderer told by a read of its first row, unless told already. */
+  /** The page shown is the one whose rows are `keys`: the renderer told by a read of its first row, unless told already;
+   *  no keys: no settings page is shown (told by a read of no row). */
   export function showing(keys: readonly string[]): void;
   /** The status the game last gave. */
   export function currentStatus(): SettingsHostStatus;
