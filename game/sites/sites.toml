@@ -5186,3 +5186,27 @@ builds.b2881798 = { fn = "f_80b75960" }
 name = "map.floorTab" # A floor tab of the pause map chosen or not (tab, chosen, animated)
 builds.e0f3ccfa = { fn = "f_80b49190" }
 builds.b2881798 = { fn = "f_80b74500" }
+[[location]]
+name = "sound.musicVtable" # The music manager's class (game::Bgm: its first slot starts a song)
+builds.e0f3ccfa = { data = 0x84bf67c8 }
+builds.b2881798 = { data = 0x84bd7950 }
+[[location]]
+name = "sound.songNoteVtable" # The song playbacks' note module's class (its third slot writes the note flag)
+builds.e0f3ccfa = { data = 0x84bf6df0 }
+builds.b2881798 = { data = 0x84bd7f78 }
+[[location]]
+name = "sound.eventCueVtable" # The one-frame cues' module's class (its third slot starts the cues queued for a frame)
+builds.e0f3ccfa = { data = 0x84bf6cb0 }
+builds.b2881798 = { data = 0x84bd7e38 }
+[[location]]
+name = "sound.engineSlot" # The slot of the sound system's engine pointer (the effects' system has its own slot)
+builds.e0f3ccfa = { data = 0x84ea4120 }
+builds.b2881798 = { data = 0x84e84160 }
+[[location]]
+name = "light.boxVtable" # A box light's class: what the pool's reuse check answers
+builds.e0f3ccfa = { data = 0x84baa5f8 }
+builds.b2881798 = { data = 0x84b8b600 }
+[[location]]
+name = "map.bancMgrVtable" # The map preload manager's class: what the preload fix's layout check answers
+builds.e0f3ccfa = { data = 0x84bc1a28 }
+builds.b2881798 = { data = 0x84ba2a30 }

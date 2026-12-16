@@ -191,14 +191,14 @@ fn slot(mgr: u64, k: i32) -> u64 {
     mgr + layout::SLOTS + layout::SLOT_SIZE * k as u64
 }
 
-/// Whether `mgr` is the manager as this file knows it (`game_ocb_layout`): its vtable, each path pointing at the
+/// Whether `mgr` is the manager as this file knows it (`game_ocb_layout`): its class, each path pointing at the
 /// manager's own buffer of 0x100 bytes, a state the game has, in-use flags of 0 or 1. `false`: the game's own choice.
-/// The vtable is the run's build's (`layout::vtable_for`), and none on a build that is not one of the two.
+/// The class is the loaded build's (`layout::vtable`), and no class on a build the tables do not cover.
 pub fn layout_ok(ld: &impl Load, mgr: u64) -> bool {
-    layout_ok_for(ld, mgr, layout::vtable_for(&host_sys::info::build_id()))
+    layout_ok_for(ld, mgr, layout::vtable())
 }
 
-/// [`layout_ok`] for a manager whose first word is `vtable` (0: a build whose layout this is not).
+/// [`layout_ok`] for a manager whose first word is `vtable` (0: no class to take).
 fn layout_ok_for(ld: &impl Load, mgr: u64, vtable: u64) -> bool {
     if vtable == 0 || mgr == 0 || mgr & 7 != 0 || ld.load(mgr, 8) != vtable {
         return false;
@@ -364,7 +364,7 @@ fn no_preload() -> bool {
 /// Whether this build is one the manager's layout comes from (read once, said once when it is not).
 fn build_ok() -> bool {
     static OK: OnceLock<bool> = OnceLock::new();
-    *OK.get_or_init(|| layout::vtable_for(&host_sys::info::build_id()) != 0)
+    *OK.get_or_init(|| layout::vtable() != 0)
 }
 
 /// The state: [`Hold`] (7 words), its [`MovieTime`] (3), the updates seen with a hold, and the hold last said in the
@@ -474,6 +474,8 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
 
+    use crate::locations::{self, Location};
+
     /// A manager in a test's memory: bytes by address, little-endian.
     #[derive(Default)]
     struct Mem(HashMap<u64, u8>);
@@ -498,14 +500,19 @@ mod tests {
     }
 
     const MGR: u64 = 0x9000_0000;
+    /// The manager's class as this test's build names it, and as a second test build names it (a game build names its
+    /// own in the tables).
+    const MGR_CLASS: u64 = 0x8f00_0400;
+    const MGR_CLASS_B: u64 = 0x8f00_0500;
 
-    /// A manager as the game builds it, with units `maps` in use (their layout paths), the one pending `pending`.
-    /// Its vtable is build e0f3ccfa's, so the fake host is put on that build too (a test that wants the other build
-    /// sets it after this).
+    /// A manager as the game builds it, with units `maps` in use (their layout paths), the one pending `pending`. Its
+    /// class is the one the test's table names for that build, so the fake host is put on that build too (a test that
+    /// wants another class says so after this).
     fn manager(maps: &[&str], pending: &str) -> Mem {
         host_sys::fake::set_build("test", layout::BUILD);
+        locations::fake::set(Location::map_bancMgrVtable, MGR_CLASS);
         let mut m = Mem::default();
-        m.put(MGR, layout::VTABLE, 8);
+        m.put(MGR, MGR_CLASS, 8);
         m.put(MGR + layout::CURRENT, MGR + layout::CURRENT_BUF, 8);
         m.put(MGR + layout::CURRENT_CAP, layout::PATH_MAX, 4);
         m.put(MGR + layout::PENDING, MGR + layout::PENDING_BUF, 8);
@@ -533,20 +540,20 @@ mod tests {
         assert!(!layout_ok(&m, MGR), "a state the game has not");
     }
 
-    /// Build b2881798's manager is the same manager with another vtable: its own vtable is the one that passes there,
-    /// and 1.1.1's does not pass on 1.1.3.
+    /// The manager's class comes from the tables, so it is the loaded build's: the manager's layout is the same on
+    /// every build the table covers and only the class says whether the object in front of the fix is this manager. A
+    /// build the tables name no class for leaves the fix off.
     #[test]
-    fn the_vtable_is_the_builds_and_the_layout_is_the_same() {
-        assert_eq!(layout::vtable_for(layout::BUILD), layout::VTABLE);
-        assert_eq!(layout::vtable_for(layout::BUILD_B2881798), layout::VTABLE_B2881798);
-        assert_eq!(layout::vtable_for("00000000"), 0, "a build the layout is not of");
+    fn the_class_is_the_builds_and_the_layout_is_the_same() {
         let mut m = manager(&["Field", "Lake"], "Field");
-        m.put(MGR, layout::VTABLE_B2881798, 8);
-        host_sys::fake::set_build("test", layout::BUILD_B2881798);
-        assert!(layout_ok(&m, MGR), "the same layout, the other build's vtable");
-        host_sys::fake::set_build("test", layout::BUILD);
-        assert!(!layout_ok(&m, MGR), "1.1.1's layout does not take 1.1.3's vtable");
-        assert!(layout_ok_for(&m, MGR, layout::VTABLE_B2881798));
+        m.put(MGR, MGR_CLASS_B, 8);
+        assert!(!layout_ok(&m, MGR), "a class this run's table does not name");
+        locations::fake::set(Location::map_bancMgrVtable, MGR_CLASS_B);
+        assert!(layout_ok(&m, MGR), "the same layout, the other build's class");
+        locations::fake::set(Location::map_bancMgrVtable, 0);
+        assert_eq!(layout::vtable(), 0, "a build the tables name no class for");
+        assert!(!layout_ok(&m, MGR), "and the fix off");
+        assert!(layout_ok_for(&m, MGR, MGR_CLASS_B), "for a class said to it, the layout is the same");
     }
 
     #[test]

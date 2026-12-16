@@ -15,7 +15,7 @@ use crate::layout::fixes::box_light as layout;
 /// The light's parameters put back to the constructor's, when `box_` is a box light. `false` when it is not one or
 /// cannot be written.
 pub fn reset(box_: u64) -> bool {
-    if box_ == 0 || layout::VTABLE_FIELD.read(box_) != Some(layout::VTABLE) {
+    if box_ == 0 || layout::VTABLE_FIELD.read(box_) != Some(layout::vtable()) {
         return false;
     }
     let mut ok = true;
@@ -48,13 +48,19 @@ mod tests {
     use super::*;
     use host_sys::fake;
 
+    use crate::locations::{self, Location};
+
     const BOX: u64 = 0x8000_1000;
+    /// This test's box light's class: its build names it in the table, as a game build names its own.
+    const BOX_CLASS: u64 = 0x8f00_0200;
 
     #[test]
     fn a_reused_box_light_starts_neutral_and_keeps_the_rest() {
         fake::reset();
+        locations::fake::reset();
+        locations::fake::set(Location::light_boxVtable, BOX_CLASS);
         fake::map(BOX, 0x400);
-        fake::write_u64(BOX, layout::VTABLE);
+        fake::write_u64(BOX, BOX_CLASS);
         for off in (8..0x280).step_by(4) {
             fake::write_u32(BOX + off, 0x4120_0000); // 10.0: the last owner's
         }
@@ -75,8 +81,10 @@ mod tests {
     #[test]
     fn another_object_is_left_alone() {
         fake::reset();
+        locations::fake::reset();
+        locations::fake::set(Location::light_boxVtable, BOX_CLASS);
         fake::map(BOX, 0x400);
-        fake::write_u64(BOX, layout::VTABLE + 8);
+        fake::write_u64(BOX, BOX_CLASS + 8);
         fake::write_u32(BOX + 580, 7);
         assert!(!reset(BOX));
         assert!(!reset(0));

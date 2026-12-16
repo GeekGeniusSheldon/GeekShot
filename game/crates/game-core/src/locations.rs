@@ -154,6 +154,18 @@ locations! {
     travel_linkReleased = "travel.linkReleased",
     /// The slot of the game data's blackboard (the title skip reads the caption manager from saves.manager).
     title_blackboardHolder = "title.blackboardHolder",
+    /// The music manager's class.
+    sound_musicVtable = "sound.musicVtable",
+    /// The song playbacks' note module's class.
+    sound_songNoteVtable = "sound.songNoteVtable",
+    /// The one-frame cues' module's class (the sound gate never holds this module).
+    sound_eventCueVtable = "sound.eventCueVtable",
+    /// The slot of the sound system's engine pointer.
+    sound_engineSlot = "sound.engineSlot",
+    /// A box light's class.
+    light_boxVtable = "light.boxVtable",
+    /// The map preload manager's class.
+    map_bancMgrVtable = "map.bancMgrVtable",
     /// A physics body's velocity set.
     actors_bodySetVelocity = "actors.bodySetVelocity",
     /// A physics body's transform set.

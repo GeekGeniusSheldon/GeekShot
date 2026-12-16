@@ -158,16 +158,25 @@ pub mod high_fps {
 
     /// A sound module's vtable: its first word.
     pub const MODULE_VTABLE: Field<u64> = Field::new(0);
-    /// The music manager's vtable (game::Bgm: its vt+0x28 is f_83373400).
-    pub const MUSIC_VTABLE: u64 = 0x84bf_67c8;
-    /// The song playbacks' note module's (its vt+0x30 is f_806aa3b0, which writes the note flag).
-    pub const SONG_NOTE_VTABLE: u64 = 0x84bf_6df0;
-    /// The one-frame cues' module (its vt+0x30 is f_80ac6780, which starts the cues the game queues for a frame: the
-    /// Lens of Truth's on and off, the day's and night's start).
-    pub const EVENT_CUE_VTABLE: u64 = 0x84bf_6cb0;
+    /// The music manager's class (game::Bgm: its vt+0x28 is f_83373400; 0: this build names none, and no module is
+    /// taken for it).
+    pub fn music_vtable() -> u64 {
+        crate::locations::Location::sound_musicVtable.addr()
+    }
+    /// The song playbacks' note module's class (its vt+0x30 is f_806aa3b0, which writes the note flag).
+    pub fn song_note_vtable() -> u64 {
+        crate::locations::Location::sound_songNoteVtable.addr()
+    }
+    /// The one-frame cues' module's class (its vt+0x30 is f_80ac6780, which starts the cues the game queues for a
+    /// frame: the Lens of Truth's on and off, the day's and night's start).
+    pub fn event_cue_vtable() -> u64 {
+        crate::locations::Location::sound_eventCueVtable.addr()
+    }
     /// The sound system's engine's slot: the object f_80435860 calls after the update, the one the sound system's
-    /// getter (f_80894fe0) returns; the effects' system has its own (0x84ea40d8).
-    pub const SOUND_ENGINE_SLOT: u64 = 0x84ea_4120;
+    /// getter (f_80894fe0) returns; the effects' system has its own slot. 0 (no entry) is refused by the memory layer.
+    pub fn sound_engine_slot() -> u64 {
+        crate::locations::Location::sound_engineSlot.addr()
+    }
     /// The sound system's call count (f_8012f9c0 adds 1 at its end).
     pub const SOUND_COUNT: Field<u32> = Field::new(0x998);
     /// The music manager's change flags byte (x26 + 0x898; [[0x84c9dda0]]+0x4898 as the battle manager writes it).
@@ -280,8 +289,10 @@ pub mod box_light {
     pub const BOX_REG: usize = 20;
     /// Its vtable's field ...
     pub const VTABLE_FIELD: Field<u64> = Field::new(0);
-    /// ... a box light's vtable.
-    pub const VTABLE: u64 = 0x84ba_a5f8;
+    /// ... a box light's class (0: this build names none, so the pool leaves every object alone).
+    pub fn vtable() -> u64 {
+        crate::locations::Location::light_boxVtable.addr()
+    }
     /// Its parameters (rotation, half extents, the two blend vectors, the dimming), 32-bit words from here ...
     pub const PARAMS_FROM: u64 = 580;
     /// ... to here (not included).
@@ -302,24 +313,15 @@ pub mod sound_queue {
 /// The preload manager, OptimizeChangeBancMgr ([`crate::fixes::ocb_hold`]), as f_80d32c00 builds it and f_832b9880,
 /// f_832ba540 and f_832ba400 read it.
 pub mod ocb {
-    /// The manager's vtable: the build and the class.
-    pub const VTABLE: u64 = 0x84bc_1a28;
-    /// The manager's vtable in build b2881798 (its constructor's `str` to the manager's first word).
-    pub const VTABLE_B2881798: u64 = 0x84ba_2a30;
-    /// The build after [BUILD], whose manager layout is the same but for the vtable.
+    /// The build after [BUILD], whose manager layout is the same but for the class.
     pub const BUILD_B2881798: &str = "b28817987aebb30dd74f48b5868d084771b9fcfa";
 
-    /// The manager's vtable on `build` (its id, or its first eight hex digits), or 0 on a build whose layout this is
-    /// not.
+    /// The manager's class as the loaded build names it (0: no build of this table names one, so the fix is off).
+    /// The manager's layout is the same on both builds the table covers, which is why the class alone says whether the
+    /// manager in front of us is this one.
     #[must_use]
-    pub fn vtable_for(build: &str) -> u64 {
-        if build.starts_with("e0f3ccfa") {
-            VTABLE
-        } else if build.starts_with("b2881798") {
-            VTABLE_B2881798
-        } else {
-            0
-        }
+    pub fn vtable() -> u64 {
+        crate::locations::Location::map_bancMgrVtable.addr()
     }
     /// A direct request is in (bit 0 of this byte).
     pub const DIRECT: u64 = 0x28;
