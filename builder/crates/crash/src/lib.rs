@@ -176,7 +176,7 @@ fn recover(paths: &Paths, run: &Run, verdict: Verdict, cause: Cause, failed: boo
     if failed
         && matches!(verdict, Verdict::Crash | Verdict::Unclean)
         && !run.oom
-        && matches!(cause, Cause::Unknown | Cause::GpuDriver | Cause::Ended)
+        && matches!(cause, Cause::Unknown | Cause::GpuDriver | Cause::GpuMemory | Cause::Ended)
         && log.found()
         && !log.facts.map
         && !log.facts.framegen_for_run

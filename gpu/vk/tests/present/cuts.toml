@@ -431,3 +431,40 @@ parts = [{block = "void image_barrier("}, {block = "void blit_crop_to_rect("}]
 [present_vk_present]
 source = "gpu/vk/vk_replay.cpp"
 between = ["    const PresentAspect aspect{", "    if (src && framelog_on())"]
+
+# (present_copy_refused: present_image's slot fence wait, and everything after the queue's lock: the refused copy's report)
+[copy_wait]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    const VkResult copy_ready", "    framelog_collect(log_slot);"]
+
+[copy_after]
+source = "gpu/vk/vk_replay.cpp"
+between = ["    reflex_submit_ends();", "}\n\n// (longshot) Acquire ahead: on by default"]
+
+[[copy_after.mutant]]
+name = "a refused copy presented anyway (main before this check)"
+replace = [["    if (res != VK_SUCCESS) {\n        logf(\"vk: the window's copy", "    if (false) {\n        logf(\"vk: the window's copy"]]
+
+[[copy_after.mutant]]
+name = "only a refusal for want of memory ends the game"
+replace = [["    if (res != VK_SUCCESS) {\n        logf(\"vk: the window's copy", "    if (submit_retry::refused_for_memory((int)res)) {\n        logf(\"vk: the window's copy"]]
+
+[[copy_after.mutant]]
+name = "only a refusal for want of device memory ends the game"
+replace = [["    if (res != VK_SUCCESS) {\n        logf(\"vk: the window's copy", "    if (res == VK_ERROR_OUT_OF_DEVICE_MEMORY) {\n        logf(\"vk: the window's copy"]]
+
+[[copy_after.mutant]]
+name = "a refused copy handed to frame generation's present ahead"
+replace = [["    if (res != VK_SUCCESS) {\n        logf(\"vk: the window's copy", "    if (res != VK_SUCCESS && !present_defer_into) {\n        logf(\"vk: the window's copy"]]
+
+[[copy_after.mutant]]
+name = "a refused copy logged but the game not ended"
+replace = [["        replay_fatal(why);\n    }\n    if (present_defer_into)", "    }\n    if (present_defer_into)"]]
+
+[[copy_after.mutant]]
+name = "a refusal for another reason reported as out of host memory"
+replace = [["res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :", "res != VK_SUCCESS ? \", out of host memory\" :"]]
+
+[[copy_after.mutant]]
+name = "a refusal for want of graphics memory reported as out of host memory"
+replace = [["res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :", "res == VK_ERROR_OUT_OF_DEVICE_MEMORY || res == VK_ERROR_OUT_OF_HOST_MEMORY ? \", out of host memory\" :"]]

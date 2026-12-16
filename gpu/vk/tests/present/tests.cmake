@@ -25,6 +25,9 @@ ls_test(present_probe_retirement SOURCES present_probe_retirement.cpp NO_DOCTEST
 # (left-1: the acquire's held image (#1376, #1482, #2727) and acquire ahead (#1458, #3464), both _WIN32 sides in one program)
 ls_test(present_image_free SOURCES present_image_free.cpp CUTS free_acquire free_submit free_helpers
         FLAGS -O1 -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN)
+ls_test(present_copy_refused SOURCES present_copy_refused.cpp CUTS copy_wait free_acquire free_submit copy_after free_helpers
+        INCLUDES "${REPO}/gpu/vk"
+        FLAGS -O1 -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN)
 ls_test(present_held_image SOURCES present_held_image.cpp CUTS held_acquire free_submit held_helpers
         FLAGS -O1 -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function -Wno-missing-field-initializers WARN)
 ls_test(present_acquire_ahead SOURCES present_acquire_ahead.cpp NO_DOCTEST

@@ -144,7 +144,7 @@ void note_timeline_sent(uint64_t v) {
 bool submit_retry_on() {
     static const bool on = [] {
         const bool v = env_on_or("RX_VK_SUBMIT_RETRY", 1);   // (longshot_env.h: unset is on)
-        if (!v) logf("vk: a submit refused for want of memory is dropped, as before (RX_VK_SUBMIT_RETRY=0)");
+        if (!v) logf("vk: a submit refused for want of memory is not tried again (RX_VK_SUBMIT_RETRY=0)");
         return v;
     }();
     return on;
@@ -407,7 +407,7 @@ VkResult submit_or_retry(const VkSubmitInfo2& si_in, VkFence fence) {
     if (tries > 1) {
         static std::atomic<int> told{0};
         if (told.fetch_add(1, std::memory_order_relaxed) < 16)
-            logf("vk: the refused submit %s on try %d", res == VK_SUCCESS ? "was taken" : "was refused again, dropped", tries);
+            logf("vk: the refused submit %s on try %d", res == VK_SUCCESS ? "was taken" : "was refused again", tries);
     }
     // (longshot) Qualcomm's Adreno driver on Windows answers every submit after Windows has reset a hung GPU (a TDR) with
     // VK_ERROR_INITIALIZATION_FAILED, a result vkQueueSubmit2 may not give, never VK_ERROR_DEVICE_LOST: device_lost() did not
@@ -9115,6 +9115,23 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     si.pNext = reflex_submit_id(nullptr, reflex_present_frame);
     res = submit_or_retry(si, f.done);
     if (res == VK_ERROR_DEVICE_LOST) device_lost();
+    // (longshot) The copy is never dropped. A copy refused on submit_or_retry's every try (for want of memory, three tries
+    // after the GPU's work was done, or one with RX_VK_SUBMIT_RETRY=0) was dropped before and the image presented anyway,
+    // its present waiting for swap_rendered, which nothing signals; this slot's next present then waited for f.done without
+    // end: the game froze three presents later with no report (the hang watch reads the timeline, which owes nothing).
+    // Dropping it is not safe either: its command buffer holds more than the copy (the overlays' uploads, the first layouts
+    // of the output images made for it, the pop-outs' reads), all counted as made once recorded. And nothing here could
+    // free memory to try again with (the queue's lock is held; what the next present frees is out of reach): the game
+    // ends with a report
+    if (res != VK_SUCCESS) {
+        logf("vk: the window's copy was refused (VkResult %d)", (int)res);
+        char why[200];
+        std::snprintf(why, sizeof why, "the graphics driver refused to copy a frame into the window (VkResult %d%s): the game "
+                      "cannot show a frame any more", (int)res,
+                      res == VK_ERROR_OUT_OF_HOST_MEMORY ? ", out of host memory" :
+                      res == VK_ERROR_OUT_OF_DEVICE_MEMORY ? ", out of graphics memory" : "");
+        replay_fatal(why);
+    }
     if (present_defer_into) {   // (present ahead: the copy is queued; present_commit shows it at its time)
         present_defer_into->used = true;
         present_defer_into->index = index;

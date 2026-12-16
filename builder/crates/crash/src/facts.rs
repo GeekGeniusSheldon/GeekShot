@@ -70,6 +70,8 @@ pub struct LogFacts {
     pub reserve: bool,
     /// Out of memory.
     pub memory: bool,
+    /// The graphics driver refused for want of graphics memory (not the PC's RAM or page file).
+    pub gpu_memory: bool,
     /// The start warned of low memory.
     pub low_memory: bool,
     /// The device was lost.
@@ -254,6 +256,14 @@ impl LogFacts {
             || after("] mem: commit of ").is_some_and(|a| a.contains(" failed (error "))
         {
             self.memory = true;
+        }
+        // (vk_replay.cpp: a present's copy refused for want of host or graphics memory ends the game with this fatal)
+        if has("] vk: FATAL: ") && has(", out of host memory)") {
+            self.memory = true;
+        }
+        // (graphics memory is the card's: more RAM or a page file does not give it back)
+        if has("] vk: FATAL: ") && has(", out of graphics memory)") {
+            self.gpu_memory = true;
         }
         if has("] boot: LOW MEMORY") {
             self.low_memory = true;
@@ -546,6 +556,8 @@ pub enum Cause {
     Memory,
     /// The graphics driver.
     GpuDriver,
+    /// The graphics card's own memory.
+    GpuMemory,
     /// Ended from outside.
     Ended,
     /// Vulkan found no GPU.
@@ -578,6 +590,9 @@ pub fn cause(v: Verdict, r: &Record, f: &LogFacts, exit: Exit) -> Cause {
     }
     if f.reserve || f.memory || r.oom || r.code == 0xC000_0017 || exit.code == Some(0xC000_0017) {
         return Cause::Memory;
+    }
+    if f.gpu_memory {
+        return Cause::GpuMemory;
     }
     if r.reason == "device lost"
         || r.reason == "Vulkan fatal"
@@ -636,6 +651,10 @@ impl Cause {
             Cause::Memory => {
                 "Your PC ran out of memory. Close other programs and try again; Longshot needs 16 GB of RAM, and on Windows a \
                  page file Windows manages."
+            }
+            Cause::GpuMemory => {
+                "The graphics card ran out of its own memory. Close other programs that use the graphics card, lower the \
+                 resolution or the graphics settings, and try again."
             }
             Cause::GpuDriver => {
                 "The graphics driver failed. Update your graphics driver, and turn off overlays and tools hooked into the game."

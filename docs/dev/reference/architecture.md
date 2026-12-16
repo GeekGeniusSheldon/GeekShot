@@ -450,6 +450,9 @@ driver allows while VRAM as a whole stood at 1.9 of 7.8 GB, and the driver refus
   finished, and the next present frees the idle staging arenas and the image reaper's queue (`gpu/vk/submit_retry.h`,
   `vk_replay.cpp`'s `submit_or_retry`; `RX_VK_SUBMIT_RETRY=0`: dropped, as before). Nothing is destroyed under the
   queue's lock. `RX_VK_TEST_SUBMIT_REFUSE=<n>` refuses the first try of every n-th submit, so any card plays the path.
+  The window's copy of a present is never dropped: its command buffer also holds the overlays' uploads, output images'
+  first layouts and pop-out reads. Refused on every try (or once with `RX_VK_SUBMIT_RETRY=0`), the game ends with a
+  report (`present_image_with_trial`).
 
 ## The memory check
 
