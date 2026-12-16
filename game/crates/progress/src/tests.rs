@@ -1324,7 +1324,11 @@ fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_b
         assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done in a new save");
         assert!(l.done(&Save::read(&save(&[(hash(item.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: {item} owned");
     }
-    for id in SOURCE.lines().filter(|l| l.contains("@") && l.contains(":Obj_TBox_A_04")).map(|l| l.split('\t').next().unwrap()) {
+    for id in SOURCE
+        .lines()
+        .filter(|l| l.contains("@") && l.contains(":Obj_TBox_A_04"))
+        .map(|l| l.split('\t').next().unwrap())
+    {
         for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé")] {
             let detail = text(lang, &format!("{id}.detail")).unwrap();
             assert!(detail.contains(word), "{lang}: {id} says it counts {word}: {detail}");

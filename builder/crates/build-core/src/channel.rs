@@ -73,7 +73,13 @@ pub fn message_socketpair(sv: &mut [libc::c_int; 2]) -> libc::c_int {
         for &fd in sv.iter() {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             for opt in [libc::SO_SNDBUF, libc::SO_RCVBUF] {
-                libc::setsockopt(fd, libc::SOL_SOCKET, opt, (&raw const size).cast(), std::mem::size_of_val(&size) as _);
+                libc::setsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    opt,
+                    (&raw const size).cast(),
+                    std::mem::size_of_val(&size) as _,
+                );
                 let (mut got, mut len): (libc::c_int, libc::socklen_t) = (0, std::mem::size_of::<libc::c_int>() as _);
                 if libc::getsockopt(fd, libc::SOL_SOCKET, opt, (&raw mut got).cast(), &raw mut len) != 0 || got < need {
                     fits = false;
@@ -109,7 +115,13 @@ pub fn channel_socketpair(sv: &mut [libc::c_int; 2]) -> libc::c_int {
         let on: libc::c_int = 1;
         for &fd in sv.iter() {
             libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-            libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, (&raw const on).cast(), std::mem::size_of_val(&on) as _);
+            libc::setsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_NOSIGPIPE,
+                (&raw const on).cast(),
+                std::mem::size_of_val(&on) as _,
+            );
         }
         0
     }
@@ -463,7 +475,7 @@ pub fn recv_with_fd(sock: std::os::fd::BorrowedFd<'_>, buf: &mut [u8]) -> std::i
         // SAFETY: as above.
         #[cfg(not(target_os = "macos"))]
         let n = unsafe { libc::recvmsg(sock.as_raw_fd(), &raw mut m, libc::MSG_CMSG_CLOEXEC) };
-        #[cfg(target_os = "macos")]   // (no MSG_CMSG_CLOEXEC: close-on-exec set on each fd received, below)
+        #[cfg(target_os = "macos")] // (no MSG_CMSG_CLOEXEC: close-on-exec set on each fd received, below)
         let n = unsafe { libc::recvmsg(sock.as_raw_fd(), &raw mut m, 0) };
         if n >= 0 {
             break n as usize;
@@ -646,7 +658,7 @@ mod tests {
 
     /// What descriptor `fd` of this process is: its device and inode (a socket's own), so another descriptor with the
     /// same number is not taken for it.
-    #[allow(unsafe_code, clippy::unnecessary_cast)]   // (st_dev and st_ino differ in width by system)
+    #[allow(unsafe_code, clippy::unnecessary_cast)] // (st_dev and st_ino differ in width by system)
     fn ident(fd: std::os::fd::BorrowedFd<'_>) -> (u64, u64) {
         // SAFETY: a zeroed stat is valid for fstat to fill; `fd` is open.
         let (r, st) = unsafe {

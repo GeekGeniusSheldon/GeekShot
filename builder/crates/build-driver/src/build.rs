@@ -767,7 +767,11 @@ pub fn build(o: &BuildOptions, p: &Places, st: &Stages, r: &Reporter) -> Result<
             let noted = rel == build_core::game_layout::ROMFS_NOTE;
             // (a macOS driver, loader or manifest an earlier build installed and this one did not make)
             let runtime = cfg!(target_os = "macos") && !windows && MACOS_BESIDE.contains(&rel);
-            made || noted || library || runtime || crate::sdk::is_tools(rel) || rel.starts_with(&format!("{SYSTEM_MODS}/"))
+            made || noted
+                || library
+                || runtime
+                || crate::sdk::is_tools(rel)
+                || rel.starts_with(&format!("{SYSTEM_MODS}/"))
         })
         .map(|rel| p.out.join(rel))
         .filter(|dst| !files.iter().any(|f| &f.1 == dst))

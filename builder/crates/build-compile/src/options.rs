@@ -254,8 +254,9 @@ impl Settings {
             cargo: path(get("LONGSHOT_CARGO")),
             rust_store_mb: get("LONGSHOT_RUST_STORE_MB").and_then(|v| v.trim().parse().ok()),
             // (a folder: the target's library in it, the name the game folder takes it by: build-compile lib.rs)
-            sdl2: path(get("LONGSHOT_SDL2"))
-                .map(|p| if p.is_dir() { p.join(if macos { "libSDL2-2.0.0.dylib" } else { "libSDL2-2.0.so.0" }) } else { p }),
+            sdl2: path(get("LONGSHOT_SDL2")).map(|p| {
+                if p.is_dir() { p.join(if macos { "libSDL2-2.0.0.dylib" } else { "libSDL2-2.0.so.0" }) } else { p }
+            }),
             sdl_dir: path(get("LONGSHOT_SDL_DIR")),
             sdl3: path(get("LONGSHOT_SDL3")),
             moltenvk: path(get("LONGSHOT_MOLTENVK")),

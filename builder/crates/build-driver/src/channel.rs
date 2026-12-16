@@ -989,22 +989,20 @@ fn net_channel(shared: &Arc<Shared>, id: u64) -> Result<(), OpError> {
     };
     #[cfg_attr(windows, allow(unused_mut))]
     let mut reader = ours;
-    let spawned = std::thread::Builder::new()
-        .name("net-channel".into())
-        .spawn(move || {
-            #[cfg(unix)]
-            let read = |b: &mut [u8]| std::io::Read::read(&mut reader, b);
-            #[cfg(windows)]
-            let read = |b: &mut [u8]| reader.read(b);
-            crate::net::serve(cfg, read, put);
-            #[cfg(unix)]
-            {
-                let mut fd = net_fd.lock().unwrap_or_else(|p| p.into_inner());
-                *fd = -1;
-                drop(reader);
-            }
-            serving.store(false, Ordering::SeqCst);
-        });
+    let spawned = std::thread::Builder::new().name("net-channel".into()).spawn(move || {
+        #[cfg(unix)]
+        let read = |b: &mut [u8]| std::io::Read::read(&mut reader, b);
+        #[cfg(windows)]
+        let read = |b: &mut [u8]| reader.read(b);
+        crate::net::serve(cfg, read, put);
+        #[cfg(unix)]
+        {
+            let mut fd = net_fd.lock().unwrap_or_else(|p| p.into_inner());
+            *fd = -1;
+            drop(reader);
+        }
+        serving.store(false, Ordering::SeqCst);
+    });
     #[cfg(unix)]
     {
         if spawned.is_err() {

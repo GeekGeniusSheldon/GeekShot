@@ -1088,7 +1088,13 @@ fn links(
     let log = |t: &str| r.log(t);
     let objs = |m: Module| p.units.iter().filter(|u| u.module == m).map(|u| u.object.clone()).collect::<Vec<_>>();
     // (lld's own threads: the link runs alone, after the compile, with the build's workers)
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else if tc.windows { format!("/threads:{jobs}") } else { String::new() }]);
+    let threads = tc.linker(&[if linux {
+        format!("--threads={jobs}")
+    } else if tc.windows {
+        format!("/threads:{jobs}")
+    } else {
+        String::new()
+    }]);
     let host_libs: Vec<String> = if linux {
         ["-lpthread", "-ldl", "-lm"].map(String::from).to_vec()
     } else if tc.macos {
@@ -1147,9 +1153,18 @@ fn links(
             cmd.extend(tc.native_link.iter().cloned());
             cmd.extend(["-o".into(), exe.display().to_string()]);
             cmd.extend(tc.linker(&[
-                "-map".into(), format!("{}.map", exe.display()),
-                "-dead_strip".into(), "-undefined".into(), "error".into(), "-headerpad_max_install_names".into(),
-                "-exported_symbol".into(), "_hos_posix_*".into(), "-exported_symbol".into(), "_hos_sdl_audio_*".into(), "-rpath".into(), "@executable_path".into(),
+                "-map".into(),
+                format!("{}.map", exe.display()),
+                "-dead_strip".into(),
+                "-undefined".into(),
+                "error".into(),
+                "-headerpad_max_install_names".into(),
+                "-exported_symbol".into(),
+                "_hos_posix_*".into(),
+                "-exported_symbol".into(),
+                "_hos_sdl_audio_*".into(),
+                "-rpath".into(),
+                "@executable_path".into(),
             ]));
             cmd.push(format!("@{}", rsp.display()));
             cmd.extend(rust_link.iter().cloned());
@@ -1464,8 +1479,20 @@ fn link_renderer(
     if vk_objs.is_empty() {
         return Ok(Ok(None));
     }
-    let threads = tc.linker(&[if linux { format!("--threads={jobs}") } else if tc.windows { format!("/threads:{jobs}") } else { String::new() }]);
-    let vdll = l.out.join(if tc.macos { "longshot_vk.dylib" } else if linux { "longshot_vk.so" } else { "longshot_vk.dll" });
+    let threads = tc.linker(&[if linux {
+        format!("--threads={jobs}")
+    } else if tc.windows {
+        format!("/threads:{jobs}")
+    } else {
+        String::new()
+    }]);
+    let vdll = l.out.join(if tc.macos {
+        "longshot_vk.dylib"
+    } else if linux {
+        "longshot_vk.so"
+    } else {
+        "longshot_vk.dll"
+    });
     let vrsp = l.out.join("vk_objs.rsp");
     link::response_file(&vrsp, &vk_objs)?;
     let mut cmd: Vec<String>;
@@ -1477,15 +1504,29 @@ fn link_renderer(
         cmd.extend(tc.native_link.iter().cloned());
         cmd.extend(["-dynamiclib".into(), "-o".into(), vdll.display().to_string()]);
         cmd.extend(tc.linker(&[
-            "-map".into(), format!("{}.map", vdll.display()),
-            "-dead_strip".into(), "-undefined".into(), "error".into(), "-headerpad_max_install_names".into(),
-            "-install_name".into(), "@rpath/longshot_vk.dylib".into(), "-rpath".into(), "@loader_path".into(),
+            "-map".into(),
+            format!("{}.map", vdll.display()),
+            "-dead_strip".into(),
+            "-undefined".into(),
+            "error".into(),
+            "-headerpad_max_install_names".into(),
+            "-install_name".into(),
+            "@rpath/longshot_vk.dylib".into(),
+            "-rpath".into(),
+            "@loader_path".into(),
             // (host/posix/win32_posix.c's weak references, which the renderer's own copy leaves unresolved where the host
             // has none: Mach-O resolves a weak one at load only when told it may be absent here)
-            "-U".into(), "_game_builder_message_box".into(), "-U".into(), "_hos_log_close".into(),
+            "-U".into(),
+            "_game_builder_message_box".into(),
+            "-U".into(),
+            "_hos_log_close".into(),
             // (waveOut's SDL audio, win32_posix.c: the executable's, which exports it; the renderer plays no sound)
-            "-U".into(), "_hos_sdl_audio_open".into(), "-U".into(), "_hos_sdl_audio_close".into(),
-            "-U".into(), "_hos_sdl_audio_alive".into(),
+            "-U".into(),
+            "_hos_sdl_audio_open".into(),
+            "-U".into(),
+            "_hos_sdl_audio_close".into(),
+            "-U".into(),
+            "_hos_sdl_audio_alive".into(),
         ]));
         cmd.push(format!("@{}", vrsp.display()));
         // (the system's libc++, the same one the host links: one C++ runtime in the process)

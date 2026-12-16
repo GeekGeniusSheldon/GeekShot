@@ -468,7 +468,11 @@ fn cpu_flags(cc: &Path, target: &[String], s: &Settings, build: Build, log: &dyn
             Some((c, t, feats)) => {
                 let name = native_name(&c, &t, &feats);
                 log(&format!("the game is built for this Mac's CPU ({name})"));
-                vec!["-mcpu=native".to_string(), "-ffp-contract=off".to_string(), format!("-DLONGSHOT_NATIVE_CPU={name}")]
+                vec![
+                    "-mcpu=native".to_string(),
+                    "-ffp-contract=off".to_string(),
+                    format!("-DLONGSHOT_NATIVE_CPU={name}"),
+                ]
             }
             None => {
                 log("clang does not say what -mcpu=native is on this Mac: the game is built for apple-m1");

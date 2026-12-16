@@ -442,7 +442,13 @@ pub fn plan(i: &Inputs) -> Result<Plan> {
                     "no headers for {} (missing {}). Set LONGSHOT_HEADERS to tools.lock's headers, or LONGSHOT_VULKAN_HEADERS / \
                      LONGSHOT_SPIRV_HEADERS / LONGSHOT_VMA_HEADERS (package root or its include/ folder), or install \
                      distro packages vulkan-headers + spirv-headers + vulkan-memory-allocator.",
-                    if linux { "longshot_vk.so" } else if tc.macos { "longshot_vk.dylib" } else { "longshot_vk.dll" },
+                    if linux {
+                        "longshot_vk.so"
+                    } else if tc.macos {
+                        "longshot_vk.dylib"
+                    } else {
+                        "longshot_vk.dll"
+                    },
                     missing.join(", ")
                 ),
             ));

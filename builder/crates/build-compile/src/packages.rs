@@ -108,9 +108,7 @@ pub fn ffmpeg_linux(s: &Settings) -> Result<(Vec<String>, Vec<String>), Vec<Stri
     let names: Vec<String> = FFMPEG_LIBS.iter().map(|l| format!("lib{l}")).collect();
     let ask = |what: &str| -> Option<Vec<String>> {
         let out = build_core::child::output(build_core::child::command("pkg-config").arg(what).args(&names)).ok()?;
-        out.status
-            .success()
-            .then(|| shell_words(&String::from_utf8_lossy(&out.stdout)))
+        out.status.success().then(|| shell_words(&String::from_utf8_lossy(&out.stdout)))
     };
     match (ask("--cflags"), ask("--libs")) {
         (Some(c), Some(l)) => Ok((c, l)),
@@ -188,9 +186,7 @@ pub fn ffmpeg_macos(s: &Settings) -> Result<(Vec<String>, Vec<String>), Vec<Stri
     let names: Vec<String> = FFMPEG_LIBS.iter().map(|l| format!("lib{l}")).collect();
     let ask = |what: &str| -> Option<Vec<String>> {
         let out = build_core::child::output(build_core::child::command("pkg-config").arg(what).args(&names)).ok()?;
-        out.status
-            .success()
-            .then(|| shell_words(&String::from_utf8_lossy(&out.stdout)))
+        out.status.success().then(|| shell_words(&String::from_utf8_lossy(&out.stdout)))
     };
     match (ask("--cflags"), ask("--libs")) {
         (Some(c), Some(l)) => Ok((c, l)),
