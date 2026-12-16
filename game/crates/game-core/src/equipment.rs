@@ -331,7 +331,8 @@ pub(crate) fn inventory_bind(site: &mut SiteCx<'_, '_>) -> i32 {
     }
     let Some((widgets, offset)) = widget_slot(page, c.x(22)) else { return 0 };
     let Some(layout) = mem::read(page, 0x20) else { return 0 };
-    if matches!(c.call(crate::layout::menus::LAYOUT_PANE, &[layout, key]), Ok(pane) if pane != 0) {
+    let pane_at = crate::layout::menus::layout_pane();
+    if !pane_at.exists() || matches!(c.call(pane_at, &[layout, key]), Ok(pane) if pane != 0) {
         return 0;
     }
     if !mem::write(widgets, offset, 0u64) {

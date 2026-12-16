@@ -5286,3 +5286,43 @@ builds.b2881798 = { data = 0x84b8b600 }
 name = "map.bancMgrVtable" # The map preload manager's class: what the preload fix's layout check answers
 builds.e0f3ccfa = { data = 0x84bc1a28 }
 builds.b2881798 = { data = 0x84ba2a30 }
+[[location]]
+name = "menu.focusSet" # (the menus' focus setter: (screen, button, flag)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_8088ffc0" }
+builds.b2881798 = { fn = "f_808b32b0" }
+[[location]]
+name = "menu.itemList" # (the item database's list: (db, which)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_80a8f690" }
+builds.b2881798 = { fn = "f_80acff50" }
+[[location]]
+name = "menu.itemKeyA" # (an item entry's key, step one: (entry, 0), its answer the next step's entry) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_8002a520" }
+builds.b2881798 = { fn = "f_80023a40" }
+[[location]]
+name = "menu.itemKeyB" # (an item entry's key, step two: (entry, 0)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_80d666a0" }
+builds.b2881798 = { fn = "f_80d31830" }
+[[location]]
+name = "menu.itemKeyC" # (an item entry's key, step three: (entry, 0), a string, its text first) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_8002a4c0" }
+builds.b2881798 = { fn = "f_800239e0" }
+[[location]]
+name = "menu.itemPaneName" # (an item entry's pane's name: (entry, 0), a string, its text first) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_80a963c0" }
+builds.b2881798 = { fn = "f_80ac8470" }
+[[location]]
+name = "menu.layoutPane" # (the pane of a name in a layout: (layout, name)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_8078e2b0" }
+builds.b2881798 = { fn = "f_8085c240" }
+[[location]]
+name = "menu.panePos" # (a pane's position: (pane, 0), x in s0 and y in s1) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_8078fcb0" }
+builds.b2881798 = { fn = "f_80242720" }
+[[location]]
+name = "menu.itemRefresh" # (Key Items' refresh: (screen, its key buffer)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_833fda00" }
+builds.b2881798 = { fn = "f_833d5240" }
+[[location]]
+name = "debug.setTime" # (the world clock set: (world, seconds since midnight)) (game_core::call::menus and the Debug tab)
+builds.e0f3ccfa = { fn = "f_834722d0" }
+builds.b2881798 = { fn = "f_8344ac10" }

@@ -801,7 +801,7 @@ fn set_item_key(c: &mut impl Caller, screen: u64, key: &str) -> bool {
     let n = key.len();
     // (the buffer's whole range checked: a buf near 2^64 would wrap)
     let fits = buf != 0 && mem::at(buf, 0, n as u64 + 1).is_some();
-    if !layout::ITEM_REFRESH.exists() || !fits || i64::from(room) <= n as i64 || mode != 0 {
+    if !layout::item_refresh().exists() || !fits || i64::from(room) <= n as i64 || mode != 0 {
         return false;
     }
     let mut bytes = key.as_bytes().to_vec();

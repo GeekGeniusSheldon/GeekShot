@@ -94,13 +94,16 @@ pub fn fake_functions() {
     }
 }
 
-/// Where a fake build's four functions stand (nobody maps these: they are only ever called through the fake host).
+/// Where a fake build's event arg maker stands.
 #[cfg(test)]
 pub const FAKE_ARG_MAKE: u64 = 0x9d00_1000;
+/// Where a fake build's event request stands.
 #[cfg(test)]
 pub const FAKE_REQUEST: u64 = 0x9d00_1100;
+/// Where a fake build's link setter stands.
 #[cfg(test)]
 pub const FAKE_SET_LINK: u64 = 0x9d00_1200;
+/// Where a fake build's link release stands.
 #[cfg(test)]
 pub const FAKE_RELEASE_LINK: u64 = 0x9d00_1300;
 

@@ -276,28 +276,102 @@ pub const ITEM_LISTS: [u64; 2] = [4, 3];
 
 // ---- the game's functions ----
 
-/// The one game build the pause overlay's directional cue was read on. Its sound event has no counterpart found for
-/// another build, so its caller asks which build it is on instead of calling blind; the other functions of this section
-/// are 1.1.1's too, and are waiting for the same reading (the tracker's 113-24).
+/// The one game build the pause overlay's directional cue was read on. Its sound event has no counterpart
+/// found that a device has confirmed for another build, so its caller asks which build it is on instead of
+/// calling blind (the tracker's 113-24).
 pub const TAB_SOUND_BUILD: &str = "e0f3ccfa";
-/// The focus setter (screen, button, flag), as the game's screens call it (f_80795090).
-pub const FOCUS_SET: GameFn = GameFn(0x8088_ffc0);
-/// The item database's list (db, which).
-pub const ITEM_LIST: GameFn = GameFn(0x80a8_f690);
-/// An entry's key, step one (f_8002a520).
-pub const ITEM_KEY_A: GameFn = GameFn(0x8002_a520);
-/// ... step two (f_80d666a0, its second argument 0).
-pub const ITEM_KEY_B: GameFn = GameFn(0x80d6_66a0);
-/// ... step three (f_8002a4c0): a string, its text first.
-pub const ITEM_KEY_C: GameFn = GameFn(0x8002_a4c0);
-/// An entry's pane's name (f_80a963c0: its text first).
-pub const ITEM_PANE_NAME: GameFn = GameFn(0x80a9_63c0);
-/// The pane of a name in a layout (f_8078e2b0).
-pub const LAYOUT_PANE: GameFn = GameFn(0x8078_e2b0);
-/// A pane's position (f_8078fcb0): x in s0, y in s1.
-pub const PANE_POS: GameFn = GameFn(0x8078_fcb0);
-/// Key Items' refresh (f_833fda00: screen, its key buffer): the cursor's key and the item's name and description.
-pub const ITEM_REFRESH: GameFn = GameFn(0x833f_da00);
+
+/// The focus setter (screen, button, flag), as the game's screens call it. (0: this build names none, and the callers refuse.)
+pub fn focus_set() -> GameFn {
+    GameFn(crate::locations::Location::menu_focusSet.addr())
+}
+
+/// The item database's list (db, which). (0: this build names none, and the callers refuse.)
+pub fn item_list() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemList.addr())
+}
+
+/// An entry's key, step one. (0: this build names none, and the callers refuse.)
+pub fn item_key_a() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemKeyA.addr())
+}
+
+/// ... step two (its second argument 0). (0: this build names none, and the callers refuse.)
+pub fn item_key_b() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemKeyB.addr())
+}
+
+/// ... step three: a string, its text first. (0: this build names none, and the callers refuse.)
+pub fn item_key_c() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemKeyC.addr())
+}
+
+/// An entry's pane's name (its text first). (0: this build names none, and the callers refuse.)
+pub fn item_pane_name() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemPaneName.addr())
+}
+
+/// The pane of a name in a layout. (0: this build names none, and the callers refuse.)
+pub fn layout_pane() -> GameFn {
+    GameFn(crate::locations::Location::menu_layoutPane.addr())
+}
+
+/// A pane's position: x in s0, y in s1. (0: this build names none, and the callers refuse.)
+pub fn pane_pos() -> GameFn {
+    GameFn(crate::locations::Location::menu_panePos.addr())
+}
+
+/// Key Items' refresh (screen, its key buffer): the cursor's key and the item's name and description. (0: this build names none, and the callers refuse.)
+pub fn item_refresh() -> GameFn {
+    GameFn(crate::locations::Location::menu_itemRefresh.addr())
+}
+
+/// The menu functions of a fake build, named in the table the way a real build's table names its own. Tests only: a
+/// test that drives the mouse, an item lookup or Key Items names them here and then registers what they answer.
+#[cfg(test)]
+pub fn fake_functions() {
+    for (at, f) in [
+        (crate::locations::Location::menu_focusSet, FAKE_FOCUS_SET),
+        (crate::locations::Location::menu_itemList, FAKE_ITEM_LIST),
+        (crate::locations::Location::menu_itemKeyA, FAKE_ITEM_KEY_A),
+        (crate::locations::Location::menu_itemKeyB, FAKE_ITEM_KEY_B),
+        (crate::locations::Location::menu_itemKeyC, FAKE_ITEM_KEY_C),
+        (crate::locations::Location::menu_itemPaneName, FAKE_ITEM_PANE_NAME),
+        (crate::locations::Location::menu_layoutPane, FAKE_LAYOUT_PANE),
+        (crate::locations::Location::menu_panePos, FAKE_PANE_POS),
+        (crate::locations::Location::menu_itemRefresh, FAKE_ITEM_REFRESH),
+    ] {
+        crate::locations::fake::set(at, f);
+    }
+}
+
+/// Where a fake build's focus setter stands.
+#[cfg(test)]
+pub const FAKE_FOCUS_SET: u64 = 0x9e00_1000;
+/// Where a fake build's item-database list stands.
+#[cfg(test)]
+pub const FAKE_ITEM_LIST: u64 = 0x9e00_1010;
+/// Where a fake build's key step one stands.
+#[cfg(test)]
+pub const FAKE_ITEM_KEY_A: u64 = 0x9e00_1020;
+/// Where a fake build's key step two stands.
+#[cfg(test)]
+pub const FAKE_ITEM_KEY_B: u64 = 0x9e00_1030;
+/// Where a fake build's key step three stands.
+#[cfg(test)]
+pub const FAKE_ITEM_KEY_C: u64 = 0x9e00_1040;
+/// Where a fake build's pane name stands.
+#[cfg(test)]
+pub const FAKE_ITEM_PANE_NAME: u64 = 0x9e00_1050;
+/// Where a fake build's pane-by-name lookup stands.
+#[cfg(test)]
+pub const FAKE_LAYOUT_PANE: u64 = 0x9e00_1060;
+/// Where a fake build's pane position stands.
+#[cfg(test)]
+pub const FAKE_PANE_POS: u64 = 0x9e00_1070;
+/// Where a fake build's Key Items refresh stands.
+#[cfg(test)]
+pub const FAKE_ITEM_REFRESH: u64 = 0x9e00_1080;
 
 // ---- the sites ----
 

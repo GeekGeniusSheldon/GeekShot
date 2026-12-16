@@ -575,6 +575,10 @@ mod tests {
     #[test]
     fn inventory_page_publishes_only_through_its_last_bound_widget() {
         use crate::mem;
+        // The build this test describes names its pane lookup, and that lookup answers "no pane here", which is what
+        // lets the mod take the row. A build that names no lookup gets no mod intervention at all.
+        crate::layout::menus::fake_functions();
+        host_sys::fake::add_function(crate::layout::menus::FAKE_LAYOUT_PANE, |_| host_sys::call::CallResult::default());
         let page = 0x8890_0000;
         let widgets = page + 0x100;
         let row = page + 0x200;

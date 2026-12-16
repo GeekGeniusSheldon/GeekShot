@@ -152,14 +152,41 @@ locations! {
     actors_cctVtable = "actors.cctVtable",
     /// What the event's clean-up writes into an actor link before releasing it.
     travel_linkReleased = "travel.linkReleased",
+    /// The event request's arg, made empty.
     travel_argMake = "travel.argMake",
+    /// The event request itself.
     travel_eventRequest = "travel.eventRequest",
+    /// An actor link set.
     travel_linkSet = "travel.linkSet",
+    /// An actor link released.
     travel_linkRelease = "travel.linkRelease",
+    /// The menus' focus setter.
+    menu_focusSet = "menu.focusSet",
+    /// The item database's list of one of its pages.
+    menu_itemList = "menu.itemList",
+    /// An item entry's key, step one.
+    menu_itemKeyA = "menu.itemKeyA",
+    /// An item entry's key, step two.
+    menu_itemKeyB = "menu.itemKeyB",
+    /// An item entry's key, step three.
+    menu_itemKeyC = "menu.itemKeyC",
+    /// An item entry's pane's name.
+    menu_itemPaneName = "menu.itemPaneName",
+    /// The pane of a name in a layout.
+    menu_layoutPane = "menu.layoutPane",
+    /// A pane's position.
+    menu_panePos = "menu.panePos",
+    /// Key Items' refresh from its key buffer.
+    menu_itemRefresh = "menu.itemRefresh",
+    /// The world clock set, in seconds since midnight.
+    debug_setTime = "debug.setTime",
     /// The slot of the game data's blackboard (the title skip reads the caption manager from saves.manager).
     title_blackboardHolder = "title.blackboardHolder",
+    /// One of the save list's records, read by index.
     title_captionRecord = "title.captionRecord",
+    /// The blackboard's value found by its hash.
     title_blackboardFind = "title.blackboardFind",
+    /// An integer written into the blackboard.
     title_blackboardSetInt = "title.blackboardSetInt",
     /// The music manager's class.
     sound_musicVtable = "sound.musicVtable",

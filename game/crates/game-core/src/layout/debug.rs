@@ -77,8 +77,20 @@ pub const ROTATION_ROW_STRIDE: u64 = 16;
 /// The world's clock (the world is the one the named location state.world holds): 0 while it has none, and the
 /// clock is not set then.
 pub const WORLD_CLOCK: Field<u64> = Field::new(0x510);
-/// `ExecuteWmSetTime`'s call: (world, seconds since midnight).
-pub const SET_TIME: GameFn = GameFn(0x8347_22d0);
+/// `ExecuteWmSetTime`'s call: (world, seconds since midnight). (0: this build names none, and the caller refuses.)
+pub fn set_time() -> GameFn {
+    GameFn(crate::locations::Location::debug_setTime.addr())
+}
+
+/// The clock setter of a fake build, named in the table the way a real build's names its own. Tests only.
+#[cfg(test)]
+pub fn fake_functions() {
+    crate::locations::fake::set(crate::locations::Location::debug_setTime, FAKE_SET_TIME);
+}
+
+/// Where a fake build's clock setter stands (nobody maps it: it is only ever called through the fake host).
+#[cfg(test)]
+pub const FAKE_SET_TIME: u64 = 0x9e00_2000;
 
 // ---- the Cheats page's pouch edits (actions 200 and up) ----
 

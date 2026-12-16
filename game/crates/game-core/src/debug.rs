@@ -1119,7 +1119,8 @@ pub fn free_view(view: u64) {
 /// manager.
 pub fn set_time(g: &mut GuestCtx<'_>, hour: u32) {
     let world = mem::read_ptr(Location::state_world.addr(), 0).and_then(|s| mem::read_ptr(s, 0));
-    let Some(world) = world.filter(|&w| layout::SET_TIME.exists() && layout::WORLD_CLOCK.read_ptr(w).is_some()) else {
+    let Some(world) = world.filter(|&w| layout::set_time().exists() && layout::WORLD_CLOCK.read_ptr(w).is_some())
+    else {
         log::info("cheats: world clock unavailable");
         return;
     };
