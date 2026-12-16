@@ -98,11 +98,11 @@ mod tests {
 
     #[test]
     fn a_class_of_0_matches_no_screen_and_a_screen_of_0_matches_no_class() {
-        assert!(is_class(0x84c0_baa8, 0x84c0_baa8));
-        assert!(!is_class(0x84c0_baa8, 0), "a build whose table names no class for this feature");
-        assert!(!is_class(0, 0x84c0_baa8), "a screen whose first word was not read");
+        assert!(is_class(0x8f00_0000, 0x8f00_0000));
+        assert!(!is_class(0x8f00_0000, 0), "a build whose table names no class for this feature");
+        assert!(!is_class(0, 0x8f00_0000), "a screen whose first word was not read");
         assert!(!is_class(0, 0), "neither side is a class, so nothing matches");
-        assert!(is_any_class(0x84c0_8aa0, &[0x84c0_baa8, 0x84c0_8aa0]));
-        assert!(!is_any_class(0x84c0_8aa0, &[0, 0]), "a family of builds naming no class");
+        assert!(is_any_class(0x8f00_0100, &[0x8f00_0000, 0x8f00_0100]));
+        assert!(!is_any_class(0x8f00_0100, &[0, 0]), "a family of builds naming no class");
     }
 }

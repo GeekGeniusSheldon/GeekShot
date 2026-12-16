@@ -453,9 +453,14 @@ pub fn sound_job_step_rule_ff(step_bits: u32, held: bool, timed: bool, handed: f
 /// Whether phase 0 skips its call of the module whose vtable is `vtable`: on a frame the gate held, every module but the
 /// one-frame cues' (which takes a cue the game queued for that frame alone; the music manager and the song playbacks'
 /// note module, which count the job's runs, are skipped with the rest).
+///
+/// A build whose table does not name the cues' class holds no module back. The rule needs to tell the one module it must
+/// never hold from all the others, and with no class named it cannot tell them apart, so the gate leaves the modules to
+/// run on every frame: less held back than the fix intends, and nothing lost that the fix was meant to win back.
 #[must_use]
 pub fn sound_module_held_rule(vtable: u64, held: bool) -> bool {
-    held && vtable != layout::event_cue_vtable()
+    let cues = layout::event_cue_vtable();
+    held && cues != 0 && vtable != cues
 }
 
 /// Whether phase 0 skips the rest of f_80435860 after the sound system's update (the engine's calls, a third module
@@ -1678,6 +1683,20 @@ mod tests {
         let mut g = SoundGate::default();
         assert!(!sound_gate_step(&mut g, 0, 0.5, true));
         assert!(sound_gate_step(&mut g, 0, 0.5, false) && g.run, "a cap of 60 holds no frame");
+    }
+
+    /// With the cues' class unnamed, no module is held back: the rule cannot single the cues out, so it singles none out.
+    #[test]
+    fn a_build_naming_no_cue_class_holds_no_module_back() {
+        crate::locations::fake::reset();
+        crate::locations::fake::set(Location::sound_eventCueVtable, 0);
+        assert_eq!(layout::event_cue_vtable(), 0, "this build names no cue class");
+        assert!(!sound_module_held_rule(MUSIC_CLASS, true), "a held frame holds nothing back");
+        assert!(!sound_module_held_rule(CUE_CLASS, true));
+        assert!(!sound_module_held_rule(0, true), "not even an unread module");
+        crate::locations::fake::set(Location::sound_eventCueVtable, CUE_CLASS);
+        assert!(sound_module_held_rule(MUSIC_CLASS, true), "named, and the rule is the rule");
+        assert!(!sound_module_held_rule(CUE_CLASS, true), "except the cues own class");
     }
 
     #[test]

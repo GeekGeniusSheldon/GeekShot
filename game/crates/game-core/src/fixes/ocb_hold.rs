@@ -554,6 +554,8 @@ mod tests {
         assert_eq!(layout::vtable(), 0, "a build the tables name no class for");
         assert!(!layout_ok(&m, MGR), "and the fix off");
         assert!(layout_ok_for(&m, MGR, MGR_CLASS_B), "for a class said to it, the layout is the same");
+        // (the entry back as this test's build named it: a thread's table is shared by the tests that run on it)
+        locations::fake::set(Location::map_bancMgrVtable, MGR_CLASS);
     }
 
     #[test]

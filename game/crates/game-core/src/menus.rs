@@ -1675,7 +1675,7 @@ struct Screens {
 static SCREENS: Mutex<Screens> = Mutex::new(Screens { seen: [Seen::EMPTY; 24], front_was: 0, none_since: 0 });
 
 /// Whether a screen seen is one of the pause menu's own (its body or its overlay), rather than a foreground screen
-/// covering it. Both are one class in the game's tables, and a build whose table names neither sees no pause menu.
+/// covering it. Each is its own class in the game's tables, and a build whose table names neither sees no pause menu.
 #[must_use]
 fn is_pause_menu(vt: u64) -> bool {
     crate::layout::is_any_class(vt, &[layout::pause_body_vtable(), layout::pause_overlay_vtable()])

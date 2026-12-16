@@ -15,7 +15,10 @@ use crate::layout::fixes::box_light as layout;
 /// The light's parameters put back to the constructor's, when `box_` is a box light. `false` when it is not one or
 /// cannot be written.
 pub fn reset(box_: u64) -> bool {
-    if box_ == 0 || layout::VTABLE_FIELD.read(box_) != Some(layout::vtable()) {
+    // (the class check fails closed: a build whose table names no box light, or an object whose first word the game has
+    // not written yet, is not a box light, and its parameters are left alone)
+    let seen = layout::VTABLE_FIELD.read(box_).unwrap_or(0);
+    if box_ == 0 || !crate::layout::is_class(seen, layout::vtable()) {
         return false;
     }
     let mut ok = true;
@@ -89,6 +92,20 @@ mod tests {
         assert!(!reset(BOX));
         assert!(!reset(0));
         assert_eq!(fake::read(BOX + 580, 4), 7u32.to_le_bytes());
+    }
+
+    /// A build whose table names no box light takes nothing, not even an object whose first word is unset.
+    #[test]
+    fn a_build_naming_no_box_light_takes_nothing() {
+        fake::reset();
+        locations::fake::reset();
+        locations::fake::set(Location::light_boxVtable, 0);
+        fake::map(BOX, 0x400);
+        fake::write_u64(BOX, 0);
+        fake::write_u32(BOX + 580, 7);
+        assert_eq!(layout::vtable(), 0, "this build names no class");
+        assert!(!reset(BOX), "and an unset first word is not the class of nothing");
+        assert_eq!(fake::read(BOX + 580, 4), 7u32.to_le_bytes(), "the object is left as it was");
     }
 
     #[test]

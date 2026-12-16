@@ -53,7 +53,8 @@ pub const ARG_STARTER_LINK: u64 = 0x1950;
 /// The arg's other actor link (`SeqOneShotRequestEvent` releases both after the request).
 pub const ARG_OTHER_LINK: u64 = 0x1968;
 /// What `SeqOneShotRequestEvent`'s clean-up writes into a link before releasing it (0: this build names none, and the
-/// write is refused rather than landed in somebody else's data).
+/// caller skips the write rather than putting a 0 into a field whose meaning it does not know; the release call still
+/// runs).
 pub fn link_released() -> u64 {
     crate::locations::Location::travel_linkReleased.addr()
 }

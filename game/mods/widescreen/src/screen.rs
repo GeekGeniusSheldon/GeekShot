@@ -285,7 +285,8 @@ mod tests {
     /// Another screen beside the map screen: its vtable, and its two projections as the game has them.
     const OTHER: u64 = 0x9400_0000;
     /// UIMessageLogScreen's vtable, as the location `pause.messageLogVtable` names it in these tests.
-    const MESSAGE_LOG_VTABLE: u64 = 0x84c0_9a10;
+    /// This test build's conversation log class: named in the table by the test, not the game's number.
+    const MESSAGE_LOG_VTABLE: u64 = 0x8f00_0400;
 
     fn make_other_screen(vtable: u64) {
         fake::map(OTHER, 0x1000);

@@ -109,13 +109,6 @@ pub fn fake_classes(base: u64) -> FakeClasses {
     c
 }
 
-/// The conversation log's class of a test's fake build, loaded the same way.
-#[cfg(any(test, feature = "fake"))]
-pub fn fake_message_log_class(base: u64) -> u64 {
-    crate::locations::fake::set(crate::locations::Location::pause_messageLogVtable, base);
-    base
-}
-
 // ---- a screen ----
 
 /// A screen's list of entries: its head node (a node equal to it ends the list).
