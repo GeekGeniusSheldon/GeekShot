@@ -70,15 +70,6 @@ static PAUSE_NS: AtomicI64 = AtomicI64::new(0);
 #[cfg(test)]
 pub(crate) static PAUSE_TESTS: Mutex<()> = Mutex::new(());
 
-/// Forget the pause and panel screens seen so far (not the title's), for a test holding [`PAUSE_TESTS`]: the times are
-/// the process's while each test's clock is its own, so one left by an earlier test would count as a menu up now.
-#[cfg(test)]
-pub(crate) fn forget_screens() {
-    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
-    MENU_NS.store(0, Ordering::Relaxed);
-    PAUSE_NS.store(0, Ordering::Relaxed);
-}
-
 /// How long after its last update such a screen still counts as up: four frames at 20 a second.
 const MENU_UP_NS: i64 = 200_000_000;
 
@@ -93,10 +84,12 @@ pub(crate) fn pause_up() -> bool {
     recent_menu(&PAUSE_NS)
 }
 
-/// The screens' updates forgotten, for a test that notes its own (hold [`PAUSE_TESTS`]): another test's, at a time of
-/// its own clock, would read as recent.
+/// The pause, panel and title screens' times and Sprint's flag forgotten, for a test that notes its own (hold
+/// [`PAUSE_TESTS`]): the times are the process's while each test's clock is its own, so another test's would read as a
+/// menu up or a pause, or as the title seen since Link's last update (`state::held_by` latches it, however long ago).
 #[cfg(test)]
 pub(crate) fn forget_screens() {
+    SPRINT_MENU_SEEN.store(false, Ordering::Relaxed);
     for at in [&MENU_NS, &PAUSE_NS, &TITLE_NS] {
         at.store(0, Ordering::Relaxed);
     }
