@@ -93,10 +93,10 @@ why = "the epilogue's Soa lines, the allocator's check and the generated vertex 
 file = "gpu/vk/vk_draw.cpp"
 has = [
   "#include \"fallback_overlap.h\"",
-  "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset, 1, sizeof(VkDrawIndirectCommand));",
+  "vkCmdDrawIndirect(cmd, fallback_draw_records, fallback_draw_offset + (VkDeviceSize)i * sizeof(VkDrawIndirectCommand),",
   "c.offset + (VkDeviceSize)Shader::Backend::SPIRV::MESH_FALLBACK_DISPATCH_WORD * 4",
   "fallback_records_address = f->records_address + c.offset;",
-  "const uint64_t records_alloc = records + 4096;",
+  "create_buffer(bytes + 4096, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT",
   "capture_guard.cmd = rt_guard.cmd = history_guard.cmd = after_guard.cmd = each_guard.cmd = VK_NULL_HANDLE;",
 ]
 why = "a batch's draws and stages look in its slice; a draw the batch took has its after-draw guards disarmed"

@@ -50,6 +50,10 @@ static bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {
     p.lo = lo, p.hi = hi;
     return true;
 }
+// (alias isolation, vk_memory.cpp: off here, as off macOS)
+static const bool alias_isolation = false;
+static bool alias_conflict(uint64_t, uint64_t) { return false; }
+static void admission_guard(uint64_t, uint64_t) {}
 static bool attempt(uint64_t at, uint64_t size) {   // (one planned range; the retry pass's plan the same)
     const GuestPool range{at, at + size};
     uint64_t lo = at & ~0xffffull, hi = (at + size + 0xffff) & ~0xffffull;
@@ -58,6 +62,7 @@ static bool attempt(uint64_t at, uint64_t size) {   // (one planned range; the r
     const uint64_t first_lo = lo, first_hi = hi;
     Pool p;
     bool ok = false;
+    const bool admitting = false, escaped = false;
     auto cut = [&]() -> Pool* {
 #include "cut/import_log_attempt.inc"
         static Pool made;

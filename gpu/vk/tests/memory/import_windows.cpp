@@ -22,6 +22,7 @@ struct Pool { void u8_inherit(const Pool&) {}
 std::vector<GuestPool> guest_pools;
 std::map<uint64_t, Pool> imported;
 uint64_t imports_taken = 0;
+enum class DemandClass : uint8_t { Gather, Uniform, Texel, Storage };   // (vk_internal.h)
 #include "cut/import_table.inc"
 Pool *last_pool = nullptr, *pool_cache[4096]{};
 uint64_t max_import_size = 128ull << 20;
@@ -53,6 +54,11 @@ bool mirror_on() { return true; }
     p.lo = lo, p.hi = hi, imports++;
     return true;
 }
+// (alias isolation, memory_admit: off here, as everywhere but macOS: no guard, no segmented domain)
+struct AdmissionStats { int64_t ops = 0, planned = 0, handoffs = 0, reused = 0, guarded = 0, debts_settled = 0, wait_ns = 0; };
+bool alias_isolation = false, alias_dirty = false, admitting = false;
+bool alias_conflict(uint64_t, uint64_t) { return false; }
+thread_local const char* import_step = "";
 #include "cut/import_windows_lookup.inc"
 
 static int prefetch(int mode) {
@@ -62,7 +68,7 @@ static int prefetch(int mode) {
     dev.external_memory_host = mode != 2;
     Pool seed;
     seed.lo = base + 3 * chunk, seed.hi = base + 4 * chunk, seed.prefetched = true;
-    auto& ready = imported_add(seed)->second;
+    auto& ready = imported_add(Pool(seed))->second;
     NEED(pool_lookup(seed.lo + 64, 64) == &ready && !ready.prefetched && st_prefetch_used == 1 && imports == 0);
     if (mode == 1) {
         NEED(bg_queue.size() == 2 && bg_starts == 2 && st_prefetch_sent == 2);
@@ -72,7 +78,7 @@ static int prefetch(int mode) {
     NEED(pool_lookup(seed.lo + 128, 64) == &ready && st_prefetch_used == 1 && imports == 0);
     Pool plain;
     plain.lo = base + 6 * chunk, plain.hi = base + 7 * chunk;
-    auto& unprefetched = imported_add(plain)->second;
+    auto& unprefetched = imported_add(Pool(plain))->second;
     NEED(pool_lookup(plain.lo + 64, 64) == &unprefetched && !unprefetched.prefetched && st_prefetch_used == 1 && imports == 0);
     NEED(bg_starts == (mode == 1 ? 2 : 0) && st_prefetch_sent == (mode == 1 ? 2 : 0));
     auto demand = pool_lookup(base + 64, 64);

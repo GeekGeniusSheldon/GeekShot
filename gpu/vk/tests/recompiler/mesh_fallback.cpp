@@ -145,7 +145,7 @@ TEST_CASE("the draw dispatches, shares and aligns the records") {
     const std::string draw = read_repo_file("gpu/vk/vk_draw.cpp");
     // (#1477 CS-1: the records allocation demands 16 and every path reusing a records base checks the address, each pinned)
     const std::string fb = flat(must_block(draw, "bool fallback_buffers_of("));
-    CHECK(src_has(fb, "create_buffer(records_alloc, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, "
+    CHECK(src_has(fb, "create_buffer(bytes + 4096, usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, false, f.records, f.records_mem, "
                       "&mapped, false, 16)"));
     CHECK(src_has(fb, "!(it->records_address & 15)"));
     CHECK(src_has(fb, "!(sets.back().records_address & 15)"));
@@ -190,9 +190,10 @@ TEST_CASE("the draw dispatches, shares and aligns the records") {
                   "a task program's mesh workgroups are not dispatched from the count the tasks took");
     // (the records' header is reset after a barrier: the shared pair's last draw has read it)
     const size_t end_pass = must_at(record, "end_pass(cmd);");
-    const std::string reset = record.substr(end_pass, must_at(record, "vkCmdFillBuffer(cmd, f->records", end_pass) - end_pass);
+    // (longshot: the header in one update, cmd_update_buffer, in place of fills)
+    const std::string reset = record.substr(end_pass, must_at(record, "cmd_update_buffer(cmd, f->records, 0, sizeof header, header);", end_pass) - end_pass);
     CHECK_MESSAGE(src_has(reset, "full_barrier(cmd);"), "the shared records are reset before the last draw has read them");
-    CHECK(src_has(record, "vkCmdFillBuffer(cmd, f->records, 4, 4, 1);"));
+    CHECK(src_has(record, "const uint32_t header[16] = {0, 1, 0, 0, 0, 0, 1, 1,"));
     CHECK_MESSAGE(src_has(record, "fallback_pipelines_ready(p)"), "a fallback draw compiles its compute pipelines itself");
     CHECK(!src_has(record, "fallback_compute_pipelines(p)"));
 

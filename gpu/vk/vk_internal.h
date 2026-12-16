@@ -139,6 +139,8 @@ struct Device {
          // (longshot) VK_VALVE_shader_mixed_float_dot_product with shaderMixedFloatDotProductFloat16AccFloat32: the software
          // multiplies' Dot2 form (mma_software.h; v_dot2_f32_f16 on RADV, RDNA 2 and later)
          mixed_dot_f16 = false,
+         index8_size = false,   // (VK_KHR_maintenance5 on for vendor fix index8_size: a direct draw's 8-bit indices bound with their size)
+         index8_raw = false,    // (vendor fix index8_raw with push descriptors: restart-off 8-bit draws fetch 0xFF as vertex 255, widen8.h)
          maintenance5 = false;  // (VK_KHR_maintenance5 with A1B5G5R5 sampled and rendered to: NVN's RGB5A1 as is)
     bool float_atomic_add = false;   // (longshot) VK_EXT_shader_atomic_float's shaderBufferFloat32AtomicAdd: the translator's float adds
     bool eds3_polygon = false, eds3_clamp = false, eds3_blend = false, eds3_a2c = false;
@@ -352,6 +354,195 @@ BufferRef gpu_buffer(uint64_t gpu, uint64_t size);   // (empty when no pool hold
 /// A range as a binding of the replay sees it: the pool's VRAM mirror when it has one (vk_memory.cpp), else the
 /// imported pool. written: the GPU may write it (copied back to guest memory at the submission's end).
 BufferRef gpu_buffer_bind(uint64_t gpu, uint64_t size, bool written);
+/// (Widen8: widen8.h) gpu_buffer_bind's read binding of a range an imported pool already holds, bound in place, and nothing else: no
+/// import, mirror or sync (widen8_before_draw: an indirect draw's extent to its buffer's end). *to_end: the buffer's bytes from the
+/// offset to its end
+BufferRef gpu_buffer_bind_imported(uint64_t gpu, uint64_t size, uint64_t* to_end);
+// ---- (longshot) Admission: the guest buffers one operation binds, planned before it binds the first ----
+// Two host imports of the same bytes read stale data within one submission on MoltenVK (reports/2026-11-13-vk-import-probe.md);
+// one memory with several buffer views, and a growth after an explicit device-to-host handoff, read right (AliasDiscriminator).
+// Where that holds (memory_admission_on: macOS), no import is replaced while recorded work may still reach it: the replay asks
+// memory_admit for each operation's buffers before the operation binds any (vk_replay.cpp replay_admit, under replay_mu, no
+// parallel worker), and a growth over an import recorded work may reach ends the recording, hands its writes to the host and
+// waits for it first. Elsewhere memory_admission_on() is false: nothing of this runs, and every binding path is as it was.
+enum class DemandClass : uint8_t { Gather, Uniform, Texel, Storage };   // (span_segments.h ConsumerClass's order: heaviest cut first)
+struct BufferDemand {
+    uint64_t gpu = 0, size = 0;   // as the binding path passes them to gpu_buffer_bind / gpu_buffer (a guest address below 1 TB)
+    DemandClass cls = DemandClass::Gather;
+    bool written = false;
+};
+using DemandList = std::vector<BufferDemand>;
+bool memory_admission_on();
+enum class Admit : uint8_t {
+    Ready,     // every demand is bound from the memories as they are now (planned imports made): bind them
+    Handoff,   // a planned import replaces one recorded work may reach: replay_admit hands off, then memory_admit_after_handoff
+    Split,     // (vk_replay.cpp replay_handle's own) a parallel replay's batch its dry pass could not know: recorded in order
+};
+/// (replay_mu held, no parallel worker) The buffers one operation binds (or every operation of a parallel replay's batch), before
+/// it binds the first. Plans each range not covered by a live import as pool_lookup would import it, grown over the operation's
+/// other ranges; a connected span past the device's import cap (or over a segmented domain) as that domain's segments (SegMem,
+/// below); makes the plans at once when no recorded work may reach what they replace
+Admit memory_admit(const BufferDemand* d, size_t n);
+/// After the handoff (the recording ended with a device-to-host barrier, submitted, and waited for: every earlier submission is
+/// done): the planned imports made, what they replace retired (kept until their submissions are done), and the epoch fresh
+void memory_admit_after_handoff();
+/// (vk_replay.cpp) An operation's buffers admitted on the replay thread before it binds them: cmd, or the command buffer of the
+/// recording a handoff began, which the caller records into from then on. Off memory_admission_on, or on a worker: cmd as it is
+VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand* d, size_t n);
+/// (vk_replay.cpp) After an inner call that may have handed off (a mesh fallback's task batches): the command buffer to go on with
+VkCommandBuffer replay_handoff_cmd(VkCommandBuffer cmd);
+/// (vk_temporal.cpp) What the temporal upscaler's actor motion binds of guest memory when a dispatch's stand-in runs it now (each
+/// skinned draw's bones, origin, vertices and indices, as actor_motion binds them), appended to out; nothing binds. The resolver's
+void temporal_actor_demands(DemandList& out);
+struct AdmissionStats {
+    int64_t ops = 0, planned = 0, handoffs = 0, reused = 0, guarded = 0, debts_settled = 0, wait_ns = 0;
+};
+void memory_admission_stats(AdmissionStats* out);
+// ---- (longshot) SegMem: a guest span past one device allocation, as segments (reports/2026-11-14-full-range-design.md 2.1) ----
+// A connected span one operation needs that is larger than max_import_size is imported as disjoint, adjacent segments, each an
+// ordinary pool of at most the cap, cut where span_segments.h's planner puts them (memory_admit). A view inside one segment binds
+// as any other (gpu_buffer_bind). A view across a cut is never one memory: gpu_buffer_bind returns it empty (logged, counted),
+// and the consumer's failure branch binds it piece by piece with gpu_span_bind (gpu_span for a gpu_buffer reader). SegMem keeps no
+// arena and records nothing: the pieces are the segments' own buffers; gathering pieces into a renderer buffer (vertex, index,
+// indirect, uniform, B2T/T2B: SegArena, below) and piece-array descriptors are the consumers' (SegBind, SegXfer, TexelDesc). Only
+// under alias isolation (memory_admission_on: macOS) is a domain ever made: elsewhere gpu_span_any() is false for the whole run and
+// every consumer stays on its single path, byte for byte as before (docs/dev/reference/segmented-binding.md). The consumer contract:
+//  - test gpu_span_any() first: false means no domain, no cut, nothing of the below to do;
+//  - call gpu_span_bind only where gpu_buffer_bind for the same (gpu, size, written) came back empty, gpu_span only where gpu_buffer
+//    for the same (gpu, size) did, after the operation's admission (the span is admitted with its operation: its resolver demands
+//    the same bytes); tests/test_resolver_coverage.py lists every such call with the demand that admits it;
+//  - pieces come in ascending guest order, adjacent, covering [guest, guest + size) exactly, one per segment, each bound as a
+//    binding of its segment's pool (gpu_span_bind: mirror sync, write-back, written marks; gpu_span: the import as gpu_buffer gives
+//    it, none of those): all of them or none (count 0);
+//  - a piece's offset is where its bytes start in the buffer of the pool holding it: after the operation's admission that is its
+//    segment's own pool, so piece 0 sits at the view's offset in the first segment and every later piece at offset 0 (a later
+//    piece starts at a cut: a multiple of max(minImportedHostPointerAlignment, 16 KiB));
+//    a storage piece array rounds piece 0's descriptor offset down to the storage alignment itself, as build_descriptors does;
+//  - the layout (gpu_span_layout: the domain and its cuts, cut_gen) is stable within an operation and changes only at an
+//    admission; cut_gen changes whenever the cuts do, so a remembered piece count (a SegSig, a descriptor count) is stale then;
+//  - the pieces themselves (their buffers, offsets and addresses) can change with the cuts kept: a segment retired and imported
+//    again (given back while idle and admitted later, a growth that remakes the last segment), or a mirror made or given back.
+//    Each of those bumps pools_gen, which gpu_bind_stamp() folds in with the submission (mirror_epoch). So a remembered piece
+//    list, piece view or descriptor set over pieces is stale when cut_gen OR gpu_bind_stamp() differs from the pair it was made
+//    with (SpanLayout::cut_gen and SpanLayout::bind_stamp, read together under the lock), as every remembered binding is
+//    (vk_memory.cpp bind_memo, vk_draw.cpp's descriptor reuse). cut_gen alone is never a sufficient key for buffers.
+struct SpanPiece {
+    VkBuffer buffer = VK_NULL_HANDLE;   // the segment's buffer: gpu_span_bind's binding (its mirror when it binds one), gpu_span's import
+    uint64_t offset = 0, size = 0;      // the piece's bytes in that buffer
+    // that buffer's device address plus offset (every import and mirror is made with SHADER_DEVICE_ADDRESS usage): 0 only where
+    // dev.vk12.bufferDeviceAddress is off
+    VkDeviceAddress address = 0;
+    // the guest address the piece starts at, always translated: a virtual pool's GPU address (1 TB and up) as the host maps it,
+    // which is how gpu_buffer_bind / gpu_buffer find the pool; below 1 TB the GPU address is the guest address. Never the
+    // caller's untranslated address, in the one-piece path as in the per-segment one
+    uint64_t guest = 0;
+};
+struct SpanRef {
+    static constexpr uint32_t kInline = 4;   // (design 2.1: small_vector<SpanPiece, 4>; a storage buffer of at most 4 GiB is 2)
+    uint64_t guest = 0, size = 0;            // the range asked for, as asked (a virtual address stays virtual here)
+    uint32_t count = 0;                      // 0: nothing bound; 1: the ordinary binding (one memory); more: one per segment
+    SpanPiece inline_piece[kInline];
+    std::vector<SpanPiece> more;             // (the pieces past the fourth)
+    explicit operator bool() const { return count != 0; }
+    const SpanPiece& at(uint32_t i) const { return i < kInline ? inline_piece[i] : more[i - kInline]; }
+    void push(const SpanPiece& p) {
+        if (count < kInline) inline_piece[count] = p;
+        else more.push_back(p);
+        count++;
+    }
+    void clear() { count = 0, more.clear(); }
+};
+/// (C0) Whether any segmented domain is live: a relaxed atomic count of SegMem's domains (vk_memory.cpp seg_domains), stored where
+/// the domain set changes (seg_commit: in an admission, on the replay thread, never while a parallel replay's workers run). The
+/// common path's only per-operation cost: every consumer tests it before it asks gpu_span_pieces / gpu_span_layout (which take
+/// pools_mu) or takes any span path. False: no domain exists, so no range is across a cut; gpu_span_pieces would say 1,
+/// gpu_span_layout false, and gpu_span / gpu_span_bind would be the single binding, so the consumer goes on exactly as before
+/// SegMem. Always false off alias isolation (memory_admission_on(): Windows, Linux): nothing new runs there. True is conservative:
+/// some domain exists, not that this range is in one. Exact for the operation being recorded: the count changes only in an
+/// admission, and a consumer reads it after its own operation's admission (on the replay thread in program order; on a parallel
+/// worker after its batch's admission, which the worker's start is ordered after). Lifetime: a domain retires only when a later
+/// admission's domain takes it in (seg_commit replaces the domains a new one overlaps, so the count can go down); otherwise SegMem
+/// keeps a domain, and its cuts, for the rest of the run. Once true it normally stays true, and from then on the consumers'
+/// per-draw SegSig building takes the span-layout lock per descriptor (consumer plan R1e; caching it is a measured follow-up).
+/// Any thread, no lock
+bool gpu_span_any();
+/// A read across a segment's cut that cannot be recorded (no room in the recording's arena): logged at error level and counted
+/// (the first 16, then every 1000th); the caller leaves its draw out (vk_draw.cpp)
+void seg_xfer_refused(const char* what, uint64_t gpu, uint64_t size, const char* why);
+/// [gpu, gpu + size) bound: one piece when one memory holds it (the ordinary binding), else one piece per segment it spans. gpu as
+/// gpu_buffer_bind takes it (a virtual pool's address is translated first). Only from a consumer's failure branch (above). Each
+/// piece's address is its buffer's (the import's, or the mirror's when the binding is the mirror) plus offset, 0 only where
+/// bufferDeviceAddress is off. Empty (count 0): a piece is in no live import (not admitted), and nothing of the view is bound: the
+/// consumer reports it as it reports gpu_buffer_bind's empty result. Any recording thread; takes pools_mu itself (per
+/// piece, and once more for the addresses), so never under pools_mu
+SpanRef gpu_span_bind(uint64_t gpu, uint64_t size, bool written);
+/// (C0) gpu_buffer's flavour of gpu_span_bind, for the readers that take guest memory through gpu_buffer, not gpu_buffer_bind
+/// (vk_texture.cpp texel_buffer_view, upload_unswizzle_gpu): [gpu, gpu + size) as one piece when one memory holds it (exactly
+/// gpu_buffer's result), else one piece per segment it spans, all or none. Per piece, gpu_buffer's semantics and nothing more: the
+/// segment's import itself (never its mirror), no mirror sync, no write-back, no written marks (texture_gpu_wrote,
+/// note_direct_write), no bind memo; so a per-piece path adds no effect the single path does not have. address: the import's
+/// device address plus offset. Otherwise gpu_span_bind's contract: only where gpu_buffer for the same (gpu, size) came back empty,
+/// after the operation's admission; ascending, adjacent, exact cover, piece 0 at the view's offset and later ones at 0; empty
+/// (count 0) when a piece is in no live import, which the consumer reports loudly. Any recording thread; never under pools_mu
+SpanRef gpu_span(uint64_t gpu, uint64_t size);
+/// How many pieces gpu_span_bind would give a guest range now, binding nothing: 1 unless it spans a segment's cut (SegSig counts)
+uint32_t gpu_span_pieces(uint64_t gpu, uint64_t size);
+struct SpanLayout {
+    uint64_t lo = 0, hi = 0;      // the segmented domain holding the range
+    uint64_t cut_gen = 0;         // (changes whenever the cuts do: a remembered piece count is stale)
+    uint64_t bind_stamp = 0;      // (gpu_bind_stamp() as the layout was read: a remembered piece buffer is stale once it differs)
+    std::vector<uint64_t> cuts;   // its interior cuts, ascending: span_segments::pieces / texel_pieces take (lo, hi, cuts)
+};
+/// The segmented domain holding a guest range whole, binding nothing; false: none holds it (one memory, or not imported)
+bool gpu_span_layout(uint64_t gpu, uint64_t size, SpanLayout* out);
+/// (NullDesc hook; reports/2026-11-14-null-descriptors-design.md 3.2-3.3) The descriptor an unused piece slot of a segmented storage
+/// array takes: in a table, entry k's slots j >= m when it needs m < P pieces (entry k's piece j is element k*P + j, P the most
+/// pieces any entry needs); every slot of an unbound entry; and every slot after the first piece whose bind failed (the prefix
+/// rule: bind the longest run of real pieces from piece 0, since a real piece after a hole would shift every later one). It returns
+/// {null_storage, 0, 1}: a real, STORAGE-only buffer of zeros bound with a 1-byte range (any 1-3 bytes would do), so OpArrayLength
+/// is 0 in each of the U32, F32, U32x2 and U32x4 views the emitter measures (strides 4, 8 and 16). The shader's global-memory
+/// search and table search then add nothing for that slot and go on to the page table, exactly as with a null descriptor, and no
+/// shader writes it (direct accesses are dropped by NullShader's storage guard). address and guest are 0. It is neither a null
+/// buffer nor a zero range, because MoltenVK 1.4.2 has no nullDescriptor. piece_align: the storage offset alignment the array's
+/// descriptors use (offset 0 meets any). SegBind (L1) makes null_storage and sets this pointer once, in draw_begin_recording, before
+/// any recording reads it (read without a lock). Until then it is null, and SegBind refuses such an array loudly (a log line, a
+/// counter, a report to Main): never a null or invented descriptor. Segmented arrays exist only where domains do (macOS). Whether
+/// 1-3 bytes really read as length 0 on MoltenVK is SegBindProbe's arm SB0; if not, NullShader adds storage present bits (plan R4b)
+using SpanUnusedPieceFn = SpanPiece (*)(uint64_t piece_align);
+extern SpanUnusedPieceFn span_unused_piece;
+// ---- (longshot) SegArena: the current recording's gather buffer (C0 contract; SegBind, L1, owns the bodies in vk_draw.cpp) ----
+// A consumer whose reader needs a span's bytes in one buffer copies the span's pieces into the arena (seg_gather) and binds or
+// addresses them there. That covers a vertex, index or indirect stream, a uniform range, a B2T source, a T2B destination, the
+// temporal actor's vertex/index addresses, the GPU unswizzle's source, the mesh fallback's indirect input, and both texel kinds.
+// A GPU write into the arena goes back to the pieces with seg_scatter. The arena is per recording slot (RecordingRes, vk_draw.cpp
+// cur), device-local, grown on demand, and reset when the slot is reused (draw_begin_recording; its last submission is already
+// fenced: vk_replay.cpp recording_wait). Its usage: storage, uniform, vertex, index, indirect, uniform and storage texel, transfer
+// source and destination, and shader device address when dev.vk12.bufferDeviceAddress. The recording stream's kStreamUse stays as
+// it is. Each recording thread's own (the replay thread's, or a parallel worker's), with no lock: a ref is used only in the
+// recording that took it (its command buffer, or that thread's upload_cmd(), submitted with it and ahead of it). It is never kept
+// past that recording, and never in a cache that outlives it (kept_vb, vertex_set, last_ib, a reused descriptor set).
+struct SegArenaRef {
+    VkBuffer buffer = VK_NULL_HANDLE;   // the arena buffer the bytes are in
+    uint64_t offset = 0, size = 0;      // the bytes taken: [offset, offset + size) of buffer
+    VkDeviceAddress address = 0;        // buffer's device address plus offset (0 where bufferDeviceAddress is off)
+    explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
+};
+/// n bytes at align (a power of two: the reader's minUniformBufferOffsetAlignment, minStorageBufferOffsetAlignment or
+/// minTexelBufferOffsetAlignment, the index size, 4 for indirect arguments) in the current recording's arena. Empty: no room (no
+/// recording on this thread, n of 0, or the arena could not grow). The caller then reports it loudly (a log line and a counter;
+/// the draw, dispatch or copy is skipped and counted), never binds anything else in its place, and never retries with less
+SegArenaRef seg_arena_take(uint64_t n, uint64_t align);
+/// Records into cmd the copies of src's pieces into dst: piece i lands at dst.offset + at + the sizes of pieces 0..i-1, one
+/// vkCmdCopyBuffer per piece. src: a span bound for reading (gpu_span_bind with written false, or gpu_span); at + src.size <= dst.size.
+/// The caller guarantees that no render pass is open on cmd, and records the barriers: before, the source bytes' earlier writes
+/// and the destination's earlier reads against the transfer; after, the transfer write against the reader. A call it cannot record
+/// (src or dst empty, a range past dst, no recording) records nothing and is logged and counted, never a partial copy
+void seg_gather(VkCommandBuffer cmd, const SpanRef& src, const SegArenaRef& dst, uint64_t at);
+/// The reverse: records the copies of src's bytes [src.offset + at, src.offset + at + dst.size) back into dst's pieces, in the same
+/// order. dst must be bound for writing (gpu_span_bind with written true: its write-back and written marks are what make the
+/// scattered bytes reach guest memory), and the caller stamps what it wrote (memory_stamp_gpu, texture_gpu_wrote) as for a single
+/// buffer. Barriers, render pass and failures as seg_gather
+void seg_scatter(VkCommandBuffer cmd, const SegArenaRef& src, uint64_t at, const SpanRef& dst);
 BufferRef stream_copy(const void* src, uint64_t n);   // vk_draw.cpp: bytes in the recording's stream, as a binding
 /// Authored constants in the recording's stream: never recycled until its recording completes.
 /// Fill mapped, then flush memory through binding.offset + binding.size before GPU use.
@@ -361,6 +552,10 @@ struct UniformUpload {
     VmaAllocation memory = nullptr;
 };
 UniformUpload uniform_upload(uint64_t size);   // empty: no recording or no room; no history consumed
+/// vkCmdUpdateBuffer as the renderer records it (vk_draw.cpp): on MoltenVK a copy of the bytes from the recording's stream (MoltenVK's
+/// own staging of an update can lose its first word to a direct draw encoded after it: reports/2026-11-14-copy-race.md); elsewhere
+/// vkCmdUpdateBuffer
+void cmd_update_buffer(VkCommandBuffer cmd, VkBuffer dst, uint64_t offset, uint64_t n, const void* data);
 /// Changes when a read binding remembered earlier must be looked up again (a pool left, a mirror was made, a new submission)
 uint64_t gpu_bind_stamp();
 /// RX_VK_DESC_SPAN_FAST: per-recording toggle for 8-entry pool-span cache, non-wiping tex_desc_memo, and unchanged-UBO skip.
@@ -404,6 +599,7 @@ void memory_pool_created(uint64_t gpu, uint64_t size);
 /// Whether guest memory in [lo, hi) is in an imported pool, live or retired (the GPU may read or write it)
 int memory_guest_imported(uint64_t lo, uint64_t hi);
 void memory_stats(int64_t* mirrors, uint64_t* mirror_mb, int64_t* sync_bytes, int64_t* sync_copies, int64_t* wb_bytes);
+void memory_import_refusal_report(double frames);   // (macOS: refused imports, with the frame statistics; nothing elsewhere)
 // Page write generations (vk_memory.cpp, after totk-pc-recomp's vk_memory.c): at each submit the guest pages the CPU
 // wrote since the last one (the soft write watch) are stamped with a new generation; a texture uploaded at
 // generation g is stale when a page of its storage carries a newer one. GPU writes into guest memory that textures
@@ -605,6 +801,7 @@ bool has_stencil(VkFormat f);
 
 // device memory (vk_vma.cpp, Vulkan Memory Allocator)
 bool vma_init(PFN_vkGetInstanceProcAddr gipa);
+void vma_startup_rollback();   // Only after failed replay_start, before images or buffers have been allocated.
 /// What an image of this create info needs (size, alignment, memory types), without making one; false where the driver
 /// cannot say (vkGetDeviceImageMemoryRequirements, Vulkan 1.3) or the image must have memory of its own
 bool image_requirements(const VkImageCreateInfo& ci, VkMemoryRequirements* mr);
@@ -731,6 +928,14 @@ uint32_t ram_total_mb();
 /// vram_usage asked of the driver now (VMA asks again for a new frame index), for the status line; false when the driver
 /// gives no budget (VK_EXT_memory_budget): used is then the game's own allocations
 bool vram_usage_now(uint64_t* used, uint64_t* budget);
+#if defined(__APPLE__)
+/// (longshot, macOS: unified_budget.h, vk_vma.cpp) On unified memory, vram_usage's allowance is what the GPU may hold of the Mac's
+/// RAM. Short: the GPU's memory past 90% of it, when what can be made again (spare capture buffers, idle staging) is not kept;
+/// false elsewhere and with RX_VK_UNIFIED_BUDGET=0
+bool unified_memory_short();
+/// (every present: the allowance asked again at most every 250 ms, and its "vk: unified memory" line when the memory moved)
+void unified_memory_watch();
+#endif
 void vma_log_heaps();
 void vma_log_image_blocks();   // (the image pools' blocks: what they hold, and their free ranges)
 PFN_vkGetInstanceProcAddr instance_proc();   // vk_main.cpp

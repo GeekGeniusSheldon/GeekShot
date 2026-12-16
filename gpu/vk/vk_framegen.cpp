@@ -40,6 +40,7 @@
 #include "vk_present_rect.h"
 #include "vk_gprof.h"
 #include "vk_texture.h"
+#include "thread_stack.h"
 
 #include "vk_builtin_spv.h"   // (RX_VK_SHADER_DIR)
 #include "shaders/fg_copy_comp_spv.h"
@@ -812,7 +813,7 @@ void fg_latency_note(int64_t at, int64_t called, bool game, uint64_t present_id,
         const std::string shown = std::string(getenv("RX_VK_FG_LATENCY_LOG")) + ".shown.csv";
         if (FILE* fs = std::fopen(shown.c_str(), "w")) {
             lat_waits.store(true);
-            std::thread(lat_shown_main, fs).detach();
+            thread_stack::thread(lat_shown_main, fs).detach();
         }
     }
     LARGE_INTEGER freq, qpc;
@@ -2225,7 +2226,7 @@ bool framegen_record(VkCommandBuffer cmd, VkImageView src, uint32_t sw, uint32_t
     const Pipe& synth_pipe = native_pq ? fg.synth_pq : fg.synth;
     if (!fg.thread_started) {
         fg.thread_started = true;
-        std::thread(display_main).detach();
+        thread_stack::thread(display_main).detach();
     }
     const int64_t now = now_ns(), before = fg.last_at;
     const bool gap = fg.last_at && now - fg.last_at > 100000000;   // (a loading hitch: nothing to blend)

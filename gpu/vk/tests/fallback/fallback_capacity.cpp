@@ -44,6 +44,16 @@ static bool create_buffer(uint64_t size, VkBufferUsageFlags usage, bool, VkBuffe
 [[maybe_unused]] static void logf(const char*, ...) {}   // (the rejected-base note; the fixture reads outcome through the returns)
 [[maybe_unused]] static void destroy_buffer(VkBuffer, VmaAllocation) {}
 static uint64_t vkGetBufferDeviceAddress(int, const VkBufferDeviceAddressInfo* info) { return info->buffer << 32; }
+// (MeshCountDraws: the records area's growth, mesh_area.h: here it stays the fixed area, MESH_FALLBACK_RECORD_WORDS, the census has
+// no need and no allowance is known, so no growth is tried)
+template <class... T> void logf(const char*, T...) {}
+namespace mesh_area {
+uint64_t words_for(uint64_t) { return SPV::MESH_FALLBACK_RECORD_WORDS; }
+bool affordable(uint64_t, uint64_t, uint64_t) { return false; }
+}
+uint64_t mesh_area_need() { return 0; }
+bool vram_usage(uint64_t* used, uint64_t* allowed, uint64_t* = nullptr) { return *used = 0, *allowed = 0, false; }
+uint32_t mesh_fallback_layout() { return static_cast<uint32_t>(SPV::MeshFallbackLayout::Aos); }
 #include "cut/fallback_capacity_buffers.inc"
 namespace {
 void Require(bool condition, const std::string& message) {

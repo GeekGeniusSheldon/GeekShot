@@ -1,5 +1,6 @@
 // The headset's start and close (vk_headset.cpp, with its own lock, flag and thread): closed while the session is made,
 // before the start, after it, or twice at once; once close is asked no thread starts. A process each.
+#include "gpu/vk/thread_stack.h"   // (the cut starts its threads on it)
 #include "std_all.h"
 #include <future>
 #include "self_run.h"

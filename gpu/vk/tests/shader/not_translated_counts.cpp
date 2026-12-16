@@ -130,10 +130,11 @@ TEST_CASE("each reason's count line, the ones past its 30 named lines included")
 
 TEST_CASE("each failure counted goes with one count line, logged right after the preparation's") {
     const std::string shader = read_repo_file("gpu/vk/vk_shader.cpp");
-    CHECK(src_count(shader, "st_failed++") == 4);
-    for (const char* n : {"st_left_out++ < kFailNamed", "st_not_translated++ < kFailNamed", "st_mesh_not_translated++ < kFailNamed",
-                          "st_stage_failed++ < kFailNamed"})
-        CHECK_MESSAGE(src_count(shader, n) == 1, n);
+    // (longshot: a network left out returns before the throw as well as in its catch, and a non-standard exception has its own
+    // catch: macOS's exceptions across two libc++ images)
+    CHECK(src_count(shader, "st_failed++") == 6);
+    for (const char* n : {"st_left_out++ < kFailNamed", "st_not_translated++ < kFailNamed"}) CHECK_MESSAGE(src_count(shader, n) == 2, n);
+    for (const char* n : {"st_mesh_not_translated++ < kFailNamed", "st_stage_failed++ < kFailNamed"}) CHECK_MESSAGE(src_count(shader, n) == 1, n);
     CHECK(src_count(shader, "seed_stage_failed(") == 3);
     const std::regex callers(R"(seed_stage_failed\([^;]*?\), st_failed\+\+)");
     CHECK(std::distance(std::sregex_iterator(shader.begin(), shader.end(), callers), std::sregex_iterator()) == 2);

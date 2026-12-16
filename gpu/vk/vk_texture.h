@@ -19,6 +19,7 @@
 #include "vk_internal.h"
 
 namespace mkwvk {
+namespace texel_codec { struct Plan; }   // (texel_codec.h: which view a texel descriptor binds and how its shader reads it)
 
 struct PackImage;   // (longshot: a texture pack's image, vk_texture.cpp; texture_pack.h)
 
@@ -245,8 +246,72 @@ void texture_watch_prog(uint64_t prog);
 void texture_rendered(Texture* tex);
 /// The presents so far (the frame number textures are aged by)
 uint64_t texture_frame_no();
-/// A texel buffer view over guest memory (texture targets of NVN_TEXTURE_TARGET_BUFFER, and image buffers)
-VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage);
+/// A texel buffer view over guest memory (texture targets of NVN_TEXTURE_TARGET_BUFFER, and image buffers), as plan says
+/// (texel_codec.h; vk_shader.h texel_plan for a count-1 descriptor, texel_plan_native for an array): a view of plan.view (the
+/// format's own, an alias, a typed access's declared format, or a carrier R8, R16 or R32 UINT) over the texture's bytes from t->gpu,
+/// keyed (format, offset, range) with its backing, so a carrier's and a native view of one backing coexist and
+/// release_texel_buffer_views takes both. Its range: whole texels, at most maxTexelBufferElements of the view's elements (elements
+/// of plan.element_bytes, else the bound format's bpb; a longer view binds whole only as pieces, texel_piece_views). plan.zero: a
+/// 16-byte view of plan.view over zeros (texel_zero_view), no binding. plan.view UNDEFINED, or nothing bound: VK_NULL_HANDLE (the
+/// caller binds the stand-in where null_dummies_on). Without texel codecs the plan is the format's own view and nothing changes
+VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan);
+/// (TexelDesc) Whether the null descriptors' stand-ins are made and bound (null_dummies.h wanted): on Apple without nullDescriptor
+bool null_dummies_on();
+/// (TexelDesc) The texel stand-in of format f (null_dummies.h texel_zero_format gives it): a 16-byte view of f over zeros with both
+/// texel usages, cached for the run; the storage ones over other bytes than the uniform ones. VK_NULL_HANDLE where no stand-ins are
+/// made (null_dummies_on false: before, as with nullDescriptor) or f has none. Any recording thread
+VkBufferView texel_zero_view(VkFormat f, bool storage);
+/// (TexelDesc) The image and sampler stand-ins (null_dummies.h; reports/2026-11-14-null-descriptors-design.md 3.1, 3.6, 3.7), made
+/// once by null_dummies_make and read by vk_draw.cpp build_descriptors. VK_NULL_HANDLE where none is made (another device, or a
+/// combination the device lacks: logged at startup as an error)
+struct NullDummies {
+    static constexpr uint32_t kViewTypes = 7, kClasses = 3, kStorageFormats = 9;   // (null_dummies.h's: asserted there)
+    VkImageView sampled[kViewTypes][kClasses][2]{};   // [VkImageViewType][null_dummies::SampledClass][multisample]
+    VkImageView storage[kViewTypes][kStorageFormats]{};   // [VkImageViewType][null_dummies::storage_index]
+    VkSampler null_sampler = VK_NULL_HANDLE;           // (a stand-in element's: nearest, clamp to edge, LOD 0)
+    VkSampler null_compare_sampler = VK_NULL_HANDLE;   // (a depth stand-in's: the same, comparing NEVER: reads 0)
+    VkSampler default_sampler = VK_NULL_HANDLE;           // (a real view whose sampler could not be made: linear, repeat)
+    VkSampler default_compare_sampler = VK_NULL_HANDLE;   // (the same comparing LESS_OR_EQUAL)
+    bool made = false;
+    // (vk_draw.cpp make_dummies, main's #403) the generic 1x1 RGBA8 view of each VkImageViewType, made on every device without
+    // nullDescriptor whether or not the stand-ins above are: what build_descriptors binds where no stand-in is
+    VkImageView view[kViewTypes]{};
+    VkImageView depth_view[kViewTypes]{};   // (main's: the depth-format 1x1 view of each type, for a depth sampler where no stand-in is)
+};
+/// Makes them where null_dummies_on (once: true from then on; false where none are wanted): 1x1 zero images by kind and format,
+/// their views, the texel zero views and four samplers, each combination checked first with
+/// vkGetPhysicalDeviceImageFormatProperties, with one clear submit of its own waited for. A combination that cannot be made is
+/// logged as an error naming it. The replay thread, before the first recording (vk_draw.cpp make_stand_ins)
+bool null_dummies_make(NullDummies* out);
+/// (longshot) The guest bytes such a view covers, as texel_buffer_view binds them (from t->gpu, size bytes), its format and bytes per
+/// texel; false: no view. texel_buffer_view's, and the operation resolver's (vk_draw.cpp draw_demands)
+bool texel_buffer_extent(const nvn_tex* t, const nvn_view* v, VkFormat* f, uint32_t* bpb, uint64_t* size);
+/// (C0; TexelDesc, L3, fills the body) How many piece views texel_piece_views would write for this texel descriptor element now,
+/// binding nothing. SegBind's SegSig builder asks it for each count-1 texel descriptor (vk_shader.h SegSig, TexBuf / ImgBuf entries).
+/// 1 unless the element's bytes, as texel_buffer_view binds them under plan (from t->gpu, texel_buffer_extent's size, in elements of
+/// plan's carrier or alias where it has one), either cross a segment's cut (gpu_span_layout; span_segments::texel_pieces cuts
+/// them in those elements, at 16-byte-aligned offsets), or, on Apple only, hold more elements than maxTexelBufferElements (one view
+/// per run of at most that many, native and codec views alike, by the parent's gate decision; elsewhere such a view stays clamped
+/// as today). Never 0. Off Apple, and with no domain (gpu_span_any() false) and no over-long view, it is 1: the common path. Any
+/// recording thread; it takes the span-layout lock only when gpu_span_any(). C0's stub returns 1
+uint32_t texel_view_pieces(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan);
+/// (C0; TexelDesc fills the body) The piece views of such an element, out[0 .. pieces) in ascending guest order: each a VkBufferView
+/// of format plan.view over one piece (gpu_span's import buffer for a cut, a run of maxTexelBufferElements elements for an
+/// over-long view), offsets on minTexelBufferOffsetAlignment, ranges in whole elements, cached with their backing as
+/// texel_buffer_view's views are (released by release_texel_buffer_views). pieces: the count the variant was translated for (its
+/// SegSig entry); another count now, or any piece that cannot be viewed, is a failure. true: all pieces written. false: nothing to
+/// bind (out unspecified). The caller then makes the whole element absent: every slot gets the null-dummies zero view of the
+/// variant's answer and its presence bit is cleared (null design 3.5; numbering in shader_recompiler/backend/bindings.h), logged and
+/// counted; never VK_NULL_HANDLE where dev.null_descriptor is false, never a partial array. A storage element marks what it covers
+/// written (texture_gpu_wrote), as texel_buffer_view does. Recording threads, after the operation's admission. C0's stub returns
+/// false and logs it: it is asked only once texel_view_pieces says more than 1, which the stub never does
+bool texel_piece_views(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan, uint32_t pieces,
+                       VkBufferView* out);
+/// (longshot) The guest bytes an upload of t's image binds when it takes the GPU unswizzle (vk_texture.cpp upload_unswizzle_gpu's
+/// source: from t->gpu, size bytes), from the same shape test, with no image made and nothing bound; false: it never takes it.
+/// The operation resolver's (vk_draw.cpp descriptor_demands, upscale_stub_demands; vk_replay.cpp texture_admit): a texture an
+/// operation samples or writes may be uploaded as it is resolved
+bool texture_unswizzle_source(const nvn_tex* t, uint64_t* gpu, uint64_t* size);
 /// Release an imported buffer's views immediately before its completed destruction (memory.cpp).
 void release_texel_buffer_views(VkBuffer buffer);
 /// The texture whose image was rendered for the window (present): t's own, or one rendered at its storage

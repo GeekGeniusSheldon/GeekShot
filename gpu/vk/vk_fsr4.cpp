@@ -11,6 +11,7 @@
 // library, amd_fidelityfx_upscaler_vk.so). Of the upscalers it lists for this GPU the newest FSR 4 is taken, never an older
 // one in its place. RX_VK_FSR4=0: FSR 4 out for this run.
 #include "vk_fsr4.h"
+#include "thread_stack.h"
 
 #include <atomic>
 #include <cstdlib>
@@ -987,7 +988,7 @@ VKAPI_ATTR VkResult VKAPI_CALL create_compute_pipelines(VkDevice d, VkPipelineCa
         { std::lock_guard jl(jobs().mu); jobs().running++; }
         try {
             // (sets copied by value so catch(...) still holds every handle to destroy if thread creation throws)
-            std::thread(build_unrolled, p[i], token, code[i], entry[i], job, req_lanes, layout, sets, expanded_unroll).detach();   // (counted: fsr4_close)
+            thread_stack::thread(build_unrolled, p[i], token, code[i], entry[i], job, req_lanes, layout, sets, expanded_unroll).detach();   // (counted: fsr4_close)
         } catch (...) {
             {
                 Jobs& j = jobs();

@@ -100,7 +100,7 @@ block = "bool pending_targets_match("
 
 [cmdfast_pass]
 source = "gpu/vk/vk_draw.cpp"
-block = "void begin_pass("
+parts = [{block = "bool pass_keeps("}, {block = "void begin_pass("}]
 
 [cmdfast_hazards]
 source = "gpu/vk/vk_draw.cpp"
@@ -490,11 +490,11 @@ replace = [
 
 [uint8_quads]
 source = "gpu/vk/vk_draw.cpp"
-between = [
-  "    const bool widen_u8 = d.indexed",
-  "\n        return;\n    }\n",
+# (IndirectQuads' records, the indirect quads, are left out: this test's draws are direct)
+parts = [
+  {between = ["    const bool widen_u8 = d.indexed", "        if (d.indirect) {   // (IndirectQuads"]},
+  {between = ["        if (d.count < 4) SKIP_HERE();", "\n        return;\n    }\n"], end_first = true},
 ]
-end_first = true
 
 # (RX_VK_CLEAR_LOAD_OP, clear_load_op.cpp: the clears that wait for their pass, and the functions they go through)
 
@@ -520,7 +520,7 @@ replace = [["if (p.ds_aspect && a.depth_layout != b.depth_layout) return false;"
 
 [clo_begin]
 source = "gpu/vk/vk_draw.cpp"
-block = "void begin_pass("
+parts = [{block = "bool pass_keeps("}, {block = "void begin_pass("}]
 
 [clo_pending_clears]
 source = "gpu/vk/vk_draw.cpp"
@@ -640,7 +640,7 @@ block = "bool restart_in_use("
 
 [u8_helpers]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "bool restart_in_use("}, {between = ["bool u8_gpu_written(", "/// (longshot, a diagnostic for the temporal upscaler's motion:"]}]
+parts = [{block = "bool restart_in_use("}, {block = "uint64_t indirect_bytes("}, {block = "uint64_t index_bytes("}, {block = "uint64_t index8_bind_size("}, {between = ["bool u8_gpu_written(", "/// (longshot, a diagnostic for the temporal upscaler's motion:"]}]
 
 [u8_notes]
 source = "gpu/vk/vk_memory.cpp"

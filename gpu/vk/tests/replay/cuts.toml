@@ -294,7 +294,8 @@ block = "struct OccRun {"
 source = "gpu/vk/vk_replay.cpp"
 parts = [{block = "OccRun occ_close(NvnState& s, bool samples_passed) {"}, {block = "bool occ_all() {"}, {block = "void occ_take(NvnState& s, DrawArgs& da"},
          {between = ["template <bool kReal, class Gens, class Cond>", "\n// ---- the part plan (RX_VK_PART_PLAN): a walk"]},
-         {between = ["struct PlanCut {", "\nvoid replay(VkCommandBuffer& cmd"]},
+         {between = ["struct PlanCut {", "/// (longshot) An operation's guest buffers, before it binds"]},
+         {between = ["/// (RX_VK_FALLBACK_OVERLAP, fallback_overlap.h) The ops", "\nvoid replay(VkCommandBuffer& cmd"]},
          {between = ["struct PartLimits {", "void maybe_split(VkCommandBuffer& cmd) {"]},
          {between = ["void plan_run(PartPlan& plan, const NvnState& s0, const uint64_t* ubo_gen0, const uint8_t* p, const uint8_t* end, bool fault) {", "struct {\n    int64_t walks"]},
          {between = ["struct {\n    int64_t walks", "\nstd::atomic<int64_t> st_early_splits"]}]
@@ -461,7 +462,7 @@ parts = [{between = ["enum OccNotBegun", "void StatsQuery::copy_args(VkCommandBu
 
 [occ_batch]
 source = "gpu/vk/vk_draw.cpp"
-block = "if (p.fallback_task && !d.indirect) {"
+block = "if (plain.fallback_task && !d.indirect) {"
 
 [occ_gate]
 source = "gpu/vk/vk_replay.cpp"

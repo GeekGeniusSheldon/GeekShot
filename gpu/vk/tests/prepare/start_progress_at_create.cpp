@@ -29,6 +29,7 @@ static bool programs_load_at_create() { return true; }
 static void pcache_init() {}
 static bool pcache_file_rejected = false;
 static bool pcache_drop_stale() { return false; }
+static bool pcache_files_unused() { return false; }
 static int remove(const char*) { return 0; }
 struct Path { const char* c_str() const { return ""; } };
 static Path precompile_built_path() { return {}; }

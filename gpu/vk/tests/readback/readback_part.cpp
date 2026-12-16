@@ -296,5 +296,5 @@ TEST_CASE("the readback's wiring: its settle before the lookup, the CPU signal's
     CHECK(noted == 9);   // (changed: look at each again)
     const std::regex copy(R"(vkCmdCopyBuffer\([^,]+, (?:p|pp)(?:->|\.)buffer, [^,]+)");
     CHECK(std::distance(std::sregex_iterator(memory.begin(), memory.end(), copy), std::sregex_iterator()) == 6);
-    CHECK(src_count(memory, "note_in_place_read(!mirror_upload);") == 2);
+    CHECK(src_count(memory, "note_in_place_read(!mirror_upload);") == 3);   // (longshot: and gpu_buffer_bind_imported, Widen8)
 }

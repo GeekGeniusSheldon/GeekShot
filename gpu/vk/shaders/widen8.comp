@@ -1,0 +1,16 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// (longshot, Widen8: widen8.h) A restart-off 8-bit draw's indices widened zero-extended to 16 bits at the draw, NVN's 0xFF with restart
+// off (device_policy.h index8_raw).
+// glslangValidator -V --target-env vulkan1.3 --vn WIDEN8_COMP_SPV -o widen8_comp_spv.h widen8.comp
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src_words[]; };
+layout(std430, binding = 1) writeonly buffer Dst { uint dst_words[]; };
+layout(std430, binding = 2) buffer Census { uint census_words[]; };   // (widen8::kCensusWords, host-visible: log-only)
+layout(push_constant) uniform P {
+    uint src_byte, n;
+} pc;
+#include "widen8_pair.glsl"
+void main() {
+    widen8_pair(gl_GlobalInvocationID.x);
+}

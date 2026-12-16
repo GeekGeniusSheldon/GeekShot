@@ -312,6 +312,13 @@ uint64_t hos_output_boot_reserve(int force_refusal, uint64_t *bytes) {
 
 static uint64_t pages_used[(1ULL << 32) / 0x1000 / 64];
 
+#if defined(__APPLE__)
+/* (macOS) held by FreeMemoryPages from its discard until the pages are given back, and by AllocateMemoryPages over its
+   accounting and commit: pages being discarded stay the freeing caller's, and an overlapping allocation waits for the
+   release instead of taking pages the discard then zeroes and uncounts. Taken before memory_mu, never inside it */
+static pthread_mutex_t page_change_mu = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 static void pages_mark_used_locked(uint64_t addr, uint64_t size) {
     for (uint64_t p = addr >> 12; p < (addr + size + 0xFFF) >> 12 && p < (1ULL << 20); p++) pages_used[p >> 6] |= 1ULL << (p & 63);
 }
@@ -624,12 +631,18 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
         RET(0xCA01);
         return;
     }
+#if defined(__APPLE__)
+    pthread_mutex_lock(&page_change_mu);
+#endif
     {
         static int limit = -1;
         if (limit < 0) limit = env_on("HOS_PAGES_LIMIT");
         LOCK();
         if (limit && hos_heap_size + mapped_bytes + output_boot_bytes + (uint64_t)pages_count_locked(a, n, 2) > hos_total_memory) {
             UNLOCK();
+#if defined(__APPLE__)
+            pthread_mutex_unlock(&page_change_mu);
+#endif
             hos_output_page_change_end();
             static int told;
             if (told++ < 20)
@@ -656,6 +669,7 @@ HLE(_ZN2nn2os19AllocateMemoryPagesEmm) {
     hos_commit(a, n);
     if (zero_all) memset(GP(a), 0, n);
     UNLOCK();
+    pthread_mutex_unlock(&page_change_mu);
 #else
     if (zero_all < 0) zero_all = env_on("HOS_ZERO_ALL_PAGES");
     if (end > (1ULL << 32) && !zero_all) {
@@ -715,6 +729,7 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
     /* (macOS: one canonical owner discards guest pages against the import-pin ledger, active and retired imports alike;
        the renderer's overlap query is not a pin. The discard comes first and outside memory_mu, a leaf lock, and the
        pages are given back and uncounted only once it succeeded: a failed free leaves them the game's, as mapped) */
+    pthread_mutex_lock(&page_change_mu);
     const int failed = discard_pages(ARG(0), ARG(1));
     if (!failed) {
         LOCK();   /* (longshot: no longer counted against the console's total, AllocateMemoryPages above) */
@@ -723,6 +738,7 @@ HLE(_ZN2nn2os15FreeMemoryPagesEmm) {
         pages_report_locked();
         UNLOCK();
     }
+    pthread_mutex_unlock(&page_change_mu);
     hos_output_page_change_end();
     RET(failed ? 0xCA01 : 0);
 #else

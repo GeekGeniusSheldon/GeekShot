@@ -7,6 +7,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include "gpu/vk/quad_draws.h"
+#include "gpu/vk/drawid_direct.h"
+#include "gpu/vk/fan_indirect.h"
 static int fails;
 #define CHECK(x) do { if (!(x)) { std::printf("FAIL line %d: %s\n", __LINE__, #x); fails++; } } while (0)
 
@@ -14,6 +17,8 @@ static int fails;
 typedef struct VkCommandBuffer_T* VkCommandBuffer;
 typedef struct VkBuffer_T* VkBuffer;
 typedef uint64_t VkDeviceSize;
+typedef struct VkPipelineLayout_T* VkPipelineLayout;
+typedef uint32_t VkShaderStageFlags;
 enum VkIndexType { VK_INDEX_TYPE_UINT16 = 0, VK_INDEX_TYPE_UINT32 = 1, VK_INDEX_TYPE_UINT8_EXT = 1000265000 };
 enum VkPrimitiveTopology { VK_PRIMITIVE_TOPOLOGY_POINT_LIST = 0, VK_PRIMITIVE_TOPOLOGY_LINE_LIST = 1,
                            VK_PRIMITIVE_TOPOLOGY_LINE_STRIP = 2, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3,
@@ -23,7 +28,7 @@ enum { NVN_DRAW_PRIMITIVE_TRIANGLES = 4, NVN_DRAW_PRIMITIVE_TRIANGLE_STRIP = 5, 
 
 struct BufferRef {
     VkBuffer buffer = nullptr;
-    uint64_t offset = 0, size = 0;
+    uint64_t offset = 0, size = 0, address = 0;
     explicit operator bool() const { return buffer != nullptr; }
 };
 struct DrawArgs {
@@ -36,11 +41,15 @@ struct DrawArgs {
     int max = 0, stride = 0;
 };
 struct NvnState { bool restart = false; };
-struct Program {};
+struct Program { uint64_t key = 0; bool draw_base = false; VkPipelineLayout layout = nullptr; VkShaderStageFlags push_stages = 0; };
+namespace Shader::Backend::SPIRV { constexpr uint32_t DRAW_BASE_PUSH_OFFSET = 60; }   // (emit_spirv.h)
 struct Targets {};
 
 namespace stub {
-static struct { bool index_uint8 = false; } dev;
+static struct { bool index_uint8 = false; uint32_t driver_id = 0; bool index8_size = false; struct { bool driver_census = false; } policy; } dev;   // (driver_id: not MoltenVK, no Index8 notes)
+template <class D> static void index8_note(const D&) {}
+static uint32_t quad_draw_most() { return 1u << 30; }   // (vk_draw.cpp: the device's draw limit, none here)
+constexpr uint32_t VK_DRIVER_ID_MOLTENVK = 14;
 
 // (guest memory, as submitted: the game's indices, records and counts. Addresses from 2^40 are the GPU's own, mapped a
 // page at a time: page k of them is guest page kMapped[k], pages apart, as the game's GPU mappings can be)
@@ -134,10 +143,11 @@ static void logf(const char*, ...) { logged++; }
 static struct { VkBuffer buffer; uint64_t offset; VkIndexType type; int binds; } ib;
 static struct { int kind; uint32_t count, first; VkBuffer args; uint64_t args_offset; bool counted; VkBuffer cnt; uint64_t cnt_offset; uint32_t max; int stride; } dc;
 enum { kNone, kIndexed, kIndexedIndirect, kIndirect, kPlain };
-static void bind_index(VkCommandBuffer, VkBuffer b, VkDeviceSize o, VkIndexType t) { ib.buffer = b, ib.offset = o, ib.type = t, ib.binds++; }
+static void bind_index(VkCommandBuffer, VkBuffer b, VkDeviceSize o, VkIndexType t, VkDeviceSize = ~0ull) { ib.buffer = b, ib.offset = o, ib.type = t, ib.binds++; }
 static void vkCmdDrawIndexed(VkCommandBuffer, uint32_t count, uint32_t, uint32_t first, int32_t, uint32_t) {
     dc.kind = kIndexed, dc.count = count, dc.first = first;
 }
+static void vkCmdPushConstants(VkCommandBuffer, VkPipelineLayout, VkShaderStageFlags, uint32_t, uint32_t, const void*) {}   // (no draw base here)
 static void vkCmdDrawIndexedIndirect(VkCommandBuffer, VkBuffer a, VkDeviceSize o, uint32_t max, uint32_t stride) {
     dc.kind = kIndexedIndirect, dc.args = a, dc.args_offset = o, dc.counted = false, dc.max = max, dc.stride = (int)stride;
 }
@@ -174,13 +184,45 @@ static struct { int draws; } ps;
 static bool available = true;
 static bool memory_u8_available(uint64_t, uint64_t) { return available; }
 static bool memory_u8_read(uint64_t a, void* dst, uint64_t n) { return memory_read_as_submitted(a, dst, n); }
+constexpr uint64_t VK_WHOLE_SIZE = ~0ull;
 #include "cut/u8_helpers.inc"
+// (SegBind, ProvokingFirst, Widen8, FanIndirect, CountDraws and DrawIdDirect: MoltenVK's or off here, none of them in these draws)
+using VkPipeline = void*;
+struct W8Bind { VkBuffer buffer = nullptr; uint64_t offset = 0; explicit operator bool() const { return buffer != nullptr; } };
+template <class D> static W8Bind widen8_range(VkCommandBuffer, const D&, const BufferRef&, bool) { return {}; }
+struct ProvokingRoom { VkBuffer buffer = nullptr; uint64_t at = 0; explicit operator bool() const { return buffer != nullptr; } };
+struct ProvokingList {};
+template <class... A> static uint32_t provoking_write(A&&...) { return 0; }
+template <class... A> static bool drawid_indirect(A&&...) { return false; }
+template <class... A> static void census_restart(A&&...) {}
+template <class... A> static void fan_indirect_split(A&&...) {}
+template <class... A> static void fan_indirect_note(A&&...) {}
+// (IndirectQuads, quad_draws.h: the triangles and the rewritten records; the census and perf lines off)
+struct QuadDraw { BufferRef records; VkBuffer index = nullptr; VkIndexType type = VK_INDEX_TYPE_UINT32; };
+static struct { int indirect = 0; } quad_tally;
+template <class D> static void quad_lost(const D&, const char*) {}
+static bool quad_rotated() { return false; }
+static void quad_drawn(const Program&, bool) {}
+struct PipeEntry {};
+template <class... A> static void census_draw(A&&...) {}
+template <class... A> static void census_fan_draw(A&&...) {}
+template <class... A> static void provoking_note(A&&...) {}
 static void draw_tail(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo) {
     const Program p;
     const Targets at;
     struct { void* cmd = nullptr; } stats_query;
     Occ occ;
     const bool vertex_complete = true;
+    const VkPrimitiveTopology game_topo = topo;
+    QuadDraw quad_records{};
+    const BufferRef seg_ib{}, seg_args{}, count_records{};
+    const ProvokingRoom room{};
+    const ProvokingList pv{};
+    const fan_indirect::Way fan_way = fan_indirect::Way::Driver;
+    struct { struct { bool on = false; } ib; struct { bool restart = false; } dyn; } cb;
+    PipeEntry e, *pe = &e;
+    VkPipeline pl = nullptr;
+    (void)cb;
 #include "cut/u8_tail.inc"
 }
 }  // namespace stub
@@ -259,6 +301,10 @@ int main(int argc, char** argv) {
     if (rebase) CHECK(ib.offset == 0 && dc.first == 0x100);
     else CHECK(ib.offset == 0x100 && dc.first == 0);
     for (uint32_t i = 0; i < 256; i++) CHECK(index_at(i) == i);
+    dev.index8_size = true;   // (MoltenVK: 8-bit indices keep their offset in the bind, rebased or not)
+    CHECK(run(d, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, true));
+    CHECK(ib.offset == 0x100 && dc.first == 0);
+    dev.index8_size = false;
     dev.index_uint8 = false;
 
     // (16M indices at most: the game's count once sized host vectors of up to 16 GB, as the quads' limit says)

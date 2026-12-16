@@ -9,7 +9,8 @@
 #include "self_run.h"
 #define PROF_EXACT() ((void)0)
 #define PROF_HOT(x) ((void)0)
-#define SKIP_HERE() return
+int skips;   // (every SKIP_HERE: counted in vk_draw.cpp too)
+#define SKIP_HERE() do { ++skips; return; } while (0)
 constexpr int lean_mode = 0;
 inline void draw_lean_note_check(const char*, bool, bool = false, uint64_t = 0, uint64_t = 0) {}
 using VkPipeline = int;
@@ -55,6 +56,8 @@ struct DrawArgs { bool indirect = true; int groups[3]{1, 1, 1}; int first_task =
 enum OccNotBegun { kOccTaskBatches };   // (vk_draw.cpp's occlusion query guard: the task batches leave it unbegun)
 struct OccGuard { OccGuard(int, const DrawArgs&) {} void drop(OccNotBegun) {} };
 int fallback_task_groups(const Program&) { std::abort(); }
+struct { std::atomic<long long> batched{0}, batches{0}; } mesh_tally;   // (MeshCountDraws: log-only)
+thread_local bool mesh_in_batch = false;
 void draw(int, NvnState&, const DrawArgs&) { std::abort(); }
 // (the ray tracing scene's capture pass of a native mesh draw, vk_draw.cpp rt_capture_*: never taken here)
 bool rt_capture_only = false;
@@ -87,8 +90,26 @@ void publish() {
     current->stages.values = {Stage{}, shader_stage(effect)};
     current->ready.store(true, std::memory_order_release);
 }
+// (SegBind, after the seam: the draw's segmented variant, as seg_sig_of and program_segmented give it; mode 0: no descriptor in
+// pieces, 1: a variant, 2: one that does not translate)
+struct SegSig { uint64_t hash = 0; std::vector<int> entries; };
+int seg_mode, seg_waits, seg_lost_logs;
+Program seg_program;
+PipeEntry seg_pipe;
+bool seg_variants_on() { return true; }
+SegSig seg_sig_of(const NvnState&, const Program&, bool* refused) {
+    *refused = false;
+    SegSig sig;
+    if (seg_mode) sig.hash = 7, sig.entries = {1};
+    return sig;
+}
+const Program* program_segmented(const NvnState&, const Program&, const SegSig&, const unsigned char*) {
+    return seg_mode == 1 ? &seg_program : nullptr;
+}
+void seg_variant_lost(const Program&, const SegSig&) { ++seg_lost_logs; }
 bool jobs_wait(const std::atomic<bool>& ready) {
     if (&ready == &current->ready) { ++translation_waits; publish(); }
+    else if (&ready == &seg_pipe.ready) { ++seg_waits; seg_pipe.pipeline.store(3); seg_pipe.ready.store(true, std::memory_order_release); }
     else { ++pipeline_waits; pipe_entry.pipeline.store(1); pipe_entry.ready.store(true, std::memory_order_release); }
     return true;
 }
@@ -121,7 +142,28 @@ void exposure_note(NvnState&, const Program&) {}
 void ensure_layout(Program&) {}
 // These cases use non-fallback programs, whose topology stays unchanged.
 int pipeline_topology(const Program&, int drawn) { return drawn; }
-PipeEntry* graphics_pipeline(const Program&, NvnState&, const Targets&, int, const unsigned char*) { return &pipe_entry; }
+// (ProvokingFirst, vk_draw.cpp provoking_list, provoking_room: on a device without provokingVertexLast a direct triangle draw depending
+// on the provoking vertex is decided here, its list's room taken after the admission, and drawn as a triangle list. The fixture's device
+// has it: no list, no room, the topology unchanged. Reads nothing)
+using VkPrimitiveTopology = int;
+constexpr int VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST = 3;
+struct ProvokingList { bool made = false; };
+ProvokingList provoking_list(int, const Program&, const DrawArgs&, int) { return {}; }
+struct ProvokingRoom { explicit operator bool() const { return false; } };
+ProvokingRoom provoking_room(int, const DrawArgs&) { std::abort(); }
+PipeEntry* graphics_pipeline(const Program& p, NvnState&, const Targets&, int, const unsigned char*) {
+    return &p == &seg_program ? &seg_pipe : &pipe_entry;
+}
+// (longshot: the operation's admission seam, vk_internal.h memory_admit, on as on macOS: counted, the buffers not modeled. A
+// draw admits its buffers once its pipeline is known and before it binds any, so exactly the draws that are drawn admit)
+struct BufferDemand { uint64_t gpu = 0, size = 0; int cls = 0; bool written = false; };
+using DemandList = std::vector<BufferDemand>;
+int admissions;
+bool memory_admission_on() { return true; }
+DemandList& demand_scratch() { static DemandList list; return list; }
+void draw_demands(const NvnState&, const DrawArgs&, const Program&, DemandList&) {}
+int replay_admit(int cmd, const BufferDemand*, size_t) { return ++admissions, cmd; }
+int replay_handoff_cmd(int cmd) { return cmd; }
 #include "cut/draw_writes_memory.inc"
 void decision(const Program* cp, const Targets& at) {
     NvnState s; DrawArgs d; int cmd = 0, topo = 0; unsigned char types[8]{};
@@ -133,7 +175,7 @@ void decision(const Program* cp, const Targets& at) {
 int failures;
 void fx_check(bool ok, const char* label) { if (!ok) { ++failures; std::printf("FAIL %s\n", label); } }
 void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, bool fast = true, bool checked = true) {
-    scans = early_reads = translation_waits = bounded_waits = pipeline_waits = draws = output = st_pending_skips = st_waits = 0;
+    scans = early_reads = translation_waits = bounded_waits = pipeline_waits = draws = output = st_pending_skips = st_waits = admissions = 0;
     Program p; current = &p; effect = kind; fast_translation = fast;
     if (translated) publish();
     pipe_entry.ready.store(pipeline_hot, std::memory_order_release);
@@ -169,6 +211,7 @@ void scenario(int kind, bool translated, bool pipeline_hot, bool persistent, boo
     fx_check(st_waits == int(bounded && !spent) + (translation_waits + pipeline_waits), "a wait counted only when it could wait");
     if (actor_turf || pipeline_hot || force || !persistent || skip_unknown) fx_check(scans == 0, "unnecessary classification");
     fx_check(pipeline_waits == int(!pipeline_hot && should_draw), "pending pipeline must publish before draw");
+    fx_check(admissions == draws, "the draw's buffers admitted once, after its pipeline is known, only when it is drawn");
     std::printf("%s %s draws%d skips%d scans%d twait%d pwait%d\n", failures == before ? "PASS" : "RED", label,
                 draws, st_pending_skips, scans, translation_waits, pipeline_waits);
 }
@@ -196,6 +239,7 @@ static int run_case(const char*) {
             fx_check(translation_waits == want_twaits, "a translation still waited out as before");
             fx_check(st_waits == translation_waits + pipeline_waits + brief_waits, "every wait counted");
             fx_check(pipe_entry.pipeline.load() != 0 || !want_draws, "drawn with a pipeline");
+            fx_check(admissions == draws, "a quick-path draw admitted exactly when drawn");
             std::printf("%s quick %s\n", failures == before ? "PASS" : "RED", label);
             quick_gives = false, brief_ms = 0, fast_pipeline = false;
         };
@@ -207,6 +251,24 @@ static int run_case(const char*) {
         quick_case("skippable, none quick, not built within it: left out", 0, true, false, 100, false, 0, 1, false, 1, 0, 0);
         quick_case("memory writer, none quick: waits for the full build", 1, true, false, 100, false, 1, 1, true, 0, 1, 0);
         quick_case("untranslated: the translation waited out, then quick", 0, false, true, 100, false, 1, 1, false, 0, 0, 1);
+    }
+    {   // (SegBind) after the seam: a draw whose descriptors need pieces draws with its segmented variant, whose pipeline is waited
+        // for (never the skip rule); one whose variant does not translate is left out once, counted and logged
+        const auto seg_case = [](const char* label, int mode, bool seg_hot, int want_draws, int want_seg_waits, int want_lost) {
+            seg_mode = mode, seg_waits = seg_lost_logs = skips = 0;
+            seg_pipe.ready.store(seg_hot), seg_pipe.pipeline.store(seg_hot ? 3 : 0);
+            scenario(0, true, true, true, true, false);   // (a skippable draw, translated, its plain pipeline ready)
+            const int before = failures;
+            fx_check(draws == want_draws, label);
+            fx_check(seg_waits == want_seg_waits, "the segmented variant's pipeline waited for, never left out by the skip rule");
+            fx_check(seg_lost_logs == want_lost && skips == want_lost, "a variant that does not translate: exactly one counted, logged skip");
+            fx_check(admissions == 1, "the draw admitted once, at its seam, before its variant is chosen");
+            std::printf("%s seg %s\n", failures == before ? "PASS" : "RED", label);
+            seg_mode = 0;
+        };
+        seg_case("segmented variant, its pipeline not built yet: waited for and drawn", 1, false, 1, 1, 0);
+        seg_case("segmented variant, its pipeline ready: drawn", 1, true, 1, 0, 0);
+        seg_case("segmented variant not translated: left out once", 2, false, 0, 0, 1);
     }
     // (the switch's value: a typo is not read as 0)
     double v = 0;

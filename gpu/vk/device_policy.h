@@ -397,6 +397,7 @@ enum class Sw : unsigned {
     mesh_fallback_strict_fmul, bc_copy_per_layer, a2c_in_pipeline,
     replay_queue_priority,
     fetch_bounds, nan_bits, gather_offset,   // (the translation's three fixes)
+    set_for_tables, set_for_lengths, index8_size, index8_raw, worker_caches,   // (device_policy_fixes_env's five)
     sparse_keep,
     mirror_small,
     present_gate,
@@ -409,9 +410,9 @@ enum class Sw : unsigned {
 // device_policy_settings (or its switch by device_policy_env). "site, step N": the site still decides by the same rule with its own switch read, and step N of the
 // conversion moves it here.
 struct DevicePolicy {
-    uint32_t set_by_switch = 0;     // (a bit for each Sw whose setting or switch set its field: set())
+    uint64_t set_by_switch = 0;     // (a bit for each Sw whose setting or switch set its field: set())
     char switch_notes[320] = "";    // (the settings and switches that set a field, and the values that were ignored, for the log)
-    bool set(Sw s) const { return (set_by_switch >> (unsigned)s) & 1u; }
+    bool set(Sw s) const { return (set_by_switch >> (unsigned)s) & 1ull; }
     // ---- one driver's bug ----
     // The translation's three fixes (they were vk_vendor.h's), chosen from who made the GPU, whose driver it runs and, where
     // a driver names its compiler, its driverInfo. NVIDIA's driver gets none of them (the GPU every row of the game was
@@ -480,6 +481,79 @@ struct DevicePolicy {
     // Hookshot had never turned on). Eden and Lichii turn it on for these drivers: shadow edges drawn as dashed lines
     // without it. gather_offset. Read (vk_shader.cpp make_profile; in the program cache's stamp)
     bool gather_offset = false;
+    // A program whose set has an array of storage buffers (a storage buffer table: Info::global_tables, the c0+0x880 pointer
+    // table of the task and mesh programs) gets an ordinary descriptor set from the recording's pool instead of a pushed one
+    // (vk_draw.cpp layout_pushes). The SPIR-V back end declares such an array once per typed view at one binding
+    // (spirv_emit_context.cpp DefineSsbos; any global memory access uses the U32, U32x2 and U32x4 views), and SPIRV-Cross
+    // (6c09849f, the revision MoltenVK 1.4.2 pins) aliases a fixed-size descriptor array only inside a Metal argument buffer.
+    // MoltenVK binds a push set's resources one by one, never through an argument buffer (MVKDescriptorSet.mm
+    // pickArgumentBufferMode), so each such pipeline failed to translate ("Attempting to alias same binding with a descriptor
+    // array which is not implemented through argument buffers"); its ordinary sets are Metal 3 argument buffers. Not a change to
+    // the translation: the SPIR-V and the program cache's stamp are the same either way. MoltenVK's driver only.
+    // RX_VK_SET_FOR_TABLES. Read (vk_draw.cpp layout_pushes)
+    bool set_for_tables = false;
+    // A program whose SPIR-V reads a storage buffer's length (OpArrayLength) in any stage gets an ordinary descriptor set instead
+    // of a pushed one (vk_draw.cpp layout_pushes; each stage's note: Stage::array_length, made with spirv_lengths.h). MoltenVK
+    // 1.4.2 writes the buffer sizes SPIRV-Cross reads for OpArrayLength in a discretely bound set only when a set is bound
+    // (MVKCommandEncoderState.mm bindDescriptorSets), never when one is pushed (pushDescriptorSet), and binds every push set
+    // discretely: each pushed storage buffer's length read 0 whatever its range, where an ordinary set's (a Metal 3 argument
+    // buffer with its own sizes) was exact (a GPU check on an M4 Max, reports/2026-11-14-null-range-probe.md). The back end
+    // measures storage buffers in its global memory search (spirv_emit_context.cpp DefineGlobalMemoryFunctions:
+    // native_global_bounds' candidates and every single storage buffer), so in a pushed program no buffer ever held a global
+    // address: its global stores and atomics were dropped, the atomics returned 0, and loads the page table does not serve read
+    // 0. Not a change to the translation: the SPIR-V and the program cache's stamp are the same either way. MoltenVK's driver
+    // only. RX_VK_SET_FOR_LENGTHS. Read (vk_draw.cpp layout_pushes)
+    bool set_for_lengths = false;
+    // A direct draw's 8-bit indices are bound with their own size (vkCmdBindIndexBuffer2KHR, VK_KHR_maintenance5), so MoltenVK
+    // widens only the indices the draw reads. MoltenVK's Metal allocates a widening per bound index buffer: it rounds the copy to
+    // the next power of two over twice its size, 128 MB. The command pool takes each from a pool of shared MTLBuffers that it
+    // never frees while it lives, keeps every one that one command buffer needed at once (MVKMTLBufferAllocation.mm), and LS has 48
+    // recording pools. With the draw's size MoltenVK widens exactly the indices the draw reads, at the same point of the command
+    // buffer: what is drawn is the same. An indirect draw's indices are read where the GPU finds them, any to its pool's end
+    // (index_extent), so it keeps the whole buffer. MoltenVK's driver only. RX_VK_INDEX8_SIZE. Read (vk_main.cpp's maintenance5 ask)
+    bool index8_size = false;
+    // (Widen8: widen8.h) An 8-bit indexed draw with restart off draws vertex 255 where its indices hold 0xFF, as NVN draws it: MoltenVK's
+    // public build widens 0xFF to 0xFFFF whatever the draw's restart state (convertUint8Indices) and Metal restarts there, so those
+    // primitives were lost. The draw binds indices widened zero-extended by LS at the draw from its own binding (or a range so widened
+    // for an earlier draw of its pass with the same binding), its pass ended and begun again for it as MoltenVK's own widening ends the
+    // Metal pass (widen8::at_draw). MoltenVK's driver only. RX_VK_INDEX8_RAW=0: MoltenVK's values, as before
+    bool index8_raw = false;
+    // (worker_caches.h) Each preparation worker compiles with a pipeline cache of its own, merged into the start's cache after the
+    // workers join (vk_draw.cpp create_cached), and a compile in play goes into a cache of its own merged into the play generation's
+    // at once. MoltenVK holds one lock per pipeline cache across the SPIR-V to MSL conversion and Metal's compile, so the workers
+    // sharing one cache compiled one pipeline at a time. Not a change to what is built, nor to the cache's file: the same pipelines
+    // end up in the same cache. MoltenVK's driver only (on with pipelineCreationCacheControl, and never with vk_draw.cpp's fetch
+    // lock, Intel's: worker_caches_on). RX_VK_WORKER_CACHES
+    bool worker_caches = false;
+    // The pipeline cache's files are neither read at the start nor written (vk_draw.cpp pcache_load_off, pcache_files_unused): the
+    // cache starts empty each run and lives in memory, and play's generations are not written. MoltenVK 1.4.2 keeps MSL, not GPU
+    // code, in a pipeline cache, and reading one compiles every stored library one after another on the reading thread. MoltenVK's
+    // driver only. Its switch is the cache file's own, RX_VK_PCACHE_LOAD (1: read and written as on every other driver), applied
+    // where the files are read, not in device_policy_fixes_env
+    bool pcache_no_load = false;
+    // ---- Metal's own behaviour (MoltenVK and KosmicKrisp unless noted): each gate on one field, by the driver's ID, and on the
+    // policy line; the switch named with each still overrides it where it is read ----
+    // Metal reads a vector through a pointer as aligned to its size: 64/128-bit page-table loads as 32-bit words. RX_VK_GP_SPLIT
+    bool gp_split_loads = false;
+    // Metal lets a demoted fragment's colour writes through: its sample mask zeroed instead. RX_VK_DEMOTE_GUARD
+    bool demote_guard = false;
+    // Texel codecs on by default where a codec's format has no texel buffer view (else only by RX_VK_TEXEL_CODECS=1)
+    bool texel_codecs_auto = false;
+    // No nullDescriptor: real dummies bound and null reads emulated in the translation; TexelDesc stand-ins and piece views
+    bool null_emulation = false;
+    // The grid walk's culling answers "hidden" for models in view: the known program left unculled. RX_VK_MESH_NOCULL
+    bool mesh_nocull_list = false;
+    // "Game's own" upscaling as FSR 3.1 (vk_temporal.cpp temporal_row): the fixed shares' networks are left out here, and their
+    // stand-in sparkles. AMD's and Intel's drivers leave those networks out too (networks_left_out) but keep the game's own
+    // until FSR 3.1 is measured as their default there: Metal's drivers alone
+    bool game_row_fsr3 = false;
+    // MoltenVK only: a typeless storage image's integer stores through an integer view (bits kept)
+    bool typeless_int_view = false;
+    // MoltenVK only: mesh fallback draws batched (RX_VK_MESH_BATCH), the records census (RX_VK_MESH_CENSUS), draw-index draws as
+    // one-record indirect draws, indirect fans split, and vkCmdUpdateBuffer through the recording's stream
+    bool mesh_batch = false, mesh_census = false, drawid_indirect = false, fan_indirect = false, update_via_stream = false;
+    // MoltenVK only: the log-only censuses (fans, index8, draw index, indirect fans, mesh batches)
+    bool driver_census = false;
     // AMD's Windows driver: its compiler gets fragment-stage subgroup shuffles wrong, a basket in Link's house drew as a
     // white blob; broadcasts and selects there instead. RX_VK_FRAG_SHUFFLE_FALLBACK, read at the site. Read
     // (vk_shader.cpp make_profile; in the program cache's stamp)
@@ -811,6 +885,18 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
     // one driver's bug
     p.fetch_bounds = !f.nvidia();
     p.nan_bits = f.driver_id == VK_DRIVER_ID_AMD_PROPRIETARY && f.driver_info && std::strstr(f.driver_info, "proprietary shader compiler");
+    p.set_for_tables = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    p.set_for_lengths = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    p.index8_size = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    p.index8_raw = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    p.worker_caches = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    p.pcache_no_load = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+    {
+        const bool metal = f.driver_id == VK_DRIVER_ID_MOLTENVK || f.driver_id == VK_DRIVER_ID_MESA_KOSMICKRISP, mvk = f.driver_id == VK_DRIVER_ID_MOLTENVK;
+        p.gp_split_loads = p.demote_guard = p.texel_codecs_auto = p.null_emulation = p.mesh_nocull_list = p.game_row_fsr3 = metal;
+        p.typeless_int_view = p.mesh_batch = p.mesh_census = p.drawid_indirect = p.fan_indirect = p.update_via_stream = mvk;
+        p.driver_census = mvk;
+    }
     p.bc_copy_per_layer = f.amd_win();
     p.a2c_in_pipeline = f.amd_win() && f.arch() == GpuArch::AmdGcn;
     p.bc_array_no_cube = p.a2c_in_pipeline;
@@ -952,7 +1038,7 @@ inline DevicePolicy device_policy(const DeviceFacts& f) {
 /// --list-settings` names them all
 inline void device_policy_settings(DevicePolicy& p, const DeviceFacts& f, const LsSettings& s) {
     const auto mark = [&](Sw w, const char* key, const char* value) {
-        p.set_by_switch |= 1u << (unsigned)w;
+        p.set_by_switch |= 1ull << (unsigned)w;
         const size_t n = std::strlen(p.switch_notes);
         std::snprintf(p.switch_notes + n, sizeof p.switch_notes - n, "%s%s=%s", n ? "; " : "", key, value);
     };
@@ -1018,7 +1104,7 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
         std::snprintf(p.switch_notes + n, sizeof p.switch_notes - n, "%s%s=%.24s%s", n ? "; " : "", name, value, what);
     };
     const auto mark = [&](Sw s, const char* name, const char* value) {
-        p.set_by_switch |= 1u << (unsigned)s;
+        p.set_by_switch |= 1ull << (unsigned)s;
         note(name, value, "");
     };
     if (const char* e = get("RX_VK_PRESENT_GATE"); e && *e) {
@@ -1042,6 +1128,26 @@ template <class Get> void device_policy_env(DevicePolicy& p, const DeviceFacts& 
         else
             note("RX_VK_QUEUE_PRIORITY", e, " ignored (not low, medium, high, realtime or off)");
     }
+}
+
+/// The policy's five switches over its fields (RX_VK_SET_FOR_TABLES ... RX_VK_WORKER_CACHES; the translation's three fixes are settings now), read once
+/// after device_policy_env, with the reading they have had since vk_vendor.h and not yet the one rule above: unset or
+/// empty, the PC's default; a number that is 0, or a word that is no number, off; any other number on (so "on" is off).
+/// get: getenv, or a test's
+template <class Get> void device_policy_fixes_env(DevicePolicy& p, Get get) {
+    const auto over = [&](Sw s, const char* name, bool& v) {
+        const char* e = get(name);
+        if (!e || !*e) return;
+        v = std::atoi(e) != 0;
+        p.set_by_switch |= 1ull << (unsigned)s;
+        const size_t n = std::strlen(p.switch_notes);
+        std::snprintf(p.switch_notes + n, sizeof p.switch_notes - n, "%s%s=%.24s", n ? "; " : "", name, e);
+    };
+    over(Sw::set_for_tables, "RX_VK_SET_FOR_TABLES", p.set_for_tables);
+    over(Sw::set_for_lengths, "RX_VK_SET_FOR_LENGTHS", p.set_for_lengths);
+    over(Sw::index8_size, "RX_VK_INDEX8_SIZE", p.index8_size);
+    over(Sw::index8_raw, "RX_VK_INDEX8_RAW", p.index8_raw);
+    over(Sw::worker_caches, "RX_VK_WORKER_CACHES", p.worker_caches);
 }
 
 /// The Debug tab's Game queue priority row as RX_VK_QUEUE_PRIORITY holds it for the run, read as device_policy_env reads it
@@ -1110,6 +1216,11 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
         l.flag("sparse_keep", p.sparse_keep, p.set(Sw::sparse_keep));
         l.flag("mirror_small", p.mirror_small, p.set(Sw::mirror_small), "0x800106");
         l.flag("gather_offset", p.gather_offset, p.set(Sw::gather_offset));
+        l.flag("set_for_tables", p.set_for_tables, p.set(Sw::set_for_tables));
+        l.flag("set_for_lengths", p.set_for_lengths, p.set(Sw::set_for_lengths));
+        l.flag("index8_size", p.index8_size, p.set(Sw::index8_size));
+        l.flag("index8_raw", p.index8_raw, p.set(Sw::index8_raw));
+        l.flag("worker_caches", p.worker_caches, p.set(Sw::worker_caches));
         l.flag("frag_shuffle_fallback", p.frag_shuffle_fallback);
         l.flag("position_invariant", p.position_invariant, p.set(Sw::position_invariant));
         l.add(" equal_depth_bias=%g%s", (double)p.equal_depth_bias, p.set(Sw::equal_depth_bias) ? "*" : "");
@@ -1134,6 +1245,22 @@ template <class Line> void device_policy_log(const DevicePolicy& p, const Device
               p.idle_import_high_pct);
         l.flag("allowance_at_count_rule", p.allowance_at_count_rule);
         line(l.text);
+    }
+    {
+        PolicyLine l("Metal (MoltenVK, KosmicKrisp):");
+        l.flag("gp_split_loads", p.gp_split_loads);
+        l.flag("demote_guard", p.demote_guard);
+        l.flag("texel_codecs_auto", p.texel_codecs_auto);
+        l.flag("null_emulation", p.null_emulation);
+        l.flag("mesh_nocull_list", p.mesh_nocull_list);
+        l.flag("game_row_fsr3", p.game_row_fsr3);
+        l.flag("typeless_int_view", p.typeless_int_view);
+        l.flag("mesh_batch", p.mesh_batch);
+        l.flag("mesh_census", p.mesh_census);
+        l.flag("drawid_indirect", p.drawid_indirect);
+        l.flag("fan_indirect", p.fan_indirect);
+        l.flag("update_via_stream", p.update_via_stream);
+        l.flag("driver_census", p.driver_census);
     }
     {
         PolicyLine l("can and measured:");

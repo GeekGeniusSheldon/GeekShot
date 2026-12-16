@@ -66,6 +66,7 @@
 #include <immintrin.h>
 #endif
 
+#include "thread_stack.h"   // (before vk_loader.h: tls_rec_includes cuts up to it)
 #include "vk_loader.h"
 #include "vk_new.h"   // (NewNothrow: the ring's and the arena's nothrow new keep their null at the commit limit)
 #if __has_include("longshot_env.h")
@@ -85,9 +86,9 @@ void logf(const char* fmt, ...);        // (vk_main.cpp)
     V(vkCmdDispatch) V(vkCmdDispatchIndirect)                                                                                      \
     A(vkCmdCopyBuffer) A(vkCmdCopyBufferToImage) A(vkCmdCopyImageToBuffer) A(vkCmdCopyImage) A(vkCmdBlitImage) A(vkCmdResolveImage) \
     A(vkCmdClearColorImage) A(vkCmdClearDepthStencilImage) A(vkCmdClearAttachments) V(vkCmdFillBuffer) A(vkCmdUpdateBuffer)          \
-    V(vkCmdBeginQuery) V(vkCmdEndQuery)                                                                                            \
+    V(vkCmdBeginQuery) V(vkCmdEndQuery) A(vkCmdExecuteCommands)                                                                    \
     V(vkCmdBindPipeline) A(vkCmdBindDescriptorSets) V(vkCmdBindIndexBuffer) A(vkCmdBindVertexBuffers2) A(vkCmdPushConstants)        \
-    A(vkCmdPushDescriptorSetKHR) A(vkCmdPushDescriptorSetWithTemplateKHR)                                                          \
+    A(vkCmdPushDescriptorSetKHR) A(vkCmdPushDescriptorSetWithTemplateKHR) V(vkCmdBindIndexBuffer2KHR) \
     A(vkCmdSetViewport) A(vkCmdSetScissor) A(vkCmdSetViewportWithCount) A(vkCmdSetScissorWithCount) A(vkCmdSetBlendConstants)       \
     V(vkCmdSetStencilReference) V(vkCmdSetStencilCompareMask) V(vkCmdSetStencilWriteMask) V(vkCmdSetStencilOp) V(vkCmdSetDepthBias) \
     V(vkCmdSetDepthBiasEnable) V(vkCmdSetLineWidth) V(vkCmdSetDepthBoundsTestEnable) V(vkCmdSetCullMode) V(vkCmdSetFrontFace)       \
@@ -109,7 +110,7 @@ void logf(const char* fmt, ...);        // (vk_main.cpp)
     K(vkDestroyPipelineLayout) K(vkDestroyDescriptorSetLayout) K(vkDestroyDescriptorUpdateTemplate) K(vkDestroyDescriptorPool) K(vkDestroyQueryPool) \
     K(vkDestroyShaderModule) K(vkDestroyPipelineCache) K(vkDestroyFence) K(vkDestroySemaphore) K(vkDestroySwapchainKHR)           \
     K(vkDestroySurfaceKHR) K(vkDestroyDevice) K(vkDestroyInstance) K(vkFreeMemory)                                                 \
-    M(vmaDestroyBuffer) M(vmaDestroyImage) M(vmaInvalidateAllocation) M(vmaFreeMemory) M(vmaDestroyPool)
+    M(vmaDestroyBuffer) M(vmaDestroyImage) M(vmaInvalidateAllocation) M(vmaFreeMemory) M(vmaDestroyAllocator) M(vmaDestroyPool)
 
 namespace mkwvk::rec {
 
@@ -466,7 +467,7 @@ struct Recorder {
     std::atomic<bool> logged_escape{false};
     std::mutex life_mu, sleep_mu;
     std::condition_variable sleep_cv;
-    std::thread th;
+    thread_stack::thread th;
 
     bool start();
     void stop();
@@ -728,7 +729,7 @@ inline bool Recorder::start() {   // (the producer, its first packet)
     idle_on_w = g_idle_wait || (parts && g_wait_on_address && g_wake_by_address);
     parts_done.store(parts_sent.load(std::memory_order_acquire), std::memory_order_seq_cst);   // (none left behind: stop() ran them)
     try {
-        th = std::thread([this] { main(); });
+        th = thread_stack::thread([this] { main(); });
     } catch (...) {
         broken.store(true);
         ::mkwvk::logf("vk: RX_VK_RECORDER=thread: the recorder thread could not be started: every call made directly");
@@ -1758,6 +1759,13 @@ RX_REC_PACKER void pk_vkCmdCopyBuffer(VkCommandBuffer cb, VkBuffer src, VkBuffer
     e.emit(OP_vkCmdCopyBuffer, [=] { ::vkx::vkCmdCopyBuffer(cb, src, dst, n, c); }, [&] { ::vkx::vkCmdCopyBuffer(cb, src, dst, n, r); });
 }
 inline constexpr auto& rx_vkCmdCopyBuffer = Route<::vkx::vkCmdCopyBuffer, pk_vkCmdCopyBuffer>::call;
+
+RX_REC_PACKER void pk_vkCmdExecuteCommands(VkCommandBuffer cb, uint32_t n, const VkCommandBuffer* cbs) {   // (MeshBatch's segments)
+    Enc e;
+    const VkCommandBuffer* c = e.dup(cbs, n);
+    e.emit(OP_vkCmdExecuteCommands, [=] { ::vkx::vkCmdExecuteCommands(cb, n, c); }, [&] { ::vkx::vkCmdExecuteCommands(cb, n, cbs); });
+}
+inline constexpr auto& rx_vkCmdExecuteCommands = Route<::vkx::vkCmdExecuteCommands, pk_vkCmdExecuteCommands>::call;
 
 RX_REC_PACKER void pk_vkCmdCopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout layout, uint32_t n,
                                       const VkBufferImageCopy* r) {

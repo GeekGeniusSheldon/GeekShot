@@ -2,6 +2,7 @@
 // play_cache_begin and indexes at create with no compile; the load marker is not written with RX_VK_PRECOMPILE=0; a state
 // new to play is not probed; a pipeline let go undrawn is made again from its cache; a key's first draw is recorded once.
 #define _CRT_SECURE_NO_WARNINGS
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <utility>
@@ -234,6 +235,7 @@ inline size_t program_cache_drop_modules() { return 0; }
 #endif
 
 inline int topology_class(VkPrimitiveTopology t) { return t; }
+inline int pipeline_class(VkPrimitiveTopology t) { return topology_class(t); }   // (draw_key.h: off MoltenVK)
 inline bool pipe_same(uint64_t, uint64_t, int, uint32_t, int, uint32_t, const uint32_t[8], int, const uint32_t[16],
                       const uint32_t[16], uint32_t, const uint64_t[8], uint32_t, uint32_t, uint32_t, uint32_t,
                       uint64_t, uint64_t, int, uint32_t, uint32_t, uint32_t, const uint32_t[8], uint32_t,
@@ -373,6 +375,8 @@ static inline double ms_between(Clock::time_point a, Clock::time_point b) {
 } // namespace prod_index
 
 using prod_index::programs_retry_deferred;
+thread_local bool service_skipped = false;   // (vk_draw.cpp, MtlCrash: no compiler service here)
+template <class... A> static void graphics_rebuild(A&&...) {}
 #include "cut/warm_graphics_pipeline.inc"
 
 

@@ -370,7 +370,7 @@ TEST_CASE("build_graphics and draw() take the quick path as they should") {
     const std::string translating = between(body, "    if (!cp->ready.load(std::memory_order_acquire)) {", "\n    }\n");
     for (const char* n : {"quick_pipeline(", "pipe_wait_budget_ms(", "jobs_hurry("}) CHECK_FALSE(src_has(translating, n));   // (Hookshot #1573)
     const std::string pipe = between(body, "    if (!pe->ready.load(std::memory_order_acquire)) {", "\n    if (use.on) use.pipeline_made(");
-    for (const char* n : {"quick_pipeline(*pe, p, s, at, topo, !may_skip)", "pipe_wait_budget_ms()", "jobs_hurry(pe->ready)", "wait_for(pe->ready)"})
+    for (const char* n : {"quick_pipeline(*pe, plain, s, at, topo, !may_skip)", "pipe_wait_budget_ms()", "jobs_hurry(pe->ready)", "wait_for(pe->ready)"})
         CHECK_MESSAGE(src_has(pipe, n), n);
     CHECK(src_has(pipe, "if (always_wait) {\n            wait_for(pe->ready);\n        } else if ("));
     CHECK(src_at(pipe, "if (always_wait) {") < src_at(pipe, "quick_pipeline("));

@@ -23,6 +23,7 @@
 #include "shader_recompiler/backend/spirv/guest_page_fast32.h"
 #include "shader_recompiler/backend/spirv/mma_layout.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/frontend/ir/modifiers.h"   // (longshot, NullShader: IR::TextureInstInfo, DefinePresence)
 #ifndef LONGSHOT_ENV_H   // (env_on: the switches' one rule)
 #include "longshot_env.h"
 #endif
@@ -327,9 +328,12 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
 
     u32 index{};
     size_t table{};
-    for (const StorageBufferDescriptor& desc : info.storage_buffers_descriptors) {
+    for (size_t desc_index = 0; desc_index < info.storage_buffers_descriptors.size(); ++desc_index) {
+        const StorageBufferDescriptor& desc{info.storage_buffers_descriptors[desc_index]};
         if (desc.count > 1) {   // (longshot: a storage buffer table, Info::global_tables)
-            const Id array{ctx.TypeArray(struct_type, ctx.Const(desc.count))};
+            // (longshot: bound as pieces, RuntimeInfo::segmented: entry k's piece j is element k * pieces + j)
+            const u32 pieces{desc_index < ctx.seg_table_pieces.size() ? ctx.seg_table_pieces[desc_index] : 0U};
+            const Id array{ctx.TypeArray(struct_type, ctx.Const(desc.count * std::max(pieces, 1U)))};
             const Id id{ctx.AddGlobalVariable(ctx.TypePointer(spv::StorageClass::StorageBuffer, array),
                                               spv::StorageClass::StorageBuffer)};
             ctx.Decorate(id, spv::Decoration::Binding, binding);
@@ -339,13 +343,17 @@ void DefineSsbos(EmitContext& ctx, StorageTypeDefinition& type_def,
                 ctx.interfaces.push_back(id);
             }
             if (ctx.ssbo_tables.size() <= table) {
-                ctx.ssbo_tables.push_back({desc.cbuf_index, desc.cbuf_offset, desc.count, {}});
+                ctx.ssbo_tables.push_back({desc.cbuf_index, desc.cbuf_offset, desc.count, {}, pieces});
             }
             ctx.ssbo_tables[table++].vars.*member_type = id;
             binding += 1;
             continue;
         }
-        const Id id{ctx.AddGlobalVariable(struct_pointer, spv::StorageClass::StorageBuffer)};
+        // (longshot) bound as pieces (RuntimeInfo::segmented): an array of them at the same binding
+        const u32 pieces{ctx.SegmentedStoragePieces(desc_index)};
+        const Id pointer{pieces ? ctx.TypePointer(spv::StorageClass::StorageBuffer, ctx.TypeArray(struct_type, ctx.Const(pieces)))
+                                : struct_pointer};
+        const Id id{ctx.AddGlobalVariable(pointer, spv::StorageClass::StorageBuffer)};
         ctx.Decorate(id, spv::Decoration::Binding, binding);
         ctx.Decorate(id, spv::Decoration::DescriptorSet, 0U);
         ctx.Name(id, fmt::format("ssbo{}", index));
@@ -479,6 +487,7 @@ Id CasLoop(EmitContext& ctx, Operation operation, Id array_pointer, Id element_p
     ctx.AddLabel(merge_block);
     ctx.OpReturnValue(from_word(atomic_res));
     ctx.OpFunctionEnd();
+    ctx.cas_operations.emplace(func.value, cas_func);   // (MslArrayPtr: for CasLoopHere, which writes this loop out)
     return func;
 }
 
@@ -518,6 +527,11 @@ Id SubgroupCasLoop(EmitContext& ctx, Id cas_func, Id array_pointer) {
     ctx.AddLabel(merge);
     ctx.OpReturnValue(ctx.OpLoad(ctx.F32[1], result));
     ctx.OpFunctionEnd();
+    // (longshot, MslArrayPtr) CasLoopHere writes the loop out in a piece of a segmented buffer, which no function can be
+    // passed: it asks for the wrapper's operation, the inner loop's. Without it a float atomic add on such a piece threw
+    if (const auto inner{ctx.cas_operations.find(cas_func.value)}; inner != ctx.cas_operations.end()) {
+        ctx.cas_operations.emplace(func.value, inner->second);
+    }
     return func;
 }
 
@@ -543,6 +557,18 @@ Id DescType(EmitContext& ctx, Id sampled_type, Id pointer_type, u32 count) {
     } else {
         return pointer_type;
     }
+}
+
+// (longshot, NullShader) The presence words' member type, u32[presence_words], stride 4. Its length is an S32 constant, so that it is
+// a type of its own: Sirit gives equal types one id, and the ArrayStride a push constant member needs would land on a Workgroup,
+// Private or Function array of as many u32 (a mesh payload, a decode table), which may not have one (VUID-StandaloneSpirv-None-10684).
+// The push block's own arrays are S32-sized too with the bit on: of 2 or 4 words the type is theirs, decorated once
+Id PresenceArray(EmitContext& ctx) {
+    const Id type{ctx.TypeArray(ctx.U32[1], ctx.SConst(static_cast<s32>(ctx.presence_words)))};
+    if (type.value != ctx.rescaling_textures_type.value && type.value != ctx.rescaling_images_type.value) {
+        ctx.Decorate(type, spv::Decoration::ArrayStride, 4U);
+    }
+    return type;
 }
 } // Anonymous namespace
 
@@ -570,9 +596,18 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     u32& texture_binding{is_unified ? bindings.unified : bindings.texture};
     u32& image_binding{is_unified ? bindings.unified : bindings.image};
     AddCapability(spv::Capability::Shader);
+    DefineSegmentedDescriptors(program.info);   // (longshot: RuntimeInfo::segmented; checked, and nothing made)
+    DefineTexelCodecs(program.info);            // (longshot: RuntimeInfo::texel_codecs; checked, and nothing made)
+    DefinePresence(program, bindings);          // (longshot, NullShader: the presence bits' numbering; nothing made unless read)
     if (runtime_info.mesh_fallback || runtime_info.mesh_fallback_vertex) {
         wants_mesh_fallback = true;   // (before any DefineRescalingInputPushConstant, which is made once)
     }
+    // (longshot, DrawBase) a stage that reads BuiltIn DrawIndex: its base pushed too (task and mesh stages are never split, and a
+    // fallback's read their draw index pushed whole). In the render area's push block when the stage has one, so a stage keeps
+    // one push block
+    wants_draw_base = program.info.loads[IR::Attribute::DrawID] && stage != Stage::Task && stage != Stage::Mesh &&
+                      !runtime_info.mesh_fallback_vertex;
+    draw_base_in_render_area = wants_draw_base && program.info.uses_render_area && profile.unified_descriptor_binding;
     DefineCommonTypes(program.info);
     DefineCommonConstants();
     PlanSharedWarp(program);   // (longshot: before the inputs, which a stage on the shared warp declares none of the subgroup's)
@@ -608,6 +643,9 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
         mesh_fallback = true;
         wants_mesh_fallback = true;
         wants_mesh_first = stage == Stage::Task;
+        // (longshot, MeshCountDraws) its draw index pushed, not BuiltIn DrawIndex (a GLCompute stage has none): only a stage that
+        // loads DrawID declares it, so the others' SPIR-V is as it was
+        wants_mesh_draw_id = program.info.loads[IR::Attribute::DrawID];
         // (the push block is made below, before DefineGlobalMemoryFunctions can ask for the page table: a fallback stage
         // that follows pointers needs its member now, or the block would be made without it)
         wants_guest_pages = program.info.uses_global_memory && profile.support_int64;
@@ -631,6 +669,9 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
         mesh_info = program.mesh;
         DefineRescalingInputPushConstant();
     }
+    if (wants_draw_base && !draw_base_in_render_area) {   // (longshot, DrawBase)
+        DefineRescalingInputPushConstant();
+    }
     DefineMesh(program);
     DefineLocalMemory(program);
     DefineSharedMemory(program);
@@ -640,12 +681,18 @@ EmitContext::EmitContext(const Profile& profile_, const RuntimeInfo& runtime_inf
     DefineStorageBuffers(program.info, storage_binding);
     DefineTextureBuffers(program.info, texture_binding);
     DefineImageBuffers(program.info, image_binding);
+    DefineTexelCodecFunctions(program.info);   // (longshot: RuntimeInfo::texel_codecs' decodes, encodes and writes; none without)
     DefineTextures(program.info, texture_binding, bindings.texture_scaling_index);
     DefineImages(program.info, image_binding, bindings.image_scaling_index);
     DefineAttributeMemAccess(program.info);
     DefineWriteStorageCasLoopFunction(program.info);
     DefineGlobalMemoryFunctions(program.info);
     DefineRescalingInput(program.info);
+    // (longshot, NullShader) a stage that reads a presence bit has the push block that holds them, whatever else it reads: made
+    // last, so that the members asked for above are in it (the render area's block holds them instead, DefineRenderArea)
+    if (presence_words != 0 && !presence_in_render_area) {
+        DefineRescalingInputPushConstant();
+    }
     DefineRenderArea(program.info);
 }
 
@@ -759,8 +806,27 @@ void EmitContext::DefineLocalMemory(const IR::Program& program) {
         const char* const value = std::getenv("EDEN_NX2_LOCAL_ZERO");
         return value == nullptr || value[0] != '0';
     }();
-    local_memory = zero_local ? AddGlobalVariable(pointer, spv::StorageClass::Private, ConstantNull(type))
-                              : AddGlobalVariable(pointer, spv::StorageClass::Private);
+    // (longshot, LocalMemBuffer: Profile::zero_local_memory_by_loop, MoltenVK) SPIRV-Cross writes the initializer out element
+    // by element (362 KB of Metal source at 64 KiB a thread), so local memory indexed at a computed word, which Metal keeps in
+    // memory anyway, is zeroed by a loop at the start of main instead (emit_spirv.cpp DefineMain): no read of it can come
+    // before, so every word is 0 where the program starts, as with the initializer. Indexed only at constant words, it keeps the
+    // initializer, which Metal can scalarize with the array
+    const auto computed_index{[&program] {
+        for (const IR::Block* const block : program.blocks) {
+            for (const IR::Inst& inst : block->Instructions()) {
+                const IR::Opcode op{inst.GetOpcode()};
+                if ((op == IR::Opcode::LoadLocal || op == IR::Opcode::WriteLocal) && !inst.Arg(0).Resolve().IsImmediate()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }};
+    local_memory_zero_loop = zero_local && profile.zero_local_memory_by_loop && computed_index();
+    local_memory_words = num_elements;
+    local_memory = zero_local && !local_memory_zero_loop
+                       ? AddGlobalVariable(pointer, spv::StorageClass::Private, ConstantNull(type))
+                       : AddGlobalVariable(pointer, spv::StorageClass::Private);
     if (profile.supported_spirv >= 0x00010400) {
         interfaces.push_back(local_memory);
     }
@@ -1301,19 +1367,39 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             miss_index = i;
         }
     }
+    if (miss_index != SIZE_MAX && SegmentedStoragePieces(miss_index) != 0) {   // (longshot: the renderer's own small buffer)
+        throw LogicError("The miss log's storage buffer is bound as pieces");
+    }
     if (miss_index != SIZE_MAX && Sirit::ValidId(ssbos[miss_index].U32)) {
         probe_log = ssbos[miss_index].U32;   // (RX_VK_BLOCK_PROBE, emit_spirv.cpp Traverse)
+        probe_log_index = miss_index;
     }
     const auto record_miss{[&](Id addr) {
         if (miss_index == SIZE_MAX || !Sirit::ValidId(ssbos[miss_index].U32)) {
             return;
         }
         const Id log{ssbos[miss_index].U32};
+        // (longshot, NullShader: Profile::emulate_null_descriptors; a log that could not be made is a dummy of 1 byte, vk_draw.cpp
+        // miss_binding: its counter and each address pair only where its words are, as a null descriptor drops them)
+        const bool guarded{profile.emulate_null_descriptors};
+        const Id words{guarded ? OpArrayLength(U32[1], log, 0U) : Id{}};
+        Id skip_label{};
+        if (guarded) {
+            const Id has_counter{OpULessThan(U1, zero, words)};
+            const Id counter_label{OpLabel()};
+            skip_label = OpLabel();
+            OpSelectionMerge(skip_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(has_counter, counter_label, skip_label);
+            AddLabel(counter_label);
+        }
         const Id counter{OpAccessChain(storage_types.U32.element, log, zero, zero)};
         const Id scope{Const(static_cast<u32>(spv::Scope::Device))};
         const Id slot{OpAtomicIAdd(U32[1], counter, scope, zero, Const(1U))};
         // (the condition before the merge: OpSelectionMerge must come right before its branch; the driver crashed on it)
-        const Id room{OpULessThan(U1, slot, Const(63U))};
+        Id room{OpULessThan(U1, slot, Const(63U))};
+        if (guarded) {   // (the pair's second word, slot * 2 + 2, inside)
+            room = OpLogicalAnd(U1, room, OpULessThan(U1, OpIAdd(U32[1], OpShiftLeftLogical(U32[1], slot, Const(1U)), Const(2U)), words));
+        }
         const Id then_label{OpLabel()};
         const Id end_label{OpLabel()};
         OpSelectionMerge(end_label, spv::SelectionControlMask::MaskNone);
@@ -1325,13 +1411,65 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 OpUConvert(U32[1], OpShiftRightLogical(U64, addr, Const(32U))));
         OpBranch(end_label);
         AddLabel(end_label);
+        if (guarded) {
+            OpBranch(skip_label);
+            AddLabel(skip_label);
+        }
     }};
+    // (longshot) A storage buffer bound as pieces (RuntimeInfo::segmented, the bodies below are functions already): what it binds
+    // is its pieces' bytes summed, and an address in it goes to the piece that holds it, the pieces tested in order. element_of(j):
+    // piece j's array element (a table's entry k: k * pieces + j)
+    struct SegPieces {
+        std::vector<Id> elements;
+        std::vector<Id> lengths;   // (each piece's OpArrayLength, in elements of the view)
+    };
+    const auto seg_pieces{[&](Id struct_pointer, Id var, u32 pieces, const auto& element_of) {
+        if (!Sirit::ValidId(struct_pointer) || !Sirit::ValidId(var)) {
+            throw LogicError("Segmented storage buffer without the view its global accesses read");
+        }
+        SegPieces out;
+        for (u32 j = 0; j < pieces; ++j) {
+            out.elements.push_back(element_of(j));
+            out.lengths.push_back(OpArrayLength(U32[1], OpAccessChain(struct_pointer, var, out.elements.back()), 0U));
+        }
+        return out;
+    }};
+    const auto seg_bytes{[&](const SegPieces& pieces, u32 shift) {   // (in 64 bits: no piece's length wraps)
+        Id bytes{};
+        for (const Id length : pieces.lengths) {
+            const Id piece_bytes{OpShiftLeftLogical(U64, OpUConvert(U64, length), Const(shift))};
+            bytes = Sirit::ValidId(bytes) ? OpIAdd(U64, bytes, piece_bytes) : piece_bytes;
+        }
+        return bytes;
+    }};
+    // (callback(pointer) ends its block, as everywhere in define_body; the last piece takes what is past the others, as one
+    // buffer bound whole takes what is past its end)
+    const auto seg_hit{[&](const SegPieces& pieces, Id var, Id element_pointer, Id index, auto&& callback) {
+        Id at{index};
+        for (size_t j = 0; j < pieces.lengths.size(); ++j) {
+            if (j + 1 == pieces.lengths.size()) {
+                callback(OpAccessChain(element_pointer, var, pieces.elements[j], zero, at));
+                break;
+            }
+            const Id inside{OpULessThan(U1, at, pieces.lengths[j])};   // (before the merge: right before its branch)
+            const Id then_label{OpLabel()};
+            const Id next_label{OpLabel()};
+            OpSelectionMerge(next_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(inside, then_label, next_label);
+            AddLabel(then_label);
+            callback(OpAccessChain(element_pointer, var, pieces.elements[j], zero, at));
+            AddLabel(next_label);
+            at = OpISub(U32[1], at, pieces.lengths[j]);
+        }
+    }};
+    const auto constant_element{[&](u32 j) { return Const(j); }};
     const auto define_body{[&](DefPtr ssbo_member, Id addr, Id element_pointer, u32 shift,
                                auto&& callback, bool add_label = true) {
         if (add_label) AddLabel();
         // (longshot, global_table_loop: the tables' entries in a loop, its counter here, where the function's variables must be.
-        // The CAS loops' callers open the block themselves: theirs stay written out)
-        const Id table_counter{global_table_loop && add_label && !ssbo_tables.empty()
+        // The CAS loops' callers open the block themselves: theirs stay written out. GmLoop, Profile::search_tables_in_loops:
+        // theirs in the loop too, the counter made here right after their own variables, before anything else of the function)
+        const Id table_counter{((global_table_loop && add_label) || profile.search_tables_in_loops) && !ssbo_tables.empty()
                                    ? AddLocalVariable(TypePointer(spv::StorageClass::Function, U32[1]), spv::StorageClass::Function)
                                    : Id{}};
         if (Sirit::ValidId(table_counter)) AddCapability(spv::Capability::StorageBufferArrayDynamicIndexing);   // (the tables by k)
@@ -1344,6 +1482,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         if (info.native_global_bounds && Sirit::ValidId(struct_pointer_of(ssbo_member))) {
             const u64 align_mask{~(profile.min_ssbo_alignment - 1U)};
             std::vector<Id> bases(num_buffers);
+            std::vector<SegPieces> segmented(seg_storage_pieces.empty() ? 0 : num_buffers);   // (longshot: by candidate)
             Id best_index{Const(~0U)};
             Id best_distance{Constant(U64, ~u64{0})};
             for (size_t index = 0; index < num_buffers; ++index) {
@@ -1356,9 +1495,14 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 const Id words_pointer{OpAccessChain(uniform_types.U32x2, cbufs[ssbo.cbuf_index].U32x2, zero,
                                                      Const(ssbo.cbuf_offset / 8))};
                 bases[index] = OpBitwiseAnd(U64, OpBitcast(U64, OpLoad(U32[2], words_pointer)), Constant(U64, align_mask));
-                const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
-                const Id bound_end{
-                    OpIAdd(U64, bases[index], OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
+                Id bound_end;
+                if (const u32 pieces{SegmentedStoragePieces(index)}) {   // (longshot: bound as pieces)
+                    segmented[index] = seg_pieces(struct_pointer_of(ssbo_member), ssbos[index].*ssbo_member, pieces, constant_element);
+                    bound_end = OpIAdd(U64, bases[index], seg_bytes(segmented[index], shift));
+                } else {
+                    const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
+                    bound_end = OpIAdd(U64, bases[index], OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))));
+                }
                 const Id distance{OpISub(U64, addr, bases[index])};
                 const Id inside{OpLogicalAnd(U1, OpUGreaterThanEqual(U1, addr, bases[index]), OpULessThan(U1, addr, bound_end))};
                 const Id better{OpLogicalAnd(U1, inside, OpULessThan(U1, distance, best_distance))};
@@ -1377,7 +1521,11 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 AddLabel(then_label);
                 const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, bases[index]))};
                 const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
-                callback(OpAccessChain(element_pointer, ssbos[index].*ssbo_member, zero, ssbo_index));
+                if (SegmentedStoragePieces(index)) {
+                    seg_hit(segmented[index], ssbos[index].*ssbo_member, element_pointer, ssbo_index, callback);
+                } else {
+                    callback(OpAccessChain(element_pointer, ssbos[index].*ssbo_member, zero, ssbo_index));
+                }
                 AddLabel(else_label);
             }
         }
@@ -1410,7 +1558,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             // (EvilOOT) no further than what is bound: a buffer the back end could not bind is a null descriptor (length 0), and an
             // address in its range read 0 through it instead of going on to the page table (the game's ambient light probes: 0, the
             // foliage and signs black)
-            if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && Sirit::ValidId(ssbos[index].*ssbo_member)) {
+            SegPieces segmented;
+            if (const u32 pieces{SegmentedStoragePieces(index)}) {   // (longshot: bound as pieces, what they bind)
+                segmented = seg_pieces(struct_pointer_of(ssbo_member), ssbos[index].*ssbo_member, pieces, constant_element);
+                const Id bound_end{OpIAdd(U64, ssbo_addr, seg_bytes(segmented, shift))};
+                ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
+            } else if (Sirit::ValidId(struct_pointer_of(ssbo_member)) && Sirit::ValidId(ssbos[index].*ssbo_member)) {
                 const Id elements{OpArrayLength(U32[1], ssbos[index].*ssbo_member, 0U)};
                 const Id bound_end{OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
                 ssbo_end = OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end);
@@ -1425,8 +1578,12 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             const Id ssbo_id{ssbos[index].*ssbo_member};
             const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
             const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
-            const Id ssbo_pointer{OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index)};
-            callback(ssbo_pointer);
+            if (!segmented.lengths.empty()) {
+                seg_hit(segmented, ssbo_id, element_pointer, ssbo_index, callback);
+            } else {
+                const Id ssbo_pointer{OpAccessChain(element_pointer, ssbo_id, zero, ssbo_index)};
+                callback(ssbo_pointer);
+            }
             AddLabel(else_label);
         }
         for (const GlobalTableVars& table : ssbo_tables) {   // (longshot: Info::global_tables)
@@ -1462,7 +1619,15 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 const Id ssbo_addr{OpBitwiseAnd(U64, unaligned_addr, Constant(U64, ssbo_align_mask))};
                 const Id size_word{OpCompositeExtract(U32[1], OpLoad(U32[2], size_pointer), 0U)};
                 Id ssbo_end{OpIAdd(U64, unaligned_addr, OpUConvert(U64, size_word))};
-                if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; Sirit::ValidId(struct_pointer)) {
+                SegPieces segmented;
+                if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; table.pieces) {   // (longshot: entry k's pieces)
+                    const Id first{OpIMul(U32[1], k, Const(table.pieces))};
+                    segmented = seg_pieces(struct_pointer, table_id, table.pieces,
+                                           [&](u32 j) { return OpIAdd(U32[1], first, Const(j)); });
+                    const Id bound_end{OpIAdd(U64, ssbo_addr, seg_bytes(segmented, shift))};
+                    const Id capped{OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end)};
+                    ssbo_end = OpSelect(U64, OpIEqual(U1, size_word, zero), bound_end, capped);
+                } else if (Sirit::ValidId(struct_pointer)) {
                     const Id elements{OpArrayLength(U32[1], OpAccessChain(struct_pointer, table_id, k), 0U)};
                     const Id bound_end{
                         OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
@@ -1477,7 +1642,11 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 AddLabel(then_label);
                 const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
                 const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
-                callback(OpAccessChain(element_pointer, table_id, k, zero, ssbo_index));   // (ends in a return)
+                if (table.pieces) {
+                    seg_hit(segmented, table_id, element_pointer, ssbo_index, callback);
+                } else {
+                    callback(OpAccessChain(element_pointer, table_id, k, zero, ssbo_index));   // (ends in a return)
+                }
                 AddLabel(else_label);
                 OpBranch(next);
                 AddLabel(next);
@@ -1499,7 +1668,14 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 Id ssbo_end{OpIAdd(U64, unaligned_addr, OpUConvert(U64, size_word))};
                 // (EvilOOT) an entry without a size (the game's culling setup keeps bare pointers, the size word 0: the back end
                 // binds those up to 1 MB of their pool, vk_draw.cpp): the binding's own length is the end
-                if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; Sirit::ValidId(struct_pointer)) {
+                SegPieces segmented;
+                if (const Id struct_pointer{struct_pointer_of(ssbo_member)}; table.pieces) {   // (longshot: entry k's pieces)
+                    segmented = seg_pieces(struct_pointer, table_id, table.pieces,
+                                           [&](u32 j) { return Const(k * table.pieces + j); });
+                    const Id bound_end{OpIAdd(U64, ssbo_addr, seg_bytes(segmented, shift))};
+                    const Id capped{OpSelect(U64, OpULessThan(U1, bound_end, ssbo_end), bound_end, ssbo_end)};
+                    ssbo_end = OpSelect(U64, OpIEqual(U1, size_word, zero), bound_end, capped);
+                } else if (Sirit::ValidId(struct_pointer)) {
                     const Id elements{OpArrayLength(U32[1], OpAccessChain(struct_pointer, table_id, Const(k)), 0U)};
                     const Id bound_end{
                         OpIAdd(U64, ssbo_addr, OpUConvert(U64, OpShiftLeftLogical(U32[1], elements, Const(shift))))};
@@ -1516,7 +1692,11 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
                 AddLabel(then_label);
                 const Id ssbo_offset{OpUConvert(U32[1], OpISub(U64, addr, ssbo_addr))};
                 const Id ssbo_index{OpShiftRightLogical(U32[1], ssbo_offset, Const(shift))};
-                callback(OpAccessChain(element_pointer, table_id, Const(k), zero, ssbo_index));
+                if (table.pieces) {
+                    seg_hit(segmented, table_id, element_pointer, ssbo_index, callback);
+                } else {
+                    callback(OpAccessChain(element_pointer, table_id, Const(k), zero, ssbo_index));
+                }
                 AddLabel(else_label);
             }
         }
@@ -1534,6 +1714,15 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
     const bool fallback_pages{mesh_fallback_pages && mesh_fallback && (stage == Stage::Task || stage == Stage::Mesh) &&
                               wants_guest_pages && rescaling_push_constants.value != 0 &&
                               profile.supported_spirv >= 0x00010400};   // (a vector's OpSelect on one condition: SPIR-V 1.4)
+    // (longshot, mma_layout.h table_split_vector_loads) a vector through the table as its 32-bit words: the address is only 4-byte aligned
+    const auto word_load = [&](Id type, Id target) {
+        const u32 words{type.value == U32[4].value ? 4U : type.value == U32[2].value ? 2U : 1U};
+        if (!table_split_vector_loads || words == 1) return psb_load(type, target, 4U);
+        std::array<Id, 4> w{};
+        for (u32 i = 0; i < words; ++i)
+            w[i] = psb_load(U32[1], i == 0 ? target : OpIAdd(U64, target, Constant(U64, u64{i * 4U})), 4U);
+        return words == 4 ? OpCompositeConstruct(type, w[0], w[1], w[2], w[3]) : OpCompositeConstruct(type, w[0], w[1]);
+    };
     const auto page_load = [&](Id type, Id addr) {
         const Id table{OpLoad(U64, OpAccessChain(TypePointer(spv::StorageClass::PushConstant, U64), rescaling_push_constants,
                                                  Const(guest_pages_member_index)))};
@@ -1545,7 +1734,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
             const Id page{psb_load(U64, slot, 8U)};
             const Id mapped{OpLogicalAnd(U1, inside, OpINotEqual(U1, page, u64_zero))};
             const Id target{OpSelect(U64, mapped, OpIAdd(U64, page, OpUConvert(U64, l.offset)), table)};
-            return OpSelect(type, mapped, psb_load(type, target, 4U), ConstantNull(type));
+            return OpSelect(type, mapped, word_load(type, target), ConstantNull(type));
         }
         const auto [in_window, page_index] = table_window(addr);
         const Id inside{OpLogicalAnd(U1, in_window, OpINotEqual(U1, table, u64_zero))};
@@ -1554,7 +1743,7 @@ void EmitContext::DefineGlobalMemoryFunctions(const Info& info) {
         const Id page{psb_load(U64, slot, 8U)};
         const Id mapped{OpLogicalAnd(U1, inside, OpINotEqual(U1, page, u64_zero))};
         const Id target{OpSelect(U64, mapped, OpIAdd(U64, page, OpBitwiseAnd(U64, addr, Constant(U64, u64{0xfff}))), table)};
-        return OpSelect(type, mapped, psb_load(type, target, 4U), ConstantNull(type));
+        return OpSelect(type, mapped, word_load(type, target), ConstantNull(type));
     };
     // (longshot) the helpers below are DontInline: inlined at each of a culling program's hundreds of global accesses, with EvilOOT's
     // fuller buffer search, NVIDIA's compiler took 41 s on 53caac5f and the driver reset. Lichii PR 408 found the same (161 s for 68 programs)
@@ -1823,12 +2012,17 @@ void EmitContext::DefineRescalingInputPushConstant() {
     boost::container::static_vector<Id, 12> members{};
     u32 member_index{0};
 
-    rescaling_textures_type = TypeArray(U32[1], Const(4u));
+    // (longshot, NullShader) with Profile::emulate_null_descriptors the push arrays' lengths are S32 constants, types of their own as
+    // the presence words' (PresenceArray): a stage that reads a presence bit has this block whatever else it reads, and a u32[2] or
+    // u32[4] here would give its ArrayStride to a Function table or Workgroup array of as many words (the A1R5G5B5 codec's alpha
+    // table: VUID-StandaloneSpirv-None-10684). Off, as before
+    const auto length{[&](u32 n) { return profile.emulate_null_descriptors ? SConst(static_cast<s32>(n)) : Const(n); }};
+    rescaling_textures_type = TypeArray(U32[1], length(4u));
     Decorate(rescaling_textures_type, spv::Decoration::ArrayStride, 4u);
     members.push_back(rescaling_textures_type);
     rescaling_textures_member_index = member_index++;
 
-    rescaling_images_type = TypeArray(U32[1], Const(NUM_IMAGE_SCALING_WORDS));
+    rescaling_images_type = TypeArray(U32[1], length(NUM_IMAGE_SCALING_WORDS));
     Decorate(rescaling_images_type, spv::Decoration::ArrayStride, 4u);
     members.push_back(rescaling_images_type);
     rescaling_images_member_index = member_index++;
@@ -1845,6 +2039,15 @@ void EmitContext::DefineRescalingInputPushConstant() {
         members.push_back(mesh_fallback ? U32[1] : U64);
         mesh_first_member_index = member_index++;
     }
+    if (wants_mesh_draw_id) {   // (longshot, MeshCountDraws: after mesh_first's u32, in the 4 bytes of its 8-byte slot)
+        members.push_back(U32[1]);
+        mesh_draw_id_member_index = member_index++;
+    }
+    const bool draw_base{wants_draw_base && !draw_base_in_render_area};   // (longshot, DrawBase: in mesh_draw_id's 4 bytes)
+    if (draw_base) {
+        members.push_back(U32[1]);
+        draw_base_member_index = member_index++;
+    }
     if (wants_mesh_fallback) {
         members.push_back(U64);
         mesh_fallback_payload_member_index = member_index++;
@@ -1856,6 +2059,11 @@ void EmitContext::DefineRescalingInputPushConstant() {
         }
         members.push_back(U32[1]);
         mesh_fallback_fit_shift_member_index = member_index++;
+    }
+    const bool presence{presence_words != 0 && !presence_in_render_area};   // (longshot, NullShader: the presence words, last)
+    if (presence) {
+        members.push_back(PresenceArray(*this));
+        presence_member_index = member_index++;
     }
     const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
     Decorate(push_constant_struct, spv::Decoration::Block);
@@ -1883,6 +2091,14 @@ void EmitContext::DefineRescalingInputPushConstant() {
         MemberDecorate(push_constant_struct, mesh_first_member_index, spv::Decoration::Offset, MESH_FIRST_PUSH_OFFSET);
         MemberName(push_constant_struct, mesh_first_member_index, "mesh_first");
     }
+    if (wants_mesh_draw_id) {
+        MemberDecorate(push_constant_struct, mesh_draw_id_member_index, spv::Decoration::Offset, MESH_DRAW_ID_PUSH_OFFSET);
+        MemberName(push_constant_struct, mesh_draw_id_member_index, "mesh_draw_id");
+    }
+    if (draw_base) {
+        MemberDecorate(push_constant_struct, draw_base_member_index, spv::Decoration::Offset, DRAW_BASE_PUSH_OFFSET);
+        MemberName(push_constant_struct, draw_base_member_index, "draw_base");
+    }
     if (wants_mesh_fallback) {
         MemberDecorate(push_constant_struct, mesh_fallback_payload_member_index, spv::Decoration::Offset,
                        MESH_FALLBACK_PAYLOAD_PUSH_OFFSET);
@@ -1898,9 +2114,19 @@ void EmitContext::DefineRescalingInputPushConstant() {
                        MESH_FALLBACK_FIT_SHIFT_PUSH_OFFSET);
         MemberName(push_constant_struct, mesh_fallback_fit_shift_member_index, "mesh_fallback_fit_shift");
     }
+    if (presence) {
+        MemberDecorate(push_constant_struct, presence_member_index, spv::Decoration::Offset, PRESENCE_PUSH_OFFSET);
+        MemberName(push_constant_struct, presence_member_index, "presence");
+    }
     const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
     rescaling_push_constants = AddGlobalVariable(pointer_type, spv::StorageClass::PushConstant);
     Name(rescaling_push_constants, "rescaling_push_constants");
+    if (presence) {
+        presence_block = rescaling_push_constants;
+    }
+    if (draw_base) {
+        draw_base_block = rescaling_push_constants;
+    }
 
     if (profile.supported_spirv >= 0x00010400) {
         interfaces.push_back(rescaling_push_constants);
@@ -1947,11 +2173,19 @@ void EmitContext::DefineRenderArea(const Info& info) {
     }
 
     if (profile.unified_descriptor_binding) {
-        boost::container::static_vector<Id, 1> members{};
+        boost::container::static_vector<Id, 3> members{};
         u32 member_index{0};
 
         members.push_back(F32[4]);
         render_are_member_index = member_index++;
+        if (draw_base_in_render_area) {   // (longshot, DrawBase)
+            members.push_back(U32[1]);
+            draw_base_member_index = member_index++;
+        }
+        if (presence_in_render_area) {   // (longshot, NullShader: the stage's one push block holds the presence words)
+            members.push_back(PresenceArray(*this));
+            presence_member_index = member_index++;
+        }
 
         const Id push_constant_struct{TypeStruct(std::span(members.data(), members.size()))};
         Decorate(push_constant_struct, spv::Decoration::Block);
@@ -1959,11 +2193,25 @@ void EmitContext::DefineRenderArea(const Info& info) {
 
         MemberDecorate(push_constant_struct, render_are_member_index, spv::Decoration::Offset, 0);
         MemberName(push_constant_struct, render_are_member_index, "render_area");
+        if (draw_base_in_render_area) {
+            MemberDecorate(push_constant_struct, draw_base_member_index, spv::Decoration::Offset, DRAW_BASE_PUSH_OFFSET);
+            MemberName(push_constant_struct, draw_base_member_index, "draw_base");
+        }
+        if (presence_in_render_area) {
+            MemberDecorate(push_constant_struct, presence_member_index, spv::Decoration::Offset, PRESENCE_PUSH_OFFSET);
+            MemberName(push_constant_struct, presence_member_index, "presence");
+        }
 
         const Id pointer_type{TypePointer(spv::StorageClass::PushConstant, push_constant_struct)};
         render_area_push_constant =
             AddGlobalVariable(pointer_type, spv::StorageClass::PushConstant);
         Name(render_area_push_constant, "render_area_push_constants");
+        if (presence_in_render_area) {
+            presence_block = render_area_push_constant;
+        }
+        if (draw_base_in_render_area) {
+            draw_base_block = render_area_push_constant;
+        }
 
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(render_area_push_constant);
@@ -2199,15 +2447,31 @@ void EmitContext::DefineTextureBuffers(const Info& info, u32& binding) {
     const Id type{TypePointer(spv::StorageClass::UniformConstant, image_buffer_type)};
     texture_buffers.reserve(info.texture_buffer_descriptors.size());
     for (const TextureBufferDescriptor& desc : info.texture_buffer_descriptors) {
-        const Id desc_type{DescType(*this, image_buffer_type, type, desc.count)};
+        // (longshot) a codec (RuntimeInfo::texel_codecs): an image of U32 texels (an unsigned integer format's, or a carrier's
+        // elements) or of S32 texels (a signed integer format's), not F32
+        const size_t index{texture_buffers.size()};
+        const TexelCodec codec{index < texel_texbuf_codecs.size() ? texel_texbuf_codecs[index] : TexelCodec::Native};
+        Id image_type{image_buffer_type};
+        Id pointer_type{type};
+        if (codec != TexelCodec::Native) {
+            image_type = TypeImage(codec == TexelCodec::NativeSint ? S32[1] : U32[1], spv::Dim::Buffer, 0U, false, false, 1,
+                                   format);
+            pointer_type = TypePointer(spv::StorageClass::UniformConstant, image_type);
+        }
+        // (longshot) bound as pieces (RuntimeInfo::segmented): an array of them at the same binding
+        const u32 pieces{IsSegmentedTextureBuffer(static_cast<u32>(index)) ? seg_texture_buffer_pieces[index] : 0U};
+        const Id desc_type{pieces ? TypePointer(spv::StorageClass::UniformConstant, TypeArray(image_type, Const(pieces)))
+                                  : DescType(*this, image_type, pointer_type, desc.count)};
         const Id id{AddGlobalVariable(desc_type, spv::StorageClass::UniformConstant)};
         Decorate(id, spv::Decoration::Binding, binding);
         Decorate(id, spv::Decoration::DescriptorSet, 0U);
         Name(id, NameOf(stage, desc, "texbuf"));
         texture_buffers.push_back({
             .id = id,
-            .pointer_type = type,
             .count = desc.count,
+            .image_type = image_type,
+            .pointer_type = pointer_type,
+            .codec = codec,
         });
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);
@@ -2219,12 +2483,26 @@ void EmitContext::DefineTextureBuffers(const Info& info, u32& binding) {
 void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
     image_buffers.reserve(info.image_buffer_descriptors.size());
     for (const ImageBufferDescriptor& desc : info.image_buffer_descriptors) {
-        const spv::ImageFormat format{GetImageFormat(desc.format)};
-        const Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        // (longshot) a carrier codec (RuntimeInfo::texel_codecs): the carrier, R8, R16 or R32 UINT, whatever the accesses declare
+        const size_t index{image_buffers.size()};
+        const TexelCodec codec{index < texel_imgbuf_codecs.size() ? texel_imgbuf_codecs[index] : TexelCodec::Native};
+        spv::ImageFormat format{GetImageFormat(desc.format)};
+        Id sampled_type{desc.is_integer ? U32[1] : F32[1]};
+        if (IsTexelCarrierCodec(codec)) {
+            const u32 bytes{TexelCarrierBytes(codec)};
+            format = bytes == 1 ? spv::ImageFormat::R8ui : bytes == 2 ? spv::ImageFormat::R16ui : spv::ImageFormat::R32ui;
+            sampled_type = U32[1];
+            if (bytes != 4) {
+                AddCapability(spv::Capability::StorageImageExtendedFormats);
+            }
+        }
         const Id image_type{
             TypeImage(sampled_type, spv::Dim::Buffer, false, false, false, 2, format)};
         const Id pointer_type{TypePointer(spv::StorageClass::UniformConstant, image_type)};
-        const Id desc_type{DescType(*this, image_type, pointer_type, desc.count)};
+        // (longshot) bound as pieces (RuntimeInfo::segmented): an array of them at the same binding
+        const u32 pieces{IsSegmentedImageBuffer(static_cast<u32>(index)) ? seg_image_buffer_pieces[index] : 0U};
+        const Id desc_type{pieces ? TypePointer(spv::StorageClass::UniformConstant, TypeArray(image_type, Const(pieces)))
+                                  : DescType(*this, image_type, pointer_type, desc.count)};
         const Id id{AddGlobalVariable(desc_type, spv::StorageClass::UniformConstant)};
         Decorate(id, spv::Decoration::Binding, binding);
         Decorate(id, spv::Decoration::DescriptorSet, 0U);
@@ -2235,12 +2513,936 @@ void EmitContext::DefineImageBuffers(const Info& info, u32& binding) {
             .pointer_type = pointer_type,
             .count = desc.count,
             .is_integer = desc.is_integer,
+            .codec = codec,
         });
         if (profile.supported_spirv >= 0x00010400) {
             interfaces.push_back(id);
         }
         ++binding;
     }
+}
+
+// (longshot) RuntimeInfo::segmented, checked against the program's descriptors before anything is made: each names a
+// descriptor of its kind once. Nothing is made here, so a program with none comes out as it was, byte for byte
+void EmitContext::DefineSegmentedDescriptors(const Info& info) {
+    for (const SegEntry& entry : runtime_info.segmented) {
+        std::vector<u32>* list{};
+        size_t size{};
+        bool fits{};
+        switch (entry.kind) {
+        case SegEntry::Kind::Storage:
+        case SegEntry::Kind::Table: {
+            const bool table{entry.kind == SegEntry::Kind::Table};
+            list = table ? &seg_table_pieces : &seg_storage_pieces;
+            size = info.storage_buffers_descriptors.size();
+            fits = entry.desc < size && (info.storage_buffers_descriptors[entry.desc].count > 1) == table;
+            break;
+        }
+        case SegEntry::Kind::TexBuf:
+            list = &seg_texture_buffer_pieces;
+            size = info.texture_buffer_descriptors.size();
+            fits = entry.desc < size && info.texture_buffer_descriptors[entry.desc].count == 1;
+            break;
+        case SegEntry::Kind::ImgBuf:
+            list = &seg_image_buffer_pieces;
+            size = info.image_buffer_descriptors.size();
+            fits = entry.desc < size && info.image_buffer_descriptors[entry.desc].count == 1;
+            break;
+        }
+        if (!list || !fits || entry.pieces == 0) {
+            throw LogicError("Segmented descriptor {} (kind {}, {} pieces) is not one of the program's",
+                             entry.desc, static_cast<u32>(entry.kind), entry.pieces);
+        }
+        list->resize(size);
+        if ((*list)[entry.desc] != 0) {
+            throw LogicError("Segmented descriptor {} (kind {}) named twice", entry.desc, static_cast<u32>(entry.kind));
+        }
+        (*list)[entry.desc] = entry.pieces;
+    }
+}
+
+// (longshot) RuntimeInfo::texel_codecs, checked against the program's descriptors before anything is made: each names a texel
+// buffer descriptor of its kind once, with a codec its kind takes (TexelEntry), on a GPU whose profile has support_texel_codecs.
+// Nothing is made here, so a program with none comes out as it was, byte for byte
+void EmitContext::DefineTexelCodecs(const Info& info) {
+    for (const TexelEntry& entry : runtime_info.texel_codecs) {
+        if (!profile.support_texel_codecs) {
+            throw LogicError("Texel codec {} for descriptor {} on a profile without support_texel_codecs",
+                             static_cast<u32>(entry.codec), entry.desc);
+        }
+        std::vector<TexelCodec>* list{};
+        size_t size{};
+        bool fits{};
+        switch (entry.kind) {
+        case SegEntry::Kind::TexBuf:
+            list = &texel_texbuf_codecs;
+            size = info.texture_buffer_descriptors.size();
+            fits = entry.desc < size && info.texture_buffer_descriptors[entry.desc].count == 1 &&
+                   (entry.codec == TexelCodec::NativeUint || entry.codec == TexelCodec::NativeSint ||
+                    IsTexelCarrierCodec(entry.codec));
+            break;
+        case SegEntry::Kind::ImgBuf:
+            // (a typed access, every atomic among them, reads and writes a view of the format it declares: no codec)
+            list = &texel_imgbuf_codecs;
+            size = info.image_buffer_descriptors.size();
+            fits = entry.desc < size && info.image_buffer_descriptors[entry.desc].count == 1 &&
+                   info.image_buffer_descriptors[entry.desc].format == ImageFormat::Typeless && IsTexelCarrierCodec(entry.codec);
+            break;
+        default:
+            break;
+        }
+        if (!list || !fits) {
+            throw LogicError("Texel codec {} for descriptor {} (kind {}) does not fit the program", static_cast<u32>(entry.codec),
+                             entry.desc, static_cast<u32>(entry.kind));
+        }
+        list->resize(size, TexelCodec::Native);
+        if ((*list)[entry.desc] != TexelCodec::Native) {
+            throw LogicError("Texel codec descriptor {} (kind {}) named twice", entry.desc, static_cast<u32>(entry.kind));
+        }
+        (*list)[entry.desc] = entry.codec;
+    }
+}
+
+// (longshot, NullShader) The presence bits' numbering (backend/bindings.h): this stage's texture buffer, image buffer, texture and
+// image descriptors, in that order and each in its Info list's, take the next count bits of the program's counter, whatever the
+// profile (counting makes nothing). With Profile::emulate_null_descriptors, the instructions whose emission reads a bit (PresenceBit:
+// size and LOD queries, a texture buffer's fetch, image reads, writes and atomics) size this stage's member to cover the highest
+// bit of the descriptors they name, before any push block is made. The mesh fallback's generated vertex stage has no descriptors
+// and emits none of its program's instructions: it reads none
+void EmitContext::DefinePresence(const IR::Program& program, Bindings& bindings) {
+    const Info& info{program.info};
+    const auto number{[&](PresenceKind kind, const auto& descriptors) {
+        std::vector<u32>& bases{presence_base[static_cast<size_t>(kind)]};
+        for (const auto& desc : descriptors) {
+            bases.push_back(bindings.presence);
+            bindings.presence += desc.count;
+        }
+    }};
+    number(PresenceKind::TextureBuffer, info.texture_buffer_descriptors);
+    number(PresenceKind::ImageBuffer, info.image_buffer_descriptors);
+    number(PresenceKind::Texture, info.texture_descriptors);
+    number(PresenceKind::Image, info.image_descriptors);
+    if (!profile.emulate_null_descriptors || runtime_info.mesh_fallback_vertex) {
+        return;
+    }
+    const auto count_of{[&](PresenceKind kind, u32 index) -> u32 {
+        switch (kind) {
+        case PresenceKind::TextureBuffer: return info.texture_buffer_descriptors.at(index).count;
+        case PresenceKind::ImageBuffer: return info.image_buffer_descriptors.at(index).count;
+        case PresenceKind::Texture: return info.texture_descriptors.at(index).count;
+        case PresenceKind::Image: return info.image_descriptors.at(index).count;
+        }
+        return 0;
+    }};
+    u32 bits{};   // (the highest bit read, plus one)
+    for (IR::Block* const block : program.blocks) {
+        for (const IR::Inst& inst : *block) {
+            bool sampled{};
+            switch (inst.GetOpcode()) {
+            case IR::Opcode::ImageQueryDimensions:
+            case IR::Opcode::ImageQueryLod:
+            case IR::Opcode::ImageFetch:
+                sampled = true;
+                break;
+            case IR::Opcode::ImageRead:
+            case IR::Opcode::ImageWrite:
+            case IR::Opcode::ImageAtomicIAdd32:
+            case IR::Opcode::ImageAtomicSMin32:
+            case IR::Opcode::ImageAtomicUMin32:
+            case IR::Opcode::ImageAtomicSMax32:
+            case IR::Opcode::ImageAtomicUMax32:
+            case IR::Opcode::ImageAtomicInc32:
+            case IR::Opcode::ImageAtomicDec32:
+            case IR::Opcode::ImageAtomicAnd32:
+            case IR::Opcode::ImageAtomicOr32:
+            case IR::Opcode::ImageAtomicXor32:
+            case IR::Opcode::ImageAtomicExchange32:
+                break;
+            default:
+                continue;
+            }
+            const auto flags{inst.Flags<IR::TextureInstInfo>()};
+            const bool buffer{flags.type == TextureType::Buffer};
+            if (inst.GetOpcode() == IR::Opcode::ImageFetch && !buffer) {
+                continue;   // (a sampled image's fetch reads none: its dummy's texels are 0, and FetchInBounds bounds it)
+            }
+            const PresenceKind kind{sampled ? (buffer ? PresenceKind::TextureBuffer : PresenceKind::Texture)
+                                            : (buffer ? PresenceKind::ImageBuffer : PresenceKind::Image)};
+            const u32 index{flags.descriptor_index};
+            const std::vector<u32>& bases{presence_base[static_cast<size_t>(kind)]};
+            if (index >= bases.size()) {
+                throw LogicError("Presence bit of descriptor {} (kind {}) past the stage's descriptors", index,
+                                 static_cast<u32>(kind));
+            }
+            bits = std::max(bits, bases[index] + std::max(count_of(kind, index), 1U));
+        }
+    }
+    if (bits == 0) {
+        return;
+    }
+    presence_words = Common::DivCeil(bits, 32U);
+    presence_in_render_area = info.uses_render_area && profile.unified_descriptor_binding;
+    bindings.presence_read = true;
+}
+
+// (longshot) The functions RuntimeInfo::texel_codecs' descriptors need: a decode for each carrier codec a texture buffer or a read
+// image buffer has, an encode and a write for each written image buffer. None without codecs
+void EmitContext::DefineTexelCodecFunctions(const Info& info) {
+    for (const TextureBufferDefinition& def : texture_buffers) {
+        if (IsTexelCarrierCodec(def.codec) && !Sirit::ValidId(texel_decode[static_cast<size_t>(def.codec)])) {
+            texel_decode[static_cast<size_t>(def.codec)] = DefineTexelDecode(def.codec);
+        }
+    }
+    for (u32 index = 0; index < image_buffers.size(); ++index) {
+        const TexelCodec codec{image_buffers[index].codec};
+        if (!IsTexelCarrierCodec(codec)) {
+            continue;
+        }
+        const ImageBufferDescriptor& desc{info.image_buffer_descriptors[index]};
+        Id& decode{texel_decode[static_cast<size_t>(codec)]};
+        if (desc.is_read && !Sirit::ValidId(decode)) {
+            decode = DefineTexelDecode(codec);
+        }
+        if (desc.is_written) {
+            Id& encode{texel_encode[static_cast<size_t>(codec)]};
+            if (!Sirit::ValidId(encode)) {
+                encode = DefineTexelEncode(codec);
+            }
+            texel_write.resize(image_buffers.size());
+            texel_write[index] = DefineTexelWrite(index);
+        }
+    }
+}
+
+// (longshot) texel_decode_<codec>(the carrier's k elements) -> the texel as a view of its format gives it, its components' bits
+// (a float format's float bits, an integer format's integers): Vulkan's conversion to RGBA, a missing alpha 1 (1.0 or 1). The
+// normalized components are read from tables of the exact floats (UnormFloatBits, SnormFloatBits): integer operations alone
+Id EmitContext::DefineTexelDecode(TexelCodec codec) {
+    const u32 k{TexelCarrierElements(codec)};
+    const std::vector<Id> param_types(k, U32[1]);
+    const Id function{OpFunction(U32[4], spv::FunctionControlMask::MaskNone,
+                                 TypeFunction(U32[4], std::span<const Id>(param_types)))};
+    Name(function, fmt::format("texel_decode_{}", TexelCodecName(codec)));
+    std::array<Id, 3> e{};
+    for (u32 j = 0; j < k; ++j) {
+        e[j] = OpFunctionParameter(U32[1]);
+    }
+    AddLabel();
+    // (the tables first: a function's variables open its first block)
+    const auto table{[&](u32 max, bool snorm) {
+        const u32 entries{snorm ? 256U : max + 1};
+        std::vector<Id> values(entries);
+        for (u32 c = 0; c < entries; ++c) {
+            values[c] = Const(snorm ? SnormFloatBits(c) : UnormFloatBits(c, max));
+        }
+        const Id array_type{TypeArray(U32[1], Const(entries))};
+        const Id initializer{ConstantComposite(array_type, std::span<const Id>(values))};
+        const Id pointer_type{TypePointer(spv::StorageClass::Function, array_type)};
+        return AddLocalVariable(pointer_type, spv::StorageClass::Function, initializer);
+    }};
+    const Id function_u32{TypePointer(spv::StorageClass::Function, U32[1])};
+    const auto look{[&](Id lut, Id code) { return OpLoad(U32[1], OpAccessChain(function_u32, lut, code)); }};
+    const auto field{[&](Id word, u32 offset, u32 count) {
+        const Id at{Const(offset)};
+        const Id width{Const(count)};
+        return OpBitFieldUExtract(U32[1], word, at, width);
+    }};
+    const Id float_one{Const(0x3f800000U)};
+    Id r{}, g{}, b{}, a{float_one};
+    switch (codec) {
+    case TexelCodec::Rgb32Float:
+        r = e[0], g = e[1], b = e[2];
+        break;
+    case TexelCodec::Rgb8Unorm:
+    case TexelCodec::Rgb8Snorm: {
+        const Id lut{table(codec == TexelCodec::Rgb8Unorm ? 255U : 127U, codec == TexelCodec::Rgb8Snorm)};
+        r = look(lut, field(e[0], 0, 8)), g = look(lut, field(e[1], 0, 8)), b = look(lut, field(e[2], 0, 8));
+        break;
+    }
+    case TexelCodec::Rgb8Uint:
+        r = field(e[0], 0, 8), g = field(e[1], 0, 8), b = field(e[2], 0, 8), a = Const(1U);
+        break;
+    case TexelCodec::Rgb8Sint: {
+        const Id at{u32_zero_value};
+        const Id width{Const(8U)};
+        const auto sext{[&](Id element) { return OpBitFieldSExtract(U32[1], element, at, width); }};
+        r = sext(e[0]), g = sext(e[1]), b = sext(e[2]), a = Const(1U);
+        break;
+    }
+    case TexelCodec::R5G6B5:
+    case TexelCodec::B5G6R5: {
+        const Id lut5{table(31, false)};
+        const Id lut6{table(63, false)};
+        const Id high{look(lut5, field(e[0], 11, 5))};
+        const Id low{look(lut5, field(e[0], 0, 5))};
+        g = look(lut6, field(e[0], 5, 6));
+        r = codec == TexelCodec::R5G6B5 ? high : low;
+        b = codec == TexelCodec::R5G6B5 ? low : high;
+        break;
+    }
+    case TexelCodec::A1R5G5B5: {
+        const Id lut1{table(1, false)};
+        const Id lut5{table(31, false)};
+        a = look(lut1, field(e[0], 15, 1));
+        r = look(lut5, field(e[0], 10, 5)), g = look(lut5, field(e[0], 5, 5)), b = look(lut5, field(e[0], 0, 5));
+        break;
+    }
+    case TexelCodec::B5G5R5A1: {
+        const Id lut1{table(1, false)};
+        const Id lut5{table(31, false)};
+        b = look(lut5, field(e[0], 11, 5)), g = look(lut5, field(e[0], 6, 5)), r = look(lut5, field(e[0], 1, 5));
+        a = look(lut1, field(e[0], 0, 1));
+        break;
+    }
+    case TexelCodec::A4B4G4R4: {
+        const Id lut4{table(15, false)};
+        a = look(lut4, field(e[0], 12, 4)), b = look(lut4, field(e[0], 8, 4)), g = look(lut4, field(e[0], 4, 4));
+        r = look(lut4, field(e[0], 0, 4));
+        break;
+    }
+    default:
+        throw LogicError("Texel codec {} has no decode", static_cast<u32>(codec));
+    }
+    OpReturnValue(OpCompositeConstruct(U32[4], r, g, b, a));
+    OpFunctionEnd();
+    return function;
+}
+
+// (longshot) texel_quantize(float bits, max) -> the nearest of 0 .. max to max times the float clamped to [0, 1], halfway to the
+// even one (Vulkan's float to unsigned normalized conversion, which should round to nearest; 0.0 and 1.0 exactly 0 and max), NaN
+// 0; max below 256. In integers alone, from the float's bits: x = max * its 24-bit significand, shifted right by s = 150 - its
+// exponent (s >= 24 below 1.0; past 32 the product is below one half, 0) with the bits shifted out rounding it
+Id EmitContext::DefineTexelQuantize() {
+    const Id function{OpFunction(U32[1], spv::FunctionControlMask::MaskNone, TypeFunction(U32[1], U32[1], U32[1]))};
+    Name(function, "texel_quantize");
+    const Id bits{OpFunctionParameter(U32[1])};
+    const Id max{OpFunctionParameter(U32[1])};
+    AddLabel();
+    // (the constants first, then one instruction a statement: the ids come out in one order whatever the compiler)
+    const Id zero{u32_zero_value};
+    const Id one{Const(1U)};
+    const Id magnitude_mask{Const(0x7fffffffU)};
+    const Id infinity{Const(0x7f800000U)};
+    const Id sign_bit{Const(0x80000000U)};
+    const Id float_one{Const(0x3f800000U)};
+    const Id exponent_at{Const(23U)};
+    const Id exponent_width{Const(8U)};
+    const Id fraction_mask{Const(0x7fffffU)};
+    const Id implicit_bit{Const(0x800000U)};
+    const Id bias_shift{Const(150U)};
+    const Id least_shift{Const(24U)};
+    const Id word_bits{Const(32U)};
+    const Id magnitude{OpBitwiseAnd(U32[1], bits, magnitude_mask)};
+    const Id nan{OpUGreaterThan(U1, magnitude, infinity)};
+    const Id negative{OpUGreaterThanEqual(U1, bits, sign_bit)};       // (-0.0 too: 0 either way)
+    const Id at_least_one{OpUGreaterThanEqual(U1, bits, float_one)};  // (1.0, +inf, NaN and every negative)
+    const Id exponent{OpBitFieldUExtract(U32[1], bits, exponent_at, exponent_width)};
+    const Id denormal{OpIEqual(U1, exponent, zero)};
+    const Id fraction{OpBitwiseAnd(U32[1], bits, fraction_mask)};
+    const Id implicit{OpSelect(U32[1], denormal, zero, implicit_bit)};
+    const Id significand{OpBitwiseOr(U32[1], fraction, implicit)};
+    const Id scale{OpSelect(U32[1], denormal, one, exponent)};
+    const Id shift{OpISub(U32[1], bias_shift, scale)};
+    // (shifts kept in 23 .. 31 whatever the bits: a result past them is not used)
+    const Id below_one_shift{OpSelect(U32[1], at_least_one, least_shift, shift)};
+    const Id below_half{OpUGreaterThan(U1, below_one_shift, word_bits)};
+    const Id kept_shift{OpSelect(U32[1], below_half, word_bits, below_one_shift)};
+    const Id s_minus_1{OpISub(U32[1], kept_shift, one)};
+    const Id x{OpIMul(U32[1], significand, max)};
+    const Id high{OpShiftRightLogical(U32[1], x, s_minus_1)};
+    const Id q{OpShiftRightLogical(U32[1], high, one)};
+    const Id half_bit{OpBitwiseAnd(U32[1], high, one)};
+    const Id half{OpINotEqual(U1, half_bit, zero)};
+    const Id low_bit{OpShiftLeftLogical(U32[1], one, s_minus_1)};
+    const Id low_mask{OpISub(U32[1], low_bit, one)};
+    const Id rest{OpBitwiseAnd(U32[1], x, low_mask)};
+    const Id sticky{OpINotEqual(U1, rest, zero)};
+    const Id q_bit{OpBitwiseAnd(U32[1], q, one)};
+    const Id odd{OpINotEqual(U1, q_bit, zero)};
+    const Id sticky_or_odd{OpLogicalOr(U1, sticky, odd)};
+    const Id up{OpLogicalAnd(U1, half, sticky_or_odd)};
+    const Id carry{OpSelect(U32[1], up, one, zero)};
+    const Id rounded{OpIAdd(U32[1], q, carry)};
+    const Id below{OpSelect(U32[1], below_half, zero, rounded)};
+    const Id clamped{OpSelect(U32[1], at_least_one, max, below)};
+    const Id zeroed{OpLogicalOr(U1, nan, negative)};
+    OpReturnValue(OpSelect(U32[1], zeroed, zero, clamped));
+    OpFunctionEnd();
+    return function;
+}
+
+// (longshot) texel_encode_<codec>(the texel's components' bits, as an untyped storage write gives them) -> the carrier's k elements
+// (U32, U32x3), as a view of the format would store them: a normalized component clamped and rounded to nearest (texel_quantize),
+// an integer component's low bits, a float component's bits as they are
+Id EmitContext::DefineTexelEncode(TexelCodec codec) {
+    const bool normalized{codec != TexelCodec::Rgb32Float && codec != TexelCodec::Rgb8Uint && codec != TexelCodec::Rgb8Sint};
+    if (normalized && !Sirit::ValidId(texel_quantize)) {
+        texel_quantize = DefineTexelQuantize();
+    }
+    const u32 k{TexelCarrierElements(codec)};
+    const Id result_type{k == 1 ? U32[1] : U32[3]};
+    const Id function{OpFunction(result_type, spv::FunctionControlMask::MaskNone, TypeFunction(result_type, U32[4]))};
+    Name(function, fmt::format("texel_encode_{}", TexelCodecName(codec)));
+    const Id color{OpFunctionParameter(U32[4])};
+    AddLabel();
+    std::array<Id, 4> c{};
+    for (u32 i = 0; i < 4; ++i) {
+        c[i] = OpCompositeExtract(U32[1], color, i);
+    }
+    // (each step its own statement, components in order r g b a: the ids come out in one order whatever the compiler)
+    const auto quantize{[&](Id component, u32 max) {
+        const Id top{Const(max)};
+        return OpFunctionCall(U32[1], texel_quantize, component, top);
+    }};
+    const auto pack{[&](std::initializer_list<std::pair<Id, u32>> fields) {
+        Id word{};
+        for (const auto& [value, offset] : fields) {
+            const Id shifted{offset ? OpShiftLeftLogical(U32[1], value, Const(offset)) : value};
+            word = Sirit::ValidId(word) ? OpBitwiseOr(U32[1], word, shifted) : shifted;
+        }
+        return word;
+    }};
+    const Id low8{Const(0xffU)};
+    const auto low_byte{[&](Id component) { return OpBitwiseAnd(U32[1], component, low8); }};
+    Id result{};
+    switch (codec) {
+    case TexelCodec::Rgb32Float:
+        result = OpCompositeConstruct(U32[3], c[0], c[1], c[2]);
+        break;
+    case TexelCodec::Rgb8Unorm: {
+        const Id r{quantize(c[0], 255)};
+        const Id g{quantize(c[1], 255)};
+        const Id b{quantize(c[2], 255)};
+        result = OpCompositeConstruct(U32[3], r, g, b);
+        break;
+    }
+    case TexelCodec::Rgb8Snorm: {
+        // (the magnitude clamped to 1 and rounded to 127ths, negated as the sign has it: -1.0 is -127, -0.0 is 0)
+        const Id magnitude_mask{Const(0x7fffffffU)};
+        const Id sign_bit{Const(0x80000000U)};
+        const auto snorm{[&](Id component) {
+            const Id magnitude{quantize(OpBitwiseAnd(U32[1], component, magnitude_mask), 127)};
+            const Id negative{OpUGreaterThanEqual(U1, component, sign_bit)};
+            const Id negated{OpISub(U32[1], u32_zero_value, magnitude)};
+            return low_byte(OpSelect(U32[1], negative, negated, magnitude));
+        }};
+        const Id r{snorm(c[0])};
+        const Id g{snorm(c[1])};
+        const Id b{snorm(c[2])};
+        result = OpCompositeConstruct(U32[3], r, g, b);
+        break;
+    }
+    case TexelCodec::Rgb8Uint:
+    case TexelCodec::Rgb8Sint: {
+        const Id r{low_byte(c[0])};
+        const Id g{low_byte(c[1])};
+        const Id b{low_byte(c[2])};
+        result = OpCompositeConstruct(U32[3], r, g, b);
+        break;
+    }
+    case TexelCodec::R5G6B5:
+    case TexelCodec::B5G6R5: {
+        const Id r{quantize(c[0], 31)};
+        const Id g{quantize(c[1], 63)};
+        const Id b{quantize(c[2], 31)};
+        result = codec == TexelCodec::R5G6B5 ? pack({{r, 11}, {g, 5}, {b, 0}}) : pack({{b, 11}, {g, 5}, {r, 0}});
+        break;
+    }
+    case TexelCodec::A1R5G5B5:
+    case TexelCodec::B5G5R5A1: {
+        const Id r{quantize(c[0], 31)};
+        const Id g{quantize(c[1], 31)};
+        const Id b{quantize(c[2], 31)};
+        const Id a{quantize(c[3], 1)};
+        result = codec == TexelCodec::A1R5G5B5 ? pack({{a, 15}, {r, 10}, {g, 5}, {b, 0}})
+                                               : pack({{b, 11}, {g, 6}, {r, 1}, {a, 0}});
+        break;
+    }
+    case TexelCodec::A4B4G4R4: {
+        const Id r{quantize(c[0], 15)};
+        const Id g{quantize(c[1], 15)};
+        const Id b{quantize(c[2], 15)};
+        const Id a{quantize(c[3], 15)};
+        result = pack({{a, 12}, {b, 8}, {g, 4}, {r, 0}});
+        break;
+    }
+    default:
+        throw LogicError("Texel codec {} has no encode", static_cast<u32>(codec));
+    }
+    OpReturnValue(result);
+    OpFunctionEnd();
+    return function;
+}
+
+// (longshot) texel_write_imgbuf<index>(texel, the texel's components' bits): an untyped write to image buffer index through its
+// carrier codec. Past the last whole texel nothing is written; otherwise the encoded elements, one store each (another writer of
+// the same texel may interleave with them). Bound as pieces, each element in the piece holding it. (NullShader) With
+// Profile::emulate_null_descriptors a third parameter, the descriptor's presence bit: clear, nothing is written
+Id EmitContext::DefineTexelWrite(u32 index) {
+    const ImageBufferDefinition def{image_buffers.at(index)};
+    const u32 k{TexelCarrierElements(def.codec)};
+    const bool guarded{profile.emulate_null_descriptors};
+    const Id function{OpFunction(void_id, spv::FunctionControlMask::MaskNone,
+                                 guarded ? TypeFunction(void_id, U32[1], U32[4], U1) : TypeFunction(void_id, U32[1], U32[4]))};
+    Name(function, fmt::format("texel_write_imgbuf{}", index));
+    const Id texel{OpFunctionParameter(U32[1])};
+    const Id color{OpFunctionParameter(U32[4])};
+    const Id present{guarded ? OpFunctionParameter(U1) : Id{}};
+    AddLabel();
+    const bool segmented{IsSegmentedImageBuffer(index)};
+    const Id image{segmented ? Id{} : OpLoad(def.image_type, def.id)};
+    const Id size{segmented ? SegmentedImageBufferSize(index) : OpImageQuerySize(U32[1], image)};
+    const Id texels{k == 1 ? size : OpUDiv(U32[1], size, Const(k))};
+    Id inside{OpULessThan(U1, texel, texels)};
+    if (guarded) {
+        inside = OpLogicalAnd(U1, present, inside);
+    }
+    const Id write_label{OpLabel()};
+    const Id end_label{OpLabel()};
+    OpSelectionMerge(end_label, spv::SelectionControlMask::MaskNone);
+    OpBranchConditional(inside, write_label, end_label);
+    AddLabel(write_label);
+    const Id elements{OpFunctionCall(k == 1 ? U32[1] : U32[3], texel_encode[static_cast<size_t>(def.codec)], color)};
+    const Id first{k == 1 ? texel : OpIMul(U32[1], texel, Const(k))};
+    for (u32 j = 0; j < k; ++j) {
+        const Id at{j == 0 ? first : OpIAdd(U32[1], first, Const(j))};
+        const Id element{k == 1 ? elements : OpCompositeExtract(U32[1], elements, j)};
+        const Id value{OpCompositeConstruct(U32[4], element, u32_zero_value, u32_zero_value, u32_zero_value)};
+        if (segmented) {
+            SegmentedImageBufferCall(index, "write", void_id, at, {{U32[4], value}},
+                                     [](EmitContext& c, const SegPiece& piece, std::span<const Id> params) {
+                                         c.OpImageWrite(piece.image, piece.index, params[0]);
+                                         return Id{};
+                                     });
+        } else {
+            OpImageWrite(image, at, value);
+        }
+    }
+    OpBranch(end_label);
+    AddLabel(end_label);
+    OpReturn();
+    OpFunctionEnd();
+    return function;
+}
+
+bool EmitContext::IsSegmentedStorage(const IR::Value& binding) const {
+    return !seg_storage_pieces.empty() && binding.IsImmediate() && binding.U32() < seg_storage_pieces.size() &&
+           seg_storage_pieces[binding.U32()] != 0;
+}
+
+bool EmitContext::IsSegmentedTextureBuffer(u32 index) const {
+    return index < seg_texture_buffer_pieces.size() && seg_texture_buffer_pieces[index] != 0;
+}
+
+bool EmitContext::IsSegmentedImageBuffer(u32 index) const {
+    return index < seg_image_buffer_pieces.size() && seg_image_buffer_pieces[index] != 0;
+}
+
+bool EmitContext::StorageThroughHelper(const IR::Value& binding) const {
+    return IsSegmentedStorage(binding) || (profile.emulate_null_descriptors && binding.IsImmediate());
+}
+
+u32 EmitContext::StorageElementBytes(Id StorageDefinitions::*member) {
+    if (member == &StorageDefinitions::U8 || member == &StorageDefinitions::S8) return 1;
+    if (member == &StorageDefinitions::U16 || member == &StorageDefinitions::S16) return 2;
+    if (member == &StorageDefinitions::U32 || member == &StorageDefinitions::F32) return 4;
+    if (member == &StorageDefinitions::U64 || member == &StorageDefinitions::U32x2) return 8;
+    if (member == &StorageDefinitions::U32x4) return 16;
+    throw LogicError("Storage buffer view without an element size");
+}
+
+// (longshot, NullShader) Every real storage range is a whole number of words (vk_draw.cpp binds n rounded up to 4), so the words
+// give every view's length exactly; a dummy's 1-3 bytes give 0 in each, where an 8-bit view's own OpArrayLength would give 1 to 3
+Id EmitContext::StorageViewLength(Id u32_block, u32 element_bytes) {
+    const Id words{OpArrayLength(U32[1], u32_block, 0U)};
+    if (element_bytes == 4) {
+        return words;
+    }
+    return element_bytes > 4
+               ? OpShiftRightLogical(U32[1], words, Const(static_cast<u32>(std::countr_zero(element_bytes / 4))))
+               : OpShiftLeftLogical(U32[1], words, Const(static_cast<u32>(std::countr_zero(4 / element_bytes))));
+}
+
+// (longshot, NullShader) The presence bit: bit base + element of the push constant words at PRESENCE_PUSH_OFFSET, word bit / 32, bit
+// bit % 32 (backend/bindings.h). A dynamic element is clamped to the descriptor's last, as a handle table's index is
+Id EmitContext::PresenceBit(PresenceKind kind, u32 descriptor, const IR::Value& index) {
+    const std::vector<u32>& bases{presence_base[static_cast<size_t>(kind)]};
+    if (descriptor >= bases.size()) {
+        throw LogicError("Presence bit of descriptor {} (kind {}) past the stage's descriptors", descriptor, static_cast<u32>(kind));
+    }
+    u32 count{};
+    switch (kind) {
+    case PresenceKind::TextureBuffer: count = texture_buffers.at(descriptor).count; break;
+    case PresenceKind::ImageBuffer: count = image_buffers.at(descriptor).count; break;
+    case PresenceKind::Texture: count = textures.at(descriptor).count; break;
+    case PresenceKind::Image: count = images.at(descriptor).count; break;
+    }
+    count = std::max(count, 1U);
+    const u32 base{bases[descriptor]};
+    if (!Sirit::ValidId(presence_block) || (base + count - 1) / 32 >= presence_words) {
+        throw LogicError("Presence bit {} read past the stage's {} presence words", base + count - 1, presence_words);
+    }
+    const Id word_pointer{TypePointer(spv::StorageClass::PushConstant, U32[1])};
+    const Id member{Const(presence_member_index)};
+    if (count == 1 || index.IsImmediate()) {
+        const u32 bit{base + (count == 1 ? 0U : std::min(index.U32(), count - 1))};
+        const Id word{OpLoad(U32[1], OpAccessChain(word_pointer, presence_block, member, Const(bit / 32)))};
+        return OpINotEqual(U1, OpBitwiseAnd(U32[1], word, Const(1U << (bit % 32))), u32_zero_value);
+    }
+    const Id value{Def(index)};
+    const Id element{OpSelect(U32[1], OpULessThan(U1, value, Const(count)), value, Const(count - 1))};
+    const Id bit{base != 0 ? OpIAdd(U32[1], element, Const(base)) : element};
+    const Id word{OpLoad(U32[1], OpAccessChain(word_pointer, presence_block, member, OpShiftRightLogical(U32[1], bit, Const(5U))))};
+    const Id mask{OpShiftLeftLogical(U32[1], Const(1U), OpBitwiseAnd(U32[1], bit, Const(31U)))};
+    return OpINotEqual(U1, OpBitwiseAnd(U32[1], word, mask), u32_zero_value);
+}
+
+Id EmitContext::SegmentedCall(std::string key, SegHelper helper, Id index, std::initializer_list<SegArg> args, Id present,
+                              Id element) {
+    const auto [it, made]{seg_helper_keys.try_emplace(std::move(key), seg_helpers.size())};
+    if (made) {
+        if (helper.presence) {
+            helper.param_types.push_back(U1);
+        }
+        if (helper.element) {
+            helper.param_types.push_back(U32[1]);
+        }
+        for (const SegArg& arg : args) {
+            helper.param_types.push_back(arg.type);
+        }
+        helper.placeholder = OpLabel();   // (an id no instruction defines: PatchSegmentedCalls puts the helper's in its place)
+        seg_helpers.push_back(std::move(helper));
+    }
+    std::vector<Id> call_args{index};
+    if (Sirit::ValidId(present)) {
+        call_args.push_back(present);
+    }
+    if (Sirit::ValidId(element)) {
+        call_args.push_back(element);
+    }
+    for (const SegArg& arg : args) {
+        call_args.push_back(arg.value);
+    }
+    const SegHelper& made_helper{seg_helpers[it->second]};
+    return OpFunctionCall(made_helper.result_type, made_helper.placeholder, std::span<const Id>(call_args));
+}
+
+Id EmitContext::SegmentedStorageCall(u32 binding, const StorageTypeDefinition& type_def, Id StorageDefinitions::*member,
+                                     std::string_view op, Id result_type, Id index, std::initializer_list<SegArg> args,
+                                     SegAccess access, bool cas_loop) {
+    const Id var{ssbos[binding].*member};
+    if (!Sirit::ValidId(var) || !Sirit::ValidId(type_def.array)) {
+        throw LogicError("Segmented storage buffer {} has no view for {}", binding, op);
+    }
+    const u32 pieces{SegmentedStoragePieces(binding)};
+    if (!profile.emulate_null_descriptors) {
+        if (pieces == 0) {
+            throw LogicError("Storage buffer {} is not bound as pieces", binding);
+        }
+        return SegmentedCall(fmt::format("ssbo.{}.{}.{}", var.value, op, result_type.value),
+                             SegHelper{.var = var,
+                                       .piece_pointer = type_def.array,
+                                       .pieces = pieces,
+                                       .result_type = result_type,
+                                       .access = std::move(access),
+                                       .name = fmt::format("seg_ssbo{}_{}", binding, op),
+                                       .cas_loop = cas_loop},
+                             index, args);
+    }
+    // (NullShader: every piece, or the block bound whole, measured by the U32 view, which every storage buffer has)
+    if (!Sirit::ValidId(ssbos[binding].U32)) {
+        throw LogicError("Storage buffer {} has no U32 view to guard {} by", binding, op);
+    }
+    return SegmentedCall(fmt::format("{}.{}.{}.{}", pieces ? "ssbo" : "null.ssbo", var.value, op, result_type.value),
+                         SegHelper{.var = var,
+                                   .piece_pointer = type_def.array,
+                                   .pieces = std::max(pieces, 1U),
+                                   .result_type = result_type,
+                                   .access = std::move(access),
+                                   .name = pieces ? fmt::format("seg_ssbo{}_{}", binding, op) : fmt::format("null_ssbo{}_{}", binding, op),
+                                   .whole = pieces == 0,
+                                   .guard_var = ssbos[binding].U32,
+                                   .guard_pointer = storage_types.U32.array,
+                                   .element_bytes = StorageElementBytes(member),
+                                   .cas_loop = cas_loop && pieces != 0},
+                         index, args);
+}
+
+// (longshot, MslArrayPtr) CasLoop's loop, and write_storage_cas_loop_func's, written out in a segmented helper's piece: each attempt
+// expects the word the previous compare-exchange returned, and the loop ends on success or at the ceiling, as theirs do
+Id EmitContext::CasWordHere(Id block_pointer, Id index, const std::function<Id(Id expected)>& desired) {
+    if (!Sirit::ValidId(cas_vars[0]) || !Sirit::ValidId(cas_vars[1])) {
+        throw LogicError("A compare-exchange loop written out where no segmented helper made its variables");
+    }
+    const Id expected_var{cas_vars[0]};
+    const Id tries_var{cas_vars[1]};
+    const Id zero{u32_zero_value};
+    const Id scope{Const(static_cast<u32>(spv::Scope::Device))};
+    const Id word_pointer{OpAccessChain(storage_types.U32.element, block_pointer, zero, index)};
+    OpStore(tries_var, zero);   // (this loop's attempts from zero: the variables are the helper's)
+    OpStore(expected_var, OpLoad(U32[1], word_pointer));
+    const Id loop_header{OpLabel()};
+    const Id continue_block{OpLabel()};
+    const Id merge_block{OpLabel()};
+    OpBranch(loop_header);
+    AddLabel(loop_header);
+    OpLoopMerge(merge_block, continue_block, spv::LoopControlMask::MaskNone);
+    OpBranch(continue_block);
+    AddLabel(continue_block);
+    const Id expected{OpLoad(U32[1], expected_var)};
+    const Id new_word{desired(expected)};
+    const Id actual{OpAtomicCompareExchange(U32[1], word_pointer, scope, zero, zero, new_word, expected)};
+    OpStore(expected_var, actual);
+    const Id success{OpIEqual(U1, actual, expected)};
+    OpBranchConditional(CasLoopDone(*this, tries_var, success), merge_block, loop_header);
+    AddLabel(merge_block);
+    return actual;
+}
+
+Id EmitContext::CasLoopHere(Id function, Id value_type, Id op_b, Id block_pointer, Id index) {
+    const auto operation{cas_operations.find(function.value)};
+    if (operation == cas_operations.end()) {
+        throw LogicError("A compare-exchange loop written out for a function that is no CasLoop");
+    }
+    // (the word holds a u32, an f32, an f16x2, or an f32x2 packed as two halves, as in CasLoop)
+    const bool packed_half{value_type.value == F32[2].value};
+    const bool is_u32{value_type.value == U32[1].value};
+    const auto from_word{[&](Id word) {
+        if (packed_half) {
+            return OpUnpackHalf2x16(F32[2], word);
+        }
+        return is_u32 ? word : OpBitcast(value_type, word);
+    }};
+    const Id word{CasWordHere(block_pointer, index, [&](Id expected) {
+        const Id new_value{OpFunctionCall(value_type, operation->second, from_word(expected), op_b)};
+        return packed_half ? OpPackHalf2x16(U32[1], new_value) : is_u32 ? new_value : OpBitcast(U32[1], new_value);
+    })};
+    return from_word(word);
+}
+
+void EmitContext::CasStoreHere(Id block_pointer, Id index, Id value, Id bit_offset, Id bit_count) {
+    CasWordHere(block_pointer, index, [&](Id expected) { return OpBitFieldInsert(U32[1], expected, value, bit_offset, bit_count); });
+}
+
+Id EmitContext::SegmentedTextureBufferCall(u32 index, std::string_view op, Id result_type, Id coord,
+                                           std::initializer_list<SegArg> args, SegAccess access) {
+    const TextureBufferDefinition& def{texture_buffers.at(index)};
+    const Id var{def.id};
+    return SegmentedCall(fmt::format("texbuf.{}.{}.{}", var.value, op, result_type.value),
+                         SegHelper{.var = var,
+                                   .piece_pointer = def.pointer_type,
+                                   .image_type = def.image_type,
+                                   .pieces = seg_texture_buffer_pieces.at(index),
+                                   .result_type = result_type,
+                                   .access = std::move(access),
+                                   .name = fmt::format("seg_texbuf{}_{}", index, op)},
+                         coord, args);
+}
+
+Id EmitContext::SegmentedImageBufferCall(u32 index, std::string_view op, Id result_type, Id coord,
+                                         std::initializer_list<SegArg> args, SegAccess access, Id present) {
+    const ImageBufferDefinition& def{image_buffers.at(index)};
+    return SegmentedCall(fmt::format("imgbuf.{}.{}.{}{}", def.id.value, op, result_type.value, Sirit::ValidId(present) ? ".p" : ""),
+                         SegHelper{.var = def.id,
+                                   .piece_pointer = def.pointer_type,
+                                   .image_type = def.image_type,
+                                   .pieces = seg_image_buffer_pieces.at(index),
+                                   .result_type = result_type,
+                                   .access = std::move(access),
+                                   .name = fmt::format("seg_imgbuf{}_{}", index, op),
+                                   .bounds = profile.emulate_null_descriptors,   // (NullShader: past the last piece, nothing)
+                                   .presence = Sirit::ValidId(present)},
+                         coord, args, present);
+}
+
+Id EmitContext::GuardedImageCall(bool buffer, u32 index, std::string_view op, Id result_type, Id coord, Id coord_type, Id element,
+                                 bool non_uniform, Id present, std::initializer_list<SegArg> args, SegAccess access) {
+    const Id var{buffer ? image_buffers.at(index).id : images.at(index).id};
+    const Id image_type{buffer ? image_buffers.at(index).image_type : images.at(index).image_type};
+    const Id pointer_type{buffer ? image_buffers.at(index).pointer_type : images.at(index).pointer_type};
+    return SegmentedCall(fmt::format("null.{}.{}.{}.{}{}{}", buffer ? "imgbuf" : "img", var.value, op, result_type.value,
+                                     Sirit::ValidId(element) ? ".e" : "", non_uniform ? "n" : ""),
+                         SegHelper{.var = var,
+                                   .piece_pointer = pointer_type,
+                                   .image_type = image_type,
+                                   .pieces = 1,
+                                   .result_type = result_type,
+                                   .access = std::move(access),
+                                   .name = buffer ? fmt::format("null_imgbuf{}_{}", index, op) : fmt::format("null_img{}_{}", index, op),
+                                   .whole = true,
+                                   .bounds = buffer,
+                                   .presence = true,
+                                   .element = Sirit::ValidId(element),
+                                   .non_uniform = non_uniform,
+                                   .index_type = coord_type},
+                         coord, args, present, element);
+}
+
+Id EmitContext::SegmentedTextureBufferSize(u32 index, Id* first) {
+    const TextureBufferDefinition& def{texture_buffers.at(index)};
+    Id size{};
+    for (u32 j = 0; j < seg_texture_buffer_pieces.at(index); ++j) {
+        const Id image{OpLoad(def.image_type, OpAccessChain(def.pointer_type, def.id, Const(j)))};
+        if (j == 0 && first) {
+            *first = image;
+        }
+        const Id piece_size{OpImageQuerySize(U32[1], image)};
+        size = j == 0 ? piece_size : OpIAdd(U32[1], size, piece_size);
+    }
+    return size;
+}
+
+Id EmitContext::SegmentedImageBufferSize(u32 index) {
+    const ImageBufferDefinition& def{image_buffers.at(index)};
+    Id size{};
+    for (u32 j = 0; j < seg_image_buffer_pieces.at(index); ++j) {
+        const Id image{OpLoad(def.image_type, OpAccessChain(def.pointer_type, def.id, Const(j)))};
+        const Id piece_size{OpImageQuerySize(U32[1], image)};
+        size = j == 0 ? piece_size : OpIAdd(U32[1], size, piece_size);
+    }
+    return size;
+}
+
+// (longshot) Each helper: (index, its parameters) -> the access's result, in the piece holding element or texel index. The
+// pieces are tested in order, each with a constant index: index below its length (OpArrayLength, OpImageQuerySize) runs the
+// access there, otherwise index less that length goes on to the next. The last takes what is left, as a descriptor bound
+// whole takes an index past its end. (NullShader, Profile::emulate_null_descriptors) A helper with a presence bit returns 0 at once
+// when it is clear; storage pieces are measured by the U32 view and image buffer pieces by their size, the last one too: past it the
+// helper does nothing and returns 0, as a null descriptor or robustBufferAccess2 has it. A helper of a descriptor bound whole has
+// that one piece (its element of an array, when it is passed)
+void EmitContext::DefineSegmentedHelpers() {
+    for (size_t h = 0; h < seg_helpers.size(); ++h) {
+        std::vector<Id> types{Sirit::ValidId(seg_helpers[h].index_type) ? seg_helpers[h].index_type : U32[1]};
+        types.insert(types.end(), seg_helpers[h].param_types.begin(), seg_helpers[h].param_types.end());
+        const Id function_type{TypeFunction(seg_helpers[h].result_type, std::span<const Id>(types))};
+        const Id function{OpFunction(seg_helpers[h].result_type, spv::FunctionControlMask::DontInline, function_type)};
+        seg_helpers[h].function = function;
+        const SegHelper helper{seg_helpers[h]};   // (a copy: an access may ask for another helper, which grows the list)
+        Name(function, helper.name);
+        Id index{OpFunctionParameter(types[0])};
+        std::vector<Id> params;
+        for (const Id type : helper.param_types) {
+            params.push_back(OpFunctionParameter(type));
+        }
+        AddLabel();
+        // (MslArrayPtr: a compare-exchange loop written out in a piece, CasLoopHere: its variables, which must lead the function)
+        cas_vars = {};
+        if (helper.cas_loop) {
+            const Id variable{TypePointer(spv::StorageClass::Function, U32[1])};
+            cas_vars = {AddLocalVariable(variable, spv::StorageClass::Function), AddLocalVariable(variable, spv::StorageClass::Function)};
+        }
+        const bool storage{!Sirit::ValidId(helper.image_type)};
+        const bool returns{helper.result_type.value != void_id.value};
+        const auto give_back{[&](Id result) {
+            if (returns) {
+                OpReturnValue(result);
+            } else {
+                OpReturn();
+            }
+        }};
+        std::span<const Id> rest{params};
+        if (helper.presence) {   // (NullShader: a clear presence bit, nothing; the merge is where the access goes on)
+            const Id go_label{OpLabel()};
+            const Id absent_label{OpLabel()};
+            OpSelectionMerge(go_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(rest[0], go_label, absent_label);
+            AddLabel(absent_label);
+            give_back(returns ? ConstantNull(helper.result_type) : Id{});
+            AddLabel(go_label);
+            rest = rest.subspan(1);
+        }
+        Id element{};
+        if (helper.element) {
+            element = rest[0];
+            rest = rest.subspan(1);
+        }
+        const auto access{[&](const SegPiece& piece) { give_back(helper.access(*this, piece, rest)); }};
+        const bool guard_last{storage ? Sirit::ValidId(helper.guard_var) : helper.bounds};
+        for (u32 j = 0; j < helper.pieces; ++j) {
+            Id pointer{};
+            if (!helper.whole) {
+                pointer = OpAccessChain(helper.piece_pointer, helper.var, Const(j));
+            } else if (Sirit::ValidId(element)) {
+                pointer = OpAccessChain(helper.piece_pointer, helper.var, element);
+            } else {
+                pointer = helper.var;
+            }
+            const Id image{storage ? Id{} : OpLoad(helper.image_type, pointer)};
+            if (helper.non_uniform) {
+                for (const Id object : {pointer, image}) {
+                    if (Sirit::ValidId(object)) {
+                        Decorate(object, spv::Decoration::NonUniform);
+                        non_uniform_ids.insert(object.value);
+                    }
+                }
+            }
+            const bool last{j + 1 == helper.pieces};
+            if (last && !guard_last) {
+                access({pointer, image, index});
+                break;
+            }
+            Id length{};
+            if (!storage) {
+                length = OpImageQuerySize(U32[1], image);
+            } else if (Sirit::ValidId(helper.guard_var)) {
+                length = StorageViewLength(helper.whole ? helper.guard_var
+                                                        : OpAccessChain(helper.guard_pointer, helper.guard_var, Const(j)),
+                                           helper.element_bytes);
+            } else {
+                length = OpArrayLength(U32[1], pointer, 0U);
+            }
+            const Id inside{OpULessThan(U1, index, length)};   // (before the merge: it must stand right before its branch)
+            const Id then_label{OpLabel()};
+            const Id next_label{OpLabel()};
+            OpSelectionMerge(next_label, spv::SelectionControlMask::MaskNone);
+            OpBranchConditional(inside, then_label, next_label);
+            AddLabel(then_label);
+            access({pointer, image, index});
+            AddLabel(next_label);
+            if (last) {   // (NullShader: past the last piece)
+                give_back(returns ? ConstantNull(helper.result_type) : Id{});
+                break;
+            }
+            index = OpISub(U32[1], index, length);
+        }
+        cas_vars = {};
+        OpFunctionEnd();
+    }
+}
+
+void EmitContext::PatchSegmentedCalls(std::vector<u32>& code) const {
+    if (seg_helpers.empty()) {
+        return;
+    }
+    std::unordered_map<u32, u32> function_of;
+    for (const SegHelper& helper : seg_helpers) {
+        function_of.emplace(helper.placeholder.value, helper.function.value);
+    }
+    for (size_t at = 5; at < code.size();) {
+        const u32 words{code[at] >> 16};
+        if (words == 0 || at + words > code.size()) {
+            throw LogicError("Malformed SPIR-V at word {}", at);
+        }
+        if ((code[at] & 0xffffu) == static_cast<u32>(spv::Op::OpFunctionCall) && words >= 4) {
+            if (const auto it{function_of.find(code[at + 3])}; it != function_of.end()) {
+                code[at + 3] = it->second;
+            }
+        }
+        at += words;
+    }
+}
+
+std::string_view EmitContext::AtomicOpName(Id (Sirit::Module::*atomic_func)(Id, Id, Id, Id, Id)) {
+    if (atomic_func == &Sirit::Module::OpAtomicIAdd) return "iadd";
+    if (atomic_func == &Sirit::Module::OpAtomicSMin) return "smin";
+    if (atomic_func == &Sirit::Module::OpAtomicUMin) return "umin";
+    if (atomic_func == &Sirit::Module::OpAtomicSMax) return "smax";
+    if (atomic_func == &Sirit::Module::OpAtomicUMax) return "umax";
+    if (atomic_func == &Sirit::Module::OpAtomicAnd) return "and";
+    if (atomic_func == &Sirit::Module::OpAtomicOr) return "or";
+    if (atomic_func == &Sirit::Module::OpAtomicXor) return "xor";
+    if (atomic_func == &Sirit::Module::OpAtomicExchange) return "exchange";
+    throw LogicError("An atomic with no name for a segmented helper");
 }
 
 void EmitContext::DefineTextures(const Info& info, u32& binding, u32& scaling_index) {
@@ -2434,7 +3636,9 @@ void EmitContext::DefineInputs(const IR::Program& program) {
     } else if (loads[IR::Attribute::BaseVertex]) {
         base_vertex = DefineInput(*this, U32[1], true, spv::BuiltIn::BaseVertex);
     }
-    if (loads[IR::Attribute::DrawID]) {
+    // (longshot, MeshCountDraws) not in a fallback task or mesh stage, a GLCompute stage, where Vulkan has no DrawIndex: its draw
+    // index is pushed (wants_mesh_draw_id)
+    if (loads[IR::Attribute::DrawID] && !(runtime_info.mesh_fallback && (stage == Stage::Task || stage == Stage::Mesh))) {
         draw_index = DefineInput(*this, U32[1], true, spv::BuiltIn::DrawIndex);
     }
     if (loads[IR::Attribute::FrontFace]) {
@@ -3014,7 +4218,12 @@ void EmitContext::DefineOutputs(const IR::Program& program) {
             frag_depth = DefineOutput(*this, F32[1], std::nullopt);
             Decorate(frag_depth, spv::Decoration::BuiltIn, spv::BuiltIn::FragDepth);
         }
-        if (info.stores_sample_mask) {
+        // (longshot, mma_layout.h demote_guard) a guarded stage writes SampleMask 0 once demoted, so it has one
+        demote_guarded = demote_guard && info.uses_demote_to_helper_invocation &&
+                         profile.support_demote_to_helper_invocation && !program.syntax_list.empty() &&
+                         program.syntax_list.front().type == IR::AbstractSyntaxNode::Type::Block;
+        demote_owns_sample_mask = demote_guarded && !info.stores_sample_mask;
+        if (info.stores_sample_mask || demote_guarded) {
             const Id array_type{TypeArray(U32[1], Const(1U))};
             sample_mask = DefineOutput(*this, array_type, std::nullopt);
             Decorate(sample_mask, spv::Decoration::BuiltIn, spv::BuiltIn::SampleMask);

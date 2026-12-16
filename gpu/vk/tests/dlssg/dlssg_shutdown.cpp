@@ -126,6 +126,7 @@ struct {
     void* device = &present_image_mu;
     std::mutex present_mu;
     std::atomic<bool> closing{false};   // (vk_internal.h: the window is closing, no swapchain is made again)
+    struct { bool game_row_fsr3 = false; } policy;   // (device_policy.h: the row as saved)
 } dev;
 bool device_idle_for_probe_locked() { note("idle"); return true; }
 void present_probe_retire() {}

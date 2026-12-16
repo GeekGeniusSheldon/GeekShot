@@ -1,5 +1,6 @@
 // A real prewarm worker (vk_memory.cpp cap_prewarm_class, cap_spare_make and the release path, cut) held inside its
 // allocator while a retirement and a pressure sample arrive: its buffer released, its accounting cleared, no class made.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "settings_stand_in.h"
 #include "std_all.h"

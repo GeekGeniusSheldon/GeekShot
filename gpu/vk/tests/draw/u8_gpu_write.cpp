@@ -43,6 +43,11 @@ static std::vector<Note> notes;
 static void memory_u8_writes_note(uint64_t guest, uint64_t size) { notes.push_back({guest, size}); }
 static struct { bool index_uint8 = false; } dev;
 
+// (SegXfer, vk_internal.h: no segmented domain here, so the span path never runs)
+struct SpanRef { uint32_t count = 0; explicit operator bool() const { return count != 0; } };
+static bool gpu_span_any() { return false; }
+static SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
+static bool gpu_write_pieces(VkCommandBuffer, const SpanRef&, const uint8_t*) { return false; }
 #include "cut/u8_gpu_write.inc"
 
 // (the notes, in order, cover [guest, guest + size) whole)

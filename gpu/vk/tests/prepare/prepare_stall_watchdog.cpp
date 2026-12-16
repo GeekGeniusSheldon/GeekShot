@@ -1,6 +1,7 @@
 // The --prepare-shaders run's watchdog (vk_main.cpp prepare_watchdog, cut; #2107, #2186): while nothing moves it says what it waits
 // on, and after RX_VK_PREPARE_STALL_S it writes longshot_prepare_skipped and exits 4; a compile with a CPU at work gets three
 // times the limit (twelve on Mesa's Intel driver), the pipeline cache's save twice when workers were left in the driver.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "std_all.h"

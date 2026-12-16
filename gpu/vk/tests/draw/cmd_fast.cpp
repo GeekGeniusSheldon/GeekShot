@@ -11,6 +11,8 @@ constexpr uint32_t RENDERAREA_LAYOUT_OFFSET = 0;
 constexpr uint32_t RESCALING_LAYOUT_DOWN_FACTOR_OFFSET = 16;
 constexpr uint32_t GUEST_PAGES_PUSH_OFFSET = 24;
 constexpr uint32_t MESH_FIRST_PUSH_OFFSET = 32;
+constexpr uint32_t MESH_DRAW_ID_PUSH_OFFSET = MESH_FIRST_PUSH_OFFSET + 4;   // (emit_spirv.h, MeshCountDraws)
+constexpr uint32_t DRAW_BASE_PUSH_OFFSET = MESH_DRAW_ID_PUSH_OFFSET;   // (emit_spirv.h)
 constexpr uint32_t MESH_FALLBACK_PAYLOAD_PUSH_OFFSET = 40;
 constexpr uint32_t MESH_FALLBACK_RECORDS_PUSH_OFFSET = 48;
 constexpr uint32_t MESH_FALLBACK_INDIRECT_INPUT_PUSH_OFFSET = 56;
@@ -29,8 +31,11 @@ struct Program {
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkShaderStageFlags push_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
     bool uses_push = true, uses_render_area = false, fallback = false, fallback_task = false, compute = false;
+    bool draw_base = false;
+    uint32_t presence_words = 0;   // (TexelDesc: no presence range here)
     std::vector<Stage> stages;
 };
+static void push_presence(VkCommandBuffer, const Program&) {}   // (TexelDesc)
 struct NvnState { uint64_t rt_serial = 1; };
 struct Targets {
     Texture* color[8]{};
@@ -121,6 +126,7 @@ static bool mesh_args_ready() { return false; }
 static uint64_t mesh_args_address = 0;
 static thread_local uint64_t fallback_payload_address = 0, fallback_records_address = 0, fallback_indirect_input = 0;
 static thread_local uint32_t fallback_fit_shift = 0;
+static thread_local uint32_t fallback_draw_id = 0;   // (MeshCountDraws: a single draw)
 static int g_begin_calls = 0, g_end_calls = 0;
 static void end_pass(VkCommandBuffer) { if (g_pass.open) { g_pass.open = false; g_end_calls++; } }
 static void full_barrier(VkCommandBuffer, const char* = "") {}
@@ -130,6 +136,12 @@ static void texture_transition_layout(VkCommandBuffer, Texture*, VkImageLayout, 
 static void texture_written(Texture*, const char*) {}
 static void texture_rendered(Texture*) {}
 static void gprof_begin(VkCommandBuffer) {}
+static uint64_t w8_serial = 0;
+static void widen8_before_pass(VkCommandBuffer, uint64_t) {}
+// (vk_draw.cpp begin_pass: Widen8 and MeshBatch are MoltenVK's, the perf timeline off)
+struct MeshBp { std::vector<VkCommandBuffer> segs; };
+static MeshBp& mesh_bp() { static MeshBp b; return b; }
+template <class T, class R> static bool mesh_batch_open(VkCommandBuffer, const T&, const R&) { return false; }
 static bool depth_aspect(VkFormat f) { return f == VK_FORMAT_D32_SFLOAT; }
 static bool has_stencil(VkFormat) { return false; }
 static int64_t st_passes = 0;

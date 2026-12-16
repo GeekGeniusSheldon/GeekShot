@@ -1,6 +1,7 @@
 // The Insert menu's Bug report: the picture asked for and the report sent to the builder, which writes it (vk_bug_report.h);
 // this PC's CPU and system. No Vulkan and no menu here: gpu/vk/tests/menu/bug_report.cpp compiles this file alone.
 #include "vk_bug_report.h"
+#include "thread_stack.h"
 
 #include <chrono>
 #include <condition_variable>
@@ -27,6 +28,9 @@
 #include <cpuid.h>
 #endif
 #include <sys/utsname.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include <unistd.h>
 #endif
 #include <atomic>
@@ -177,6 +181,13 @@ std::string os_text() {
         fclose(f);
         if (!os.empty()) break;
     }
+#ifdef __APPLE__
+    {   // (no os-release on macOS: the product version, as About This Mac names it)
+        char v[64] = {};
+        size_t n = sizeof v - 1;
+        if (os.empty()) os = !sysctlbyname("kern.osproductversion", v, &n, nullptr, 0) && v[0] ? std::string("macOS ") + v : "macOS";
+    }
+#endif
     if (os.empty()) os = "Linux";
     struct utsname u;
     if (!uname(&u)) os += std::string(" (") + u.sysname + " " + u.release + ")";
@@ -217,7 +228,7 @@ std::string write(const Inputs& in) {
 bool start(Inputs in) {
     int was = report_state.load();
     if (was == kSaving || !report_state.compare_exchange_strong(was, kSaving)) return false;
-    std::thread([in = std::move(in)] {
+    thread_stack::thread([in = std::move(in)] {
         const std::string rel = write(in);
         {
             std::lock_guard lk(report_mu);

@@ -28,10 +28,11 @@ TEST_CASE("vertex_set_same and index_bind_same") {
     addr[15] = 0x9999;
     CHECK(vertex_set_same(3, addr, size, stride, 3, caddr, csize, cstride, 1));
     addr[15] = 0;
-    CHECK(index_bind_same(0x10, 32, 1, 0x10, 32, 1, 1));
-    CHECK(!index_bind_same(0x10, 64, 1, 0x10, 32, 1, 1));
-    CHECK(!index_bind_same(0x10, 32, 2, 0x10, 32, 1, 1));
-    CHECK(!index_bind_same(0x20, 32, 1, 0x10, 32, 1, 1));
-    CHECK(!index_bind_same(0x10, 32, 1, 0x10, 32, 1, 0));
-    CHECK(!index_bind_same(0, 0, 1, 0, 0, 1, 1));
+    CHECK(index_bind_same(0x10, 32, 256, 1, 0x10, 32, 256, 1, 1));
+    CHECK(!index_bind_same(0x10, 64, 256, 1, 0x10, 32, 256, 1, 1));
+    CHECK(!index_bind_same(0x10, 32, 256, 2, 0x10, 32, 256, 1, 1));
+    CHECK(!index_bind_same(0x20, 32, 256, 1, 0x10, 32, 256, 1, 1));
+    CHECK(!index_bind_same(0x10, 32, 256, 1, 0x10, 32, 256, 1, 0));
+    CHECK(!index_bind_same(0, 0, 256, 1, 0, 0, 256, 1, 1));
+    CHECK(!index_bind_same(0x10, 32, 256, 1, 0x10, 32, 128, 1, 1));   // (another size: bound again)
 }

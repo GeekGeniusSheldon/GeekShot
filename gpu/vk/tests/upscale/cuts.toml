@@ -159,11 +159,11 @@ replace = [["flush_mapped_range(", "skip_flush("]]
 # (test_movie_upscale_policy: which networks a dispatch leaves to the linear fallback)
 [movie_upscale_call]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "bool gameplay_network(uint64_t key)"}, {block = "static bool fixed_share_network(uint64_t key)"}]
+parts = [{block = "bool gameplay_network(uint64_t key) {"}, {block = "static bool fixed_share_network(uint64_t key)"}]
 
 [movie_upscale_slow]
 source = "gpu/vk/vk_draw.cpp"
-between = ["const bool slow_network =", "const uint64_t stub_key ="]
+between = ["const bool slow_network =", "const bool stub = !cp || cp->failed || slow_network;"]
 
 # (test_movie_upscale_prewarm_lock: the start-up dispatch on the replay's queue, under its lock)
 [movie_queue_mutex]
@@ -324,11 +324,11 @@ parts = [{block = "bool fixed_share_network(uint64_t key)"}, {block = "bool upsc
 
 [upfb_stub_key]
 source = "gpu/vk/vk_draw.cpp"
-between = ["const uint64_t stub_key =", "if ((!cp || cp->failed || slow_network) && upscale_stub("]
+between = ["const uint64_t stub_key =", "if (stub && upscale_stub("]
 
 [upfb_stub_if]
 source = "gpu/vk/vk_draw.cpp"
-block = "if ((!cp || cp->failed || slow_network) && upscale_stub("
+block = "if (stub && upscale_stub("
 
 [upfb_stub_finish]
 source = "gpu/vk/vk_draw.cpp"

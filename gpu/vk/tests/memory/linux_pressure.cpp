@@ -1,5 +1,6 @@
 // linux_pressure.h (Linux memory pressure: the reserve, the hold, what to give back) and the shader modules let go after a
 // precompile and remade (vk_progcache.cpp, cut, over model_progcache.h); and where the renderer reads the pressure.
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include "gpu/vk/linux_pressure.h"

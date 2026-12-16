@@ -28,7 +28,7 @@ why = "no row or option of Streamline's own: the Frame generation rows choose it
 
 [[rule]]
 file = "gpu/vk/vk_temporal.cpp"
-has = ["int temporal_row() { return dlssg_upscaler(opts.dlss); }"]
+has = ["int temporal_row() {\n    const int v = dlssg_upscaler(opts.dlss);"]
 why = "the Upscaler row as the renderer reads it is Streamline's (an Upscaler waits for its restart)"
 
 [[rule]]

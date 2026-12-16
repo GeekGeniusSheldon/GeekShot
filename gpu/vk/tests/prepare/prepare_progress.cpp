@@ -79,6 +79,6 @@ TEST_CASE("prepare_run and the starts report through them") {
         CHECK_MESSAGE(src_has(only, need), need);
     CHECK(src_at(only, "if (!compile_all()) bar.skip(1);") < src_at(only, "prepare_run(progress, false, true)"));
     const std::string screen = src_block(main, "void prepare_with_screen() {");
-    const size_t worker = src_at(screen, "std::thread worker(");
+    const size_t worker = src_at(screen, "thread_stack::thread worker(");
     CHECK(src_at(screen, "if (!compile_all()) prep_skip[1].store(true);", worker) < src_at(screen, "prepare_run(prep_progress, false)", worker));
 }

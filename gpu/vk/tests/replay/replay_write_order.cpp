@@ -16,6 +16,7 @@ namespace mkwvk {
 ;
 constexpr uint64_t kSize = 0x50000, kVirt = 1ull << 41;
 std::vector<uint8_t> guest(kSize);
+enum class DemandClass : uint8_t { Gather, Uniform, Texel, Storage };   // (vk_internal.h)
 #include "cut/memory_guest_pool.inc"
 ;
 // game pools 0 and 1 adjacent, a gap, pool 2, and pool 3 whose import fails
@@ -142,6 +143,15 @@ static void memory_stamp_gpu(uint64_t guest_addr, uint64_t size) { stamps.push_b
 #include "cut/wo_pool_piece.inc"
 std::vector<Range> u8_clear_writes;
 void u8_writes_note_gpu(uint64_t gpu, uint64_t size, const uint8_t* = nullptr) { u8_clear_writes.push_back({gpu, size}); }
+// (SegXfer, vk_internal.h: no segmented domain here)
+struct SpanRef { uint32_t count = 0; };
+static bool gpu_span_any() { return false; }
+static SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
+static bool gpu_write_pieces(VkCommandBuffer, const SpanRef&, const uint8_t*) { return false; }
+static void fill_pieces(VkCommandBuffer, const SpanRef&, uint32_t) {}
+namespace span_xfer { inline bool aligned(const SpanRef&, uint64_t) { return false; } }
+struct OpDemand { uint64_t gpu = 0, size = 0; DemandClass cls = DemandClass::Gather; bool written = false; };
+static void op_admit(VkCommandBuffer, std::initializer_list<OpDemand>) {}   // (the memory admission off)
 #include "cut/inline_write.inc"
 #include "cut/wo_fill.inc"
 #include "cut/occ_payload.inc"

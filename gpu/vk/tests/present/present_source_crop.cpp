@@ -1,6 +1,7 @@
 // A source crop as present_image's blits, the frame log's capture, frame generation's recording (built-in, FSR 3.1 and DLSS
 // FG held) and the HDR pass take it (vk_replay.cpp, vk_framegen.cpp, cut): the same validated extent; a bad crop clears or
 // skips, with no signed overflow.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <climits>

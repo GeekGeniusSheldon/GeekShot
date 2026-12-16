@@ -1,6 +1,7 @@
 // predict_run (vk_draw.cpp, cut) under a driver that stops answering (#2107): every predicted pipeline built, the first alone;
 // once nothing finishes for RX_VK_PREDICT_STALL_S it goes on, after a driver fault or with only stragglers left; a slow driver,
 // or one stuck early with no fault, is waited for (the watchdog's to end). Each case a child: its workers stay in the "driver".
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "gpu/vk/crash_markers.h"
 #include "self_run.h"
 #include "std_all.h"

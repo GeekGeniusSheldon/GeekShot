@@ -1,5 +1,6 @@
 // Screenshot asks over the bridge and the mod API (vk_replay.cpp shot_ask_of ... shot_ask_take, cut, on stubbed Vulkan): at most
 // 16 outstanding through queue, readback and the asynchronous write; a presenter holding the UI lock blocks nothing.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <string_view>

@@ -14,7 +14,7 @@ constexpr VkBufferUsageFlags VK_BUFFER_USAGE_STORAGE_BUFFER_BIT = 1;
 constexpr VkBufferUsageFlags VK_BUFFER_USAGE_TRANSFER_DST_BIT = 2;
 constexpr VkBufferUsageFlags VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT = 4;
 constexpr VkBufferUsageFlags VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT = 8;
-constexpr VkBufferUsageFlags VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 16;
+constexpr VkBufferUsageFlags VK_BUFFER_USAGE_TRANSFER_SRC_BIT = 16;   // (MeshCountDraws: the records are copied from)
 constexpr int VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO = 1;
 struct VkBufferDeviceAddressInfo { int sType; VkBuffer buffer = 0; };
 struct { int device = 1; } dev;
@@ -34,7 +34,19 @@ inline bool mesh_fallback_global_attributes = false;
 constexpr uint64_t WARP_COUNTER_BYTES = 16;
 inline bool mesh_fallback_shared_warp = false;
 inline bool MeshFallbackCounters() { return mesh_fallback_shared_warp || mesh_fallback_global_attributes; }
+// (emit_spirv.h MeshFallbackLayout: the host keeps the fixed area for the line-after-line layout, which is addressed from it)
+enum class MeshFallbackLayout : uint32_t { Aos = 0, Soa = 1 };
 }
+inline uint32_t mesh_fallback_layout() { return static_cast<uint32_t>(Shader::Backend::SPIRV::MeshFallbackLayout::Aos); }
+// (MeshCountDraws: the records area grows on demand, mesh_area.h; here it stays the first area, MESH_FALLBACK_RECORD_WORDS, the
+// census has no need and no allowance is known, so no growth is tried)
+namespace mesh_area {
+uint64_t words_for(uint64_t) { return Shader::Backend::SPIRV::MESH_FALLBACK_RECORD_WORDS; }
+bool affordable(uint64_t, uint64_t, uint64_t) { return false; }
+}
+uint64_t mesh_area_need() { return 0; }
+bool vram_usage(uint64_t* used, uint64_t* allowed, uint64_t* = nullptr) { return *used = 0, *allowed = 0, false; }
+void logf(const char*, ...) {}
 struct Program {
     uint32_t fallback_vertices_per_workgroup = 3;
     uint32_t fallback_record_words = 4;
@@ -48,7 +60,6 @@ static std::unordered_map<VkBuffer, VmaAllocation> live;
 static unsigned create_calls, destroy_calls, address_calls;
 static unsigned fail_create, zero_address, crooked_address;
 static VkBufferUsageFlags records_usage;   // (the first buffer made: the records)
-[[maybe_unused]] static void logf(const char*, ...) {}   // (the rejected-base note; the fixture reads outcome through the returns)
 static void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
@@ -94,7 +105,6 @@ static uint64_t vkGetBufferDeviceAddress(int device, const VkBufferDeviceAddress
 static std::atomic<uint64_t> retire_value{0}, completed_value{0};
 [[maybe_unused]] static uint64_t vk_retirement_value() { return retire_value; }
 [[maybe_unused]] static uint64_t vk_timeline_completed() { return completed_value; }
-#define FALLBACK_SLOTS 1
 #include "cut/fallback_buffers.inc"
 
 // (the buffers are a recording thread's, not a program's (#1383): a failure is not remembered, the next draw tries again, and
@@ -344,7 +354,7 @@ TEST_CASE("fallback buffers: failures clean up, retries recover, slot payloads r
                           "records_address_crooked", "aligned_base_shared_on_growth", "records_only_address_zero",
                           "payload_address_zero", "records_only_success", "task_success", "pool_records", "warp_counters",
                           "warp_counters_pool", "invalid_program", "program_isolation", "payload_growth_keeps_records",
-                          "shared_records_payload_failure", "slot_growth_retires", "slot_thread_exit_retires"}) {
+                          "shared_records_payload_failure"}) {   // (the slot cases: RX_VK_FALLBACK_OVERLAP, gone with MeshBatch)
         CAPTURE(c);
         const SelfRun r = run_self(c);
         CAPTURE(r.out);

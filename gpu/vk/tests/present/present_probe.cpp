@@ -1,6 +1,7 @@
 // RX_VK_PRESENT_PROBE (vk_replay.cpp's probe block) on a made-up GPU, each case in a process of its own: a present's line
 // reads its own copy's timestamp (held, full, reused, late, lost, copied again), the switch unset or behind costs nothing,
 // the close writes what is queued and is bounded, a refused probe submit is handled, no hostQueryReset is said once.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run_all.h"
 #include "source_text.h"
 #include "model_probe.h"

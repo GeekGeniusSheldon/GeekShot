@@ -22,6 +22,10 @@ builtin = [
     { name = "clear_i_frag", source = "clear_i.frag", target = "vulkan1.3" },
     { name = "clear_u_frag", source = "clear_u.frag", target = "vulkan1.3" },
     { name = "clear_vert", source = "clear.vert", target = "vulkan1.3" },
+    # (longshot, macOS/MoltenVK: count draws without drawIndirectCount, quad draws, 8-bit index widening)
+    { name = "count_draws_comp", source = "count_draws.comp", target = "vulkan1.3" },
+    { name = "quad_draws_comp", source = "quad_draws.comp", target = "vulkan1.3" },
+    { name = "widen8_comp", source = "widen8.comp", target = "vulkan1.3" },
     { name = "dlss_actor_frag", source = "dlss_actor.frag", target = "vulkan1.3" },
     { name = "dlss_actor_vert", source = "dlss_actor.vert", target = "vulkan1.3" },
     { name = "dlss_capture_frag", source = "dlss_capture.frag", target = "vulkan1.3" },

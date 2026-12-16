@@ -88,7 +88,7 @@ block = "struct PendingClears {"
 
 [depth_pass]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "VkImageLayout depth_attachment_layout("}, {block = "bool pending_targets_match("}, {block = "void begin_pass("},
+parts = [{block = "VkImageLayout depth_attachment_layout("}, {block = "bool pending_targets_match("}, {block = "bool pass_keeps("}, {block = "void begin_pass("},
          {block = "PendingClears& pending_clears("}, {block = "void clear_depth_stencil("}]
 
 [depth_xfer]

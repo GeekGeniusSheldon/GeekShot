@@ -194,7 +194,7 @@ TEST_CASE("vk_draw.cpp drops the stale files before it reads any, whether or not
     const size_t reset = src_at(prep, "if (!background && pcache_drop_stale() && rewarm_once.exchange(false)) prepared_for.warmed = 0;");
     CHECK((src_at(prep, "prepare_check(") < reset && reset < src_at(prep, "prepared_for.warmed == warmed")));
     const std::string run = src_block(draw, "void precompile_run(");
-    const size_t marker = src_at(run, "if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());");
+    const size_t marker = src_at(run, "if (pcache_drop_stale() || pcache_file_rejected || pcache_files_unused()) remove(precompile_built_path().c_str());");
     CHECK((src_at(run, "pcache_init();") < marker && marker < src_at(run, "const bool warms = !precompile_covers_notes();")));
     CHECK(src_at(run, "const bool warms = !precompile_covers_notes();") < src_at(run, "if (warms) precompile_warm("));
 }

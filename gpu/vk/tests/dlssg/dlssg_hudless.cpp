@@ -5,6 +5,7 @@
 // Native HDR encoded as the HDR10 output; not with RX_VK_DLSS_FG_HUDLESS=0; with RX_VK_DLSS_FG_UIR=1 the HUD alone as pUI;
 // under Streamline (vk_dlssg.cpp) the HUD-less picture made in the swapchain image's form, none without a copy since, under
 // the menu, with a mod's output effect or RX_VK_DLSSG_HUDLESS=0. Each mode a process of its own (switches read once).
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "settings_stand_in.h"
 #include "self_run.h"
 #include "std_all.h"

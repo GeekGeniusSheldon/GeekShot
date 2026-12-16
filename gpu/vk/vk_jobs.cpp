@@ -1,6 +1,7 @@
 // The worker threads (vk_jobs.h). As many as a third of the hardware threads (2 to 4): the game itself runs six
 // virtual cores, and the replay thread is one of the busiest.
 #include <algorithm>
+#include "thread_stack.h"
 #include <atomic>
 #include <exception>
 #include <condition_variable>
@@ -88,7 +89,7 @@ void start() {
     // (longshot: with 16 hardware threads or more, 6 workers, else a third of them, 2 to 4; background_workers=<n>: n, 1 to 16.
     // device_policy.h workers: the rule and the setting, read as the device is made, before any job)
     const unsigned n = dev.policy.workers;
-    for (unsigned i = 0; i < n; i++) std::thread(worker).detach();
+    for (unsigned i = 0; i < n; i++) thread_stack::thread(worker).detach();
     started = true;
     logf("vk: %u background workers (shader translation, pipelines)", n);
 }
@@ -125,7 +126,7 @@ void jobs_push_serial(std::function<void()> fn, std::function<void()> on_failure
     std::lock_guard lk(smu);
     if (!sstarted) {
         sstarted = true;
-        std::thread([] {
+        thread_stack::thread([] {
             SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
             SetThreadDescription(GetCurrentThread(), L"mkw_vk serial builds");
 #ifdef TRACY_ENABLE

@@ -41,17 +41,19 @@ TEST_CASE("kProgramCacheFormat and the static_asserts it was set for change toge
   uint64_t h = 0xcbf29ce484222325ull;
   for (unsigned char c : held) h = (h ^ c) * 0x100000001b3ull;
   // (a changed layout takes a new kProgramCacheFormat; then write both here)
-  CHECK(m[1].str() == "4");
-  CHECK(h == 0x0d99cba9eb5233afull);
+  CHECK(m[1].str() == "6");
+  CHECK(h == 0x654adadbf840f624ull);
 }
 
 TEST_CASE("every gpu/vk header a stamped file includes is stamped or changes no record") {
   // (why each changes no record: flat_map a container; sim_turf, vk_draw, vk_internal, options, vk_program_hooks
   // declarations; mesh_mode, switches, vk_api read by value into the stamp; vk_jobs, vk_new, vk_paths, vk_progcache,
-  // vk_shader: threads, allocation, paths, the cache's own format, the structs under its static_asserts)
+  // vk_shader: threads, allocation, paths, the cache's own format, the structs under its static_asserts; setting_text a switch's
+  // name in a log line; spirv_profile RX_VK_SPV_PROFILE's size report, beside the kept module)
   const std::set<std::string> unstamped = {"flat_map.h", "settings/sim_turf.h", "mesh_mode.h", "switches.h", "vk_api.h", "vk_draw.h",
                                            "vk_internal.h", "vk_jobs.h", "settings/options.h", "vk_new.h", "vk_paths.h",
-                                           "vk_progcache.h", "vk_program_hooks.h", "vk_shader.h"};
+                                           "vk_progcache.h", "vk_program_hooks.h", "vk_shader.h", "setting_text.h",
+                                           "spirv_profile.h"};
   const std::set<std::string> stamped = {"vk_shader.cpp", "vk_bank.cpp", "vk_state.h"};
   std::set<std::string> found;
   const std::regex inc("(^|\\n)#include \"([^\"]+)\"");

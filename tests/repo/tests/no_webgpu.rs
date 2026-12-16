@@ -23,8 +23,8 @@ fn function<'a>(text: &'a str, head: &str) -> &'a str {
 
 #[test]
 fn no_webgpu_renderer_and_no_wgpu_native() {
-    // (the builder: build-compile and build-driver name no wgpu-native and compile nothing of gpu/render; the Linux host
-    // and the macOS ones leave rx_nowgpu.c out for linux_stubs.c, the Windows one compiles it)
+    // (the builder: build-compile and build-driver name no wgpu-native and compile nothing of gpu/render; the Linux and macOS hosts
+    // leave rx_nowgpu.c out for linux_stubs.c, the Windows one compiles it)
     let mut build = String::new();
     for krate in ["build-compile", "build-driver"] {
         for p in walk(&format!("builder/crates/{krate}/src"), &[".rs"], &[]) {

@@ -232,6 +232,9 @@ F(vkCmdBindDescriptorSets, (VkCommandBuffer cb, VkPipelineBindPoint bp, VkPipeli
   uint32_t nd, const uint32_t* d), handle(cb), put(bp), handle(l), put(first); each(s, n, [](VkDescriptorSet v) { handle(v); });
   each(d, nd, [](uint32_t v) { put(v); });)
 F(vkCmdBindIndexBuffer, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkIndexType t), handle(cb), handle(b), put(o), put(t);)
+F(vkCmdBindIndexBuffer2KHR, (VkCommandBuffer cb, VkBuffer b, VkDeviceSize o, VkDeviceSize z, VkIndexType t), handle(cb), handle(b), put(o),
+  put(z), put(t);)
+F(vkCmdExecuteCommands, (VkCommandBuffer cb, uint32_t n, const VkCommandBuffer* c), handle(cb); each(c, n, [](VkCommandBuffer v) { handle(v); });)
 F(vkCmdBindVertexBuffers2, (VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* b, const VkDeviceSize* o, const VkDeviceSize* s,
   const VkDeviceSize* st), handle(cb), put(first); each(b, n, [](VkBuffer v) { handle(v); }); each(o, n, [](VkDeviceSize v) { put(v); });
   put((uint8_t)(n && s)); if (n && s) each(s, n, [](VkDeviceSize v) { put(v); });   /* (no bindings: the pointers not read) */

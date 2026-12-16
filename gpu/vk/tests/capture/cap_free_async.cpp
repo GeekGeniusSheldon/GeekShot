@@ -1,6 +1,7 @@
 // Capture buffers destroyed off the replay's thread (vk_memory.cpp destroy_buffer_later and its queue, cut;
 // RX_VK_CAP_FREE_ASYNC): takes of 25-49 ms were the retire loop with pools_mu held. Each buffer handed over destroyed
 // once, in order, on one other thread; at the exit what is queued is left. The worker waits for ever: a process of its own.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "gpu/vk/compat/longshot_env.h"
 #include "gpu/vk/vk_new.h"

@@ -1,4 +1,8 @@
 #include "fx_runtime.h"
+#if defined(__APPLE__)
+#include "fx_from_chars_darwin.h"   // (libc++'s floating std::from_chars is macOS 26's: the one bridge)
+#endif
+#include "thread_stack.h"
 
 #include "fx_packs.h"
 #include "fx_files.h"
@@ -250,8 +254,10 @@ bool number(std::string_view value, uint8_t* to) {
     while (value.starts_with(' ') || value.starts_with('\t')) value.remove_prefix(1);
     while (value.ends_with(' ') || value.ends_with('\t')) value.remove_suffix(1);
     if (value.empty()) return false;
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), x);
-    if (error != std::errc{} || end != value.data() + value.size()) return false;
+    {   // (macOS: a float through fx_from_chars_darwin.h's bridge, as the FX compiler's lexer reads it)
+        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), x);
+        if (error != std::errc{} || end != value.data() + value.size()) return false;
+    }
     if constexpr (std::is_same_v<T, float>) if (!std::isfinite(x)) return false;
     std::memcpy(to, &x, sizeof(x));
     return true;
@@ -902,7 +908,7 @@ bool record(VkCommandBuffer cmd, Texture* picture, uint32_t level, bool native_h
     if (!s.work.valid() && (!s.attempted || *s.attempted != key)) {
         s.attempted = key;
         try {
-            s.work = std::async(std::launch::async, prepare, s.request, scene);
+            s.work = thread_stack::async(prepare, s.request, scene);
             s.message = "Preparing ReShade preset";
             needs_tick.store(true, std::memory_order_release);
         } catch (const std::exception& e) {

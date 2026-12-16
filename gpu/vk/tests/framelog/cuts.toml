@@ -31,7 +31,7 @@ replace = [
 [framelog_sink]
 source = "gpu/vk/vk_replay.cpp"
 replace = [
-  ["std::thread(", "FakeThread("],
+  ["thread_stack::thread(", "FakeThread("],
 ]
 parts = [
   { block = "void framelog_resources_drop() {" },

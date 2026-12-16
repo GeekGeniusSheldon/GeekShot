@@ -11,6 +11,7 @@ uint32_t driver_bank_word(const NvnState&, int, int, uint32_t offset) { return h
 uint32_t stage_cbuf_word(const NvnState&, const Stage&, uint32_t, uint32_t offset) { return handles[offset / 8]; }
 uint32_t stage_handle(const NvnState&, const Stage&, uint32_t, uint32_t) { std::abort(); }
 uint8_t texture_answer(uint32_t h) { return h ? answers[h] : 0xff; }
+uint8_t texel_answer(uint32_t h, bool, bool) { return h ? 0 : 0xff; }   // (no texel buffers here)
 uint32_t texture_slot_version(int id) { return 10 + id; }
 #include "cut/program_answers.inc"
 }   // namespace mkwvk
@@ -40,7 +41,7 @@ static std::unique_ptr<Program> sampled(bool depth, bool integer = false, bool f
     return p;
 }
 static NvnState s{};
-static void record(Program& p) { record_answers(p, s); }
+static void record(Program& p) { record_answers(p, s, true, {}); }   // (textures; no texel buffer answers)
 
 #ifdef ANSWERS_STRICT   // (not STRICT: Windows' headers define that one)
 TEST_CASE("RX_VK_CAPTURE=0: every answer compared and recorded raw") {

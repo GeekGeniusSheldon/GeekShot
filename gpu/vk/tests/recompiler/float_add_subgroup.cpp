@@ -52,6 +52,9 @@ struct EmitContext : Sirit::Module {
     std::array<StorageDefinitions, 1> ssbos{};
     Id f32_add_cas{};
     Id f32_red_cas{};
+    std::unordered_map<u32, Id> cas_operations;
+    struct SegArg { Id type; Id value; };
+    bool StorageThroughHelper(const IR::Value&) const { return false; }   // (no segmented or guarded storage here)   // (MslArrayPtr: CasLoopHere's loops)
     bool native_f32_add{};
     Id Const(u32 value) { return Constant(U32[1], value); }
     Id Def(const IR::Value&) { return u32_zero_value; }
@@ -64,6 +67,13 @@ void EmitContext::define_storage_buffers(const Info& info) {
 #include "cut/fadd_storage.inc"
 }
 namespace Shader::Backend::SPIRV {
+inline bool frag_nan_guard = false;
+// (the segmented storage paths, emit_spirv_atomic.cpp: never taken here)
+static Id SegmentedAtomic(EmitContext&, const IR::Value&, const IR::Value&, const StorageTypeDefinition&, Id StorageDefinitions::*, size_t,
+                          std::string_view, Id, std::initializer_list<EmitContext::SegArg>,
+                          std::function<Id(EmitContext&, Id, std::span<const Id>)>) { return {}; }
+static Id SegmentedCasLoop(EmitContext&, const IR::Value&, const IR::Value&, std::string_view, Id, Id, Id) { return {}; }   // (mma_layout.h: RX_VK_NAN_GUARD, off in this check)
+static Id IsNan(EmitContext& ctx, Id value, u32) { return ctx.OpIsNan(ctx.U1, value); }   // (the NaN guard's test: off in this check)
 #include "cut/fadd_atomic.inc"
 }
 static std::vector<u32> build(bool fragment, bool subgroup, bool read, bool mesh) {

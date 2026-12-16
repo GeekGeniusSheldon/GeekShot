@@ -56,6 +56,7 @@ uint8_t pool_pressure = 0;   // (0 normal, 1 pressed, 2 critical)
 #include "cut/burst_arenas.inc"
 #include "cut/burst_staging.inc"
 uint64_t give_back(uint64_t completed, uint64_t keep) {
+    const uint64_t keep_now = keep;   // (vk_texture.cpp: off macOS, keep as it is)
     uint64_t kept = 0;
 #include "cut/burst_give_back.inc"
     return kept;

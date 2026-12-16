@@ -154,6 +154,9 @@ if(LS_HAVE_spirv_headers)
       "${eden}/frontend/ir/program.h" "${eden}/frontend/ir/ir_emitter.h" "${eden}/backend/spirv/spirv_emit_context.h")
     target_precompile_headers(ls_recompiler_maxwell PRIVATE "${env}" ${fmt} "${eden}/environment.h"
       "${eden}/frontend/maxwell/translate/impl/impl.h")
+    # (these two define SPV_ENABLE_UTILITY_CODE before spirv.hpp11, which the header above has already included)
+    set_source_files_properties("${eden}/backend/spirv/msl_depth.cpp" "${eden}/backend/spirv/msl_scope.cpp"
+      PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
   endif()
 endif()
 

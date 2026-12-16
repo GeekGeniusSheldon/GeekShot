@@ -186,6 +186,21 @@ static void texture_transition_layout(VkCommandBuffer, Texture* tex, VkImageLayo
     tex->layout = target;
 }
 static void gprof_begin(VkCommandBuffer) {}
+static uint64_t w8_serial = 0;
+static void widen8_before_pass(VkCommandBuffer, uint64_t) {}
+// (vk_draw.cpp begin_pass: Widen8 and MeshBatch are MoltenVK's, the perf timeline off)
+struct MeshBatchSt { bool open = false; void draw(int, uint16_t, bool) {} void split() {} };
+struct MeshBp { std::vector<VkCommandBuffer> segs; MeshBatchSt st; };
+static MeshBp& mesh_bp() { static MeshBp b; return b; }
+static thread_local bool mesh_batch_owed = false;
+static VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) { return cmd; }
+static VkCommandBuffer mesh_batch_emit() { return VK_NULL_HANDLE; }
+static void draw_binds_carry(VkCommandBuffer) {}
+struct SpanRef { uint32_t count = 0; explicit operator bool() const { return count != 0; } };
+static bool gpu_span_any() { return false; }
+static SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
+static void dump_pieces(VkCommandBuffer, const SpanRef&, const char*) {}
+template <class T, class R> static bool mesh_batch_open(VkCommandBuffer, const T&, const R&) { return false; }
 static void gprof_end(VkCommandBuffer, const char*, int) {}
 static bool gprof_on() { return false; }
 static bool dump_on() { return false; }

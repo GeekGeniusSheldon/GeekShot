@@ -86,6 +86,10 @@ replace = [["OpCompositeExtract(U32[1], words, 0U)", "@LO@"],
            ["OpCompositeExtract(U32[1], words, 1U)", "OpCompositeExtract(U32[1], words, 0U)"],
            ["@LO@", "OpCompositeExtract(U32[1], words, 1U)"]]
 
+[gp_word_load]
+source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
+block = "const auto word_load = [&](Id type, Id target) {"
+
 [gp_page_load]
 source = "gpu/vk/eden/shader_recompiler/backend/spirv/spirv_emit_context.cpp"
 block = "const auto page_load = [&](Id type, Id addr) {"

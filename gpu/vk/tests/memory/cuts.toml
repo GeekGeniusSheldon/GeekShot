@@ -132,7 +132,7 @@ parts = [{block = "bool import_on_hold("}, {block = "void import_remember_failur
 
 [import_log_attempt]
 source = "gpu/vk/vk_memory.cpp"
-between = ["for (int pass = 0; pass < 2 && !ok; pass++) {", "for (uint64_t k : overlapped) {"]
+between = ["        for (int pass = 0; pass < 2 && !ok; pass++) {\n            if (pass) {   // Retry the alternate", "for (uint64_t k : overlapped) {"]
 
 [import_log_close]
 source = "gpu/vk/vk_memory.cpp"
@@ -154,13 +154,15 @@ parts = [{between = ["import_reach::Reach live_reach;", "\n"]}, {block = "std::m
 [import_scans]
 source = "gpu/vk/vk_memory.cpp"
 parts = [{block = "void retire_pool(std::map<uint64_t, Pool>::iterator it) {"}, {block = "void bg_drain("},
-         {block = "void prefetch_chunks("}, {block = "void span_game_pools("}, {block = "Pool* pool_lookup(uint64_t guest, uint64_t size) {"},
+         {block = "void prefetch_chunks("}, {block = "void span_game_pools("}, {block = "std::map<uint64_t, Pool>::iterator import_for(uint64_t lo, uint64_t hi, uint64_t chunk, bool& covers) {"},
+         {between = ["struct ImportPlan {", "/// (alias isolation) An import pool_lookup"]},
+         {block = "Pool* pool_lookup(uint64_t guest, uint64_t size) {"},
          {block = "Pool* pool_of(uint64_t guest, uint64_t size) {"}, {block = "bool import_in_background("},
          {block = "void memory_note_gpu_write("}, {block = "int memory_guest_imported("}]
 
 [[import_scans.mutant]]
 name = "a scan down the import table stops 1 GiB below its address"
-replace = [["if (import_reach::beyond(live_reach, c->second.lo, range.hi)) break;", "if (c->second.hi + (1ull << 30) < range.hi) break;"]]
+replace = [["if (import_reach::beyond(live_reach, c->second.lo, hi)) break;   // (none further down reaches hi)", "if (c->second.hi + (1ull << 30) < hi) break;"]]
 
 [import_span_pools]
 source = "gpu/vk/vk_memory.cpp"
@@ -172,7 +174,7 @@ replace = [["void span_game_pools(uint64_t& lo, uint64_t& hi, uint64_t chunk) {"
 
 [import_windows_guard]
 source = "gpu/vk/vk_memory.cpp"
-between = ["bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {", "    p.lo = lo;"]
+between = ["bool import_pool(uint64_t lo, uint64_t hi, Pool& p) {", "#if defined(__APPLE__)\n    const bool ok = darwin_import_pool("]
 
 [import_windows_lookup]
 source = "gpu/vk/vk_memory.cpp"

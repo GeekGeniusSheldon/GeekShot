@@ -65,6 +65,6 @@ TEST_CASE("precompile_warm builds, destroys and keeps nothing; precompile_run wa
     const std::string run = draw.substr(r, draw.find("const auto t0 = std::chrono::steady_clock::now();", r) - r);
     src_has_all(run, {"const bool warms = !precompile_covers_notes();", "if (warms) precompile_warm(progress ? start_steps::warm : nullptr);",
                       "if (prepare_stopped() || env_on(\"LONGSHOT_PREPARE_ONLY\")) return;",
-                      "if (pcache_drop_stale() || pcache_file_rejected) remove(precompile_built_path().c_str());"});
+                      "if (pcache_drop_stale() || pcache_file_rejected || pcache_files_unused()) remove(precompile_built_path().c_str());"});
     src_in_order(run, {"pcache_init();", "pcache_drop_stale()", "precompile_covers_notes()"});
 }

@@ -8,11 +8,13 @@
 
 #include <array>
 #include <bitset>
+#include <compare>
 #include <map>
 #include <optional>
 #include <vector>
 
 #include "common/common_types.h"
+#include "shader_recompiler/texel_codec.h"
 #include "shader_recompiler/varying_state.h"
 
 namespace Shader {
@@ -83,6 +85,46 @@ struct TransformFeedbackVarying {
     u32 components{};
 };
 
+/// (longshot) A descriptor the draw binds as pieces: its guest span lies in more than one device allocation (vk_memory.cpp's
+/// segment domains; reports/2026-11-14-full-range-design.md sections 3 and 4). The binding keeps its number, and its
+/// descriptor count becomes pieces (a storage buffer table: count * pieces, entry k's piece j at element k * pieces + j).
+/// Piece j holds what follows pieces 0 .. j-1 in ascending guest address: piece 0 starts at the descriptor's own start (a
+/// storage buffer's: its address rounded down to the storage alignment), each piece but the last is a whole number of the
+/// views' elements (a storage buffer's a multiple of 16 bytes), and an element is never split between two pieces. The
+/// shader finds an access's piece by the pieces' lengths (OpArrayLength, OpImageQuerySize) summed in order; a piece bound
+/// empty (length 0) is passed over, and what lies past the last piece's end is an access past the last piece, as one past
+/// the end of a buffer bound whole.
+struct SegEntry {
+    enum class Kind : u8 {
+        Storage,   ///< a single storage buffer: desc indexes Info::storage_buffers_descriptors (count 1)
+        Table,     ///< a storage buffer table: desc indexes Info::storage_buffers_descriptors (count > 1)
+        TexBuf,    ///< a uniform texel buffer: desc indexes Info::texture_buffer_descriptors
+        ImgBuf,    ///< a storage texel buffer: desc indexes Info::image_buffer_descriptors
+    };
+    Kind kind{};
+    u16 desc{};
+    u8 pieces{};   ///< the descriptors in its array (a table's: each entry's), at least 1
+
+    auto operator<=>(const SegEntry&) const = default;
+};
+
+/// (longshot) A texel buffer descriptor whose texels go through a codec (texel_codec.h; reports/2026-11-14-texel-formats-design.md
+/// section 4), with Profile::support_texel_codecs only. A uniform texel buffer (TexBuf, desc indexing
+/// Info::texture_buffer_descriptors) takes NativeUint or NativeSint (its texels U32 or S32, not F32: the bound format is an integer
+/// one) or a carrier codec; a storage texel buffer (ImgBuf, Info::image_buffer_descriptors) a carrier codec, on a descriptor whose
+/// accesses are untyped (ImageFormat::Typeless): a typed access and an atomic are read and written through a view of the format
+/// they declare, with no codec. A carrier codec's descriptor is declared R32, R16 or R8 UINT (a storage one with that format), the
+/// renderer binds that view of the same bytes (TexelCarrierBytes, TexelCarrierElements elements a texel), and the shader reads
+/// texel i at elements k * i .. k * i + k - 1, decoded: past the last whole texel a read is (0, 0, 0, 0) and a write is dropped,
+/// and the size is the elements over k. It composes with SegEntry: the pieces then hold the carrier's elements
+struct TexelEntry {
+    SegEntry::Kind kind{};   ///< TexBuf or ImgBuf
+    u16 desc{};
+    TexelCodec codec{};
+
+    auto operator<=>(const TexelEntry&) const = default;
+};
+
 struct RuntimeInfo {
     std::array<AttributeType, 32> generic_input_types{};
     VaryingState previous_stage_stores;
@@ -145,6 +187,14 @@ struct RuntimeInfo {
 
     /// Dual source blending
     bool dual_source_blend{};
+
+    /// (longshot) The stage's descriptors bound as pieces (SegEntry), each descriptor at most once, in any order. Empty: none,
+    /// and the SPIR-V is the same, byte for byte, as without this field
+    std::vector<SegEntry> segmented;
+
+    /// (longshot) The stage's texel buffer descriptors with a codec (TexelEntry), each at most once, in any order; each one's codec
+    /// changes the SPIR-V (no Native entry). Empty: none, and the SPIR-V is the same, byte for byte, as without this field
+    std::vector<TexelEntry> texel_codecs;
 };
 
 } // namespace Shader

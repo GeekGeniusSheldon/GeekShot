@@ -1,6 +1,7 @@
 // The program cache's loader (vk_progcache.cpp, cut over memory/model_progcache.h), each case in its own process: a bad
 // record's modules are all let go, none twice; a compute program's first dispatch reads its variants without their code, then
 // only the taken one's, and takes the same variants either way (RX_VK_LOAD_ALL_VARIANTS=1, the shader store or not).
+#include "gpu/vk/spirv_lengths.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "source_text.h"
 #include <fcntl.h>
@@ -328,10 +329,10 @@ TEST_CASE("the dispatch makes a compute program whole before its module is used"
     std::string d = draw.substr(src_at(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,"));
     d = d.substr(0, d.find("\n}\n"));
     CHECK_FALSE(src_has(d, "p.code_words"));   // (read only once the CAS is won)
-    CHECK(src_has(d, "const VkPipeline cached = on_worker ? VK_NULL_HANDLE : compute_pipeline_cached(p, true);"));
-    CHECK(src_has(d, "const bool fresh = p.compute_state.compare_exchange_strong(none, 1) &&\n"
-                     "                           (program_cache_complete_ask(p, &on_worker) || on_worker ||\n"
-                     "                            (p.compute_state.store(2, std::memory_order_release), false));"));
+    CHECK(src_has(d, "const VkPipeline cached = on_worker ? VK_NULL_HANDLE : compute_pipeline_cached(plain, true);"));
+    CHECK(src_has(d, "const bool fresh = plain.compute_state.compare_exchange_strong(none, 1) &&\n"
+                     "                           (program_cache_complete_ask(plain, &on_worker) || on_worker ||\n"
+                     "                            (plain.compute_state.store(2, std::memory_order_release), false));"));
     const std::string worker = d.substr(src_at(d, "if (on_worker) {"));
     CHECK(src_at(worker, "program_cache_complete(q)") < src_at(worker, "compute_pipeline_cached(q, true)"));
     CHECK(src_at(worker, "compute_pipeline_cached(q, true)") < src_at(worker, "compute_pipeline_info(q, true)"));
@@ -340,9 +341,9 @@ TEST_CASE("the dispatch makes a compute program whole before its module is used"
     CHECK_FALSE(src_has(d, "stages[0].module"));
     // complete, use, complete, use: in that order, twice each
     std::vector<std::pair<size_t, char>> at;
-    for (const char* m : {"compute_pipeline_cached(p, true)", "compute_pipeline_info(p, true)"})
+    for (const char* m : {"compute_pipeline_cached(plain, true)", "compute_pipeline_info(plain, true)"})
         for (size_t i = d.find(m); i != std::string::npos; i = d.find(m, i + 1)) at.push_back({i, 'u'});
-    for (const char* m : {"program_cache_complete_ask(p, &on_worker)", "program_cache_complete(p)"})
+    for (const char* m : {"program_cache_complete_ask(plain, &on_worker)", "program_cache_complete(plain)"})
         for (size_t i = d.find(m); i != std::string::npos; i = d.find(m, i + 1)) at.push_back({i, 'c'});
     std::sort(at.begin(), at.end());
     std::string order;

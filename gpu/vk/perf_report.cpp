@@ -5,10 +5,12 @@
 // frame: the map is asked of the host about once a second, the memory once a summary, and a summary's JSON is made and
 // written on a thread of its own every `period` seconds (RX_VK_PERF_INTERVAL) and at exit. Off, the only cost is fps_presented's look at perf_measure.
 #include "perf_report.h"
+#include "thread_stack.h"
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -82,11 +84,25 @@ int64_t l_failed = 0;   // (the renderer's counts at the summary before: at the 
 uint64_t l_swap = 0;
 
 bool ticked(const std::filesystem::path& dir) {
+#if defined(__APPLE__)
+    // (C file I/O: libc++'s ifstream/filebuf traps in the renderer's two-libc++ process, even for a file that is not there)
+    std::string path = dir.string();
+    path += organized_game() ? "/config/longshot_perf.ini" : "/longshot_perf.ini";
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    bool on = false;
+    char line[256];
+    while (std::fgets(line, sizeof line, f))
+        if (!std::strncmp(line, "send=", 5)) on = std::atoi(line + 5) == 1;
+    std::fclose(f);
+    return on;
+#else
     std::ifstream f(dir / (organized_game() ? "config/longshot_perf.ini" : "longshot_perf.ini"));
     bool on = false;
     for (std::string line; std::getline(f, line);)
         if (!line.compare(0, 5, "send=")) on = atoi(line.c_str() + 5) == 1;
     return on;
+#endif
 }
 
 double ram_used_gb() {
@@ -375,7 +391,7 @@ void summarize(bool now) {
     current->fresh = !seen_maps.count(current_map);   // (a map entered just before this summary, with nothing yet: still new)
     first = false;
     if (now) return write_summary(folder, name, json);
-    std::thread([dir = folder, n = std::string(name), j = std::move(json)] { write_summary(dir, n, j); }).detach();
+    thread_stack::thread([dir = folder, n = std::string(name), j = std::move(json)] { write_summary(dir, n, j); }).detach();
 }
 
 // (an exit that runs atexit: Windows' ExitProcess, exit(). The window's close writes it first, mkwvk_close_asked; then
@@ -414,7 +430,7 @@ bool perf_report_init() {
     }
     // (send what a previous session left first, then clear the files a crash or an unstoppable close left behind; on one
     // thread so a curl that's still running never has its header/answer files removed under it, and never on a frame's)
-    std::thread([] { send_pending(); clean_pending(); }).detach();
+    thread_stack::thread([] { send_pending(); clean_pending(); }).detach();
     // (the perf_summary_seconds setting, RX_VK_PERF_INTERVAL: 0 Auto, the default; else held to 60 to 840)
     period = settings_start().perf_summary_seconds > 0
                  ? std::clamp<int>(settings_start().perf_summary_seconds, pr::kPeriodMin, pr::kPeriodMax)

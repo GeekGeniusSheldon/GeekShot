@@ -227,6 +227,7 @@ namespace upscaler_rows { enum { GAME = 0 }; }
 static void route_publish(upscale_route::Route, bool, const Texture *, const Texture *, uint32_t, int = 0, bool = false) {}
 #include "cut/upfb_stub.inc"
 static void dispatch_stub_branch(VkCommandBuffer cmd, const NvnState &s, const StubProg *cp, bool slow_network) {
+    const bool stub = !cp || cp->failed || slow_network;   // (vk_draw.cpp: the admission between left out)
 #include "cut/upfb_stub_key.inc"
 #include "cut/upfb_stub_if.inc"
 }

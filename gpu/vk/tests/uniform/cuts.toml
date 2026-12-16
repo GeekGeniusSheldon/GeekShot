@@ -28,7 +28,7 @@ replace = [["|| w.page != memory_page_stamp(addr)) return false;", ") return fal
 source = "gpu/vk/vk_replay.cpp"
 parts = [{block = "BufferRef gpu_piece_bind(uint64_t gpu, uint64_t& n) {"}, {block = "bool gpu_put(VkCommandBuffer cmd, const BufferRef& b, const uint8_t* d, uint64_t k) {"},
          {between = ["struct UbBatch {", "/// Whether k bytes"]}, {block = "bool ub_batch_add(UbBatch& b,"},
-         {block = "void ub_batch_emit(VkCommandBuffer cmd, UbBatch& b) {"}, {block = "void flush_ub_updates(VkCommandBuffer cmd) {"}]
+         {block = "void ub_batch_emit(VkCommandBuffer cmd, UbBatch& b) {"}, {block = "void flush_ub_updates(VkCommandBuffer cmd, size_t end = SIZE_MAX) {"}]
 
 [[ub_batch.mutant]]
 name = "no overlap rule"

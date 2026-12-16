@@ -1,6 +1,7 @@
 // Texture packs' overrides (vk_texture.cpp: pack_attach, pack_detach, pack_format, pack_components, pack_load and the
 // sweep, cut): one image a hash, decoded once; a detach keeps the image as long as its last use and makes the draws'
 // views stale; packs coming, edited, off and back while textures are uploaded; a storage rewritten keeps its match.
+#include "gpu/vk/thread_stack.h"   // (the cut starts its threads on it)
 #include "check.h"
 #include "std_all.h"
 #include <condition_variable>

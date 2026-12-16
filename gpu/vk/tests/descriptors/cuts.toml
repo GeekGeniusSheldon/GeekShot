@@ -38,7 +38,7 @@ block = "uint32_t driver_bank_word(const NvnState& s, int bank, int stage, uint3
 
 [uniform_used]
 source = "gpu/vk/vk_draw.cpp"
-between = ["uint32_t used = index < Shader::Info::MAX_CBUFS", "if (index == 0 || index == 2)"]
+between = ["uint32_t used = index < Shader::Info::MAX_CBUFS", "    return used;\n}"]
 
 [[uniform_used.mutant]]
 name = "the generated table's reads left out of the range"

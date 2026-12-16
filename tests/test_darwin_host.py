@@ -1,9 +1,10 @@
 """Narrow game-free Darwin host lifecycle/process/diagnostic checks (macOS 14.4 target).
 
-Uses the arm64_host check's runtime headers (the Rust builder's builder/rt) and jump ABI fixture, then real host
-objects for threads, migrating fibers, and module/memory queries. Child spawning and concurrent unflagged socket
-creation use authored local processes. (The same-PID restart's, Discord IPC's and the menu's share checks come with
-their code: host/hos_relaunch.c, host/discord_rpc.c, gpu/vk/menu.) No game, Vulkan device or performance measurement.
+Uses the existing arm64_host check's real, game-independent runtime-header generator and jump ABI fixture,
+then real host objects for threads, migrating fibers, and module/memory queries.
+Child spawning, same-PID restart, concurrent unflagged socket creation, and IPC use authored local processes.
+The menu's three process functions are compiled verbatim; their desktop targets are redirected to an authored
+substitute, never open/pbcopy/a browser/Discord. No game, Vulkan device or performance measurement.
 Every compiler runs sequentially/native; only x86_64 executables use arch -x86_64.
 
 python -I -B tests/test_darwin_host.py [--arch arm64 --arch x86_64] [--out NEW] [--source CHECKOUT]
@@ -52,13 +53,15 @@ def check(args, out):
     inputs = [source / "host" / "posix" / (name + suffix)
               for name in (*helper_names, "darwin_cpu", "darwin_fiber") for suffix in (".c", ".h")
               if (source / "host" / "posix" / (name + suffix)).is_file()]
-    inputs += [source / "host" / name for name in ("hos.h", "hos_setjmp.c", "hos_thread.c", "hos_main.c")]
-    inputs += [source / "host/posix/windows.h", source / "host/posix/psapi.h", source / "host/posix/darwin_vulkan.h"]
-    inputs += [ROOT / "tests" / name for name in ("test_darwin_host.py", "test_arm64_host.py", "darwin_host_test.c", "darwin_process_test.c", "arm64_host_test.c", "arm64_host_registers.S")]
+    inputs += [source / "host" / name for name in ("hos.h", "hos_setjmp.c", "hos_thread.c", "hos_main.c", "hos_relaunch.c", "hos_relaunch.h", "discord_rpc.c")]
+    inputs += [source / "host/posix/windows.h", source / "host/posix/psapi.h", source / "host/posix/darwin_vulkan.h", source / "gpu/vk/menu/pipeline_list.cpp"]
+    inputs += [ROOT / "tests" / name for name in ("test_darwin_host.py", "test_arm64_host.py", "darwin_host_test.c", "darwin_process_test.c", "darwin_ipc_test.c", "darwin_share_test.cpp", "arm64_host_test.c", "arm64_host_registers.S")]
     inputs.append(ROOT / "tests/darwin_fiber_registers.S")
     inputs.append(ROOT / "tests/darwin_memory_notice_test.c")
     hashes = {str(path): hashlib.sha256(path.read_bytes()).hexdigest() for path in inputs}
     (out / "source-sha256.json").write_text(json.dumps(hashes, indent=2) + "\n", encoding="utf-8")
+    menu = (source / "gpu/vk/menu/pipeline_list.cpp").read_text(encoding="utf-8")
+    excerpt = "\n".join(function(menu, "bool " + name + "(") for name in ("share_spawn", "share_clipboard", "share_open"))
     startup = (source / "host/hos_main.c").read_text(encoding="utf-8")
     memory_notice = function(startup, "static int memory_notice_text(") + function(startup, "static void memory_notice(")
     failures = 0
@@ -78,7 +81,7 @@ def check(args, out):
                 failures += 1
             else:
                 objects[name] = obj
-        for name in ("hos_main",):
+        for name in ("hos_relaunch", "hos_main"):
             obj = target / (name + ".o")
             code, _ = cpu.run([args.cc, *flags, "-Wall", "-Wextra", "-c", "host/" + name + ".c", "-o", str(obj)], source, env, target, name)
             if code:
@@ -102,14 +105,33 @@ def check(args, out):
             if not code:
                 code, _ = cpu.run([*launcher, str(executable)], source, env, target, "host-execute", timeout=30)
                 failures += bool(code)
-        if "darwin_process" in objects:
+        if "darwin_process" in objects and "hos_relaunch" in objects:
             executable = target / "darwin_process_test"
             code, _ = cpu.run([args.cc, *flags, "-Wall", "-Wextra", "-Werror", str(ROOT / "tests/darwin_process_test.c"),
-                               str(objects["darwin_process"]), "-Wl,-dead_strip", "-o", str(executable)],
+                               str(objects["darwin_process"]), str(objects["hos_relaunch"]), "-Wl,-dead_strip", "-o", str(executable)],
                               source, env, target, "process-link")
             failures += bool(code)
             if not code:
                 code, _ = cpu.run([*launcher, str(executable), "--test", str(target)], source, env, target, "process-execute", timeout=30)
+                failures += bool(code)
+        executable = target / "darwin_ipc_test"
+        code, _ = cpu.run([args.cc, *flags, "-Wall", "-Wextra", '-DDARWIN_IPC_SOURCE="' + str(source / "host/discord_rpc.c") + '"',
+                           str(ROOT / "tests/darwin_ipc_test.c"), "-Wl,-dead_strip", "-o", str(executable)], source, env, target, "ipc-link")
+        failures += bool(code)
+        if not code:
+            with tempfile.TemporaryDirectory(prefix="dh-ipc-", dir="/private/tmp") as socket_dir:
+                code, _ = cpu.run([*launcher, str(executable), socket_dir], source, env, target, "ipc-execute", timeout=15)
+                failures += bool(code)
+        if "darwin_process" in objects:
+            (target / "darwin_share_functions.inc").write_text(excerpt, encoding="utf-8")
+            executable = target / "darwin_share_test"
+            code, _ = cpu.run([args.cxx, "-arch", arch, "-mmacosx-version-min=14.4", "-std=c++20", "-O" + args.opt,
+                               "-Wall", "-Wextra", "-Werror", "-Werror=unguarded-availability-new", "-Ihost/posix", "-I" + str(target),
+                               str(ROOT / "tests/darwin_share_test.cpp"), str(objects["darwin_process"]), "-o", str(executable)],
+                              source, env, target, "share-link")
+            failures += bool(code)
+            if not code:
+                code, _ = cpu.run([*launcher, str(executable), str(target / "share.receipt")], source, env, target, "share-execute", timeout=15)
                 failures += bool(code)
         (target / "darwin_memory_notice.inc").write_text(memory_notice, encoding="utf-8")
         executable = target / "darwin_memory_notice_test"

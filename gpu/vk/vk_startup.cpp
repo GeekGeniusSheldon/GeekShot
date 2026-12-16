@@ -1,5 +1,6 @@
 // The start-up screen while the shaders are prepared: the view vk_main.cpp keeps, handed to the game side, which draws it
 // (longshot-game screens/startup.rs); the upscalers asked in the background meanwhile.
+#include "thread_stack.h"   // (macOS: a thread with the renderer's stack, not the 512 KiB default)
 #include "settings/internal.h"
 
 namespace mkwvk {
@@ -29,7 +30,7 @@ static void probe_upscalers_soon() {
     static std::once_flag once;
     std::call_once(once, [] {
         if (!dev.device) return;
-        std::thread([] {
+        thread_stack::thread([] {
             const auto t0 = std::chrono::steady_clock::now();
             dlss_probe();
             dlss_fg_probe();   // (after DLSS's own answer: whether the Frame generation by row offers DLSS FG)

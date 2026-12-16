@@ -319,7 +319,7 @@ between = ["std::shared_timed_mutex pcache_fetch_mu;", "// ---- (longshot) What 
 
 [play_init]
 source = "gpu/vk/vk_draw.cpp"
-parts = [{block = "bool pcache_load_off() {"}, {block = "bool pcache_drop_stale() {"}, {block = "void pcache_init() {"}]
+parts = [{block = "bool pcache_load_off() {"}, {block = "bool pcache_files_unused() {"}, {block = "bool pcache_drop_stale() {"}, {block = "void pcache_init() {"}]
 
 [play_saved_now]
 source = "gpu/vk/vk_draw.cpp"
@@ -386,7 +386,7 @@ block = "inline int scene_view_format("
 [portable_texture]
 source = "gpu/vk/vk_texture.cpp"
 parts = [{block = "bool is_bc(VkFormat f)"}, {block = "bool is_astc(VkFormat f)"}, {block = "VkFormat linear_twin(VkFormat f)"},
-         {block = "VkFormat widened(VkFormat f, int* from_bpb)"}, {block = "VkFormat storage_view_format(VkFormat f)"},
+         {block = "VkFormat widened(VkFormat f, int* from_bpb)"}, {block = "static bool four_byte_texel("}, {block = "VkFormat storage_view_format(VkFormat f)"},
          {block = "VkFormat image_format_of("}, {block = "VkFormat view_format_of("}, {block = "VkFormat attachment_format("}]
 
 [portable_answers]
@@ -488,6 +488,7 @@ between = ["struct PipeEntry {", "\n};"]
 [precompile_graphics]
 source = "gpu/vk/vk_draw.cpp"
 between = ["                if (p && note_key_holds(*p, n)) {", "\n            }\n            pre->done++;"]
+end_first = true
 
 # (precompile_compute_guard: the SEH wrapper and the arm, which checks the create info it is given)
 [guard_wrapper]

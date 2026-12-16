@@ -8,7 +8,9 @@ using VkCommandBuffer = int;
 using VkBuffer = int;
 int skipped, draws, binds, bound_type = -1, drawn_count, drawn_instances;
 #define SKIP_HERE() { ++skipped; return; }
-struct Dev { bool index_uint8 = false; } dev;
+struct Dev { bool index_uint8 = false; uint32_t driver_id = 0; struct { bool driver_census = false; } policy; } dev;   // (driver_id: not MoltenVK, no Index8 notes)
+template <class D> static void index8_note(const D&) {}
+constexpr uint32_t VK_DRIVER_ID_MOLTENVK = 14;
 struct Occ { void issue() {} } occ;
 struct Stream { uint8_t* mapped; VkBuffer stream = 1; };
 uint8_t mapped[4096];
@@ -35,11 +37,27 @@ struct DrawArgs {
 using VkPrimitiveTopology = int;
 enum { VK_PRIMITIVE_TOPOLOGY_POINT_LIST, VK_PRIMITIVE_TOPOLOGY_LINE_LIST,
        VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST, VK_PRIMITIVE_TOPOLOGY_PATCH_LIST };
+// (IndirectQuads, quad_draws.h: the triangles; DrawId's direct records; the census and perf lines off)
+#include "gpu/vk/quad_draws.h"
+#include "gpu/vk/drawid_direct.h"
+struct Program { uint64_t key = 0; };
+struct PipeEntry {};
+using VkPipeline = int;
+static bool quad_rotated() { return false; }
+static void quad_drawn(const Program&, bool) {}
+template <class... A> static bool drawid_indirect(A&&...) { return false; }
+template <class... A> static void census_draw(A&&...) {}
+template <class... A> static void census_fan_draw(A&&...) {}
+template <class... A> static void provoking_note(A&&...) {}
 #include "cut/u8_restart.inc"
 void draw(const DrawArgs& d) {
     VkCommandBuffer cmd = 0;
     struct { bool restart = false; } s;
     const auto topo = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    const auto game_topo = topo;
+    Program p;
+    PipeEntry e, *pe = &e;
+    VkPipeline pl = 0;
 #include "cut/uint8_quads.inc"
         return;
     }

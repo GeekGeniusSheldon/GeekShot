@@ -27,12 +27,12 @@ struct DrawArgs {
 struct BufferRef { VkBuffer buffer = 0; uint64_t offset = 0; explicit operator bool() const { return buffer != 0; } };
 struct Program { bool fallback_task = false; uint32_t fallback_task_threads = 1; uint64_t key = 0;
     struct Stage { int vk_stage; }; std::vector<Stage> stages{{VK_SHADER_STAGE_COMPUTE_BIT}};
-    std::vector<int> fallback_compute{1}; };
+    std::vector<int> fallback_compute{1}; std::atomic<int> compute_state{2}; };
 struct FallbackBuffers { VkBuffer records = 3, payload = 0; uint64_t payload_address = 0, records_address = 3, records_bytes = 0;
-    bool warp_counters_cleared = false, dropped_cleared = false; };
+    uint64_t area_words = 0; bool warp_counters_cleared = false, dropped_cleared = false; };
 namespace Shader::Backend::SPIRV {
-constexpr uint32_t MESH_FALLBACK_CAPACITY = 64, MESH_FALLBACK_DISPATCH_WORD = 5, MESH_FALLBACK_HEADER_WORDS = 8;
-constexpr uint32_t MESH_FALLBACK_DROPPED_WORD = 64;
+constexpr uint32_t MESH_FALLBACK_CAPACITY = 64, MESH_FALLBACK_DISPATCH_WORD = 5, MESH_FALLBACK_HEADER_WORDS = 16;
+constexpr uint32_t MESH_FALLBACK_CENSUS_WORD = 8, MESH_FALLBACK_AREA_WORD = 10, MESH_FALLBACK_DROPPED_WORD = 64;
 constexpr uint64_t MESH_FALLBACK_POOL_OFFSET = 100, MESH_FALLBACK_POOL_BYTES = 100, MESH_FALLBACK_POOL_HEADER_BYTES = 4;
 constexpr uint64_t WARP_COUNTER_BYTES = 4;
 bool MeshFallbackCounters() { return false; }
@@ -42,7 +42,6 @@ struct { bool mesh_shader = false; } dev;
 constexpr uint64_t kMeshRing = 4ull << 20;
 VkBuffer mesh_ring = 2, mesh_conv_buf = 0, fallback_draw_records = 0;
 uint64_t mesh_conv_off = 0, fallback_indirect_input = 0, fallback_payload_address = 0, fallback_records_address = 0;
-VkDeviceSize fallback_draw_offset = 0;   // (RX_VK_FALLBACK_OVERLAP's slice: 0 here)
 uint32_t fallback_fit_shift = 0;
 int mesh_mode = 2;
 std::atomic<bool> mesh_ring_filled{true};
@@ -55,6 +54,78 @@ uint32_t mesh_count_word() { return 0; }
 BufferRef gpu_buffer_bind(uint64_t, uint64_t, bool) { return {1, 16}; }
 bool mesh_ring_slot(uint32_t, uint64_t* off, uint64_t* start) { *off = 48; *start = 48; return true; }
 void end_pass(VkCommandBuffer) {}
+
+
+struct SpanPiece { VkBuffer buffer = VK_NULL_HANDLE; uint64_t offset = 0, size = 0; };
+struct SpanRef {
+    uint32_t count = 0;
+    SpanPiece pieces[4];
+    const SpanPiece& at(uint32_t i) const { return pieces[i]; }
+};
+bool gpu_span_any() { return false; }
+SpanRef gpu_span_bind(uint64_t, uint64_t, bool) { return {}; }
+namespace span_xfer {
+template <class S, class F>
+inline bool split(const S& s, uint64_t at, uint64_t n, F&& each) {
+    if (!n) return false;
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < s.count; i++) total += s.at(i).size;
+    if (at > total || n > total - at) return false;
+    uint64_t lo = 0, from = 0;
+    for (uint32_t i = 0; i < s.count && from < n; i++) {
+        const auto& q = s.at(i);
+        const uint64_t hi = lo + q.size;
+        const uint64_t a = at + from;
+        if (a < hi) {
+            const uint64_t k = (hi - a < n - from) ? hi - a : n - from;
+            each(i, q, q.offset + (a - lo), from, k);
+            from += k;
+        }
+        lo = hi;
+    }
+    return true;
+}
+}
+struct SegArenaRef {
+    VkBuffer buffer = VK_NULL_HANDLE; uint64_t offset = 0, size = 0; VkDeviceAddress address = 0;
+    explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
+};
+SegArenaRef seg_arena_take(uint64_t, uint64_t) { return {}; }
+void seg_xfer_refused(const char*, uint64_t, uint64_t, const char*) {}
+void seg_gather(VkCommandBuffer, const SpanRef&, const SegArenaRef&, uint64_t) {}
+struct FallbackRotation {
+    VkBuffer list = VK_NULL_HANDLE; uint64_t corners = 0; const char* kept = nullptr;
+    uint64_t area = 0, records = 0;
+    FallbackRotation() = default;
+    explicit FallbackRotation(uint64_t area_words) : area(area_words), records(area_words) {}
+};
+thread_local FallbackRotation fallback_rotation;
+FallbackRotation provoking_fallback(const Program&, const DrawArgs&, uint64_t area_words) {
+    return FallbackRotation(area_words);
+}
+thread_local FallbackBuffers* mesh_batch_slot = nullptr;
+bool mesh_batch_holds(VkCommandBuffer) { return false; }
+bool mesh_batch_owed = false;
+enum MeshLost : int {
+    kLostRecords, kLostRewrite, kLostDescriptors, kLostBuffers, kLostCompiling, kLostRefused, kLostArena, kLostConverted, kLostBind,
+    kLostHeld, kMeshLostReasons
+};
+struct MeshTally { std::atomic<int64_t> groups_past{0}; std::atomic<int64_t> lost[kMeshLostReasons]{}; };
+MeshTally mesh_tally;
+void mesh_lost(MeshLost why) { mesh_tally.lost[why]++; }
+uint64_t mesh_convert_bytes(const DrawArgs& d) {
+    if (mesh_args_rewrite() || !d.mesh || !d.indirect) return 0;
+    const uint32_t word = mesh_count_word();
+    const uint32_t n = (uint32_t)std::clamp(d.max, 1, (int)mesh_conv::kMaxRecords);
+    const uint32_t stride = d.stride > 0 ? (uint32_t)d.stride : 8;
+    return (uint64_t)(n - 1) * stride + 4 * (word + 1);
+}
+uint64_t mesh_census_row(const Program&) { return 0; }
+void cmd_update_buffer(VkCommandBuffer, VkBuffer, uint64_t, uint64_t, const void*) {}
+bool fallback_record_count(VkCommandBuffer, Program&, const DrawArgs&, FallbackBuffers&, const FallbackRotation&) { return false; }
+uint32_t fallback_draw_id = 0;
+uint64_t fallback_draw_offset = 0;
+uint32_t fallback_draw_count = 1;
 struct GprofSpan { GprofSpan(VkCommandBuffer, const char*) {} };
 #define PROF_EXACT() ((void)0)
 void full_barrier(VkCommandBuffer, const char* = nullptr) {}

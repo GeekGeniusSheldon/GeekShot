@@ -3,6 +3,7 @@
 // Made buffers touched whole, a larger spare taken first, the small spares settle; the arena's buffers given back under
 // pressure, retried once the free thread's destroy returns. Its worker waits for ever: a process of its own.
 #undef NDEBUG
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "self_run.h"
 #include "std_all.h"
 #include <array>

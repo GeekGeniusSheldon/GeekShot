@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// (longshot, CountDraws: count_draws.h) A count draw's records, rewritten for a device without drawIndirectCount: the game's
+// records under its count copied, the rest up to maxDrawCount zeroed, for a plain indirect draw of maxDrawCount records.
+// (MeshCountDraws) And a mesh count draw's, for the fallback's dispatches: {count, 1, 1} under the count, zeros past it.
+// glslangValidator -V --target-env vulkan1.3 --vn COUNT_DRAWS_COMP_SPV -o count_draws_comp_spv.h count_draws.comp
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Src { uint src_words[]; };
+layout(std430, binding = 1) readonly buffer Count { uint count_words[]; };
+layout(std430, binding = 2) writeonly buffer Dst { uint dst_words[]; };
+layout(push_constant) uniform P {
+    uint src_word, stride_words, count_word, first, n, copy_words, ones, dst_word;
+} pc;
+#include "count_draws_record.glsl"
+void main() { count_draws_record(gl_GlobalInvocationID.x); }

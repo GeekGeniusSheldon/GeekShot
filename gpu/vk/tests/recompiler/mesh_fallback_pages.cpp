@@ -83,7 +83,7 @@ TEST_CASE("only the fallback's task and mesh stages take the table for mesh_fall
         need(guest, n, "guest_lookup changed: check page_load against it");
     }
     for (const char* n : {"psb_load(U64, slot, 8U)", "OpINotEqual(U1, page, u64_zero)",
-                          "OpSelect(type, mapped, psb_load(type, target, 4U), ConstantNull(type))"})
+                          "OpSelect(type, mapped, word_load(type, target), ConstantNull(type))"})   // (longshot: word_load, psb_load split on Apple)
         need(page, n, "page_load: the page's word, an unmapped page told apart, 0 where nothing is mapped");
     const std::string load = must_block(fn, "const auto define_load{");
     const size_t at = must_at(load, "if (fallback_pages");

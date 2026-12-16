@@ -11,6 +11,11 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#if defined(__APPLE__)
+#ifndef VK_ENABLE_BETA_EXTENSIONS
+#define VK_ENABLE_BETA_EXTENSIONS   // VK_KHR_portability_subset's types and structure-type values
+#endif
+#endif
 #include <vulkan/vulkan.h>
 
 #define VKX_GLOBAL(X)                                                                                                 \
@@ -162,7 +167,7 @@
     X(vkResetQueryPool) \
     X(vkCmdSetDepthClipEnableEXT) X(vkCmdSetLogicOpEXT) X(vkCmdClearAttachments) X(vkCmdSetDepthBoundsTestEnable) \
     X(vkCmdSetCheckpointNV) X(vkGetQueueCheckpointDataNV) X(vkGetDeviceFaultInfoEXT) X(vkCmdWriteBufferMarkerAMD) \
-    X(vkGetDeviceImageMemoryRequirements)
+    X(vkGetDeviceImageMemoryRequirements) X(vkGetDeviceBufferMemoryRequirements) X(vkCmdBindIndexBuffer2KHR) X(vkCmdExecuteCommands)
 
 namespace vkx {
 #define VKX_DECLARE(f) extern PFN_##f f;

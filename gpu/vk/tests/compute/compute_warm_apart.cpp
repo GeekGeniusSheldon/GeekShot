@@ -1,6 +1,7 @@
 // The preparation's compute warm, each variant an item of its own (vk_draw.cpp warm_computes_apart, cut): on an Iris Xe a
 // pinned variant took 15-25 s and four programs held four workers for half an hour. Every variant warmed once while its
 // program is borrowed, side by side, failures left out, a plan's programs only, a stop that ends the pass.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <condition_variable>

@@ -45,6 +45,8 @@
 #ifdef TRACY_ENABLE
 #include "../../host/hos_tracy.h"   // (LONGSHOT_TRACY: the profiler's zones; nothing in any other build)
 #endif
+#include "null_dummies.h"    // (TexelDesc: the null descriptors' stand-ins; with texel_codec.h, the texel views' plans)
+#include "span_segments.h"   // (texel_pieces: a texel view cut at a segmented domain's cuts)
 #include "settings/options.h"
 #include "vk_draw.h"
 #include "vk_programs.h"
@@ -97,6 +99,7 @@
 #include "cxx_escape.h"   // (fork_join: a helper that cannot be started at the commit limit leaves its part to the caller)
 #include "settings/settings.h"   // (settings_start: the hidden settings read once)
 #include "setting_text.h"          // (a hidden setting as its old switch's text, for linux_pressure's rules)
+#include "thread_stack.h"   // (macOS: a thread with the renderer's stack, not the 512 KiB default)
 #include "vk_work.h"   // (after the others: counts the commands that do GPU work, for full_barrier)
 
 namespace mkwvk {
@@ -183,6 +186,12 @@ VkFormat storage_view_format(VkFormat f) {
 VkFormat image_format_of(VkFormat vf, bool astc_decoded) {
     return is_depth_format(vf) ? vf : astc_decoded ? VK_FORMAT_R8G8B8A8_UNORM : linear_twin(vf);
 }
+/// (longshot) Whether a format's texel is 4 bytes, one uncompressed colour texel (R8G8B8A8/B8G8R8A8/A8B8G8R8,
+/// A2R10G10B10/A2B10G10R10, R16G16, R32, B10G11R11, E5B9G9R9): the class a forced R32 storage view may alias
+static bool four_byte_texel(VkFormat f) {
+    const int v = (int)f;
+    return (v >= 37 && v <= 69) || (v >= 77 && v <= 83) || (v >= 98 && v <= 100) || v == 122 || v == 123;
+}
 /// (longshot) The format a view of an image takes for a use: the view's NVN format as this device has it (widened), the image's own
 /// for depth and for a format Vulkan lacks, decoded ASTC as RGBA8, ASTC kept as BC3 as BC3 (sampled only); UNDEFINED: no such view
 /// (a compressed format is no target). texture_view's choice, and the pipeline state list's: one rule for both
@@ -203,7 +212,16 @@ VkFormat view_format_of(VkFormat image, bool astc_decoded, bool bc, int view_nvn
         else
             f = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
     }
-    if (use == ViewUse::Storage) f = force_format != VK_FORMAT_UNDEFINED ? force_format : storage_view_format(f);
+    // (a forced storage format as main has it, the image descriptor's declared type, but R32_UINT (MoltenVK's typeless integer
+    // view, vk_draw.cpp typeless_int_view) only where the image's texel is the same 4 bytes: R32_UINT of an R16_UINT or
+    // R32G32_UINT image is no valid view, and the shader would read a dummy. An explicitly typed view, R16_UINT of an R16_UNORM
+    // image, keeps its type)
+    if (use == ViewUse::Storage)
+        f = force_format != VK_FORMAT_UNDEFINED && (force_format != VK_FORMAT_R32_UINT || four_byte_texel(image)) ? force_format
+                                                                                                                  : storage_view_format(f);
+    // (the generic RGB9E5 stand-in's input on Apple, vk_draw.cpp: the shared image's own R11G11B10, as its draws wrote it.
+    // Only that one: the other forced sampled views keep their view's format)
+    if (use == ViewUse::Sample && force_format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && image == force_format) f = force_format;
     if (use == ViewUse::Attachment && (is_astc(f) || is_bc(f))) return VK_FORMAT_UNDEFINED;
     return f;
 }
@@ -2432,11 +2450,19 @@ void unswizzle_windows(const LevelGeo& g, uint64_t stride, uint32_t layers, int 
 VkDescriptorSetLayout unsw_set = VK_NULL_HANDLE;
 VkPipelineLayout unsw_layout = VK_NULL_HANDLE;
 VkPipeline unsw_pipe = VK_NULL_HANDLE;
+int unsw_state = 0;   // (unswizzle_ready: 0 not tried yet, 1 ready, -1 not available)
+/// (longshot) Whether the GPU unswizzle may run, with no Vulkan object made: the operation resolver's question
+/// (texture_unswizzle_source), which unswizzle_ready then answers for good
+bool unswizzle_may_run() {
+    if (unsw_state) return unsw_state > 0;
+    return dev.push_descriptor && vkCmdPushDescriptorSetKHR;
+}
 bool unswizzle_ready() {
-    static int state = 0;
+    int& state = unsw_state;
     if (state) return state > 0;
+    const bool may = unswizzle_may_run();   // (asked while the state is still 0: its answer is the switch's and the device's)
     state = -1;
-    if (!dev.push_descriptor || !vkCmdPushDescriptorSetKHR) return false;
+    if (!may) return false;
     const VkDescriptorSetLayoutBinding b[2] = {
         {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
         {1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
@@ -2602,28 +2628,50 @@ struct UploadLayoutGuard {
     }
 };
 
+/// (longshot) Whether an image of this shape uploads through the GPU unswizzle, and as which storage format (vf): image is the
+/// image's format, source the format its storage holds. upload_unswizzle_gpu's test on the texture's own fields, and
+/// texture_unswizzle_source's on the NVN texture's as create() makes them
+bool unswizzle_shape(VkImageType type, bool astc, VkFormat image, VkFormat source, bool linear, uint64_t total, int bw, int bh,
+                     int bpb, VkFormat* vf) {
+    if (type != VK_IMAGE_TYPE_2D || astc || is_bc(image) || is_astc(image) || is_depth_format(image) || linear) return false;
+    if (total < (8u << 20) || bw != 1 || bh != 1) return false;
+    int widen_from = 0;
+    widened(source, &widen_from);
+    if (widen_from) return false;
+    switch (bpb) {
+    case 1: *vf = VK_FORMAT_R8_UINT; break;
+    case 2: *vf = VK_FORMAT_R16_UINT; break;
+    case 4: *vf = VK_FORMAT_R32_UINT; break;
+    case 8: *vf = VK_FORMAT_R32G32_UINT; break;
+    case 16: *vf = VK_FORMAT_R32G32B32A32_UINT; break;
+    default: return false;
+    }
+    return true;
+}
+
+/// (longshot, SegXfer) A GPU unswizzle whose source is across a segment's cut and cannot be gathered (no room in the recording's
+/// arena): logged at error level and counted (the first 16, then every 1000th); the texture then goes the CPU's way, as one the
+/// GPU unswizzle does not take
+std::atomic<int64_t> st_seg_xfer_refused{0};
+void seg_xfer_refused(const char* what, uint64_t gpu, uint64_t size, const char* why) {
+    const int64_t n = ++st_seg_xfer_refused;
+    if (n <= 16 || n % 1000 == 0)
+        logf_at(log_error, "vk: %s of %#llx+%#llx across a segment's cut: %s (%lld so far)", what, (unsigned long long)gpu,
+                (unsigned long long)size, why, (long long)n);
+}
+
 /// The whole texture (every level and layer dirty overlaps) unswizzled on the GPU; false: not a texture for it
 bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uint64_t* moved) {
 #ifdef TRACY_ENABLE
     HT_SCOPE("texture upload_unswizzle_gpu");
 #endif
-    if (tex.type != VK_IMAGE_TYPE_2D || tex.astc || tex.bc || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
-        is_bc(tex.format) || is_astc(tex.format) || is_depth_format(tex.format) || nvn_tex_is_linear(&tex.d))
-        return false;
-    if (total < (8u << 20) || tex.block_w != 1 || tex.block_h != 1) return false;
-    int widen_from = 0;
-    widened(tex.d.format ? vk_format(tex.nvn_format).format : tex.format, &widen_from);
-    if (widen_from) return false;
     VkFormat vf;
-    switch (tex.bpb) {
-    case 1: vf = VK_FORMAT_R8_UINT; break;
-    case 2: vf = VK_FORMAT_R16_UINT; break;
-    case 4: vf = VK_FORMAT_R32_UINT; break;
-    case 8: vf = VK_FORMAT_R32G32_UINT; break;
-    case 16: vf = VK_FORMAT_R32G32B32A32_UINT; break;
-    default: return false;
-    }
+    if (tex.bc || !(tex.usage & VK_IMAGE_USAGE_STORAGE_BIT) ||
+        !unswizzle_shape(tex.type, tex.astc, tex.format, tex.d.format ? vk_format(tex.nvn_format).format : tex.format,
+                         nvn_tex_is_linear(&tex.d), total, tex.block_w, tex.block_h, tex.bpb, &vf))
+        return false;
     if (!unswizzle_ready()) return false;
+    // (its source: texture_unswizzle_source's, admitted with the operation that samples the texture, vk_internal.h memory_admit)
     // (longshot) Below RX_VK_UNSWIZZLE_IMPORT_MB (64 unless set; 0: always), a texture whose pool is not imported yet goes the
     // CPU's way: gpu_buffer would import it first, which took 15-26 ms for 12-21 MB terrain arrays at area loads (the driver
     // locks the pages), where the CPU unswizzles them in about 2 ms
@@ -2640,7 +2688,11 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
     }
     const BufferRef src = gpu_buffer(tex.gpu, total);
     const uint64_t align = std::max<uint64_t>(dev.props.limits.minStorageBufferOffsetAlignment, 16);
-    if (!src || (src.offset % align)) return false;
+    // (longshot, SegXfer) a source across a segment's cut: its pieces (gpu_span, gpu_buffer's flavour: no written marks), gathered
+    // below into the recording's arena at the storage alignment, in this upload command buffer ahead of the dispatches
+    SpanRef pieces;
+    if (!src && gpu_span_any()) pieces = gpu_span(tex.gpu, total);
+    if ((!src && !pieces) || (src && (src.offset % align))) return false;
     for (uint32_t level = 0; level < tex.levels; level++) {   // (every level must be possible before any is done)
         const LevelGeo g = level_geo(tex, level);
         if (g.td != 1 || g.tile_d || (g.offset % align) || g.offset >= total) return false;
@@ -2649,11 +2701,26 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
         if (!tex.layers || !g.swizzled || g.swizzled > total - g.offset ||
             (tex.layers > 1 && tex.L.layer_size > (total - g.offset - g.swizzled) / (tex.layers - 1))) return false;
         const uint64_t range = (tex.layers - 1ull) * tex.L.layer_size + g.swizzled;
-        if (range > dev.props.limits.maxStorageBufferRange || range > src.size || g.offset > src.size - range ||
+        const uint64_t bound = pieces ? total : src.size;   // (a gathered source's span is the whole texture)
+        if (range > dev.props.limits.maxStorageBufferRange || range > bound || g.offset > bound - range ||
             tex.layers > dev.props.limits.maxComputeWorkGroupCount[2]) return false;
+    }
+    SegArenaRef arena;
+    if (pieces) {
+        arena = seg_arena_take(total, align);
+        if (!arena) {
+            seg_xfer_refused("the GPU unswizzle's source", tex.gpu, total, "no room in the arena: unswizzled on the CPU");
+            return false;
+        }
     }
     VkCommandBuffer cmd = upload_cmd();
     full_barrier(cmd);
+    if (arena) {
+        seg_gather(cmd, pieces, arena, 0);
+        full_barrier(cmd);
+    }
+    const VkBuffer src_buffer = arena ? arena.buffer : src.buffer;
+    const uint64_t src_offset = arena ? arena.offset : src.offset;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, unsw_pipe);
     for (uint32_t level = 0; level < tex.levels; level++) {
         const LevelGeo g = level_geo(tex, level);
@@ -2677,7 +2744,7 @@ bool upload_unswizzle_gpu(Texture& tex, uint64_t total, const Ranges* dirty, uin
         pc.block_height = g.tile_h;
         pc.block_height_mask = (1u << g.tile_h) - 1;
         pc.native_tiling = 1;
-        VkDescriptorBufferInfo bi{src.buffer, src.offset + g.offset, (tex.layers - 1ull) * tex.L.layer_size + g.swizzled};
+        VkDescriptorBufferInfo bi{src_buffer, src_offset + g.offset, (tex.layers - 1ull) * tex.L.layer_size + g.swizzled};
         VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
         VkWriteDescriptorSet w[2]{{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
         w[0].dstBinding = 0, w[0].descriptorCount = 1, w[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -2939,7 +3006,7 @@ bool upload(Texture& tex, const Ranges* dirty, uint64_t* moved = nullptr) {
     UpStat& u = up_frame[up_route];
     u.n++, u.bytes += (int64_t)tex.guest_size, u.ns += ns;
     if (ns > 2000000) {
-        up_slowest.push_back({ns, tex.width, tex.height, tex.layers, tex.nvn_format, up_route, tex.guest_size});
+        up_slowest.push_back({ns, tex.width, tex.height, tex.layers, (uint32_t)tex.nvn_format, up_route, tex.guest_size});
         if (up_slowest.size() > 64) {
             std::sort(up_slowest.begin(), up_slowest.end(), [](const UpSlow& a, const UpSlow& b) { return a.ns > b.ns; });
             up_slowest.resize(8);
@@ -3082,7 +3149,7 @@ bool pack_load() {
     }
     if (!table->empty() && !decoding) {
         try {
-            std::thread(pack_decode_thread).detach();
+            thread_stack::thread(pack_decode_thread).detach();
         } catch (const std::exception& e) {
             logf("vk: texture packs: no thread to decode their images (%s): tried again in 5 s", e.what());
             retry_at = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -7348,51 +7415,18 @@ VkBufferView dummy_texel_view(VkFormat f) {
     }
     return views[texel_kind(f)];
 }
-} // namespace
 
-void release_texel_buffer_views(VkBuffer buffer) {
-    // Unpublished imports may also be dropped by the import worker. Never take pools_mu under this lock:
-    // the callers that retire a published buffer already hold pools_mu, and gpu_buffer takes it first.
-    std::lock_guard lk(texel_views_mu);
-    auto it = texel_views.find(buffer);
-    if (it == texel_views.end()) return;
-    for (const auto& [key, view] : it->second.views)
-        if (view) vkDestroyBufferView(dev.device, view, nullptr);
-    texel_views.erase(it);   // (a later import may receive the same numerical VkBuffer handle)
-}
-
-VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage) {
-    if (!t || !t->gpu) return VK_NULL_HANDLE;
-    const int nf = view_nvn_format(t, v);
-    VkFormat f = vk_format(nf).format;
-    if (f == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;
-    {   // (a format the device has no texel buffers of, e.g. some 3-component ones: no view rather than an invalid one; a
-        // dummy view where the device has no null descriptor)
-        if (!(format_props(f).bufferFeatures & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
-            static std::atomic<int> logged{0};
-            if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-                logf("vk: texel buffer of format %d (%s) not supported by the device: unbound", (int)f, storage ? "storage" : "uniform");
-            return dev.null_descriptor ? VK_NULL_HANDLE : dummy_texel_view(f);
-        }
-    }
-    int bw = 1, bh = 1;
-    const int bpb = nvn_block_size(nf, &bw, &bh);
-    if (bpb <= 0) return VK_NULL_HANDLE;
-    const uint64_t size = (uint64_t)std::max(1u, t->d.width) * bpb;
-    // (a formatted store into it: textures over that memory are uploaded again once the GPU is done)
-    if (storage) texture_gpu_wrote(t->gpu, size);
-    // Resolve and stamp even a cache hit: the address can be remapped, and cached-only bindings are not idle.
-    BufferRef b = gpu_buffer(t->gpu, size);
-    if (!b || b.offset % std::max<uint64_t>(dev.props.limits.minTexelBufferOffsetAlignment, 1)) return VK_NULL_HANDLE;
-    const uint64_t range = std::min<uint64_t>(size, (uint64_t)dev.props.limits.maxTexelBufferElements * bpb);
-    if (!range) return VK_NULL_HANDLE;
-    const TexelViewKey key{f, b.offset, range};
-    std::lock_guard lk(texel_views_mu);
-    auto owner = texel_views.find(b.buffer);
+/// (TexelDesc) The view of format f over [offset, offset + range) of buffer, as texel_views keeps it: the cached one, else made
+/// and cached with that backing (texel_views_mu held). Every texel view goes through here: a format's own, a carrier's, a piece's
+/// and a zero view, so release_texel_buffer_views destroys each with its backing. VK_NULL_HANDLE: not made (one failed
+/// allocation per backing and present)
+VkBufferView texel_view_locked(VkBuffer buffer, VkFormat f, uint64_t offset, uint64_t range) {
+    const TexelViewKey key{f, offset, range};
+    auto owner = texel_views.find(buffer);
     if (owner == texel_views.end()) {
         if (texel_registry_failed_frame == frame_no) return VK_NULL_HANDLE;
         try {
-            owner = texel_views.try_emplace(b.buffer).first;
+            owner = texel_views.try_emplace(buffer).first;
         } catch (const std::exception&) {
             texel_registry_failed_frame = frame_no;
             return VK_NULL_HANDLE;
@@ -7403,9 +7437,9 @@ VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage
     if (it != cache.views.end()) return it->second;
     if (cache.failed_frame == frame_no) return VK_NULL_HANDLE;   // (one failed allocation per backing and present)
     VkBufferViewCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO};
-    ci.buffer = b.buffer;
+    ci.buffer = buffer;
     ci.format = f;
-    ci.offset = b.offset;
+    ci.offset = offset;
     ci.range = range;
     VkBufferView view = VK_NULL_HANDLE;
     if (vkCreateBufferView(dev.device, &ci, nullptr, &view) != VK_SUCCESS) {
@@ -7420,6 +7454,496 @@ VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage
         return VK_NULL_HANDLE;
     }
     return view;
+}
+} // namespace
+
+void release_texel_buffer_views(VkBuffer buffer) {
+    // Unpublished imports may also be dropped by the import worker. Never take pools_mu under this lock:
+    // the callers that retire a published buffer already hold pools_mu, and gpu_buffer takes it first.
+    std::lock_guard lk(texel_views_mu);
+    auto it = texel_views.find(buffer);
+    if (it == texel_views.end()) return;
+    for (const auto& [key, view] : it->second.views)
+        if (view) vkDestroyBufferView(dev.device, view, nullptr);
+    texel_views.erase(it);   // (a later import may receive the same numerical VkBuffer handle)
+}
+
+bool texel_buffer_extent(const nvn_tex* t, const nvn_view* v, VkFormat* f, uint32_t* bpb, uint64_t* size) {
+    if (!t || !t->gpu) return false;
+    const int nf = view_nvn_format(t, v);
+    *f = vk_format(nf).format;
+    if (*f == VK_FORMAT_UNDEFINED) return false;
+    int bw = 1, bh = 1;
+    const int b = nvn_block_size(nf, &bw, &bh);
+    if (b <= 0) return false;
+    *bpb = (uint32_t)b;
+    *size = (uint64_t)std::max(1u, t->d.width) * *bpb;
+    return true;
+}
+
+bool texture_unswizzle_source(const nvn_tex* t, uint64_t* gpu, uint64_t* size) {
+    // (as texture_get makes the image: its format, blocks and image type as create() sets them, upload_inner's one sample; the
+    // image's storage usage is not known before it is made, so taken as granted: a superset, never less than the upload binds)
+    if (!t || !t->gpu || t->d.target == NVN_TEXTURE_TARGET_BUFFER || std::max(1, t->d.samples) != 1 || !unswizzle_may_run())
+        return false;
+    const VkFormatInfo fi = vk_format(t->d.format);
+    if (fi.format == VK_FORMAT_UNDEFINED) return false;
+    int bw = 1, bh = 1;
+    const int bpb = nvn_block_size(t->d.format, &bw, &bh);
+    if (bpb <= 0) return false;
+    const VkImageType type = t->d.target == NVN_TEXTURE_TARGET_1D || t->d.target == NVN_TEXTURE_TARGET_1D_ARRAY ? VK_IMAGE_TYPE_1D
+                           : t->d.target == NVN_TEXTURE_TARGET_3D                                             ? VK_IMAGE_TYPE_3D
+                                                                                                              : VK_IMAGE_TYPE_2D;
+    int from = 0;
+    VkFormat vf;
+    if (!unswizzle_shape(type, fi.astc, image_format_of(widened(fi.format, &from), fi.astc), fi.format, nvn_tex_is_linear(&t->d),
+                         t->L.size, bw, bh, bpb, &vf))
+        return false;
+    *gpu = t->gpu, *size = t->L.size;   // (upload_unswizzle_gpu's gpu_buffer(tex.gpu, total): total is the image's guest_size)
+    return true;
+}
+
+namespace {
+// (TexelDesc's stand-ins and piece views: Metal's drivers alone, dev.policy.null_emulation)
+bool stand_ins_on() { return dev.policy.null_emulation; }
+/// (TexelDesc) The bytes of a declared or alias view format's texel (0: another format, whose texel is the bound format's own)
+uint32_t texel_format_bytes(VkFormat f) {
+    switch (f) {
+    case VK_FORMAT_R8_UINT: case VK_FORMAT_R8_SINT: return 1;
+    case VK_FORMAT_R16_UINT: case VK_FORMAT_R16_SINT: case VK_FORMAT_R16_UNORM: return 2;
+    case VK_FORMAT_R32_UINT: case VK_FORMAT_R32_SFLOAT: return 4;
+    case VK_FORMAT_R32G32_UINT: return 8;
+    case VK_FORMAT_R32G32B32A32_UINT: return 16;
+    default: return 0;
+    }
+}
+/// The bytes of one element of a texel view of plan.view over a texture of format native, bpb bytes a texel: a carrier's (1, 2 or
+/// 4); the format's own bpb (its own view, or an alias, which has the same bytes: D16 as R16 2, D32F as R32 4, S8 as R8 1); a
+/// typed storage access's declared format's otherwise (texel_codec.h rule 2)
+uint64_t texel_view_element(const texel_codec::Plan& plan, VkFormat native, uint32_t bpb) {
+    if (plan.element_bytes) return plan.element_bytes;
+    if (plan.view == native) return bpb;
+    const uint32_t b = texel_format_bytes(plan.view);
+    return b ? b : bpb;
+}
+/// What a view's range is rounded down to: whole texels (bpb) where an element divides a texel (every carrier, alias and own
+/// view), else whole elements (a typed view of larger elements: its coordinates are its own)
+uint64_t texel_view_unit(uint64_t elem, uint32_t bpb) {
+    return bpb % elem == 0 ? bpb : elem;
+}
+/// The most elements of elem bytes one piece view holds: maxTexelBufferElements, rounded down so that a piece's bytes keep the
+/// next piece on minTexelBufferOffsetAlignment (16 on MoltenVK); 0 when none can
+uint64_t texel_piece_most(uint64_t elem) {
+    const uint64_t align = std::max<uint64_t>(dev.props.limits.minTexelBufferOffsetAlignment, 1);
+    uint64_t a = align, b = elem;   // (gcd)
+    while (b) a %= b, std::swap(a, b);
+    const uint64_t step = align / a;
+    return (uint64_t)dev.props.limits.maxTexelBufferElements / step * step;
+}
+/// One piece of a texel view: elements [first, first + count) at byte `at` of the view; seam: one element a segment's cut is
+/// inside (span_segments.h texel_pieces)
+struct TexelRun {
+    uint64_t first, count, at;
+    bool seam;
+};
+/// The pieces of the count elements of elem bytes at translated guest address `guest`: cut at l's cuts (a segmented domain's,
+/// when l) and at most `most` elements each, in ascending order. false: refused (*why: span_segments' status)
+bool texel_runs(uint64_t guest, uint64_t count, uint64_t elem, uint64_t most, const SpanLayout* l, bool written,
+                std::vector<TexelRun>& out, span_segments::Status* why) {
+    out.clear();
+    *why = span_segments::Status::Ok;
+    if (!count || !elem || !most) return *why = span_segments::Status::BadElement, false;
+    if (l) {
+        *why = span_segments::texel_pieces(l->lo, l->hi, l->cuts, guest, count, elem, most, written,
+                                           [&](const span_segments::TexelPiece& p) {
+                                               out.push_back({p.first, p.count, p.lo - guest, p.seam});
+                                           });
+        return *why == span_segments::Status::Ok;
+    }
+    for (uint64_t e = 0; e < count;) {
+        const uint64_t m = std::min(most, count - e);
+        out.push_back({e, m, e * elem, false});
+        e += m;
+    }
+    return true;
+}
+/// A texel buffer's guest address as gpu_span_layout takes it: a virtual pool's (1 TB and up) translated, as gpu_span does
+uint64_t texel_guest(uint64_t gpu, uint64_t size) {
+    if (gpu < (1ull << 40)) return gpu;
+    uint64_t avail = 0;
+    return host->gpu_ptr(gpu, &avail) && avail >= size ? host->gpu_guest(gpu) : 0;
+}
+std::atomic<int64_t> st_texel_pieces_refused{0};
+bool texel_pieces_refused(const nvn_tex* t, uint32_t pieces, const char* why) {
+    const int64_t n = ++st_texel_pieces_refused;
+    if (n <= 16 || n % 1000 == 0)
+        logf_at(log_error, "vk: texel buffer %#llx: %u piece views not made: %s; the element is bound as absent (zero view, presence "
+                           "bit clear) (%lld so far)",
+                (unsigned long long)(t ? t->gpu : 0), pieces, why, (long long)n);
+    return false;
+}
+VkBuffer texel_zero_buffer = VK_NULL_HANDLE;   // (null_dummies_make's: kTexelZeroBufferBytes of zeros, both texel usages)
+VmaAllocation texel_zero_alloc = nullptr;
+} // namespace
+
+bool null_dummies_on() {
+    return null_dummies::wanted(stand_ins_on(), dev.null_descriptor);
+}
+
+VkBufferView texel_zero_view(VkFormat f, bool storage) {
+    if (!texel_zero_buffer || f == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;   // (no stand-ins on this device: null_dummies_on)
+    std::lock_guard lk(texel_views_mu);
+    return texel_view_locked(texel_zero_buffer, f, storage ? null_dummies::kTexelZeroStorageOffset : 0, null_dummies::kTexelZeroBytes);
+}
+
+VkBufferView texel_buffer_view(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan) {
+    // (nothing can view these bytes: a 16-byte view of plan.view over zeros, never VK_NULL_HANDLE where stand-ins are made; no binding)
+    if (plan.zero) return texel_zero_view(plan.view, storage);
+    if (plan.view == VK_FORMAT_UNDEFINED) return VK_NULL_HANDLE;   // (no view: texel codecs off and a format with no VkFormat)
+    VkFormat f = VK_FORMAT_UNDEFINED;
+    uint32_t bpb = 0;
+    uint64_t size = 0;
+    if (!texel_buffer_extent(t, v, &f, &bpb, &size)) return VK_NULL_HANDLE;
+    {   // (a format the device has no texel buffers of, e.g. some 3-component ones: no view rather than an invalid one; a
+        // dummy view where the device has no null descriptor)
+        if (!(format_props(f).bufferFeatures & (storage ? VK_FORMAT_FEATURE_STORAGE_TEXEL_BUFFER_BIT : VK_FORMAT_FEATURE_UNIFORM_TEXEL_BUFFER_BIT))) {
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
+                logf("vk: texel buffer of format %d (%s) not supported by the device: unbound", (int)f, storage ? "storage" : "uniform");
+            return dev.null_descriptor ? VK_NULL_HANDLE : dummy_texel_view(f);
+        }
+    }
+    // (a formatted store into it: textures over that memory are uploaded again once the GPU is done)
+    if (storage) texture_gpu_wrote(t->gpu, size);
+    // Resolve and stamp even a cache hit: the address can be remapped, and cached-only bindings are not idle.
+    BufferRef b = gpu_buffer(t->gpu, size);
+    if (!b || b.offset % std::max<uint64_t>(dev.props.limits.minTexelBufferOffsetAlignment, 1)) return VK_NULL_HANDLE;
+    // (TexelDesc) the plan's view: the format's own, an alias, a typed access's declared format or a carrier (R8, R16, R32 UINT,
+    // k elements a texel). Its range in whole texels, at most maxTexelBufferElements of its elements (a longer one is pieces in a
+    // variant that binds them: texel_piece_views; without one it stays clamped, as before). Without codecs elem is bpb: as before
+    const uint64_t elem = texel_view_element(plan, f, bpb), unit = texel_view_unit(elem, bpb);
+    uint64_t range = std::min<uint64_t>(size, (uint64_t)dev.props.limits.maxTexelBufferElements * elem);
+    range -= range % unit;
+    if (!range) return VK_NULL_HANDLE;
+    // (keyed (format, offset, range) with its backing: a carrier's and a native view of the same bytes are two views)
+    std::lock_guard lk(texel_views_mu);
+    return texel_view_locked(b.buffer, plan.view, b.offset, range);
+}
+
+// ---- (longshot) Texel piece views (vk_texture.h: the contract; TexelDesc, L3) ----
+uint32_t texel_view_pieces(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan) {
+    (void)storage;   // (a written seam is texel_piece_views' refusal: the count is the same)
+    if (!stand_ins_on() || plan.zero || plan.view == VK_FORMAT_UNDEFINED) return 1;   // (off Apple: no domain, and a long view stays clamped)
+    VkFormat f = VK_FORMAT_UNDEFINED;
+    uint32_t bpb = 0;
+    uint64_t size = 0;
+    if (!texel_buffer_extent(t, v, &f, &bpb, &size)) return 1;
+    const uint64_t elem = texel_view_element(plan, f, bpb), unit = texel_view_unit(elem, bpb);
+    const uint64_t count = (size - size % unit) / elem, most = texel_piece_most(elem);
+    if (!count || !most) return 1;
+    SpanLayout l;
+    const uint64_t guest = gpu_span_any() ? texel_guest(t->gpu, size) : 0;
+    const bool cut = guest && gpu_span_layout(guest, size, &l);
+    if (!cut && count <= most) return 1;   // (one memory and one view's worth: the common path, no lock taken)
+    // (as texel_piece_views will cut it: at the domain's cuts and at most `most` elements a piece; a seam counts as one)
+    static thread_local std::vector<TexelRun> runs;
+    span_segments::Status why;
+    if (!texel_runs(cut ? guest : t->gpu, count, elem, most, cut ? &l : nullptr, false, runs, &why)) return 1;
+    return (uint32_t)std::min<size_t>(runs.size(), UINT32_MAX);
+}
+
+bool texel_piece_views(const nvn_tex* t, const nvn_view* v, bool storage, const texel_codec::Plan& plan, uint32_t pieces,
+                       VkBufferView* out) {
+    if (!stand_ins_on()) return texel_pieces_refused(t, pieces, "piece views are Apple's alone (the parent's gate)");
+    if (plan.zero || plan.view == VK_FORMAT_UNDEFINED) return texel_pieces_refused(t, pieces, "nothing views these bytes");
+    VkFormat f = VK_FORMAT_UNDEFINED;
+    uint32_t bpb = 0;
+    uint64_t size = 0;
+    if (!texel_buffer_extent(t, v, &f, &bpb, &size)) return texel_pieces_refused(t, pieces, "no texel buffer extent");
+    const uint64_t elem = texel_view_element(plan, f, bpb), unit = texel_view_unit(elem, bpb);
+    const uint64_t count = (size - size % unit) / elem, most = texel_piece_most(elem);
+    if (!count || !most) return texel_pieces_refused(t, pieces, "no whole element");
+    const uint64_t guest = texel_guest(t->gpu, size);
+    if (!guest) return texel_pieces_refused(t, pieces, "a virtual address outside one host pool");
+    SpanLayout l;
+    const bool cut = gpu_span_any() && gpu_span_layout(guest, size, &l);
+    static thread_local std::vector<TexelRun> runs;
+    span_segments::Status why;
+    if (!texel_runs(guest, count, elem, most, cut ? &l : nullptr, storage, runs, &why))
+        return texel_pieces_refused(t, pieces, why == span_segments::Status::WrittenSeam
+                                                   ? "a written texel a segment's cut splits (span_segments WrittenSeam)"
+                                                   : "the pieces do not map onto the domain");
+    if (runs.size() != pieces) return texel_pieces_refused(t, pieces, "the variant's piece count is not the view's now (stale)");
+    for (const TexelRun& r : runs)
+        if (r.seam)   // (a native 12- or 3-byte texel across a cut: texel codecs off only, whose native view MoltenVK cannot make)
+            return texel_pieces_refused(t, pieces, "a texel a segment's cut splits needs a seam gathered before the pass, and no "
+                                                   "recording is open here to gather it (reported to Main)");
+    if (storage) texture_gpu_wrote(t->gpu, size);
+    // (the bytes: one memory, or one piece a segment)
+    SpanRef span;
+    if (const BufferRef b = gpu_buffer(t->gpu, size)) {
+        span.push({b.buffer, b.offset, size, 0, guest});
+    } else {
+        span = gpu_span(t->gpu, size);
+        if (!span) return texel_pieces_refused(t, pieces, "a piece is in no live import (not admitted)");
+    }
+    const uint64_t align = std::max<uint64_t>(dev.props.limits.minTexelBufferOffsetAlignment, 1);
+    uint32_t j = 0;
+    uint64_t cum = 0;   // (the view bytes before span piece j)
+    for (uint32_t i = 0; i < pieces; i++) {
+        const TexelRun& r = runs[i];
+        while (j < span.count && r.at >= cum + span.at(j).size) cum += span.at(j++).size;
+        const uint64_t range = r.count * elem;
+        if (j == span.count || r.at + range > cum + span.at(j).size)
+            return texel_pieces_refused(t, pieces, "a piece runs past its segment's bytes");
+        const SpanPiece& p = span.at(j);
+        const uint64_t offset = p.offset + (r.at - cum);
+        if (offset % align) return texel_pieces_refused(t, pieces, "a piece's offset is not on minTexelBufferOffsetAlignment");
+        VkBufferView view;
+        {
+            std::lock_guard lk(texel_views_mu);
+            view = texel_view_locked(p.buffer, plan.view, offset, range);
+        }
+        if (!view) return texel_pieces_refused(t, pieces, "a piece view was not made");
+        out[i] = view;
+    }
+    return true;
+}
+
+// ---- (longshot) The null descriptors' stand-ins (null_dummies.h; TexelDesc): made once, where null_dummies_on ----
+bool null_dummies_make(NullDummies* out) {
+    static_assert(NullDummies::kViewTypes == null_dummies::kViewTypes && NullDummies::kClasses == null_dummies::kSampledClasses &&
+                      NullDummies::kStorageFormats == null_dummies::kStorageFormats,
+                  "vk_texture.h's NullDummies is null_dummies.h's tables");
+    if (out->made || !null_dummies_on()) return out->made;
+    out->made = true;   // (once: a missing stand-in is a startup error, not a retry at every recording)
+    std::string missing;
+    const auto miss = [&](const std::string& what) { missing += (missing.empty() ? "" : "; ") + what; };
+    const auto fmt = [](VkFormat f) { return std::to_string((int)f); };
+    // (the texel stand-ins: 16-byte views of each format a shader may declare, over zeros with both texel usages)
+    void* mapped = nullptr;
+    if (create_buffer(null_dummies::kTexelZeroBufferBytes,
+                      VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT, true, texel_zero_buffer,
+                      texel_zero_alloc, &mapped) &&
+        mapped) {
+        std::memset(mapped, 0, null_dummies::kTexelZeroBufferBytes);
+        flush_mapped(texel_zero_alloc, null_dummies::kTexelZeroBufferBytes);
+    } else {
+        texel_zero_buffer = VK_NULL_HANDLE;
+        miss("the texel zero buffer");
+    }
+    int texel_views_made = 0;
+    for (const VkFormat f : null_dummies::kTexelZeroFormatList)
+        for (const bool storage : {false, true}) {
+            if ((format_props(f).bufferFeatures & texel_codec::kViewFeatures) != texel_codec::kViewFeatures)
+                miss("texel format " + fmt(f) + ": no uniform and storage texel buffer features");
+            else if (!texel_zero_view(f, storage))
+                miss("texel zero view of format " + fmt(f) + (storage ? " (storage)" : " (uniform)"));
+            else
+                texel_views_made++;
+        }
+    // (the images: one 1x1 image per kind and format, all zero, in GENERAL as the descriptors name them)
+    struct Made {
+        VkImage image = VK_NULL_HANDLE;
+        VmaAllocation alloc = nullptr;
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32_t layers = 1;
+    };
+    std::map<std::tuple<int, int, bool>, Made> images;
+    const auto image_of = [&](null_dummies::ImageKind k, VkFormat f, bool storage) -> VkImage {
+        const auto key = std::make_tuple((int)k, (int)f, storage);
+        if (const auto it = images.find(key); it != images.end()) return it->second.image;
+        Made& m = images[key];
+        const null_dummies::ImageShape s = null_dummies::image_shape(k);
+        VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ci.flags = s.cube ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+        ci.imageType = s.type;
+        ci.format = f;
+        ci.extent = {1, 1, 1};
+        ci.mipLevels = 1;
+        ci.arrayLayers = s.layers;
+        ci.samples = (VkSampleCountFlagBits)s.samples;
+        ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ci.usage = (storage ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_SAMPLED_BIT) | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VkImageFormatProperties ip{};
+        const VkResult r = vkGetPhysicalDeviceImageFormatProperties(dev.physical, f, s.type, ci.tiling, ci.usage, ci.flags, &ip);
+        const std::string what = std::string(storage ? "storage" : "sampled") + " image kind " + std::to_string((int)k) + " format " + fmt(f);
+        if (r != VK_SUCCESS || ip.maxArrayLayers < s.layers || !(ip.sampleCounts & s.samples)) {
+            miss(what + ": not supported (" + std::to_string((int)r) + ")");
+            return VK_NULL_HANDLE;
+        }
+        if (!create_image(ci, m.image, m.alloc)) {
+            m.image = VK_NULL_HANDLE;
+            miss(what + ": not made");
+            return VK_NULL_HANDLE;
+        }
+        m.format = f, m.layers = s.layers;
+        return m.image;
+    };
+    int views_made = 0;
+    const auto view_of = [&](VkImage image, VkImageViewType vt, VkFormat f, uint32_t layers, const std::string& what) -> VkImageView {
+        if (!image) return VK_NULL_HANDLE;
+        if ((vt == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY) && !dev.features.imageCubeArray) {
+            miss(what + ": the device has no cube array views (imageCubeArray)");
+            return VK_NULL_HANDLE;
+        }
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = image;
+        vi.viewType = vt;
+        vi.format = f;
+        vi.subresourceRange = {is_depth_format(f) ? (VkImageAspectFlags)VK_IMAGE_ASPECT_DEPTH_BIT : (VkImageAspectFlags)VK_IMAGE_ASPECT_COLOR_BIT,
+                               0, 1, 0, layers};
+        VkImageView view = VK_NULL_HANDLE;
+        if (vkCreateImageView(dev.device, &vi, nullptr, &view) != VK_SUCCESS) {
+            miss(what + ": view not made");
+            return VK_NULL_HANDLE;
+        }
+        views_made++;
+        return view;
+    };
+    for (uint32_t vt = 0; vt < null_dummies::kViewTypes; vt++)
+        for (uint32_t c = 0; c < null_dummies::kSampledClasses; c++)
+            for (uint32_t ms = 0; ms < 2; ms++) {
+                const auto cls = (null_dummies::SampledClass)c;
+                if (!null_dummies::sampled_exists((VkImageViewType)vt, cls, ms != 0)) continue;
+                const VkFormat f = null_dummies::sampled_format(cls);
+                const null_dummies::ImageKind k = null_dummies::sampled_image((VkImageViewType)vt, ms != 0);
+                out->sampled[vt][c][ms] = view_of(image_of(k, f, false), (VkImageViewType)vt, f, null_dummies::view_layers((VkImageViewType)vt, k),
+                                                  "sampled view type " + std::to_string(vt) + " class " + std::to_string(c) +
+                                                      (ms ? " multisample" : ""));
+            }
+    for (uint32_t vt = 0; vt < null_dummies::kViewTypes; vt++) {
+        if (!null_dummies::storage_exists((VkImageViewType)vt)) continue;
+        for (uint32_t i = 0; i < null_dummies::kStorageFormats; i++) {
+            const VkFormat f = null_dummies::kStorageFormatList[i];
+            uint32_t same = i;   // (an untyped integer one is the declared RGBA32 UINT's: one view of both)
+            for (uint32_t e = 0; e < i; e++)
+                if (null_dummies::kStorageFormatList[e] == f) same = e;
+            if (same != i) {
+                out->storage[vt][i] = out->storage[vt][same];
+                continue;
+            }
+            const null_dummies::ImageKind k = null_dummies::storage_image((VkImageViewType)vt);
+            out->storage[vt][i] = view_of(image_of(k, f, true), (VkImageViewType)vt, f, null_dummies::view_layers((VkImageViewType)vt, k),
+                                          "storage view type " + std::to_string(vt) + " format " + fmt(f));
+        }
+    }
+    // (their zeros: one submit of its own, waited for, before any recording binds them)
+    bool cleared = images.empty();
+    if (!images.empty()) {
+        VkCommandPool pool = VK_NULL_HANDLE;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VkFence fence = VK_NULL_HANDLE;
+        VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        pi.queueFamilyIndex = dev.queue_family;
+        VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        ai.commandBufferCount = 1;
+        VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        const bool begun = vkCreateCommandPool(dev.device, &pi, nullptr, &pool) == VK_SUCCESS &&
+                           (ai.commandPool = pool, vkAllocateCommandBuffers(dev.device, &ai, &cmd) == VK_SUCCESS) &&
+                           vkCreateFence(dev.device, &fi, nullptr, &fence) == VK_SUCCESS && vkBeginCommandBuffer(cmd, &bi) == VK_SUCCESS;
+        if (begun) {
+            std::vector<VkImageMemoryBarrier2> bars;
+            for (const auto& [key, m] : images) {
+                if (!m.image) continue;
+                VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                b.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+                b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                b.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.image = m.image;
+                b.subresourceRange = {is_depth_format(m.format) ? (VkImageAspectFlags)VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                : (VkImageAspectFlags)VK_IMAGE_ASPECT_COLOR_BIT,
+                                      0, 1, 0, m.layers};
+                bars.push_back(b);
+            }
+            VkDependencyInfo d{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            d.imageMemoryBarrierCount = (uint32_t)bars.size();
+            d.pImageMemoryBarriers = bars.data();
+            vkCmdPipelineBarrier2(cmd, &d);
+            for (const VkImageMemoryBarrier2& b : bars) {
+                if (b.subresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) {
+                    const VkClearDepthStencilValue z{0.0f, 0};
+                    vkCmdClearDepthStencilImage(cmd, b.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &b.subresourceRange);
+                } else {
+                    const VkClearColorValue z{};
+                    vkCmdClearColorImage(cmd, b.image, VK_IMAGE_LAYOUT_GENERAL, &z, 1, &b.subresourceRange);
+                }
+            }
+            VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};   // (the clears' writes, before any shader reads them)
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+            VkDependencyInfo md{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            md.memoryBarrierCount = 1;
+            md.pMemoryBarriers = &mb;
+            vkCmdPipelineBarrier2(cmd, &md);
+            if (vkEndCommandBuffer(cmd) == VK_SUCCESS) {
+                VkCommandBufferSubmitInfo cb{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+                cb.commandBuffer = cmd;
+                VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+                si.commandBufferInfoCount = 1;
+                si.pCommandBufferInfos = &cb;
+                VkResult submitted;
+                {
+                    std::lock_guard qk(dev.present_mu);   // (one queue: submits and presents take turns)
+                    queue_flush_locked();
+                    submitted = vkQueueSubmit2(dev.queue, 1, &si, fence);
+                }
+                cleared = submitted == VK_SUCCESS && vkWaitForFences(dev.device, 1, &fence, VK_TRUE, 5000000000ull) == VK_SUCCESS;
+#if defined(__APPLE__)
+                // (a clear not done in 5 s is waited for, without a limit, before its fence and pool are destroyed)
+                if (submitted == VK_SUCCESS && !cleared) vkWaitForFences(dev.device, 1, &fence, VK_TRUE, UINT64_MAX);
+#endif
+            }
+        }
+        if (fence) vkDestroyFence(dev.device, fence, nullptr);
+        if (pool) vkDestroyCommandPool(dev.device, pool, nullptr);   // (its command buffer with it, once the wait is over)
+        if (!cleared) miss("the clear submit of the stand-in images (they may read garbage)");
+    }
+    // (samplers: the null ones for stand-in elements, nearest, clamp to edge, LOD 0, never a border colour, the compare one NEVER;
+    // the default ones for a real view whose sampler could not be made, VUID-VkWriteDescriptorSet-descriptorType-00325)
+    const auto sampler = [&](bool null, bool compare, const char* what) -> VkSampler {
+        VkSamplerCreateInfo ci{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+        ci.magFilter = ci.minFilter = null ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
+        ci.mipmapMode = null ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
+        ci.addressModeU = ci.addressModeV = ci.addressModeW = null ? VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE : VK_SAMPLER_ADDRESS_MODE_REPEAT;
+        ci.minLod = 0.0f;
+        ci.maxLod = null ? 0.0f : VK_LOD_CLAMP_NONE;
+        ci.compareEnable = compare ? VK_TRUE : VK_FALSE;
+        ci.compareOp = compare ? (null ? VK_COMPARE_OP_NEVER : VK_COMPARE_OP_LESS_OR_EQUAL) : VK_COMPARE_OP_ALWAYS;
+        ci.borderColor = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+        VkSampler s = VK_NULL_HANDLE;
+        if (vkCreateSampler(dev.device, &ci, nullptr, &s) != VK_SUCCESS) {
+            miss(what);
+            return VK_NULL_HANDLE;
+        }
+        return s;
+    };
+    out->null_sampler = sampler(true, false, "the null sampler");
+    out->null_compare_sampler = sampler(true, true, "the null compare sampler (NEVER)");
+    out->default_sampler = sampler(false, false, "the default sampler");
+    out->default_compare_sampler = sampler(false, true, "the default compare sampler");
+    size_t made_images = 0;
+    for (const auto& [key, m] : images) made_images += m.image != VK_NULL_HANDLE;
+    const int samplers_made = (out->null_sampler != VK_NULL_HANDLE) + (out->null_compare_sampler != VK_NULL_HANDLE) +
+                              (out->default_sampler != VK_NULL_HANDLE) + (out->default_compare_sampler != VK_NULL_HANDLE);
+    logf("vk: null descriptors: stand-ins made (no nullDescriptor on this device): %zu images, %d image views, %d texel zero views, "
+         "%d samplers%s",
+         made_images, views_made, texel_views_made, samplers_made, missing.empty() ? "" : "; SOME MISSING (below)");
+    if (!missing.empty())
+        logf_at(log_error, "vk: null descriptors: stand-ins NOT made, those descriptors stay VK_NULL_HANDLE (invalid on this "
+                           "device): %s",
+                missing.c_str());
+    return true;
 }
 
 // ---- (longshot) VRAM compacted (on by default since the hold lets go of the dead render targets first and of long-unused
@@ -8153,6 +8677,9 @@ void texture_frame(uint64_t completed) {
             logf("vk: a submit was refused for want of memory: the idle staging arenas freed, and %llu MB of the reaper's queue",
                  (unsigned long long)(freed >> 20));
     }
+#if defined(__APPLE__)
+    unified_memory_watch();   // (longshot, macOS: the unified memory allowance asked again as the GPU's memory moves: vk_vma.cpp)
+#endif
     {   // (staging arenas the GPU is done with, beyond 256 MB of them, and any over 64 MB: freed. A scene change stages
         // hundreds of MB to over a GB (the course maps, the terrain's ASTC arrays), and that host memory was kept)
         // (longshot: 128 where the driver allows 6.5 GB or less, device_policy.h staging_keep. On one with resizable BAR the arenas are VRAM: VMA puts a host-visible buffer the GPU
@@ -8163,6 +8690,12 @@ void texture_frame(uint64_t completed) {
             uint64_t used = 0, allowed = 0;   // (the rule, asked with the allowance now, at the first frame)
             return policy_rule::staging_keep(vram_usage(&used, &allowed) ? allowed : 0);
         }();
+#if defined(__APPLE__)
+        // (longshot, macOS: unified memory short (unified_budget.h): no idle arena kept, the next upload that stages makes one)
+        const uint64_t keep_now = unified_memory_short() ? 0 : keep;
+#else
+        const uint64_t keep_now = keep;
+#endif
         uint64_t kept = 0;
         const int arena_mode = tex_btree_fast_cur_mode();
         const auto arena_now = (arena_mode != 0 && !arenas.empty()) ? std::chrono::steady_clock::now()
@@ -8185,7 +8718,7 @@ void texture_frame(uint64_t completed) {
             // less the arenas are VRAM behind the BAR, and the 192 MB more would come off what the load's textures need)
             static const int64_t burst_s = getenv("RX_VK_STAGING_BURST_S") ? atoll(getenv("RX_VK_STAGING_BURST_S")) : 2;
             const bool recent = burst_s && !pool_pressure && now_t - it->used_at < std::chrono::seconds(burst_s);
-            const uint64_t allowed = recent ? std::max<uint64_t>(keep, 256ull << 20) : keep;
+            const uint64_t allowed = recent ? std::max<uint64_t>(keep_now, 256ull << 20) : keep_now;
             if (idle && (it->size > kArena || kept + it->size > allowed || (stale && kept + it->size > kArena * 2) || linux_entered_pressure)) {
                 destroy_buffer(it->buffer, it->allocation);
                 it = arenas.erase(it);

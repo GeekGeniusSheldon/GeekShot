@@ -201,7 +201,7 @@ block = "bool upload_all_zero(Texture&"
 # (image_view_retry: the texture views' making and caching, and the unswizzle's view)
 [view_retry_texture]
 source = "gpu/vk/vk_texture.cpp"
-parts = [{block = "VkFormat widened("}, {block = "VkFormat storage_view_format("}, {block = "VkFormat view_format_of("},
+parts = [{block = "VkFormat widened("}, {block = "static bool four_byte_texel("}, {block = "VkFormat storage_view_format("}, {block = "VkFormat view_format_of("},
          {block = "VkComponentSwizzle component("}, {block = "VkImageView make_view("},
          {block = "template<class Make>\nVkImageView cached_image_view("}, {block = "VkImageView astc_target_view("},
          {block = "VkImageView astc_level_view("}, {block = "unsigned view_level("}, {block = "unsigned image_level("},
@@ -282,7 +282,7 @@ between = ["        const int arena_mode = tex_btree_fast_cur_mode();", "       
 
 [[burst_give_back.mutant]]
 name = "the arenas staged into a moment ago not kept (one made every second frame)"
-replace = [["recent ? std::max<uint64_t>(keep, 256ull << 20) : keep", "keep"]]
+replace = [["recent ? std::max<uint64_t>(keep_now, 256ull << 20) : keep_now", "keep_now"]]
 
 [[burst_give_back.mutant]]
 name = "no two kept warm against the idle cut"
@@ -415,7 +415,28 @@ block = "struct DeadImport {"
 
 [tbo_memory_fns]
 source = "gpu/vk/vk_memory.cpp"
-parts = [{block = "void destroy_import_buffer("}, {block = "BufferRef gpu_buffer("}]
+parts = [{block = "void destroy_import_buffer("}, {block = "template<class T> void destroy_import("}, {block = "BufferRef gpu_buffer("}]
+
+# (TexelDesc: SegMem's consumer types, and the texel views' helpers, zero views and piece views; kApple is the fixture's, the cases set it)
+[tbo_span_piece]
+source = "gpu/vk/vk_internal.h"
+block = "struct SpanPiece {"
+
+[tbo_span_ref]
+source = "gpu/vk/vk_internal.h"
+block = "struct SpanRef {"
+
+[tbo_span_layout]
+source = "gpu/vk/vk_internal.h"
+block = "struct SpanLayout {"
+
+[tbo_texel]
+source = "gpu/vk/vk_texture.cpp"
+parts = [{block = "bool texel_buffer_extent("},
+         {between = ["namespace {\n// (TexelDesc's stand-ins", "bool null_dummies_on() {"]},
+         {block = "bool null_dummies_on() {"}, {block = "VkBufferView texel_zero_view("},
+         {block = "uint32_t texel_view_pieces("}, {block = "bool texel_piece_views("}]
+replace = [["namespace {\n// (TexelDesc's stand-ins and piece views: Metal's drivers alone, dev.policy.null_emulation)\nbool stand_ins_on() { return dev.policy.null_emulation; }\n", "namespace {\nbool stand_ins_on() { return kApple; }\n"]]
 
 [tbo_reapers]
 source = "gpu/vk/vk_memory.cpp"
@@ -453,7 +474,8 @@ parts = [{block = "bool resolve("}, {block = "void clear_tex("}]
 
 [xfer_copy_layout]
 source = "gpu/vk/vk_xfer.cpp"
-parts = [{block = "VkImageSubresourceLayers layers("}, {block = "VkOffset3D offset("}, {block = "VkExtent3D extent("}, {block = "bool buffer_side("}]
+parts = [{block = "VkImageSubresourceLayers layers("}, {block = "VkOffset3D offset("}, {block = "VkExtent3D extent("}, {block = "bool buffer_extent("},
+         {block = "bool buffer_side("}]
 
 # (test_widen_alpha)
 [tex_widen]

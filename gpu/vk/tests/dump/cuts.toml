@@ -44,9 +44,9 @@ parts = [
 
 [png_announce]
 source = "gpu/vk/vk_replay.cpp"
-between = ["std::thread([px, path, at_present] {\n", "            }).detach();"]
+between = ["thread_stack::thread([px, path, at_present] {\n", "            }).detach();"]
 replace = [
-  ["std::thread([px, path, at_present] {\n", ""],
+  ["thread_stack::thread([px, path, at_present] {\n", ""],
 ]
 
 [[png_announce.mutant]]

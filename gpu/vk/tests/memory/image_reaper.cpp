@@ -1,6 +1,7 @@
 // Images the renderer lets go of are destroyed on a thread of their own (vk_vma.cpp destroy_image_later, RX_VK_REAPER), never
 // while the textures' compaction has a pass open: the compaction's and the reaper's code run on threads against stub VMA
 // and Vulkan (overlap, hand-over time, the cap, reap_now by ledger, off), a process each way; and the renderer's wiring.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "std_all.h"
 #include <condition_variable>
 

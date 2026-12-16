@@ -65,7 +65,9 @@ namespace mkwvk {
 
 struct Dev {
     uintptr_t device = 1;
+    struct { bool set_for_lengths = false; } policy;   // (device_policy.h: no array lengths here)
 } dev;
+inline uint32_t program_cache_format() { return 6; }   // (vk_progcache.cpp: MoltenVK's format, so every field is written and read)
 
 struct UseCounters {
     int64_t loads = 0, load_ns = 0;
@@ -96,6 +98,7 @@ void vkDestroyShaderModule(uintptr_t, VkShaderModule m, const void*) {
 namespace program_hooks { struct Curve; }
 #include "cut/pc_stage.inc"
 ;
+struct SegSig { uint64_t hash = 0; };   // (Program::seg: no segmented variant here)
 #include "cut/pc_program.inc"
 ;
 #include "cut/pc_disk_record.inc"

@@ -14,7 +14,7 @@
 // What make_profile and storage_binding_align read of the renderer (vk_internal.h's dev): a GPU with 32 lanes, no float add of
 // its own, NVIDIA's gather, 16-byte storage buffer offsets, f16 shaders; the nonuniform indexing features set per device below
 constexpr uint32_t VK_SHADER_STAGE_ALL = 0x7fffffff;
-constexpr uint32_t VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_MESA_RADV = 3;
+constexpr uint32_t VK_DRIVER_ID_AMD_PROPRIETARY = 1, VK_DRIVER_ID_MESA_RADV = 3, VK_DRIVER_ID_MOLTENVK = 14;
 #define VK_MAKE_VERSION(major, minor, patch) ((((uint32_t)(major)) << 22U) | (((uint32_t)(minor)) << 12U) | ((uint32_t)(patch)))
 using VkBool32 = uint32_t;
 using VkShaderStageFlags = uint32_t;
@@ -50,6 +50,7 @@ struct {
 
 #include "cut/nonuniform_binding_align.inc"
 using Shader::Stage;
+static bool texel_codecs_on() { return false; }   // (vk_shader.cpp: no carrier codecs in this check)
 #include "cut/nonuniform_profile.inc"
 const Shader::Profile* current_profile = nullptr;
 const Shader::Profile& profile() { return *current_profile; }

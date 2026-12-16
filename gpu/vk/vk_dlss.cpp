@@ -19,6 +19,7 @@
 // NGX's core is the driver's (Windows: _nvngx.dll, which NVIDIA's loader finds in the driver's own folder; Linux:
 // libnvidia-ngx.so). It is never put beside the game: a copy there would be loaded in place of the driver's.
 #include "vk_dlss.h"
+#include "thread_stack.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1021,7 +1022,7 @@ struct NrFiles {
 /// the game runs counts at the next start. (Never destroyed: at the process's end its thread may be gone, and a future's
 /// last owner would wait for it)
 std::shared_future<NrFiles>& nr_files_future() {
-    static auto* files = new std::shared_future<NrFiles>(std::async(std::launch::async, [] {
+    static auto* files = new std::shared_future<NrFiles>(thread_stack::async([] {
         NrFiles f;
         f.nvidia = nr_runtime();
         f.fp16 = nr_fp16_runtime(&f.fp16_held);

@@ -22,6 +22,11 @@ Id SubgroupScope(EmitContext& ctx) {
     return ctx.Const(static_cast<u32>(spv::Scope::Subgroup));
 }
 
+/// A stage the host runs without subgroups (Profile::supported_subgroup_stages; MoltenVK's vertex stages: Metal has SIMD-group
+/// functions and lane ids in kernel and fragment functions only) runs each invocation as lane 0 of a 32-lane warp whose other
+/// lanes are not active, a warp the guest has too (reports/2026-11-14-subgroup-vertex.md): the lane id 0, a vote or ballot of
+/// its own predicate, the lane masks of lane 0, a shuffle's bounds from lane 0, and its own value where a shuffle reads itself,
+/// is out of bounds, or reads a lane that is not active (undefined on the guest: PTX's shfl)
 bool StageSupportsSubgroups(EmitContext& ctx) {
     return ctx.profile.SupportsSubgroupStage(ctx.stage);
 }
@@ -446,7 +451,7 @@ Id EmitSubgroupLeMask(EmitContext& ctx) {
 
 Id EmitSubgroupGtMask(EmitContext& ctx) {
     if (!StageSupportsSubgroups(ctx)) {
-        return ctx.u32_zero_value;
+        return ctx.Const(0xfffffffeu);   // (lane 0's: lanes 1-31, active or not, as SR_GTMASK and SubgroupGtMask have them)
     }
     if (ctx.warp_shared) {
         return SharedOr(ctx, ctx.OpNot(ctx.U32[1], SharedLeMask(ctx)), [&] { return LoadMask(ctx, ctx.subgroup_mask_gt); });
@@ -456,7 +461,7 @@ Id EmitSubgroupGtMask(EmitContext& ctx) {
 
 Id EmitSubgroupGeMask(EmitContext& ctx) {
     if (!StageSupportsSubgroups(ctx)) {
-        return ctx.Const(1u);
+        return ctx.Const(0xffffffffu);   // (lane 0's: every lane, active or not)
     }
     if (ctx.warp_shared) {
         return SharedOr(ctx, ctx.OpNot(ctx.U32[1], SharedLtMask(ctx)), [&] { return LoadMask(ctx, ctx.subgroup_mask_ge); });
@@ -506,10 +511,7 @@ Id EmitShuffleIndex(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id cla
 
 Id EmitShuffleUp(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
                  Id segmentation_mask) {
-    if (!StageSupportsSubgroups(ctx)) {
-        SetInBoundsFlag(inst, ctx.false_value);
-        return value;
-    }
+    // (longshot, SubgroupVertex) without subgroups: lane 0's bounds, its own value (StageSupportsSubgroups)
     const Id delta{GuestLane(ctx, index)};
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
@@ -517,6 +519,9 @@ Id EmitShuffleUp(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
     const Id in_range{ctx.OpSGreaterThanEqual(ctx.U1, src_thread_id, max_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
+    if (!StageSupportsSubgroups(ctx)) {
+        return value;
+    }
     const auto subgroup = [&] {
         return ShuffleRelative(ctx, value, delta, src_thread_id, spv::Op::OpGroupNonUniformShuffleUp);
     };
@@ -531,10 +536,7 @@ Id EmitShuffleUp(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
 
 Id EmitShuffleDown(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
                    Id segmentation_mask) {
-    if (!StageSupportsSubgroups(ctx)) {
-        SetInBoundsFlag(inst, ctx.false_value);
-        return value;
-    }
+    // (longshot, SubgroupVertex) without subgroups: lane 0's bounds, its own value (StageSupportsSubgroups)
     const Id delta{GuestLane(ctx, index)};
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
@@ -542,6 +544,9 @@ Id EmitShuffleDown(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clam
     const Id in_range{ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
+    if (!StageSupportsSubgroups(ctx)) {
+        return value;
+    }
     const auto subgroup = [&] {
         return ShuffleRelative(ctx, value, delta, src_thread_id, spv::Op::OpGroupNonUniformShuffleDown);
     };
@@ -556,10 +561,7 @@ Id EmitShuffleDown(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clam
 
 Id EmitShuffleButterfly(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
                         Id segmentation_mask) {
-    if (!StageSupportsSubgroups(ctx)) {
-        SetInBoundsFlag(inst, ctx.false_value);
-        return value;
-    }
+    // (longshot, SubgroupVertex) without subgroups: lane 0's bounds, its own value (StageSupportsSubgroups)
     const Id mask{GuestLane(ctx, index)};
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
@@ -567,6 +569,9 @@ Id EmitShuffleButterfly(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id
     const Id in_range{ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
+    if (!StageSupportsSubgroups(ctx)) {
+        return value;
+    }
     // (longshot) through the broadcasts where shuffles are broken (UseShuffleFallback: AMD's fragment stages, Lichii #273),
     // as the absolute and relative shuffles are; #273 left SHFL.BFLY native, and some of Kokiri Forest's plants use it
     const auto subgroup = [&] {

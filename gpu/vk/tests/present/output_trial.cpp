@@ -1,6 +1,7 @@
 // The output preview's trial (vk_replay.cpp, cut) with synthetic image and display receipts: a FIFO present acknowledged only
 // for its own generation, swapchain and path; the backing adopted by the guest's textures; expired trials' presents dropped and
 // their backing released by the watchdog without a present; and the probe's texture metadata made without throwing.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "std_all.h"
 #include "check.h"
 #include "source_text.h"

@@ -69,8 +69,9 @@ ls_test(texture_pack SOURCES texture_pack.cpp FLAGS -O1 WARN)
 ls_test(texture_pack_lifetime SOURCES texture_pack_lifetime.cpp CUTS tp_lifetime tp_swap INCLUDES "${REPO}/gpu/vk" FLAGS -O1 -Wno-unused-function WARN)
 ls_test(texture_staging_publication SOURCES texture_staging_publication.cpp CUTS tsp_staging tsp_flush tsp_astc_gather tsp_cpu_slice
         NO_DOCTEST NEEDS vulkan_headers FLAGS -O1 -Wno-missing-field-initializers)
-ls_test(texel_buffer_ownership SOURCES texel_buffer_ownership.cpp CUTS tbo_dead_import tbo_state tbo_texture_fns tbo_memory_fns tbo_view tbo_reapers NO_DOCTEST
-        NEEDS vulkan_headers FLAGS -O1 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-missing-field-initializers WARN)
+ls_test(texel_buffer_ownership SOURCES texel_buffer_ownership.cpp CUTS tbo_dead_import tbo_span_piece tbo_span_ref tbo_span_layout tbo_state tbo_texture_fns tbo_memory_fns tbo_texel tbo_view tbo_reapers NO_DOCTEST
+        NEEDS vulkan_headers LIBS ls_recompiler_ir INCLUDES "${REPO}/gpu/vk" $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix>
+        FLAGS -O1 "SHELL:-include \"${REPO}/gpu/vk/compat/longshot_env.h\"" -Wno-missing-field-initializers WARN)   # (texel_codec.h: the recompiler's headers)
 ls_test(texture_size_ok SOURCES texture_size_ok.cpp CUTS tex_size_ok WARN)
 # (batch 27-28)
 ls_test(vram_compact SOURCES vram_compact.cpp WARN)

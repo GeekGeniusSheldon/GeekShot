@@ -1,6 +1,7 @@
 // Frame generation holds on 2D menus and loads (no 3D scene this frame) for every maker and mode, and stays on for every
 // 3D route (the game's own, FSR 3.1, temporal, TAAU, DLSS): vk_temporal.cpp's scene notes, vk_draw.cpp's stand-ins and
 // vk_framegen.cpp's framegen_record run together; and dispatch's stamping order.
+#include "gpu/vk/thread_stack.h"   // (a cut of the renderer uses it)
 #include "check.h"
 #include "std_all.h"
 #include <climits>

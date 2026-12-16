@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+#include "thread_stack.h"   // (the pool's threads: they create pipelines)
+
 namespace warm_bounded {
 
 /// work(i) for every i < n, on up to `threads` threads (at least one), each call finished before its thread takes another
@@ -31,13 +33,13 @@ size_t run(size_t n, unsigned threads, Work&& work, Stop&& stop, Tick&& tick) {
     };
     const unsigned count = n ? (unsigned)std::min<size_t>(threads ? threads : 1, n) : 0;
     busy = count;
-    std::vector<std::thread> pool;
+    std::vector<thread_stack::thread> pool;
     for (unsigned t = 0; t < count; t++) pool.emplace_back(worker);
     while (busy.load()) {
         tick(done.load());
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
-    for (std::thread& t : pool) t.join();
+    for (thread_stack::thread& t : pool) t.join();
     tick(done.load());
     return done.load();
 }
