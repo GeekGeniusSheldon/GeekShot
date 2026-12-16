@@ -462,14 +462,14 @@ impl Source for Game {
 
 /// The gameplay camera's yaw (degrees, 0 toward +z, 90 toward +x), `None` when it cannot be read (`state_camera`).
 fn camera_yaw() -> Option<f64> {
-    let manager = mem::read_ptr(mem::read_ptr(layout::CAMERAS_SLOT, 0)?, 0)?;
+    let manager = mem::read_ptr(mem::read_ptr(layout::cameras_slot(), 0)?, 0)?;
     if layout::CAMERAS_COUNT.read(manager).unwrap_or(0) == 0 {
         return None;
     }
     let cameras = layout::CAMERAS_LIST.read_ptr(manager)?;
     let camera = mem::read_ptr(cameras, 0)?;
     let view = layout::CAMERA_VIEW.read_ptr(camera)?;
-    if mem::read::<u64>(view, 0)? != layout::VIEW_VTABLE {
+    if !crate::layout::is_class(mem::read::<u64>(view, 0)?, layout::view_vtable()) {
         return None;
     }
     let eye = mem::read_pod::<[f64; 3]>(view, layout::VIEW_EYE).or_else(|| read_f64s(view, layout::VIEW_EYE))?;

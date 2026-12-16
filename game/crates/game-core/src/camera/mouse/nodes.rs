@@ -497,10 +497,12 @@ impl MouseLook {
             return;
         }
         let vtable = crate::mem::read::<u64>(node, 0).unwrap_or(0);
-        let which = match vtable {
-            layout::LOCK_ON_VTABLE => "LockOn",
-            layout::TARGET_VTABLE => "Target",
-            _ => "unknown",
+        let which = if crate::layout::is_class(vtable, layout::lock_on_vtable()) {
+            "LockOn"
+        } else if crate::layout::is_class(vtable, layout::target_vtable()) {
+            "Target"
+        } else {
+            "unknown"
         };
         h.log(&format!("mouse native: the lock-on node at {node:#x} ({which}, vtable {vtable:#x}) is in mode {mode}"));
     }

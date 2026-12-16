@@ -61,13 +61,21 @@ pub fn title_screen_vtable() -> u64 {
 #[cfg(any(test, feature = "fake"))]
 #[derive(Debug, Clone, Copy)]
 pub struct FakeClasses {
+    /// The pause menu's body page (`PlusMenu_00`).
     pub pause_body: u64,
+    /// The pause menu's overlay (`MenuOverlay_00`).
     pub pause_overlay: u64,
+    /// The save/load system overlay.
     pub system_overlay: u64,
+    /// The Key Items page.
     pub key_items: u64,
+    /// The Threads of Time page.
     pub threads: u64,
+    /// The R button's item choice carousel.
     pub item_choice: u64,
+    /// The title and file select screen.
     pub title_screen: u64,
+    /// The HUD's screen (also the pause menu's map).
     pub hud_screen: u64,
 }
 

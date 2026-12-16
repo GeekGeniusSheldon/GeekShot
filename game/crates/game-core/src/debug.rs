@@ -777,14 +777,14 @@ pub fn player_controller(components: u64) -> Option<u64> {
     for off in layout::CONTROLLER_CHAIN {
         p = mem::read_ptr(p, off)?;
     }
-    (mem::read::<u64>(p, 0) == Some(layout::CONTROLLER_VTABLE)).then_some(p)
+    crate::layout::is_class(mem::read::<u64>(p, 0).unwrap_or(0), layout::cct_vtable()).then_some(p)
 }
 
 /// Whether the controller's position change is this build's named move (its vtable's slot holds it).
 fn controller_moves() -> bool {
     Location::actors_cctChangePosition
         .func()
-        .is_some_and(|f| mem::read::<u64>(layout::CONTROLLER_VTABLE, layout::CONTROLLER_MOVE_SLOT) == Some(f.0))
+        .is_some_and(|f| mem::read::<u64>(layout::cct_vtable(), layout::CONTROLLER_MOVE_SLOT) == Some(f.0))
 }
 
 /// Link's facing (`actor` his): `atan2` of his facing's x and z in radians, 0 toward +z, as the flight takes it; `None`
@@ -933,7 +933,7 @@ pub fn cct_speed(g: &mut GuestCtx<'_>, controller: u64, unit: SpeedUnit) {
 /// Camera zero's view (`game_gameplay_view`), whatever its type; `None` when the cameras are not there.
 #[must_use]
 pub fn gameplay_view() -> Option<u64> {
-    let holder = mem::read_ptr(layout::CAMERA_HOLDER, 0)?;
+    let holder = mem::read_ptr(layout::camera_holder(), 0)?;
     let manager = mem::read_ptr(holder, 0)?;
     if layout::CAMERA_COUNT.read(manager).unwrap_or(0) == 0 {
         return None;
@@ -946,7 +946,7 @@ pub fn gameplay_view() -> Option<u64> {
 /// Whether the view at `view` is of the gameplay view's type.
 #[must_use]
 pub fn is_gameplay_view(view: u64) -> bool {
-    view != 0 && mem::read::<u64>(view, 0) == Some(layout::VIEW_VTABLE)
+    crate::layout::is_class(mem::read::<u64>(view, 0).unwrap_or(0), layout::view_vtable())
 }
 
 /// The nearest float no further from 0 than the double (the float nearest to pi is above it, and the relay refuses
@@ -1440,6 +1440,9 @@ mod tests {
         assert_eq!(fake::read(MEM + 0x80, 4), [0; 4], "no controller held: nothing written");
     }
 
+    /// The controller's class this test's build names (the chain's end is compared to it, never read at).
+    const CCT_VTABLE: u64 = 0x9000_f000;
+
     #[test]
     fn links_controller_is_the_end_of_his_chain() {
         fake::reset();
@@ -1450,8 +1453,10 @@ mod tests {
             fake::write_u64(p + off, next);
             p = next;
         }
+        // (the controller's class is a named location now: this test's build names this one)
+        crate::locations::fake::set(Location::actors_cctVtable, CCT_VTABLE);
         assert_eq!(player_controller(MEM), None, "not a controller");
-        fake::write_u64(p, layout::CONTROLLER_VTABLE);
+        fake::write_u64(p, CCT_VTABLE);
         assert_eq!(player_controller(MEM), Some(p));
     }
 

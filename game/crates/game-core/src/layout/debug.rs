@@ -28,8 +28,11 @@ pub const ACTOR_FACING_Z: Field<f32> = Field::new(840);
 
 /// The pointers followed from his components to his controller, in order.
 pub const CONTROLLER_CHAIN: [u64; 4] = [80, 32, 16, 8];
-/// The controller's vtable: what the chain ends at is his controller only when its first word is this.
-pub const CONTROLLER_VTABLE: u64 = 0x84c5_4f10;
+/// The controller's vtable: what the chain ends at is his controller only when its first word is this (0: this build
+/// names none, and the chain ends at nothing we call a controller).
+pub fn cct_vtable() -> u64 {
+    crate::locations::Location::actors_cctVtable.addr()
+}
 /// The vtable's slot of the position change (the named location actors.cctChangePosition when it is this build's).
 pub const CONTROLLER_MOVE_SLOT: u64 = 0xe8;
 /// The room below the stack pointer the new position is put in (x1 points at it; the call's stack is there).
@@ -37,8 +40,10 @@ pub const PUT_GAP: u64 = 16;
 
 // ---- the gameplay camera ----
 
-/// The camera manager's holder.
-pub const CAMERA_HOLDER: u64 = 0x84ca_6bc0;
+/// The camera manager's holder (0: this build names none, so there is no manager to read).
+pub fn camera_holder() -> u64 {
+    crate::locations::Location::camera_managerHolder.addr()
+}
 /// The manager's camera count.
 pub const CAMERA_COUNT: Field<u32> = Field::new(32);
 /// The manager's camera list (camera zero first).
@@ -46,8 +51,11 @@ pub const CAMERA_LIST: Field<u64> = Field::new(40);
 /// A camera's view.
 pub const CAMERA_VIEW: Field<u64> = Field::new(120);
 /// The gameplay view's vtable: camera zero's view is the gameplay one only while it is this type (in a cutscene it
-/// can be another object, whose floats mean nothing). The same matrix routine serves other cameras too.
-pub const VIEW_VTABLE: u64 = 0x84c1_8a88;
+/// can be another object, whose floats mean nothing). The same matrix routine serves other cameras too. (0: this build
+/// names none, and no view is taken for the gameplay one.)
+pub fn view_vtable() -> u64 {
+    crate::locations::Location::camera_lookAtVtable.addr()
+}
 /// The view's matrix: world to view, row-major 3x4 floats, rows right, up and back, column 3 `-dot(row, eye)`.
 pub const VIEW_MATRIX: u64 = 8;
 /// The matrix's first row's x (the camera's right, x) ...

@@ -148,6 +148,8 @@ locations! {
     actors_cctChangeRotation = "actors.cctChangeRotation",
     /// The character controller's velocity set.
     actors_cctSetVelocity = "actors.cctSetVelocity",
+    /// Link's character controller's vtable (what his component chain ends at).
+    actors_cctVtable = "actors.cctVtable",
     /// A physics body's velocity set.
     actors_bodySetVelocity = "actors.bodySetVelocity",
     /// A physics body's transform set.
@@ -318,6 +320,14 @@ locations! {
     /// The guest word holding the object the player camera's inputs are in (what it eases to is made from): an input
     /// recording keeps them and a replay holds them to it.
     camera_viewInputs = "camera.viewInputs",
+    /// The slot of CameraMgr's pointer (the gameplay camera's manager).
+    camera_managerHolder = "camera.managerHolder",
+    /// `sead::LookAtCamera`'s vtable: only such a view is a gameplay view.
+    camera_lookAtVtable = "camera.lookAtVtable",
+    /// ExecutePlayerCameraLockOn's node vtable.
+    camera_lockOnVtable = "camera.lockOnVtable",
+    /// ExecutePlayerCameraTarget's node vtable.
+    camera_targetVtable = "camera.targetVtable",
 
     // ---- the game's thread wrapper and its core cache (host/hos_thread.c reads them, by their names) ----
     /// The entry of the game's thread wrapper: its argument's +0xb0 is the thread's core mask, +0xb8 the thread.

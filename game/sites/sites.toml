@@ -4639,6 +4639,26 @@ builds.b2881798 = { data = 0x84beab98 }
 name = "camera.viewInputs"        # (the slot of the object the player camera's inputs are in: an input recording's)
 builds.e0f3ccfa = { data = 0x84c9ede0 }
 builds.b2881798 = { data = 0x84c7ff70 }
+[[location]]
+name = "camera.managerHolder"     # (the slot of CameraMgr's pointer: game_core::camera::lens, debug, state_tap)
+builds.e0f3ccfa = { data = 0x84ca6bc0 }
+builds.b2881798 = { data = 0x84c87d18 }
+[[location]]
+name = "camera.lookAtVtable"      # (sead::LookAtCamera's vtable: camera zero's view is the gameplay one while it is this)
+builds.e0f3ccfa = { data = 0x84c18a88 }
+builds.b2881798 = { data = 0x84bf9c10 }
+[[location]]
+name = "camera.lockOnVtable"      # (ExecutePlayerCameraLockOn's node vtable, what the mouse turn's log names)
+builds.e0f3ccfa = { data = 0x849e0b78 }
+builds.b2881798 = { data = 0x849c1b80 }
+[[location]]
+name = "camera.targetVtable"      # (ExecutePlayerCameraTarget's node vtable, the same node family)
+builds.e0f3ccfa = { data = 0x849e1448 }
+builds.b2881798 = { data = 0x849c2450 }
+[[location]]
+name = "actors.cctVtable"         # (Link's character controller's vtable: the end of his component chain, OneShotPhysicsCct*)
+builds.e0f3ccfa = { data = 0x84c54f10 }
+builds.b2881798 = { data = 0x84c36098 }
 # the game's thread wrapper and its core cache (host/hos_thread.c reads them, by their names: the CPU pinning)
 [[location]]
 name = "thread.wrapperEntry"      # (the entry of the game's thread wrapper, whose argument's +0xb0 is the mask and +0xb8 the thread)
