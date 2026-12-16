@@ -5,7 +5,7 @@
 // (longshot/i18n: strings/<lang>.json, keyed by the English, `{name}` a part filled in); the loader's are as it says them.
 
 import { t } from "longshot/i18n";
-import type { ModsHostMod, ModsHostTab } from "longshot/mods-host";
+import type { ModsHostMod, ModsHostSetting, ModsHostTab } from "longshot/mods-host";
 
 /** A page of the tab. */
 export type Page =
@@ -320,6 +320,19 @@ export function partOf<T>(items: readonly T[], part: number):
   const at = Math.min(Math.max(Math.trunc(part) || 0, 0), starts.length - 1);
   const from = starts[at]!;
   return { rows: items.slice(from, starts[at + 1] ?? items.length), from, part: at, parts: starts.length };
+}
+
+/** A word of a row of the game's own (its id or action starting "$": Sound volume, Open debug page), which the game
+ *  gives in English, in the menu's language from the tab's strings; a mod's own row's as it comes (the game gives those
+ *  in the menu's language, from the mod's strings). */
+export function hostWord(id: string, text: string): string {
+  return id.startsWith("$") && text ? t(text) : text;
+}
+
+/** A setting of a mod's page with its words as the page shows them ({@link hostWord}). */
+export function hostWords(s: ModsHostSetting): ModsHostSetting {
+  return s.id.startsWith("$")
+    ? { ...s, label: hostWord(s.id, s.label), help: s.help === null ? null : hostWord(s.id, s.help) } : s;
 }
 
 /** What a focus key names of a setting (`@setting:<id>`, or its controller box's `<id>:pad`): the rest whole, for the

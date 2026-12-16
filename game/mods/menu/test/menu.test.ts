@@ -1610,6 +1610,43 @@ export default {
     assert.ok(!results().includes("@mods:setting:system/menu-test:hdr_paper_white"), `once: ${results()}`);
   },
 
+  "the Mods tab: a keybind row's two boxes are one column down the page, whatever each row's label": async (game: Game,
+    assert: Assert) => {
+    const long = "A label long enough to take more of the row than the short one does, and wrap";
+    game.addMod("../mods-tab");
+    game.modsTab.put({ mods: [{ id: "local/keys", name: "Keys", page: { settings: [
+      { kind: "keybind", key: "short", label: "Jump" },
+      { kind: "keybind", key: "long", label: long }] } }],
+    keybinds: [
+      { modId: "local/keys", action: "short", label: "Jump", key: "J", pad: null, clashes: [], setting: true },
+      { modId: "local/keys", action: "long", label: long, key: "Ctrl+Shift+F10", pad: "A", clashes: [], setting: true }] });
+    await started(game, menuDecls(game));
+    await showTabOf(game, "mods");
+    // (the tab's controls by their focus key: its tree is its own, in the menu's slot)
+    const inTab = (k: string) => {
+      const n = game.ui.nodes("slot").find((x: Node) => x.props?.focusKey === k);
+      assert.ok(n, `${k} in the Mods tab`);
+      return n!;
+    };
+    const tap = async (k: string) => {
+      game.ui.activate(inTab(k));
+      await drawn(game);
+    };
+    const column = (where: string, ks: string[]) => {
+      const [a, b, c, d] = ks.map((k) => game.ui.layout(inTab(k)));
+      for (const [x, y, what] of [[a, c, "key"], [b, d, "pad"]] as const)
+        assert.ok(Math.abs(x.x - y.x) < 0.5 && Math.abs(x.width - y.width) < 0.5,
+          `${where}: the ${what} boxes in one column: ${JSON.stringify([x, y])}`);
+      // (alike to a pixel: the row's width shared out is rounded to whole pixels)
+      assert.ok(Math.abs(a.width - b.width) <= 1, `${where}: the two boxes alike: ${JSON.stringify([a, b])}`);
+    };
+    await tap("local/keys");
+    column("its page", ["@setting:short", "@setting:short:pad", "@setting:long", "@setting:long:pad"]);
+    await tap("@back");
+    await tap("@keybinds");
+    column("Keybinds", ["@keybind:0", "@keybind:0:pad", "@keybind:1", "@keybind:1:pad"]);
+  },
+
   "Ray tracing settings shows with the Ray tracing row at Off too, and opens its page": async (game: Game,
     assert: Assert) => {
     const decls = [

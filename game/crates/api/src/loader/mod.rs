@@ -58,7 +58,7 @@ use crate::call::ModId;
 use crate::disk::{Disk, DiskError, EntryKind};
 use crate::manifest::{self, ManifestPermission, ModManifest, Reader, Version};
 use crate::mods::{Enabled, Mod, NativeMod};
-use crate::perms::Grants;
+use crate::perms::{GrantExtras, Grants};
 use crate::script::{ScriptHost, ScriptMod};
 use crate::services::Services;
 use crate::system::{self, SystemTable};
@@ -346,6 +346,9 @@ pub struct Row {
     /// Its `"granted"` list as the start read it (`profile.json`'s merged with the trust file's unsafe ones), given to the
     /// permissions service at the first acquire phase.
     listed_granted: Option<String>,
+    /// Its entry's `"unasked"` and `"takenBack"` lists as the start read them ([`crate::perms::GrantExtras`]), given
+    /// with `listed_granted`.
+    listed_extras: GrantExtras,
     /// What its entry in the trust file must say in its `"from"` to count ([`Loader::copy_from`]; `None`: no entry
     /// counts, a system mod or one of the emulators' layout without code).
     from: Option<String>,
@@ -414,6 +417,7 @@ impl Row {
             observe_only: false,
             waits_build: false,
             listed_granted: None,
+            listed_extras: GrantExtras::default(),
             from: None,
             bound_from: None,
             chosen: None,
@@ -457,10 +461,14 @@ struct Native {
     id: Option<ModId>,
 }
 
+/// An entry of the profile's list as [`ListSink`] is given it: `(id, on, granted, extras)` (`granted`: the entry's
+/// `"granted"` JSON array, the player's yes to its permissions in the Mods tab, `None` none; `extras`: its `"unasked"`
+/// and `"takenBack"`, #4048).
+pub type SinkEntry = (String, bool, Option<String>, GrantExtras);
+
 /// Who writes the profile's switches and order instead of the loader ([`Loader::set_list_sink`]): given each entry the
-/// profile had, `(id, on, granted)` in the new order (`granted`: the entry's `"granted"` JSON array, the player's yes to
-/// its permissions in the Mods tab, `None` none); `true` when it took them. The confined game cannot write the profile.
-pub type ListSink = Box<dyn Fn(&[(String, bool, Option<String>)]) -> bool + Send + Sync>;
+/// profile had ([`SinkEntry`]) in the new order; `true` when it took them. The confined game cannot write the profile.
+pub type ListSink = Box<dyn Fn(&[SinkEntry]) -> bool + Send + Sync>;
 
 /// The loader.
 pub struct Loader {
@@ -495,6 +503,8 @@ pub struct Loader {
     synced: Vec<(String, bool)>,
     /// The `"granted"` lists the player's answers gave in this run, written into each entry at every write.
     granted_now: Vec<(String, String)>,
+    /// The `"unasked"` and `"takenBack"` lists of the same mods as they are now, written with them.
+    extras_now: Vec<(String, GrantExtras)>,
     want_start: bool,
     switch_dirty: bool,
     /// The mods that give ReShade presets now (id, folder), as [`Loader::reshade_packs`] last read them.
@@ -1022,6 +1032,16 @@ fn replaced_copy(text: &[u8], job: &TrustJob) -> bool {
     replaced
 }
 
+/// A profile entry's `"unasked"` and `"takenBack"` set as `e` has them, an empty list's key taken out (#4048).
+pub(super) fn put_extras(m: &mut list::ListMod, e: &GrantExtras) {
+    for (key, value) in [("unasked", &e.unasked), ("takenBack", &e.taken_back)] {
+        match value {
+            Some(v) => m.set_raw(key, v.clone()),
+            None => m.extra.retain(|x| x.key != key),
+        }
+    }
+}
+
 /// The `"granted"` list a change makes of the mod's entry as the file holds it now (`text`): its names, less those the
 /// change took back from `before`, and those it added to `before` after them. A name it left as it was stays as the
 /// file has it: one another program took away meanwhile is not put back.
@@ -1196,6 +1216,7 @@ impl Loader {
             trust_seq: 0,
             synced: Vec::new(),
             granted_now: Vec::new(),
+            extras_now: Vec::new(),
             want_start: false,
             switch_dirty: false,
             reshade_from: Vec::new(),
@@ -1807,7 +1828,9 @@ impl Loader {
                 continue;
             }
             let shader = ManifestPermission::Plain(Permission::GfxShader);
-            let granted = services.perms.borrow().granted(&self.rows[i].id).has(&shader);
+            // (what it holds: the player's yes, or a quiet mod's given without asking)
+            let granted =
+                self.row_manifest(&self.rows[i]).is_some_and(|m| services.perms.borrow().granted_for(&m).has(&shader));
             changed |= std::mem::replace(&mut self.rows[i].shader_granted, granted) != granted;
         }
         changed
@@ -1978,7 +2001,7 @@ impl Loader {
                 settings.set_shown(&id, self.rows[i].enabled);
             }
             let system = self.rows[i].system;
-            services.perms.get_mut().listed(&id, self.rows[i].listed_granted.as_deref(), system);
+            self.list_grants(services, i, system);
             services.set_manifest(&ModId::new(id.as_str()), self.manifest(&id));
         }
         // (the content stage's declarations, made at game_init on its own services: the session's names)
@@ -2780,9 +2803,23 @@ impl Loader {
         self.tab_dirty = true;
     }
 
+    /// The rows' grants as the start read them given to the permissions service: `"granted"` with the trust file's,
+    /// then the entry's `"unasked"` and `"takenBack"`.
+    fn list_grants(&self, services: &mut Services, i: usize, system: bool) {
+        let (id, e) = (&self.rows[i].id, &self.rows[i].listed_extras);
+        let perms = services.perms.get_mut();
+        perms.listed(id, self.rows[i].listed_granted.as_deref(), system);
+        perms.listed_extras(id, e.unasked.as_deref(), e.taken_back.as_deref());
+    }
+
     /// A grant of the player's (the prompt's yes, a switch on the mod's page): its `"granted"` list kept for every
-    /// write from now on, and written now: the unsafe tier's in the trust file, the rest in `profile.json`.
-    fn grants_save(&mut self, id: &str, all: &str) {
+    /// write from now on, and written now: the unsafe tier's in the trust file, the rest in `profile.json`, with the
+    /// entry's `"unasked"` and `"takenBack"` (`extras`, [`crate::perms::Perms::extras_json`]).
+    fn grants_save(&mut self, id: &str, all: &str, extras: GrantExtras) {
+        match self.extras_now.iter_mut().find(|(g, _)| g == id) {
+            Some(g) => g.1 = extras,
+            None => self.extras_now.push((id.to_owned(), extras)),
+        }
         let unsafe_now = trust::granted(None, Some(all)).unwrap_or_else(|| "[]".into());
         // (the last change asked of the trust file while one is on its way, which the file has not reached yet; else the
         // file)
@@ -3078,7 +3115,15 @@ impl Loader {
             self.rows[i].set(State::Cannot, why);
             return false;
         }
-        let have = services.perms.borrow().granted(&r.id);
+        // (a mod of low-risk permissions with no way off the PC is never asked: given now, kept as given unasked; one
+        // the player took back is missing, and asked for)
+        if let Some(json) = services.perms.get_mut().grant_quiet(&m) {
+            let id = r.id.clone();
+            let extras = services.perms.borrow().extras_json(&id);
+            self.grants_save(&id, &json, extras);
+        }
+        // (one given unasked is missing once the mod is not quiet: its prompt lists it with the rest)
+        let have = services.perms.borrow().granted_for(&m);
         let mut missing = Vec::new();
         let mut listed = Vec::new();
         let mut grants = Grants::default();
@@ -3126,8 +3171,8 @@ impl Loader {
             let r = &self.rows[i];
             warn(&format!("mods: {} {}: not started: {}", r.id, m.version, r.why));
             if r.state == State::Waits {
-                let missing: Vec<ManifestPermission> =
-                    m.permissions.iter().filter(|p| !services.perms.borrow().granted(&r.id).has(p)).cloned().collect();
+                let have = services.perms.borrow().granted_for(&m);
+                let missing: Vec<ManifestPermission> = m.permissions.iter().filter(|p| !have.has(p)).cloned().collect();
                 services.perms.get_mut().prompt_start(&m, missing, r.had_granted);
             }
             return false;
@@ -3250,7 +3295,8 @@ impl Loader {
         // (a permission the player just took back: what it holds goes now, not at the next frame)
         services.title_menu_check();
         for (id, json) in answers.saves {
-            self.grants_save(&id, &json);
+            let extras = services.perms.borrow().extras_json(&id);
+            self.grants_save(&id, &json, extras);
         }
         for id in answers.enable {
             self.enable_granted(main, services, &id);
@@ -3373,12 +3419,8 @@ impl Loader {
         // (its grants as they are now: a start after the player took one back or granted one in the Mods tab)
         if !self.can_start(services, i) {
             if self.rows[i].state == State::Waits {
-                let missing: Vec<ManifestPermission> = m
-                    .permissions
-                    .iter()
-                    .filter(|p| !services.perms.borrow().granted(id.as_str()).has(p))
-                    .cloned()
-                    .collect();
+                let missing: Vec<ManifestPermission> =
+                    m.permissions.iter().filter(|p| !services.perms.borrow().granted_for(&m).has(p)).cloned().collect();
                 services.perms.get_mut().prompt_start(&m, missing, true);
             }
             warn(&format!("mods: {id}: not started: {}", self.rows[i].why));
@@ -3931,7 +3973,8 @@ impl Loader {
                 if let Some(save) =
                     services.perms.get_mut().switch(&id, &name, on, self.row(&id).is_some_and(|i| self.rows[i].system))
                 {
-                    self.grants_save(&id, &save);
+                    let extras = services.perms.borrow().extras_json(&id);
+                    self.grants_save(&id, &save, extras);
                 }
             }
             Edit::Accept { id } => self.accept(services, &id),
@@ -3998,6 +4041,19 @@ impl Loader {
             log(&format!("mods: {} is required: it stays on", r.id));
             return;
         }
+        // (a mod of low-risk permissions with no way off the PC: granted as it is turned on, with no prompt)
+        if op == 1
+            && !r.enabled
+            && r.is_manifest()
+            && !r.system
+            && let Some(m) = self.manifest(&r.id)
+            && let Some(json) = services.perms.get_mut().grant_quiet(&m)
+        {
+            let id = r.id.clone();
+            let extras = services.perms.borrow().extras_json(&id);
+            self.grants_save(&id, &json, extras);
+        }
+        let r = &self.rows[i];
         if op == 1
             && !r.enabled
             && r.is_manifest()

@@ -3,15 +3,18 @@
 //! archive's code, the actors' components, the maps' place folders), with the mods' layers over it as the game serves
 //! them (the content stage's text archives: a mod's own texts read as the game's). What the game's reader decodes from
 //! files is given here as the test wrote it; the answers are made as the game's are (a text plain or with its tags,
-//! an actor's name the label `<actor>_Name` of the same message files, the same errors in the same words). It is the
-//! fake game's own pictures too (`ItemIcons`): the map pictures and map icons the test's data names, made up.
+//! an actor's name the label `<actor>_Name` of the same message files, the same errors in the same words), and within
+//! the game's limits: a map's placements are sent in parts as the game's reader sends them (no whole answer passes a
+//! value's 256 KiB, so a map of any size is answered whole), a placement, a row, a component or a map page past
+//! 256 KiB as JSON is what the game makes of it. It is the fake game's own pictures too (`ItemIcons`): the map
+//! pictures and map icons the test's data names, made up.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use api::error::ErrorClass;
-use api::services::host::{ContentReader, ItemIcons, ReadJob};
+use api::services::host::{ContentReader, ItemIcons, PART_BYTES, PartSink, PartStop, ReadJob};
 use serde_json::Value as J;
 
 use super::layered::Layered;
@@ -176,6 +179,27 @@ impl FakeReader {
             })
     }
 
+    /// A map's placements as the test gave them (`None`: no such map), each a change changed in its place, those
+    /// that pass the filter.
+    fn placements(&self, map: &str, param: Option<&str>, actor: Option<&str>) -> Option<Vec<J>> {
+        let mut d = self.lock();
+        d.layered();
+        let d = &*d;
+        let changed = d.layered.as_ref().and_then(|l| l.placements.get(map));
+        let rows = d.placements.get(map)?;
+        Some(
+            rows.iter()
+                .enumerate()
+                .map(|(i, row)| changed.and_then(|c| c.get(&i)).unwrap_or(row))
+                .filter(|row| {
+                    actor.is_none_or(|name| row.get("actor").and_then(J::as_str) == Some(name))
+                        && param.is_none_or(|key| row.get("params").and_then(|params| params.get(key)).is_some())
+                })
+                .cloned()
+                .collect(),
+        )
+    }
+
     /// A text as the game's reader gives it: with its tags as written, or plain.
     fn text_in(&self, code: &str, file: &str, label: &str, tags: bool) -> Option<String> {
         let d = self.lock();
@@ -235,7 +259,8 @@ impl ContentReader for FakeReader {
                 let d = &*d;
                 let changed = d.layered.as_ref().and_then(|l| l.tables.get(table));
                 let rows = changed.or_else(|| d.tables.get(table)).into_iter().flatten();
-                Ok(rows.into_iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key)).map(J::to_string))
+                let row = rows.into_iter().find(|r| r.get("__RowId").and_then(J::as_str) == Some(key));
+                Ok(row.and_then(|r| capped(r.to_string(), &format!("{table}'s row {key}"))))
             }
             ReadJob::Text { language, file, label, tags } => {
                 let code = self.code(language.as_deref())?;
@@ -275,28 +300,23 @@ impl ContentReader for FakeReader {
                 let mut d = self.lock();
                 d.layered();
                 let d = &*d;
-                Ok(d.layered.as_ref().and_then(|l| l.component(&d.components, actor, name)).map(|c| c.to_string()))
+                let c = d.layered.as_ref().and_then(|l| l.component(&d.components, actor, name));
+                Ok(c.and_then(|c| capped(c.to_string(), &format!("{actor}'s {name}"))))
             }
             ReadJob::Placements { map, param, actor, .. } => {
-                let mut d = self.lock();
-                d.layered();
-                let d = &*d;
-                // (the test's rows, each a change changed in its place)
-                let changed = d.layered.as_ref().and_then(|l| l.placements.get(map));
-                Ok(d.placements.get(map).map(|rows| {
-                    let matched: Vec<&J> = rows
-                        .iter()
-                        .enumerate()
-                        .map(|(i, row)| changed.and_then(|c| c.get(&i)).unwrap_or(row))
-                        .filter(|row| {
-                            actor.as_deref().is_none_or(|name| row.get("actor").and_then(J::as_str) == Some(name))
-                                && param
-                                    .as_deref()
-                                    .is_none_or(|key| row.get("params").and_then(|params| params.get(key)).is_some())
-                        })
-                        .collect();
-                    serde_json::to_string(&matched).expect("fixture placements serialize")
-                }))
+                // (one answer, as the game's whole read: at most its 8 MiB of JSON together)
+                let Some(rows) = self.placements(map, param.as_deref(), actor.as_deref()) else { return Ok(None) };
+                let json = J::Array(rows).to_string();
+                if json.len() > content::read::PLACEMENTS_JSON {
+                    return Err((
+                        ErrorClass::Limit,
+                        format!(
+                            "map {map}: its placements are over {} KiB as JSON (read fewer: options.param or options.actor)",
+                            content::read::PLACEMENTS_JSON >> 10
+                        ),
+                    ));
+                }
+                Ok(Some(json))
             }
             ReadJob::MapFrame { map } => Ok(self.lock().map_frames.get(map).map(|f| {
                 // (as the game answers: an area's floors are none, its picture drawn on whole unless said; a floor's
@@ -321,7 +341,7 @@ impl ContentReader for FakeReader {
                     let mut p = p.clone();
                     if let Some(o) = p.as_object_mut() {
                         o.insert("page".into(), J::String(page.clone()));
-                        o.insert("file".into(), J::String(content::read::MAP_PARAM_FILE.into()));
+                        o.insert("file".into(), J::String(map_param_file(page).into()));
                         for k in ["menu", "capture", "dungeon"] {
                             o.entry(k).or_insert(J::Null);
                         }
@@ -338,8 +358,103 @@ impl ContentReader for FakeReader {
                 }
                 Ok(Some(json))
             }
+            ReadJob::MapPages => {
+                // (as the game lists them: the normal quest's pages, then Master Quest's, each with its file, place
+                //  and capture as the test gave them)
+                let d = self.lock();
+                let (normal, master): (Vec<_>, Vec<_>) =
+                    d.map_params.iter().partition(|(page, _)| content::read::master_quest_base(page).is_none());
+                let list: Vec<J> = normal
+                    .into_iter()
+                    .chain(master)
+                    .map(|(page, p)| {
+                        let of = |k: &str| p.get(k).filter(|v| v.is_object()).cloned().unwrap_or(J::Null);
+                        serde_json::json!({
+                            "page": page, "file": map_param_file(page), "menu": of("menu"), "capture": of("capture"),
+                        })
+                    })
+                    .collect();
+                let json = J::Array(list).to_string();
+                if json.len() > content::read::JSON {
+                    return Err((
+                        ErrorClass::Limit,
+                        format!("the maps files' pages are over {} KiB as JSON", content::read::JSON >> 10),
+                    ));
+                }
+                Ok(Some(json))
+            }
         }
     }
+
+    fn read_parts(&self, job: &ReadJob, out: &mut dyn PartSink) -> Option<Result<bool, (ErrorClass, String)>> {
+        // (a map's placements in parts, as the game's reader sends them, so a whole map of any size is answered; a
+        //  whole read is one answer: `read`)
+        let ReadJob::Placements { map, param, actor, whole: false } = job else { return None };
+        let Some(rows) = self.placements(map, param.as_deref(), actor.as_deref()) else { return Some(Ok(false)) };
+        Some(send_parts(map, &rows, out))
+    }
+}
+
+/// A row's or a component's answer, which the game's reader makes no larger than [`content::read::JSON`] bytes: past
+/// it, the game's warning and null, as the game answers it.
+fn capped(json: String, what: &str) -> Option<String> {
+    if json.len() <= content::read::JSON {
+        return Some(json);
+    }
+    host_sys::log::warn(&format!("mods: content.read: {what}: it is over {} KiB as JSON", content::read::JSON >> 10));
+    None
+}
+
+/// The maps file a page of the test's `mapParams` is read from, as the game's are: Master Quest's for a Master Quest
+/// map's page (`<map>_MQ`), else the normal quest's.
+fn map_param_file(page: &str) -> &'static str {
+    if content::read::master_quest_base(page).is_some() {
+        content::read::MAP_PARAM_MQ_FILE
+    } else {
+        content::read::MAP_PARAM_FILE
+    }
+}
+
+/// A map's placements sent through `out` in parts of about [`PART_BYTES`], each a JSON array of whole placements, the
+/// last saying it is (an empty map: one empty part). A placement over [`content::read::JSON`] bytes is the game's
+/// LimitError, before any part is sent. `Ok(true)`: sent, or stopped as `out` said (its promise let go).
+fn send_parts(map: &str, rows: &[J], out: &mut dyn PartSink) -> Result<bool, (ErrorClass, String)> {
+    let members: Vec<String> = rows.iter().map(J::to_string).collect();
+    // (in a part of its own, its brackets counted)
+    if let Some((row, _)) = rows.iter().zip(&members).find(|(_, m)| m.len() + 2 > content::read::JSON) {
+        let file = row.get("file").and_then(J::as_str).unwrap_or(map);
+        return Err((
+            ErrorClass::Limit,
+            format!("map {map}: a placement of {file} is over {} KiB as JSON", content::read::JSON >> 10),
+        ));
+    }
+    let mut parts: Vec<String> = Vec::new();
+    let mut part = String::new();
+    for m in &members {
+        // (as the game's: a part with others in it never goes past a value's bytes, its brackets counted)
+        if !part.is_empty() && part.len() + 1 + m.len() + 2 > content::read::JSON {
+            parts.push(std::mem::take(&mut part));
+        }
+        if !part.is_empty() {
+            part.push(',');
+        }
+        part.push_str(m);
+        if part.len() >= PART_BYTES {
+            parts.push(std::mem::take(&mut part));
+        }
+    }
+    if !part.is_empty() || parts.is_empty() {
+        parts.push(part);
+    }
+    let n = parts.len();
+    for (i, p) in parts.iter().enumerate() {
+        match out.part(&format!("[{p}]"), i + 1 == n) {
+            Ok(()) => {}
+            Err(PartStop::Gone) => return Ok(true),
+            Err(PartStop::Refused(why)) => return Err((ErrorClass::Host, why)),
+        }
+    }
+    Ok(true)
 }
 
 /// A made-up picture, one grey, `w` x `h`.
@@ -381,7 +496,104 @@ impl ItemIcons for FakeReader {
 
 #[cfg(test)]
 mod tests {
-    use super::place_stem;
+    use super::*;
+
+    /// A sink that keeps each part, and says the promise is gone after `gone_after` parts.
+    struct Sink {
+        parts: Vec<(String, bool)>,
+        gone_after: usize,
+    }
+
+    impl PartSink for Sink {
+        fn part(&mut self, json: &str, last: bool) -> Result<(), PartStop> {
+            if self.parts.len() >= self.gone_after {
+                return Err(PartStop::Gone);
+            }
+            self.parts.push((json.to_owned(), last));
+            Ok(())
+        }
+    }
+
+    fn sink() -> Sink {
+        Sink { parts: Vec::new(), gone_after: usize::MAX }
+    }
+
+    fn job(map: &str, whole: bool) -> ReadJob {
+        ReadJob::Placements { map: map.into(), param: None, actor: None, whole }
+    }
+
+    /// The fake game's map, however large, is sent in parts of whole placements as the game's reader sends them
+    /// (#4048: it was one answer, refused past a value's 256 KiB): each part a value, the last said, every placement
+    /// once in order; an empty map one empty part, a map not given null, a whole read one answer.
+    #[test]
+    fn a_maps_placements_are_sent_in_parts_of_whole_placements() {
+        let r = FakeReader::default();
+        let rows: Vec<J> = (0..6000)
+            .map(|i| serde_json::json!({ "id": format!("{:016x}", i + 1), "actor": "Obj_Pot", "params": { "k": i } }))
+            .collect();
+        r.set(&serde_json::json!({ "placements": { "Big": rows, "Empty": [] } }));
+        let mut out = sink();
+        assert_eq!(r.read_parts(&job("Big", false), &mut out), Some(Ok(true)));
+        assert!(out.parts.len() > 4, "{} parts", out.parts.len());
+        let lasts: Vec<bool> = out.parts.iter().map(|(_, l)| *l).collect();
+        assert!(lasts[..lasts.len() - 1].iter().all(|l| !l) && lasts[lasts.len() - 1], "only the last says it is");
+        let mut ids = Vec::new();
+        for (p, _) in &out.parts {
+            assert!(p.len() <= content::read::JSON, "each part is a value: {} bytes", p.len());
+            let v: J = serde_json::from_str(p).expect("a part is JSON");
+            ids.extend(v.as_array().unwrap().iter().map(|m| m["params"]["k"].as_i64().unwrap()));
+        }
+        assert_eq!(ids, (0..6000).collect::<Vec<i64>>(), "every placement once, in order");
+        let mut out = sink();
+        assert_eq!(r.read_parts(&job("Empty", false), &mut out), Some(Ok(true)));
+        assert_eq!(out.parts, vec![("[]".to_owned(), true)]);
+        assert_eq!(r.read_parts(&job("Nowhere", false), &mut sink()), Some(Ok(false)));
+        assert!(r.read_parts(&job("Big", true), &mut sink()).is_none(), "a whole read is one answer");
+        // (the promise let go: the read stops, quietly)
+        let mut out = Sink { parts: Vec::new(), gone_after: 1 };
+        assert_eq!(r.read_parts(&job("Big", false), &mut out), Some(Ok(true)));
+        assert_eq!(out.parts.len(), 1);
+        // (#4048: a big placement after a part's first starts the next part, never one past a value's bytes)
+        let row = |i: u64, bytes: usize| serde_json::json!({ "id": format!("{i:016x}"), "actor": "Obj_N", "name": "n".repeat(bytes) });
+        r.set(&serde_json::json!({ "placements": { "Edge": [row(1, 60 << 10), row(2, 210 << 10)] } }));
+        let mut out = sink();
+        assert_eq!(r.read_parts(&job("Edge", false), &mut out), Some(Ok(true)));
+        assert_eq!(out.parts.len(), 2);
+        assert!(out.parts.iter().all(|(p, _)| p.len() <= content::read::JSON));
+        // (and one placement alone whose part, its brackets counted, would pass a value's bytes is LimitError)
+        let pad = row(3, 0).to_string().len();
+        r.set(&serde_json::json!({ "placements": { "Fits": [row(3, content::read::JSON - 2 - pad)], "Over": [row(3, content::read::JSON - 1 - pad)] } }));
+        let mut out = sink();
+        assert_eq!(r.read_parts(&job("Fits", false), &mut out), Some(Ok(true)));
+        assert_eq!(out.parts[0].0.len(), content::read::JSON);
+        let mut out = sink();
+        assert!(matches!(r.read_parts(&job("Over", false), &mut out), Some(Err((ErrorClass::Limit, _)))));
+        assert!(out.parts.is_empty());
+    }
+
+    /// The game's limits stay: one placement past 256 KiB as JSON is LimitError before any part is sent; the content
+    /// module's one answer past 8 MiB is LimitError; a row or a component past 256 KiB is null (the game warns).
+    #[test]
+    fn the_fake_reader_keeps_the_games_limits() {
+        let r = FakeReader::default();
+        let blob = "x".repeat(300 << 10);
+        let fat = serde_json::json!({ "id": "00000000000000f1", "actor": "Obj_Rock", "params": { "b": blob } });
+        let many: Vec<J> = (0..40).map(|_| fat.clone()).collect();
+        r.set(&serde_json::json!({
+            "placements": { "Fat": [fat], "Many": many },
+            "tables": { "ActorInfo": [{ "__RowId": "Big", "b": blob }, { "__RowId": "Small" }] },
+        }));
+        let mut out = sink();
+        let err = r.read_parts(&job("Fat", false), &mut out).unwrap().unwrap_err();
+        assert_eq!(err.0, ErrorClass::Limit, "{err:?}");
+        assert!(err.1.contains("a placement of") && out.parts.is_empty(), "{err:?}");
+        let err = r.read(&job("Many", false)).unwrap_err();
+        assert_eq!(err.0, ErrorClass::Limit, "past 8 MiB in one answer: {err:?}");
+        assert!(r.read(&job("Fat", false)).unwrap().is_some(), "one answer under 8 MiB");
+        let row = |key: &str| r.read(&ReadJob::Row { table: "ActorInfo".into(), key: key.into() }).unwrap();
+        assert_eq!(row("Big"), None, "a row past 256 KiB: null, as the game's");
+        assert!(row("Small").is_some());
+    }
 
     #[test]
     fn a_maps_place_label_is_its_name_without_its_tails() {

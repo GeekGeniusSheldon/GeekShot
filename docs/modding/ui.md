@@ -304,7 +304,7 @@ the keys and the controller in each theme: `BuiltinTheme` ([above](#the-built-in
 `Spacer`, `Divider`, `Section` (`title`: a heading's rows, its title small in the accent; `rule`: a line under it; its title a row that shuts and opens it, a chevron at its end, that turns, its rows eased by their height and not there while it is shut (they cost nothing; they are drawn whole before they are eased in), shut for the session by `id` or title; `shut`: shut until the player opens it; `value`: a muted text on its title row, seen while it is shut; a click on the title leaves the focus where it was; `collapsible={false}` for a fixed one; a page's focus starts at its first row, the title over it reached by Up),
 `Card` (`over`: the Insert menu's card over the live game, `compact` for its clearer one), `Badge` (`tone`), `Progress`, `Button` (`variant`: `"row"`, an action spanning the whole settings row, `"secondary"`, an action beside a label; `"primary"`, an important action in the accent; `"ghost"`, no cell until the focus or the pointer is on it), `Checkbox` (on or off, the launcher's checkbox, with a `label` a whole row that a click anywhere checks; `labelled={false}`: the box alone, as in a `compact` Field), `Choice` (one of `options` by its index: Left and Right step through them with the keys and the pad, click either arrow to step, or press A or click the value to open the list; `arrows={false}`: no arrows, a click anywhere opens the list), `Slider` (a number along a track, its value at its end), `Keybind` (a key, or with `pad` a controller button, the player binds), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
 Field's control one width, 55% of the row and at least 280, its label the rest on one line; `compact`: the control as wide as it is, the label taking all the rest (a labelled `Checkbox` is such a row); with no label, the control
-across the row, from the labels' start to the controls' end), `Link` (a link to another page or a row's own action: a
+across the row, from the labels' start to the controls' end; `behind`: what is drawn behind the row's label and control, [below](#a-fill-behind-a-row)), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
 the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scrolling in the room left; `page`: its name, its place kept by it), `Pages` (pages shown one at a time, each whole from its first frame), `SubPage` (a page a link opened: a small Back button before its title, then its rows), `Note` (a line of plain text: `tone` muted or danger, `small`) and `Fact` (a label and its value), both from where the rows' labels start, and
 `PickList` (one value of a few, each a button of its own under headings, the current one checked and focused:
@@ -327,6 +327,24 @@ A enters it, the directions go between its controls and not out of it, A opens t
 the directions change keeps those two once the row is entered: a `Slider`, a `Compare` and a `Tabs` Left and Right, a
 `List` Up and Down until its ends; the other two go on to the next control. `game.ui.reachable()` (Testing it, below) checks a page for a control
 the focus does not reach.
+
+### A fill behind a row
+
+A `Field`'s `behind` is drawn behind its label and control: across the whole row inside its edge, cut to its rounded
+corners, over the row's own background (and the faint fill the focus lights it with) and under everything else of it.
+It takes no room of the row's, so the row keeps the kit's layout: its label where every row's starts, its control in
+the controls' column. A bar of how far along something is, or a tint for a row that needs the player's eye:
+
+```tsx
+import { Box, styles } from "longshot/ui";
+import { Field, Slider } from "longshot/ui/kit";
+
+const s = styles({ done: { size: { height: "100%" }, background: "$selected" } });
+
+<Field label="Hearts found" behind={<Box style={[s.done, { size: { width: `${(found / 36) * 100}%` } }]} />}>
+  <Slider label="Hearts found" min={0} max={36} value={found} onChange={setFound} />
+</Field>
+```
 
 ## A list the player puts in order
 
@@ -665,7 +683,7 @@ break the order, which is the layout's.
 | `windows()`, `window(title)` | the windows open, back to front, each `{ mod, root, title, open, focused, x, y, width, height }` (target px), and one by its title (open or closed by the player) |
 | `close(window)`, `move(window, dx, dy)`, `resize(window, dx, dy)`, `clickOutside()` | the player presses a window's close box, drags its title bar or its grip, clicks where no window is (the input back to the game) |
 | `worlds()` | each World root and where the game placed it this frame (`visible`, `x`, `y`, `depth`, `alpha`, `point`), through the fake camera |
-| `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px; null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null) and its anchors shown (`{ node, x, y }`, each at its spot's point; one not listed is hidden) |
+| `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px; null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null), its anchors shown (`{ node, x, y, box }`: `x` and `y` its spot's point, `box` `{ x, y, width, height }` where the anchor is drawn; one not listed is hidden) and its sides drawn (`{ node, box }`), all target px |
 | `canvas(target?)` | a Canvas's draw list as the game keeps it, a command an object (`{ op: "circle", x, y, r, fill, ... }`), its colours as `color()` gives them |
 | `image(target?)` | an image as the game has it: `{ src, state, width, height, bytes, why }` (`"ready"`, `"failed"` with the game's reason, `"loading"`) |
 | `host(mod, surface?, window?)`, `menu()`, `help()`, `openDebug(mod?)`, `closeDebug()`, `debugPage()`, `setDebugKey(key)`, `pressDebugKey()` | a page hosted as the Insert menu hosts one (a settings page, its top Tabs' titles on the banner; in a window of a size of its own), the Insert menu round it (`{ compact, density, card, help, banner, tabs, hints }`, pixels), the player opening and closing the debug page, and the debug page mounted (`{ root, title, open }`) |
@@ -833,8 +851,8 @@ removes the mount, actions and registration. The
 ### A debug page
 
 A `Window` mounted on `"debug"` is a page of the mod's own for what it shows while you test it. The player opens it:
-the Mods tab's **Open debug page** line (the menu closes) or its key (the mod's Open debug page key, once set), in
-play. The game lays it in the middle of the picture with the input, and the Window hears `onOpen` and `onClose`; Esc,
+the Mods tab's **Open debug page** line, on the mod's page while the page is mounted (the menu closes), or its key (the
+mod's Open debug page key, once set), in play. The game lays it in the middle of the picture with the input, and the Window hears `onOpen` and `onClose`; Esc,
 its close box or its key again closes it. Render its contents only while it is open (a state set in `onOpen`), so a
 closed page costs nothing a frame.
 
@@ -1117,7 +1135,8 @@ mount(<MapPanel notes={notes} />, { surface: "map", map: "pause" });   // "minim
 
 `mount(el, { surface: "map", map })` needs `ui.hud`, as a HUD root (8 map roots a mod). `map` is `"pause"` (the default),
 `"minimap"`, or `"both"`: on the pause map while it is up, else on the minimap. The root is any element, laid out over
-the whole screen. It shows only while its map is up, faded with the map as it slides or fades in and out. A game build
+the whole screen; a root that is itself a `MapAnchor` or a `MapSide` is as large as what it holds, as one inside a `Box`
+is. It shows only while its map is up, faded with the map as it slides or fades in and out. A game build
 where the map screens are not placed has the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false,
 and there a map root never shows (`has()` them first: [features](api-guide.md#features-has-and-notavailableerror)).
 
@@ -1186,8 +1205,9 @@ the map surface: ...`): whether it is up, its area and the panes it was read fro
 
 A `Slot` is a place other mods (and this one) fill: `<Slot name="sidebar" />` in the owner's tree, and
 `mount(el, { surface: "slot", mod: "owner/mod", name: "sidebar" })` in theirs. The slot is as wide as its parent gives
-it and as tall as what fills it; each filler is laid out in its width and drawn in its place, its controls in the
-owner's window's focus, its events the filler's own. A control that newly asks for the focus (`autoFocus`) in a system
+it and as tall as what fills it; each filler is laid out in its width and drawn in its place, cut to what of the slot
+shows (and, for a filler of a slot in another filler, to what of that one's slot shows: a mod's page in the Mods tab
+never past the menu's card), its controls in the owner's window's focus, its events the filler's own. A control that newly asks for the focus (`autoFocus`) in a system
 mod's filler of a slot in the window's own tree takes it from the window's controls too (the Mods tab, where the menu's
 search leads; not while a text is typed, and not from a filler of a filler's slot). Another mod's filler takes none. `<ModPage of="some/mod" />` is a slot that mod's settings page fills
 (the Mods tab's page of a mod that draws its own).

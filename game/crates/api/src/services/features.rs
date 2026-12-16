@@ -198,7 +198,7 @@ fn sites_of(name: &str) -> &'static [&'static str] {
         "actors.setMaterialVisible" => &["actors.material"],
         // (Link's speed rate scales the speeds the game sets on his controller at these sites, as Movement speed does:
         //  all four are needed, `named_with` checks that; any one here only lets that check run)
-        "player.setSpeedRate" | "player.clearSpeedRate" => &SPEED_SITES,
+        "player.setSpeedRate" | "player.clearSpeedRate" | "player.state.gait" => &SPEED_SITES,
         "actors.play" | "actors.expression" | "actors.setAnimVar" | "actors.stopAnimation" => &["actors.animate"],
         "actors.setAnimRate" | "actors.clearAnimRate" => &["actors.animAdvance"],
         "actors.setAnimationRules" | "actors.clearAnimationRules" | "actors.animated" => &["actors.animPlay"],
@@ -304,6 +304,8 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.state.skulltulas" => player_has(game_core::player::field::TOKENS),
         "player.state.heartPieces" => player_has(game_core::player::field::PIECES),
         "player.state.airPeakY" => player_has(game_core::player::field::AIR_PEAK),
+        // (Link's actor, named through the list)
+        "player.actor" => player_has(game_core::player::field::PRESENT) && actors_have(Actors::LIST),
         // (the attention system's variable named in this build; the actor named through the list)
         "player.target" => player_has(game_core::player::field::TARGET) && actors_have(Actors::LIST),
         // (Navi's owner and class named in this build; the actor named through the list)
@@ -318,6 +320,13 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "player.setSpeedRate" | "player.clearSpeedRate" => {
             player_has(game_core::player::field::PRESENT) && SPEED_SITES.iter().all(|s| placed(s))
         }
+        // (his gait is classed at the same four sites, against his run: the build's speeds known)
+        "player.state.gait" => {
+            player_has(game_core::player::field::PRESENT)
+                && game_core::debug::speeds_known()
+                && SPEED_SITES.iter().all(|s| placed(s))
+        }
+        "player.speeds" => player_has(game_core::player::field::PRESENT) && game_core::debug::speeds_known(),
         "player.setAge" | "world" | "world.destinations" | "world.travel" | "world.states" | "world.state"
         | "world.setState" => true,
         // (the closest-point call, the manager's variable and the update's site found in this build: game_core::nav)
@@ -344,7 +353,7 @@ fn named_with(name: &str, kind: FeatureKind, audio_groups: bool, drawn: Drawn, p
         "items.grant" | "items.pending" | "items.remove" => items.give,
         "items.held" => items.held,
         "items.equipmentEligible" | "items.setEquipment" | "items.clearEquipment" => game_core::gear::available(),
-        "items.equipmentWorn" => game_core::gear::available(),
+        "items.equipmentWorn" | "items.equipmentChanged" => game_core::gear::available(),
         "items.setEquipmentWorn" | "items.setAccessoryWorn" => game_core::gear::wear_available(),
         "items.nativeItemEligible" | "items.nativeItemSelected" | "items.selectNativeItem" => {
             game_core::quick_select::selection_available()
@@ -540,6 +549,16 @@ mod tests {
         }
         // (Movement speed's own sites are the same four: a build placing all of them has both)
         assert!(with_placed(|s| SPEED_SITES.contains(&s), || here("player.setSpeedRate")));
+        // (his gait is classed at the same sites against the build's speeds: all four, and the build whose speeds are
+        //  known; his speeds need no site)
+        host_sys::fake::set_build("t", game_core::layout::debug::SPEEDS_BUILD);
+        let field = |name| named(name, FeatureKind::Field, false, Drawn::default());
+        assert!(with_placed(|_| true, || field("player.state.gait")), "all four placed, the build's speeds known");
+        assert!(!with_placed(|s| s != "player.speedSet", || field("player.state.gait")), "three of four");
+        assert!(with_placed(|_| false, || here("player.speeds")), "no site needed");
+        host_sys::fake::set_build("t", "00112233445566778899aabbccddeeff00112233");
+        assert!(!with_placed(|_| true, || field("player.state.gait")), "another build");
+        assert!(!here("player.speeds"), "another build");
     }
 
     #[test]

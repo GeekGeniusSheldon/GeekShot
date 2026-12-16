@@ -204,6 +204,19 @@ doc = """An item reached Link's inventory, whatever gave it: a chest, a drop, a 
 items were added. Rupees and hearts are not items here (`player.state()` has them)."""
 
 [[event]]
+name = "equipmentChanged"
+since = "0.1"
+permission = "items.read"
+phase = "acquire"
+order = 43
+payload = "EquipmentChangedEvent"
+doc = """What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on \
+D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after \
+the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the \
+game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save \
+loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`)."""
+
+[[event]]
 name = "checksReset"
 since = "0.1"
 permission = "items.read"

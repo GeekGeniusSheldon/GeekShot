@@ -83,25 +83,44 @@ writes, his update in progress had read the peak already and stored the greater 
 the life component's alone was made again from the player object's the next frame. With all three, a reset 0.5 m into
 a 3 m drop held the new peak to the landing, which then put it at his y.
 
-## Link's speed rate
+## Link's speed rates and his gait
 
-**`player.setSpeedRate(rate)`** holds a factor in the core (`game_core::debug::set_mod_speed_rate`, 1 when none),
-which Link's update (`player.update`, the Debug tab's tools: `Tools::player_speed`) multiplies into the Cheats mod's
-Movement speed (`speed_percent`, an input movie's while one plays): `combined_speed_rate`, kept from 0.25 to 4. While
-that is not 1 his update notes his character controller, and the four speed sites (`player.speedMove`,
-`player.speedMoveOther` in metres a frame, `player.speedSet`, `player.speedSetComponent` in metres a second) scale the
-speed the game sets on that controller (`cct_speed`), only while the player steers him and only a speed of 15 m/s or
-less (a ledge climb's frame sets some 55). Movement speed alone is as it was: 100 to 400%, never below 1, never
-capped; with it at 100% and no mod's rate, `combined_speed_rate` returns 1 at once. The API keeps which mod holds the
-rate (`api::services::actors`, `speed_hold`), one at a time, its release a live effect undone when the mod stops; a
-call outside play is false before the holder is looked at. A mod's rate is not logged at Link's update (a mod may
-change it every frame); the API logs the hold and the release.
+**`player.setSpeedRate(rate, { gait })`**: each mod holds its own rates, one on every path and one for each gait
+(`api::services::actors`, `speed_holds`, each hold's release a live effect undone when its mod stops; a call outside
+play is false). The API multiplies the mods' rates together, on every path and for each gait (every path's times the
+gait's), into the core's (`game_core::debug::set_mod_speed_rates`, 1 when none): as the sum of their logarithms, kept
+from 1/16 to 4 before it is raised again (`mod_rate_of_logs`), so 64 holds of 4x stay 4x and rates that cancel cancel
+exactly; Movement speed (1 to 4 times) cannot bring a product past those bounds back inside 0.25 to 4. Link's update (`player.update`, the Debug tab's tools:
+`Tools::player_speed`) multiplies them into the Cheats mod's Movement speed (`speed_percent`, an input movie's while
+one plays): `speed_rates`, one rate with no gait (Movement speed times every path's) and one for each gait (that times
+the gait's), each kept from 0.25 to 4 (`combined_speed_rate`). His update notes his character controller while a rate
+is not 1 or his gait is classed, and the four speed sites (`player.speedMove`, `player.speedMoveOther` in metres a
+frame, `player.speedSet`, `player.speedSetComponent` in metres a second) take the speed the game sets on that
+controller (`cct_speed`): they class his gait from it, then scale it by the rate for that gait, in the same call, so a
+gait's rate is on his speed with no frame's lag. They scale only while the player steers him and only a speed of 15
+m/s or less (a ledge climb's frame sets some 55). Movement speed alone is as it was: 100 to 400%, never below 1, never
+capped; with it at 100% and no mod's rate, `combined_speed_rate` returns 1 at once. The mods' rates are not logged at
+Link's update (a mod may change its own every frame); the API logs each hold and its release.
+
+**His gait** (`player.state().gait`) is classed only while a mod wants it: one holds a rate for a gait, or a running
+mod requires `player.state.gait` (the API works it out as the holds change and each frame, `gait_wanted_publish`, and
+hands the core one flag, `set_gait_wanted`). While none does, his update reads one flag for it and nothing more (no
+age, no controller found for it) and the sites class nothing. It is classed at those sites from the game's own speed, before any scaling
+(`gait_of`): its share of his run for his age now (`own_speeds`: the run speeds of `game_core::layout::debug`, child
+4.5 m/s, adult 5.4, his sprint 1.18 his run, measured in runs on 1.1.1, build e0f3ccfa) is a walk below 0.8, a run up
+to 1.09 (between his run and the game's sprint) and a sprint from there; below 0.05 m/s, above 15 m/s or with the
+stick not held, none. His update reads his age (`Sequence_IsChildhood`) and his run into `RUN_NOW`; on another build
+it is 0 and nothing is classed (`speeds_known`; the features `player.state.gait` and `player.speeds` are absent). The
+gait is kept with the number of his update it was classed in (`GAIT_SEEN`, `LINK_UPDATES`): `gait_now` answers it
+while it is from his last update or the one before, none after that (he left the ground, a ledge, a cutscene). Each
+change is logged at his update, at most four times a second: `player: gait run at 4.48 m/s, 0.996 of his run (4.5
+m/s)` (a debug line), which shows where the game's own speeds fall against the thresholds.
 
 "Steers him" is `hos_move_stick_held` (`host/nn_hid.c`). On a live read it is set from the stick **before** the mods'
 pad filters (`hos_pad_hook`), so a stick only a mod's `input.pad.intercept` pushes does not count. While an input
 recording records or plays, a frame's later reads and every played read take the frame's stick from the recording
 (`hos_input_movie_begin`), which is the stick as recorded **after** the filters: there a filter's stick counts. A
-recording keeps Movement speed's percent (knob 36), not a mod's rate: in a replay the mod holds its rate again, live.
+recording keeps Movement speed's percent (knob 36), not the mods' rates: in a replay the mods hold theirs again, live.
 
 ## textShown
 

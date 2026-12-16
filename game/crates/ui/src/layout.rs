@@ -412,7 +412,8 @@ impl Build<'_, '_, '_, '_> {
             }
             Kind::MapAnchor | Kind::MapSide => {
                 // (out of the flow, at its root's top-left as wide and tall as its children: painting moves it to its
-                //  spot, or beside the map, each frame with no layout: crate::map)
+                //  spot, or beside the map, each frame with no layout: crate::map. A map root that is one is sized so
+                //  too, not over the whole screen as a root is: taffy lays an absolute root out as wide as its content)
                 s.position = Position::Absolute;
                 s.inset = Rect { top: length(0.0), left: length(0.0), right: auto(), bottom: auto() };
             }
@@ -424,7 +425,11 @@ impl Build<'_, '_, '_, '_> {
             }
             _ => {}
         }
-        if parent == usize::MAX && self.fill_width && s.size.width.is_auto() {
+        if parent == usize::MAX
+            && self.fill_width
+            && s.size.width.is_auto()
+            && !matches!(n.kind, Kind::MapAnchor | Kind::MapSide)
+        {
             s.size.width = Dimension::percent(1.0);
         }
         if parent == usize::MAX

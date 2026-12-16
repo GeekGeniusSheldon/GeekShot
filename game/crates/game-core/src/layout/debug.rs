@@ -78,6 +78,19 @@ pub const SET_TIME: GameFn = GameFn(0x8347_22d0);
 pub const POUCH_EDIT_ITEMS: [&str; 5] =
     ["Item_DekuSeed", "Item_DekuNut", "Item_DekuStick", "Item_Bomb", "Item_Arrow_Normal"];
 
+// ---- Link's own speeds (his gait, `player.speeds`) ----
+
+/// The build the speeds below are this game's for (1.1.1): on another, his gait is not classed and his speeds are not
+/// known.
+pub const SPEEDS_BUILD: &str = "e0f3ccfaf50065ae4ea01eb5aeb13b1a45da3348";
+/// The child's run, in metres a second: the forward speed the game sets on his character controller at a full run.
+/// The game's own speed, measured in runs on 1.1.1 (his velocity's length at a full run on flat ground).
+pub const RUN_CHILD: f32 = 4.5;
+/// The adult's run, in metres a second, measured as [`RUN_CHILD`].
+pub const RUN_ADULT: f32 = 5.4;
+/// His sprint, as a multiple of his run (either age), measured in the same runs.
+pub const SPRINT_OF_RUN: f32 = 1.18;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -163,6 +163,9 @@ pub mod cursor {
     pub const MOVE: u32 = 7;
     /// A cross: aiming, drawing (a Canvas's).
     pub const CROSSHAIR: u32 = 8;
+    /// None: the pointer hidden, over the pause map while the built-in map cursor is on (its reticle is the pointer
+    /// there). The UI's own, not a `cursor` prop's.
+    pub const NONE: u32 = 9;
     /// Each shape by its name in a `cursor` prop (CSS's names).
     pub const NAMES: [(&str, u32); 9] = [
         ("default", DEFAULT),

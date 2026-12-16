@@ -409,25 +409,40 @@ export default {
       assert.ok(typeof op[1] !== "number" || under.has(op[1]), `${JSON.stringify(op)}: on Heart Log's line alone`);
   },
 
-  "Open debug page: a running mod's with ui.settings, refused while it mounted none": async (game: Game, assert: Assert) => {
+  "Open debug page: a mod's with a debug page mounted, its words the menu's language": async (game: Game, assert: Assert) => {
     const settings = [{ name: "ui.settings" }];
     await start(game, { mods: [...MODS.slice(0, 1),
-      { id: "local/pager", name: "Pager", page: { permissions: settings } },
-      { id: "local/plain", name: "Plain", page: {} },
-      { id: "local/asleep", name: "Asleep", live: false, page: { permissions: settings } }] });
+      { id: "local/pager", name: "Pager", page: { permissions: settings, debugPage: true } },
+      { id: "local/none", name: "None mounted", page: { permissions: settings, debugKey: true } }] });
     await press(game, "local/pager");
     assert.equal(game.ui.text(key(game, "@debug-page")), "Open debug page");
     assert.match(key(game, "@debug-page").props.help, /^Enter closes the menu and opens Pager's debug page in play/);
     await press(game, "@debug-page");
     assert.deepEqual(game.modsTab.edits(), [], "no edit of the loader's: the renderer opens the page");
+    // (the fake game's services have no Pager: the game's host asks UI, which has no page of it, and refuses)
     assert.ok(game.logs.some((l: { text: string }) => /^edit debug: .*No debug page of that mod can be opened now/.test(l.text)),
-      "refused: Pager mounted no debug page (the game's host asks UI)");
+      "refused by the game's host when UI has none");
     await press(game, "@back");
-    await press(game, "local/plain");
-    assert.equal(all(game, { focusKey: "@debug-page" }).length, 0, "no ui.settings: no line");
+    await press(game, "local/none");
+    // (a key bound for it still opens one it mounts later, in play: the page lists neither)
+    assert.equal(all(game, { focusKey: "@debug-page" }).length, 0, "no debug page mounted: no line");
+    assert.equal(all(game, { focusKey: "@setting:$debugKey" }).length, 0, "nor its key's row");
+    // (#4048: in French, the line and the game's own row of its key; the Keybinds page's line of that key)
     await press(game, "@back");
-    await press(game, "local/asleep");
-    assert.equal(all(game, { focusKey: "@debug-page" }).length, 0, "not running: no line");
+    game.menu.setLang("fr");
+    await start(game, { mods: [...MODS.slice(0, 1),
+      { id: "local/pager", name: "Pager", page: { permissions: settings, debugPage: true, debugKey: true } }],
+      keybinds: [{ modId: "local/pager", action: "$debugKey", label: "Open debug page", key: "F9", pad: null, clashes: [],
+        setting: true }] });
+    await press(game, "local/pager");
+    assert.equal(game.ui.text(key(game, "@debug-page")), "Ouvrir la page de débogage");
+    const row = key(game, "@setting:$debugKey");
+    assert.equal(row.props.label, "Ouvrir la page de débogage", "the game's row of its key");
+    assert.match(row.props.help, /^Une touche qui ouvre la page de débogage de ce mod/);
+    await press(game, "@back");
+    await press(game, "@keybinds");
+    assert.equal(all(game, "Pager: Ouvrir la page de débogage").length, 1, "the Keybinds page's line");
+    game.menu.setLang("en");
   },
 
   "a long list in parts: a mod's settings and the Keybinds page, Next page and Previous page": async (game: Game, assert: Assert) => {

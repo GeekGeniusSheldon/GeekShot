@@ -706,7 +706,8 @@
        *  off the picture). */
       worlds: () => call("ui.worlds"),
       /** The map screens up ({ clip, round, alpha, cursor }: clip target px; null while down) and each map root: the
-       *  map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y }, target px). */
+       *  map it shows on ("pause", "minimap", null: hidden), its anchors shown ({ node, x, y, box }: x and y the spot's
+       *  point, box { x, y, width, height } where the anchor is drawn, target px) and its sides drawn ({ node, box }). */
       maps: () => call("ui.maps"),
       /** A window by its title (open or closed by the player), or null. */
       window: (title) => call("ui.windows").find((w) => w.title === title) ?? null,
@@ -1240,6 +1241,14 @@
       },
       get rulesPublished() { return call("rulesPublished"); },
       get speedRate() { return call("speedRate"); },
+      setGait(gait) {
+        call("setGait", gait ?? null);
+        return self();
+      },
+      setEquipment(slot, item, { worn = true } = {}) {
+        call("setEquipment", { slot, item: item ?? null, worn });
+        return self();
+      },
       selectUsable(item, { cancel = false } = {}) {
         if (!cancel) call("selectUsable", item);
         return self();

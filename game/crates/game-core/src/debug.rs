@@ -1,6 +1,7 @@
 //! The Debug tab's game access: the actions taken at Link's update (teleports, the age switch, the Inventory page's
-//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed (with a mod's
-//! speed rate, `player.setSpeedRate`); and Link's update itself, where they all run.
+//! edits, the pouch edits, the hour, Mark and Return), the flight, the free camera and Movement speed (with the mods'
+//! speed rates, `player.setSpeedRate`, and Link's gait, `player.state().gait`); and Link's update itself, where they
+//! all run.
 //!
 //! The Debug tab's page, the window and the input devices stay the host's: the menu sets the knobs below, and the
 //! host's input reaches here through `host_sys::input`.
@@ -97,27 +98,85 @@ pub const SPEED_RATE_MIN: f32 = 0.25;
 /// Movement speed's own top (400%).
 pub const SPEED_RATE_MAX: f32 = 4.0;
 
-/// A mod's speed rate (`player.setSpeedRate`), as f32 bits: 1 (none) by default.
-static MOD_SPEED_RATE: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
-
-/// Holds a mod's speed rate (`player.setSpeedRate`), multiplied into Movement speed's at Link's next update; `None`, or
-/// a rate that is not a number from [`SPEED_RATE_MIN`] to [`SPEED_RATE_MAX`], is 1 (none). The API keeps which mod holds
-/// it (one at a time).
-pub fn set_mod_speed_rate(rate: Option<f32>) {
-    let rate = rate.filter(|r| (SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(r)).unwrap_or(1.0);
-    MOD_SPEED_RATE.store(rate.to_bits(), Ordering::Relaxed);
+/// Link's gait, as the speed sites class the speed the game sets on his character controller ([`gait_of`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gait {
+    /// Slower than [`GAIT_RUN_FROM`] of his run.
+    Walk,
+    /// From [`GAIT_RUN_FROM`] of his run to [`GAIT_SPRINT_FROM`].
+    Run,
+    /// From [`GAIT_SPRINT_FROM`] of his run.
+    Sprint,
 }
 
-/// A mod's speed rate held (1: none).
+impl Gait {
+    /// Every gait, in the order of [`set_mod_speed_rates`]' rates.
+    pub const ALL: [Self; 3] = [Self::Walk, Self::Run, Self::Sprint];
+
+    /// Its name in the API (`player.state().gait`).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Walk => "walk",
+            Self::Run => "run",
+            Self::Sprint => "sprint",
+        }
+    }
+
+    /// Its index in [`Self::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The mods' speed rates (`player.setSpeedRate`), as f32 bits, each 1 (none) by default: on every path (all gaits),
+/// then while he walks, runs and sprints. Each is the product of the rates the mods hold for it.
+static MOD_SPEED_RATES: [AtomicU32; 4] = [const { AtomicU32::new(1.0_f32.to_bits()) }; 4];
+
+/// The least the mods' rates together need be: below it Link's speed is the least anyway, Movement speed being at most
+/// [`SPEED_RATE_MAX`] (the mods' product is kept from this to [`SPEED_RATE_MAX`], [`mod_rate_of_logs`]).
+pub const MOD_RATES_MIN: f32 = SPEED_RATE_MIN / SPEED_RATE_MAX;
+
+/// The mods' rates together from the sum of their natural logarithms (each rate's `ln`): the product, kept from
+/// [`MOD_RATES_MIN`] to [`SPEED_RATE_MAX`], past which Movement speed (1 to 4 times) cannot bring Link's speed back
+/// inside the bounds. A sum never overflows as a product of many rates would (64 holds of 4x is 4^64), and rates that
+/// cancel (4x on every path, 0.25x for a gait) cancel exactly before the bounds.
 #[must_use]
-pub fn mod_speed_rate() -> f32 {
-    f32::from_bits(MOD_SPEED_RATE.load(Ordering::Relaxed))
+pub fn mod_rate_of_logs(sum: f64) -> f32 {
+    let (lo, hi) = (f64::from(MOD_RATES_MIN).ln(), f64::from(SPEED_RATE_MAX).ln());
+    if sum.is_nan() {
+        return 1.0;
+    }
+    #[allow(clippy::cast_possible_truncation, reason = "from 1/16 to 4")]
+    let rate = sum.clamp(lo, hi).exp() as f32;
+    rate.clamp(MOD_RATES_MIN, SPEED_RATE_MAX)
 }
 
-/// Link's speed rate from Movement speed's `percent` and a mod's `rate`: their product, from [`SPEED_RATE_MIN`] to
+/// Holds the mods' speed rates (`player.setSpeedRate`), multiplied into Movement speed's at Link's next update: `all`
+/// on every path (when his gait is not classed), and `gaits` while his gait is that one (walk, run, sprint,
+/// [`Gait::ALL`]'s order), each the whole of the mods' rates then: those on every path times those for the gait. The
+/// API makes them from the rates each mod holds ([`mod_rate_of_logs`]); one that is not a finite number above 0 is 1
+/// (none). The product with Movement speed is kept within the bounds at the update.
+pub fn set_mod_speed_rates(all: f32, gaits: [f32; 3]) {
+    let ok = |r: f32| if r.is_finite() && r > 0.0 { r } else { 1.0 };
+    MOD_SPEED_RATES[0].store(ok(all).to_bits(), Ordering::Relaxed);
+    for (slot, r) in MOD_SPEED_RATES[1..].iter().zip(gaits) {
+        slot.store(ok(r).to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// The mods' speed rates held: on every path, and by gait ([`set_mod_speed_rates`]; 1: none).
+#[must_use]
+pub fn mod_speed_rates() -> (f32, [f32; 3]) {
+    let at = |i: usize| f32::from_bits(MOD_SPEED_RATES[i].load(Ordering::Relaxed));
+    (at(0), [at(1), at(2), at(3)])
+}
+
+/// Link's speed rate from Movement speed's `percent` and the mods' `rate`: their product, from [`SPEED_RATE_MIN`] to
 /// [`SPEED_RATE_MAX`] (Movement speed alone, 100 to 400%, is never changed by the bounds).
 #[must_use]
-#[allow(clippy::float_cmp, reason = "1 exactly is no mod's rate, as set_mod_speed_rate stores it")]
+#[allow(clippy::float_cmp, reason = "1 exactly is no mod's rate, as set_mod_speed_rates stores it")]
 pub fn combined_speed_rate(percent: i32, rate: f32) -> f32 {
     // (the default, Movement speed at 100% and no mod's rate: his own speed, nothing worked out)
     if percent == 100 && rate == 1.0 {
@@ -128,10 +187,31 @@ pub fn combined_speed_rate(percent: i32, rate: f32) -> f32 {
     (cheat * rate).clamp(SPEED_RATE_MIN, SPEED_RATE_MAX)
 }
 
-/// Link's speed rate as his update takes it: Movement speed's (an input movie's while one holds it) times a mod's.
+/// Link's speed rates from Movement speed's `percent` and the mods' rates (`all`, and by gait, as
+/// [`set_mod_speed_rates`] takes them): with no gait (not classed, or this build's speeds not known) first, then while
+/// he walks, runs and sprints, each within the bounds.
+#[must_use]
+pub fn speed_rates(percent: i32, all: f32, gaits: [f32; 3]) -> [f32; 4] {
+    [
+        combined_speed_rate(percent, all),
+        combined_speed_rate(percent, gaits[0]),
+        combined_speed_rate(percent, gaits[1]),
+        combined_speed_rate(percent, gaits[2]),
+    ]
+}
+
+/// Link's speed rate as his update takes it while his gait is `gait`: Movement speed's (an input movie's while one
+/// holds it) times the mods' then.
+#[must_use]
+pub fn speed_rate_for(gait: Option<Gait>) -> f32 {
+    let (all, gaits) = mod_speed_rates();
+    speed_rates(speed_percent(), all, gaits)[gait.map_or(0, |g| g.index() + 1)]
+}
+
+/// Link's speed rate as his update takes it with his gait now ([`gait_now`]).
 #[must_use]
 pub fn speed_rate() -> f32 {
-    combined_speed_rate(speed_percent(), mod_speed_rate())
+    speed_rate_for(gait_now())
 }
 
 /// Sets heart protection (default off): Link takes no damage (read by the damage's site, `hos_game_hearts_enabled`).
@@ -376,12 +456,14 @@ struct Flight {
     yaw: f32,
 }
 
-/// What Link's update's tools keep: travel's, the flight's, and the last Movement speed logged.
+/// What Link's update's tools keep: travel's, the flight's, and the last Movement speed and gait logged.
 #[derive(Debug)]
 struct Tools {
     travel: Traveller,
     flight: Flight,
     speed_logged: i32,
+    gait_logged: Option<Gait>,
+    gait_logged_ns: i64,
 }
 
 impl Tools {
@@ -400,6 +482,8 @@ impl Tools {
                 yaw: 0.0,
             },
             speed_logged: 100,
+            gait_logged: None,
+            gait_logged_ns: 0,
         }
     }
 }
@@ -585,17 +669,38 @@ impl Tools {
         }
     }
 
-    /// Movement speed and a mod's speed rate (`game_player_speed`): Link's controller and the rate for [`cct_speed`],
-    /// which scales the forward speed the game sets on it. (The controller's speed rate beside it, +476, is no use: the
-    /// game sets it again before each step.)
-    /// (A mod's rate is not logged here: a mod may change it every frame; the API logs its hold and its release.)
+    /// Movement speed, the mods' speed rates and his gait (`game_player_speed`): Link's controller, the rates and his
+    /// run for [`cct_speed`], which classes his gait and scales the forward speed the game sets on the controller.
+    /// (The controller's speed rate beside it, +476, is no use: the game sets it again before each step.)
+    /// (The mods' rates are not logged here: a mod may change its own every frame; the API logs its hold and release.)
     #[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
     fn player_speed(&mut self, components: u64) {
         let percent = speed_percent();
-        let rate = combined_speed_rate(percent, mod_speed_rate());
-        let controller = if rate != 1.0 { player_controller(components).unwrap_or(0) } else { 0 };
+        let (all, gaits) = mod_speed_rates();
+        let rates = speed_rates(percent, all, gaits);
+        let run = run_for_gait(gait_wanted(), own_speeds);
+        let controller =
+            if run > 0.0 || rates.iter().any(|&r| r != 1.0) { player_controller(components).unwrap_or(0) } else { 0 };
         SPEED_CONTROLLER.store(controller, Ordering::Relaxed);
-        SPEED_NOW.store(rate.to_bits(), Ordering::Relaxed);
+        for (slot, r) in SPEED_NOW.iter().zip(rates) {
+            slot.store(r.to_bits(), Ordering::Relaxed);
+        }
+        RUN_NOW.store(run.to_bits(), Ordering::Relaxed);
+        // (the gait his last update classed, told when it changes, at most 4 times a second (a stick held at a
+        //  threshold can flip it each update): the thresholds as the game's speeds meet them)
+        if run > 0.0 {
+            let gait = gait_now();
+            let now = host_sys::time::now_ns();
+            if gait != self.gait_logged && now - self.gait_logged_ns >= 250_000_000 {
+                let speed = f32::from_bits(GAIT_SPEED.load(Ordering::Relaxed));
+                let name = gait.map_or("none", Gait::name);
+                let share = speed / run;
+                log::debug(&format!("player: gait {name} at {speed:.2} m/s, {share:.3} of his run ({run} m/s)"));
+                self.gait_logged = gait;
+                self.gait_logged_ns = now;
+            }
+        }
+        LINK_UPDATES.fetch_add(1, Ordering::Relaxed);
         if percent != self.speed_logged {
             log::info(&format!("cheats: movement speed {percent}%"));
         }
@@ -884,11 +989,120 @@ pub fn flight_pose(actor: u64, matrix: u64) {
 
 // ---- Movement speed ----
 
-/// Link's controller while his speed rate (Movement speed's times a mod's) is not 1x (0: none), as his last update saw
-/// it.
+/// Link's controller while a speed rate of his (Movement speed's times the mods') is not 1x or his gait is classed
+/// (0: none), as his last update saw it.
 static SPEED_CONTROLLER: AtomicU64 = AtomicU64::new(0);
-/// The speed rate his last update saw, as f32 bits.
-static SPEED_NOW: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+/// The speed rates his last update saw, as f32 bits: with no gait, then walking, running, sprinting ([`speed_rates`]).
+static SPEED_NOW: [AtomicU32; 4] = [const { AtomicU32::new(1.0_f32.to_bits()) }; 4];
+/// His own run for his age as his last update saw it, in metres a second, as f32 bits: 0 when not known (another
+/// build, no flags), and his gait is not classed then.
+static RUN_NOW: AtomicU32 = AtomicU32::new(0);
+/// Link's updates counted (each one's [`Tools::player_speed`]): the age of the gait in [`GAIT_SEEN`].
+static LINK_UPDATES: AtomicU64 = AtomicU64::new(0);
+/// His gait as a speed site last classed it: the update it was classed in ([`LINK_UPDATES`]) shifted left 2, and the
+/// gait (0 none, 1 + [`Gait::index`]); [`GAIT_NEVER`] before the first.
+static GAIT_SEEN: AtomicU64 = AtomicU64::new(GAIT_NEVER);
+const GAIT_NEVER: u64 = u64::MAX;
+/// The speed [`GAIT_SEEN`]'s gait was classed from, in metres a second, as f32 bits (for the log).
+static GAIT_SPEED: AtomicU32 = AtomicU32::new(0);
+
+/// Whether a mod wants Link's gait (the API's [`set_gait_wanted`]): only then is it classed, his age read and his
+/// controller found for it at his update. Off by default.
+static GAIT_WANTED: AtomicBool = AtomicBool::new(false);
+
+/// Sets whether a mod wants Link's gait (default no): a mod requires `player.state.gait` or holds a rate for a gait
+/// (`api::services::actors`). While none does, his update reads nothing for it and the speed sites class nothing.
+pub fn set_gait_wanted(wanted: bool) {
+    GAIT_WANTED.store(wanted, Ordering::Relaxed);
+}
+
+/// Whether a mod wants Link's gait ([`set_gait_wanted`]).
+#[must_use]
+pub fn gait_wanted() -> bool {
+    GAIT_WANTED.load(Ordering::Relaxed)
+}
+
+/// Link's run for the speed sites to class his gait against at his update: `own`'s (his own speeds, [`own_speeds`])
+/// while his gait is `wanted`, else 0 (nothing classed) with `own` not read.
+fn run_for_gait(wanted: bool, own: impl FnOnce() -> Option<(f32, f32)>) -> f32 {
+    if wanted { own().map_or(0.0, |(run, _)| run) } else { 0.0 }
+}
+
+/// Below this speed, in metres a second, Link is not moving (no gait).
+pub const GAIT_STILL: f32 = 0.05;
+/// From this share of his run on, he runs (below it he walks).
+pub const GAIT_RUN_FROM: f32 = 0.8;
+/// From this share of his run on, he sprints: between his run (1) and the game's sprint (1.18 his run).
+pub const GAIT_SPRINT_FROM: f32 = 1.09;
+
+/// Whether this is the build whose speeds Longshot knows (`layout::SPEEDS_BUILD`): on another, his gait is not classed
+/// and [`own_speeds`] is `None`.
+#[must_use]
+pub fn speeds_known() -> bool {
+    host_sys::info::build_id() == layout::SPEEDS_BUILD
+}
+
+/// Link's own run and sprint for his age now, in metres a second, before Movement speed and any mod's rate: `None` on
+/// another build, or when his age cannot be read (no flags yet).
+#[must_use]
+pub fn own_speeds() -> Option<(f32, f32)> {
+    if !speeds_known() {
+        return None;
+    }
+    let child = crate::state::child(GameData::current()?)?;
+    let run = if child { layout::RUN_CHILD } else { layout::RUN_ADULT };
+    Some((run, run * layout::SPRINT_OF_RUN))
+}
+
+/// Link's gait at a speed of `per_second` (metres a second, either way) given his own `run` and whether the player
+/// steers him: `None` when not steered, slower than [`GAIT_STILL`], faster than [`SPEED_SCALED_MAX`] (a ledge climb's
+/// frame), not a number, or with no run known; else by its share of his run ([`GAIT_RUN_FROM`], [`GAIT_SPRINT_FROM`]).
+#[must_use]
+pub fn gait_of(per_second: f32, run: f32, steering: bool) -> Option<Gait> {
+    let speed = per_second.abs();
+    // (NaN is in no range)
+    if !steering || run.is_nan() || run <= 0.0 || !(GAIT_STILL..=SPEED_SCALED_MAX).contains(&speed) {
+        return None;
+    }
+    let share = speed / run;
+    Some(if share < GAIT_RUN_FROM {
+        Gait::Walk
+    } else if share < GAIT_SPRINT_FROM {
+        Gait::Run
+    } else {
+        Gait::Sprint
+    })
+}
+
+/// [`GAIT_SEEN`]'s value for `gait` classed at Link's update `update`.
+fn gait_word(update: u64, gait: Option<Gait>) -> u64 {
+    (update << 2) | gait.map_or(0, |g| g.index() as u64 + 1)
+}
+
+/// Link's gait now: as a speed site classed it in his last update or the one before, `None` when not moving or not
+/// steered (or none classed in those two: in the air, a ledge's climb, a cutscene, no Link), and always `None` while
+/// no mod wants it ([`gait_wanted`]) or on a build whose speeds are not known ([`speeds_known`]).
+#[must_use]
+pub fn gait_now() -> Option<Gait> {
+    let seen = GAIT_SEEN.load(Ordering::Relaxed);
+    if seen == GAIT_NEVER || !gait_wanted() || !speeds_known() {
+        return None;
+    }
+    if LINK_UPDATES.load(Ordering::Relaxed).wrapping_sub(seen >> 2) > 1 {
+        return None;
+    }
+    match seen & 3 {
+        0 => None,
+        n => Gait::ALL.get(usize::try_from(n - 1).ok()?).copied(),
+    }
+}
+
+/// The fake game's Link moving at `gait` from now (`game.setGait` in a mod's test): [`gait_now`] answers it until
+/// Link's next updates, which the fake game never makes.
+#[cfg(any(test, feature = "fake"))]
+pub fn set_gait_for_test(gait: Option<Gait>) {
+    GAIT_SEEN.store(gait_word(LINK_UPDATES.load(Ordering::Relaxed), gait), Ordering::Relaxed);
+}
 
 /// How a speed site gives its speed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -906,26 +1120,44 @@ pub const SPEED_SCALED_MAX: f32 = 15.0;
 /// A speed scaled by Link's speed rate: `None` (left as it is) above [`SPEED_SCALED_MAX`] or not a number.
 #[must_use]
 pub fn scaled_speed(speed: f32, rate: f32, unit: SpeedUnit) -> Option<f32> {
-    let per_second = speed.abs() * if unit == SpeedUnit::PerFrame { 60.0 } else { 1.0 };
     // (NaN is not <= anything: left alone)
-    (per_second <= SPEED_SCALED_MAX).then_some(speed * rate)
+    (per_second(speed, unit).abs() <= SPEED_SCALED_MAX).then_some(speed * rate)
 }
 
-/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): Link's scaled by his speed rate
-/// (Movement speed's times a mod's) while it is not 1x and the player steers him (a scene's walk, as the one into a
-/// map, keeps its pace), the physics step moving him by it with its collisions. Every other controller as it is.
+/// A character controller's forward speed being set (`hos_game_cct_speed`, s0): for Link's, his gait classed from the
+/// game's own speed (before any scaling, on the build whose speeds are known: [`gait_of`]) and kept for [`gait_now`];
+/// then the speed scaled by his speed rate for that gait (Movement speed's times the mods' on every path and the mods'
+/// for the gait) while it is not 1x and the player steers him (a scene's walk, as the one into a map, keeps its pace),
+/// the physics step moving him by it with its collisions. The gait and its rate come from the same speed, so a rate
+/// for a gait is on his speed from the call that classes him so. Every other controller as it is.
 #[allow(clippy::float_cmp, reason = "1 exactly is his own speed")]
 pub fn cct_speed(g: &mut GuestCtx<'_>, controller: u64, unit: SpeedUnit) {
     if controller == 0 || controller != SPEED_CONTROLLER.load(Ordering::Relaxed) {
         return;
     }
-    let rate = f32::from_bits(SPEED_NOW.load(Ordering::Relaxed));
-    if rate == 1.0 || !(SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(&rate) || !host_sys::input::move_stick_held() {
+    let speed = g.vreg_f32(0);
+    let steering = host_sys::input::move_stick_held();
+    let run = f32::from_bits(RUN_NOW.load(Ordering::Relaxed));
+    let gait = if run > 0.0 {
+        let gait = gait_of(per_second(speed, unit), run, steering);
+        GAIT_SPEED.store(per_second(speed, unit).abs().to_bits(), Ordering::Relaxed);
+        GAIT_SEEN.store(gait_word(LINK_UPDATES.load(Ordering::Relaxed), gait), Ordering::Relaxed);
+        gait
+    } else {
+        None
+    };
+    let rate = f32::from_bits(SPEED_NOW[gait.map_or(0, |g| g.index() + 1)].load(Ordering::Relaxed));
+    if rate == 1.0 || !(SPEED_RATE_MIN..=SPEED_RATE_MAX).contains(&rate) || !steering {
         return;
     }
-    if let Some(s) = scaled_speed(g.vreg_f32(0), rate, unit) {
+    if let Some(s) = scaled_speed(speed, rate, unit) {
         g.set_vreg_f32(0, s);
     }
+}
+
+/// A speed site's speed in metres a second (a frame is 1/60 s, as [`scaled_speed`] takes it).
+fn per_second(speed: f32, unit: SpeedUnit) -> f32 {
+    speed * if unit == SpeedUnit::PerFrame { 60.0 } else { 1.0 }
 }
 
 // ---- the gameplay camera and the free camera ----
@@ -1365,10 +1597,17 @@ mod tests {
         assert_eq!(scaled_speed(4.5, 0.5, SpeedUnit::PerSecond), Some(2.25), "a mod's rate below 1 slows him");
     }
 
-    /// A mod's speed rate multiplies Movement speed's, the two together kept from a quarter to 4 times his own;
-    /// Movement speed alone is as it was (100 to 400%), and a rate outside the bounds, or none, is 1.
+    /// The speed rates' statics are the process's: the tests that set them take turns.
+    fn speed_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The mods' speed rates multiply Movement speed's, all of them together kept from a quarter to 4 times his own;
+    /// Movement speed alone is as it was (100 to 400%), and a rate that is not a finite number above 0, or none, is 1.
     #[test]
     fn a_mods_speed_rate_multiplies_movement_speed_within_the_bounds() {
+        let _turn = speed_lock();
         for percent in [100, 125, 150, 200, 300, 400] {
             assert_eq!(combined_speed_rate(percent, 1.0), percent as f32 / 100.0, "Movement speed alone, {percent}%");
         }
@@ -1377,16 +1616,148 @@ mod tests {
         assert_eq!(combined_speed_rate(300, 2.0), SPEED_RATE_MAX, "6x capped at 4x");
         assert_eq!(combined_speed_rate(200, 0.5), 1.0, "a slowing rate takes Movement speed back to his own");
         assert_eq!(combined_speed_rate(100, 0.25), SPEED_RATE_MIN);
-        set_mod_speed_rate(Some(2.5));
-        assert_eq!(mod_speed_rate(), 2.5);
-        for bad in [0.1, 4.5, f32::NAN, f32::INFINITY] {
-            set_mod_speed_rate(Some(bad));
-            assert_eq!(mod_speed_rate(), 1.0, "{bad} is none");
+        assert_eq!(combined_speed_rate(100, 0.25 * 0.5), SPEED_RATE_MIN, "two mods' slowing rates: a quarter at least");
+        set_mod_speed_rates(2.5, [1.0, 1.5, 2.0]);
+        assert_eq!(mod_speed_rates(), (2.5, [1.0, 1.5, 2.0]));
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            set_mod_speed_rates(bad, [bad, 2.0, bad]);
+            assert_eq!(mod_speed_rates(), (1.0, [1.0, 2.0, 1.0]), "{bad} is none");
         }
-        set_mod_speed_rate(Some(0.25));
-        assert_eq!(mod_speed_rate(), 0.25);
-        set_mod_speed_rate(None);
-        assert_eq!(mod_speed_rate(), 1.0, "released");
+        // (with no gait first, then each gait's: the mods' whole rate then)
+        assert_eq!(speed_rates(100, 1.5, [1.5, 3.0, 0.75]), [1.5, 1.5, 3.0, 0.75]);
+        assert_eq!(speed_rates(200, 1.5, [1.5, 3.0, 0.75]), [3.0, 3.0, SPEED_RATE_MAX, 1.5]);
+        // (the mods' rates together from their logarithms: kept from 1/16 to 4, whatever their count)
+        let ln = |r: f64, n: u32| r.ln() * f64::from(n);
+        assert_eq!(mod_rate_of_logs(0.0), 1.0);
+        assert_eq!(mod_rate_of_logs(ln(4.0, 64)), SPEED_RATE_MAX, "64 holds of 4x: 4x, no overflow");
+        assert_eq!(mod_rate_of_logs(ln(0.25, 64)), MOD_RATES_MIN, "64 of 0.25x: no underflow");
+        assert_eq!(mod_rate_of_logs(ln(4.0, 64) + ln(0.25, 64)), 1.0, "4x on every path, 0.25x for a gait: cancel");
+        assert_eq!(mod_rate_of_logs(f64::NAN), 1.0);
+        assert!((mod_rate_of_logs(2.0_f64.ln() + 1.5_f64.ln()) - 3.0).abs() < 1e-6);
+        assert_eq!(combined_speed_rate(400, MOD_RATES_MIN), SPEED_RATE_MIN, "the least that matters at 400%");
+        assert_eq!(speed_rates(100, 1.0, [1.0; 3]), [1.0; 4]);
+        set_mod_speed_rates(1.0, [1.0; 3]);
+        assert_eq!(mod_speed_rates(), (1.0, [1.0; 3]), "released");
+    }
+
+    /// Link's gait by the share of his run the game's speed is: a walk below 0.8, a run to 1.09, a sprint from there
+    /// (the game's sprint is 1.18 his run); none when not steered, nearly still, past 15 m/s or with no run known.
+    #[test]
+    fn links_gait_is_classed_by_the_share_of_his_run() {
+        let (child, adult) = (layout::RUN_CHILD, layout::RUN_ADULT);
+        assert_eq!(gait_of(1.5, child, true), Some(Gait::Walk), "a slow walk");
+        assert_eq!(gait_of(3.59, child, true), Some(Gait::Walk), "just below 0.8 of the child's run");
+        assert_eq!(gait_of(3.61, child, true), Some(Gait::Run), "0.8 of it");
+        assert_eq!(gait_of(child, child, true), Some(Gait::Run), "his run");
+        assert_eq!(gait_of(child * 1.08, child, true), Some(Gait::Run));
+        assert_eq!(gait_of(child * layout::SPRINT_OF_RUN, child, true), Some(Gait::Sprint), "the game's sprint");
+        assert_eq!(gait_of(4.0, adult, true), Some(Gait::Walk), "below 0.8 of the adult's run");
+        assert_eq!(gait_of(4.0, child, true), Some(Gait::Run), "0.89 of the child's");
+        assert_eq!(gait_of(adult, adult, true), Some(Gait::Run));
+        assert_eq!(gait_of(adult * layout::SPRINT_OF_RUN, adult, true), Some(Gait::Sprint));
+        assert_eq!(gait_of(-adult, adult, true), Some(Gait::Run), "a speed backward is a speed");
+        assert_eq!(gait_of(adult, adult, false), None, "not steered (a scene's walk)");
+        assert_eq!(gait_of(0.04, adult, true), None, "still");
+        assert_eq!(gait_of(0.0, adult, true), None);
+        assert_eq!(gait_of(55.0, adult, true), None, "a ledge climb's frame");
+        assert_eq!(gait_of(f32::NAN, adult, true), None);
+        assert_eq!(gait_of(adult, 0.0, true), None, "no run known");
+        assert_eq!(Gait::ALL.map(Gait::name), ["walk", "run", "sprint"]);
+    }
+
+    /// A speed site of Link's controller classes his gait from the game's own speed and scales that speed by the rate
+    /// for that gait in the same call (no frame late); not steered, his speed is his own and he has no gait; another
+    /// controller is left alone; a gait two updates old is none; on another build nothing is classed.
+    #[test]
+    fn a_speed_site_classes_links_gait_and_scales_by_its_rate_in_the_same_call() {
+        let _turn = speed_lock();
+        const CCT: u64 = 0x8100_0000;
+        fake::reset();
+        fake::set_build("test", layout::SPEEDS_BUILD);
+        set_gait_wanted(true);
+        let run = layout::RUN_CHILD;
+        SPEED_CONTROLLER.store(CCT, Ordering::Relaxed);
+        RUN_NOW.store(run.to_bits(), Ordering::Relaxed);
+        // (Movement speed at 100%, no mod's rate on every path; 1.5 while he runs, 2 while he sprints)
+        for (slot, r) in SPEED_NOW.iter().zip(speed_rates(100, 1.0, [1.0, 1.5, 2.0])) {
+            slot.store(r.to_bits(), Ordering::Relaxed);
+        }
+        let site = |controller: u64, speed: f32, unit: SpeedUnit, held: bool| {
+            fake::set_input(fake::InputState { move_stick_held: held, ..fake::InputState::default() });
+            let mut raw = guest::Ctx::zeroed();
+            let mut g = GuestCtx::new(&mut raw);
+            g.set_vreg_f32(0, speed);
+            cct_speed(&mut g, controller, unit);
+            (g.vreg_f32(0), gait_now())
+        };
+        assert_eq!(site(CCT, 2.0, SpeedUnit::PerSecond, true), (2.0, Some(Gait::Walk)), "a walk: no rate for it");
+        assert_eq!(site(CCT, run, SpeedUnit::PerSecond, true), (run * 1.5, Some(Gait::Run)), "the run's rate at once");
+        let sprint = run * layout::SPRINT_OF_RUN;
+        assert_eq!(site(CCT, sprint, SpeedUnit::PerSecond, true), (sprint * 2.0, Some(Gait::Sprint)));
+        assert_eq!(site(CCT, run / 60.0, SpeedUnit::PerFrame, true), (run / 60.0 * 1.5, Some(Gait::Run)), "a frame's");
+        assert_eq!(site(CCT, run, SpeedUnit::PerSecond, false), (run, None), "not steered: his own, no gait");
+        assert_eq!(site(CCT, 0.01, SpeedUnit::PerSecond, true), (0.01, None), "still");
+        site(CCT, run, SpeedUnit::PerSecond, true);
+        assert_eq!(site(CCT + 8, 2.0, SpeedUnit::PerSecond, true), (2.0, Some(Gait::Run)), "another's: left alone");
+        // (an update with no speed set: the gait still his last update's; two: none)
+        LINK_UPDATES.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(gait_now(), Some(Gait::Run), "from the update before");
+        LINK_UPDATES.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(gait_now(), None, "two updates old");
+        // (a rate on every path is on with no gait too)
+        for (slot, r) in SPEED_NOW.iter().zip(speed_rates(100, 0.5, [0.5, 0.75, 1.0])) {
+            slot.store(r.to_bits(), Ordering::Relaxed);
+        }
+        assert_eq!(site(CCT, 2.0, SpeedUnit::PerSecond, true), (1.0, Some(Gait::Walk)));
+        assert_eq!(site(CCT, run, SpeedUnit::PerSecond, true), (run * 0.75, Some(Gait::Run)), "0.5 x 1.5");
+        // (another build: his run is not known there, nothing classed, the rate on every path alone)
+        RUN_NOW.store(0, Ordering::Relaxed);
+        LINK_UPDATES.fetch_add(2, Ordering::Relaxed);
+        assert_eq!(site(CCT, run, SpeedUnit::PerSecond, true), (run * 0.5, None));
+        set_gait_for_test(Some(Gait::Sprint));
+        assert_eq!(gait_now(), Some(Gait::Sprint));
+        fake::set_build("test", "0000000000000000000000000000000000000000");
+        assert_eq!(gait_now(), None, "never a gait on another build");
+        assert_eq!(own_speeds(), None);
+        SPEED_CONTROLLER.store(0, Ordering::Relaxed);
+        for slot in &SPEED_NOW {
+            slot.store(1.0_f32.to_bits(), Ordering::Relaxed);
+        }
+        GAIT_SEEN.store(GAIT_NEVER, Ordering::Relaxed);
+        set_gait_wanted(false);
+    }
+
+    /// While no mod wants Link's gait, his update reads nothing for it (his run 0, his age not read) and the speed
+    /// sites class nothing; a gait classed before reads none.
+    #[test]
+    fn nothing_is_classed_while_no_mod_wants_the_gait() {
+        let _turn = speed_lock();
+        fake::reset();
+        fake::set_build("test", layout::SPEEDS_BUILD);
+        assert!(!gait_wanted(), "off by default");
+        assert_eq!(run_for_gait(false, || panic!("his age read with no mod wanting his gait")), 0.0);
+        assert_eq!(run_for_gait(true, || Some((layout::RUN_ADULT, 6.0))), layout::RUN_ADULT);
+        assert_eq!(run_for_gait(true, || None), 0.0, "his age not known");
+        // (his update saw no run: the site of his controller classes nothing and leaves the speed)
+        const CCT: u64 = 0x8200_0000;
+        SPEED_CONTROLLER.store(CCT, Ordering::Relaxed);
+        RUN_NOW.store(0, Ordering::Relaxed);
+        GAIT_SEEN.store(GAIT_NEVER, Ordering::Relaxed);
+        fake::set_input(fake::InputState { move_stick_held: true, ..fake::InputState::default() });
+        let mut raw = guest::Ctx::zeroed();
+        let mut g = GuestCtx::new(&mut raw);
+        g.set_vreg_f32(0, layout::RUN_CHILD);
+        cct_speed(&mut g, CCT, SpeedUnit::PerSecond);
+        assert_eq!(g.vreg_f32(0), layout::RUN_CHILD);
+        assert_eq!(GAIT_SEEN.load(Ordering::Relaxed), GAIT_NEVER, "nothing classed");
+        // (a gait classed while wanted reads none once no mod wants it)
+        set_gait_wanted(true);
+        set_gait_for_test(Some(Gait::Run));
+        assert_eq!(gait_now(), Some(Gait::Run));
+        set_gait_wanted(false);
+        assert_eq!(gait_now(), None);
+        SPEED_CONTROLLER.store(0, Ordering::Relaxed);
+        GAIT_SEEN.store(GAIT_NEVER, Ordering::Relaxed);
     }
 
     #[test]

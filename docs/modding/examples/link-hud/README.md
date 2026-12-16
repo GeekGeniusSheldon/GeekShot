@@ -19,7 +19,7 @@ What it shows:
   false`: its tree renders and keeps its state, so changes made while it is closed are listed), `useState`, `useRef`,
   `useEffect`, a `List` with `itemSize`, `keyOf`, `render` and `onPress`, the kit's `Row`, `Column`, `Badge` and
   `Button`, and `styles()` with the theme's tokens (`$danger`, `$muted`);
-- a keybind setting (`"rupee_log"`, F7) and `longshot/input`'s `action()` (permission `input.read`) that opens and
+- a keybind setting (`"rupee_log"`, F7) and `longshot/input`'s `action()` (no permission: the mod's own key) that opens and
   closes the window by its handle (`isOpen`, `open()`, `close()`); the window has no `focus: true`, so opening it never
   takes the input from the game, the title screen or the game's menus;
 - `onClose` as a notice: the player's close has hidden the window already, and the handle says closed;

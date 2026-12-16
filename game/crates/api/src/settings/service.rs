@@ -111,6 +111,13 @@ impl Source {
     }
 }
 
+/// The rows of the host's own a mod's page may have, Sound volume and Open debug page, as they are declared: their
+/// words are English here, and the Mods tab gives them in the menu's language from its own strings.
+#[must_use]
+pub fn host_rows() -> [SettingSpec; 2] {
+    [sound_volume(), debug_key()]
+}
+
 fn sound_volume() -> SettingSpec {
     SettingSpec {
         id: SOUND_VOLUME.into(),

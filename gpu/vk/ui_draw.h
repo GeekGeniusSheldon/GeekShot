@@ -94,6 +94,7 @@
 #define MKW_UI_CURSOR_NWSE_RESIZE 6u  /* a window's grip */
 #define MKW_UI_CURSOR_MOVE 7u         /* a window dragged */
 #define MKW_UI_CURSOR_CROSSHAIR 8u
+#define MKW_UI_CURSOR_NONE 9u         /* none: the pointer hidden (over the pause map while its own cursor is on) */
 /* the mouse's buttons */
 #define MKW_UI_BUTTON_LEFT 1u
 #define MKW_UI_BUTTON_RIGHT 2u

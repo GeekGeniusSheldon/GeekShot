@@ -88,6 +88,8 @@ impl Services {
         game_sites::cost_step!("services.map", self.map_step(main, scripts));
         // (pause page exit, enter and footer presses at 40 to 42)
         game_sites::cost_step!("services.pause_pages", self.pause_pages_step(main, scripts));
+        // (items.equipmentChanged at 43)
+        game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)

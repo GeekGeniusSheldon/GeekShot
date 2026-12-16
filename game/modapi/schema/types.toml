@@ -195,6 +195,18 @@ values = [
 ]
 
 [[record]]
+name = "EquipmentChangedEvent"
+since = "0.1"
+doc = """What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are \
+what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one \
+assigned there while it is worn, null while it is not."""
+fields = [
+  { name = "slot", type = "EquipmentSlot", doc = "The slot." },
+  { name = "item", type = "string?", doc = "What he wears there now, by the game's actor name (`Armor_Child_Mask_Bunny`, `Weapon_Sword_Master`); null for nothing (for the tunic: his own, the Kokiri Tunic)." },
+  { name = "was", type = "string?", doc = "What he wore there before, as `item`." },
+]
+
+[[record]]
 name = "MagicMeter"
 since = "0.1"
 doc = "The live magic meter in the game's own units."
@@ -228,6 +240,44 @@ does, and on a save whose numbers do not add up.""", feature = "player.state.hea
 metres, as the game keeps it for his fall damage: his own y while he stands, and the top of his jump or the ledge he \
 dropped from while he is in the air. A fall is measured from it. `resetAirPeak()` sets it to where he is now. Null \
 when it cannot be read.""", feature = "player.state.airPeakY" },
+  { name = "gait", type = "Gait?", doc = """How Link moves as the player steers him: `"walk"`, `"run"` or `"sprint"`, \
+classed from the forward speed the game sets on his character controller (his own, before Movement speed and any \
+mod's rate) against his run for his age (`speeds()`): below 0.8 of it a walk, up to 1.09 a run, from there a sprint \
+(the game's sprint is 1.18 his run). Null while he is not moving (below 0.05 m/s), while the player does not steer him \
+(a scene's walk, a cutscene), while the game sets no such speed (in the air, climbing, a ledge), and on a game build \
+whose speeds Longshot does not know. Read in his last update; a swim is classed by the same shares of his run. \
+Longshot classes it only while a running mod wants it: one that names `player.state.gait` in its manifest's \
+`requires`, or holds a rate for a gait (`setSpeedRate(rate, { gait })`); otherwise it is null, and nothing of it is \
+worked out at his update. Preview: a full run read as `"run"` in a game run (Linux, adult Link); the walk's and the sprint's thresholds are not confirmed by a run yet.""", feature = "player.state.gait" },
+]
+
+[[enum]]
+name = "Gait"
+since = "0.1"
+doc = "How Link moves as the player steers him (`player.state().gait`), and the gait a speed rate holds for (`player.setSpeedRate`)."
+values = [
+  { name = "walk", doc = "Slower than 0.8 of his run." },
+  { name = "run", doc = "From 0.8 of his run to 1.09 of it." },
+  { name = "sprint", doc = "From 1.09 of his run: the game's sprint, 1.18 his run." },
+]
+
+[[record]]
+name = "PlayerSpeeds"
+since = "0.1"
+doc = """Link's own speeds for his age now, in metres a second: what the game gives his character controller before \
+Movement speed and any mod's rate (`player.speeds()`). This game build's, measured in runs on it."""
+fields = [
+  { name = "run", type = "number", doc = "His run (the child's 4.5, the adult's 5.4)." },
+  { name = "sprint", type = "number", doc = "His sprint, 1.18 his run." },
+]
+
+[[record]]
+name = "SpeedRateOptions"
+since = "0.1"
+options = true
+doc = "The options of `player.setSpeedRate` and `player.clearSpeedRate`: each may be left out. A field this version does not have is an ArgumentError."
+fields = [
+  { name = "gait", type = "Gait", doc = "The gait the rate is for: it applies while `state().gait` is that one, on top of a rate on every path. Left out, the rate on every path (walk, run, sprint and swim)." },
 ]
 
 [[record]]
@@ -3234,6 +3284,7 @@ fields = [
   { name = "show", type = "MapShow", doc = "Whether they show: `always`, `never`, or `game`, as the game decides (the override's show let go). Left out, `game`." },
   { name = "done", type = "bool", doc = "Their done look forced on or off; left out, as the game draws it." },
   { name = "totals", type = "bool", doc = "With `\"counters\"`: the area's chest and Gold Skulltula counters show the totals there are as well as those found (`3/7`); false, the game's own count." },
+  { name = "screen", type = "MapKind", doc = "The one map screen it is drawn on, `pause` or `minimap`, so each screen can have its own rule from the frame it opens; left out, both. One for a screen stands over one for both there." },
 ]
 
 [[record]]

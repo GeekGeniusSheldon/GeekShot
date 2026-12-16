@@ -277,6 +277,12 @@ fn state_of(frame: i64, p: Option<ApiPad>) -> PadState {
     }
 }
 
+/// The kind of controller now, as [`state_of`] gives it (`pad.device`, which needs no permission): the frame's read's
+/// while the pad is watched, else the host's.
+fn device_now(i: &mut InputService, frame: i64) -> PadDevice {
+    device_of(i.pad_read(frame).map_or_else(game_core::pad::device, |p| p.device))
+}
+
 /// What the map's cursor takes from the game while it is shown: A (its choice). Its right stick is taken by
 /// [`map_kept`].
 const MAP_TAKES: u32 = game_core::pad::Button::A.bit();
@@ -363,8 +369,11 @@ impl Services {
 
     fn input_settle(&mut self, filters: usize) {
         // (a camera rig looking by the right stick reads the controller too, and a pad filter takes it as its draft:
-        // the test runner's holds input.write only while its setup subscribes)
+        // the test runner's holds input.write only while its setup subscribes; an action's chord, which needs no
+        // permission, reads its buttons)
+        let chords = self.input.get_mut().actions.iter().any(|(_, _, a)| !a.pad.is_empty());
         let want_pad = filters > 0
+            || chords
             || self.map_cursor_wanted()
             || self.held_by_any_p(Permission::InputRead)
             || self.held_by_any_p(Permission::InputWrite)
@@ -782,6 +791,10 @@ impl InputPadApi for Services {
         let frame = self.frame_no();
         let p = self.input.borrow_mut().pad_read(frame);
         Ok(state_of(frame, p))
+    }
+
+    fn device(&self, _cx: &mut CallCx<'_>) -> ApiResult<PadDevice> {
+        Ok(device_now(&mut self.input.borrow_mut(), self.frame_no()))
     }
 }
 
@@ -1331,6 +1344,46 @@ mod tests {
         s.input_step(&main, &mut e);
         assert_eq!(e.0, [(EventId::ActionPressed as u16, h)]);
         assert_eq!(s.input.get_mut().consumed(), 1 << button_index(PadButton::Zr), "the game's ZR, on that trigger");
+    }
+
+    #[test]
+    fn an_action_and_the_kind_of_controller_need_no_permission() {
+        // (#4048: a mod reacts to its own declared keys, and shows the glyphs of the controller the player uses,
+        // without input.read; reading the controller itself still needs it)
+        let spec = |path: &str| {
+            crate::bindings::FUNCTIONS.iter().find(|f| f.path == path).unwrap_or_else(|| panic!("{path}")).permission
+        };
+        assert!(spec("input.action").is_none(), "action");
+        assert!(spec("input.pad.device").is_none(), "pad.device");
+        assert!(spec("input.pad.state") == Some(Permission::InputRead), "pad.state");
+        assert!(spec("input.pointer.capture") == Some(Permission::InputRead), "pointer.capture");
+        assert!(spec("input.press") == Some(Permission::InputWrite), "press");
+    }
+
+    #[test]
+    fn the_kind_of_controller_is_the_hosts_with_the_pad_not_watched() {
+        use host_sys::fake;
+        let s = services();
+        fake::set_pad_device(3);
+        assert_eq!(device_now(&mut s.input.borrow_mut(), 1), PadDevice::Ps5);
+        fake::set_pad_device(5);
+        assert_eq!(device_now(&mut s.input.borrow_mut(), 2), PadDevice::Keyboard);
+    }
+
+    #[test]
+    fn an_actions_chord_is_read_with_no_mod_holding_input_read() {
+        // (an action needs no permission: its chord's buttons are read for it all the same)
+        use host_sys::fake;
+        let main = MainThread::for_tests();
+        let mut s = services();
+        // (the controller's left trigger: input 15)
+        const LTRIGGER: i32 = 15;
+        let h = action_on_pad(&mut s, "a/b", "note", "zl");
+        fake::set_pad_raw(Some(1 << LTRIGGER));
+        let mut e = Fired::default();
+        s.input_step(&main, &mut e);
+        assert!(s.input.get_mut().pad_watching, "the pad is watched for the chord");
+        assert_eq!(e.0, [(EventId::ActionPressed as u16, h)], "pressed by its chord");
     }
 
     #[test]

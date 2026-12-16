@@ -28,8 +28,8 @@ import game, { update } from "longshot/game";
 import log from "longshot/log";
 import { event } from "longshot/mods";
 import { lang as langNow, t } from "longshot/i18n";
-import { LIST, about, failedLine, join, listStatus, modHelp, modName, nameOf, partOf, partOfFocus, placeLabel,
-  restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
+import { LIST, about, failedLine, hostWord, hostWords, join, listStatus, modHelp, modName, nameOf, partOf, partOfFocus,
+  placeLabel, restartLine, riskMark, rowIdOf, safeLine, settingHelp, settingOfFocus, statusText, up } from "./view.ts";
 import type { Page } from "./view.ts";
 
 /** The slot of the menu's tree the tab is drawn in (its Mods tab's body), and its owner. */
@@ -41,10 +41,13 @@ const ASKS = 30;
 
 const look = styles({
   grow: { flexGrow: 1 },
-  /** A keybind row's label beside its two key boxes: its whole text first (up to half the row), the boxes the rest. */
-  keyLabel: { flexGrow: 1, flexShrink: 0, maxSize: { width: "50%" } },
-  /** A keybind row's key box: gives way to its label. */
-  keyBox: { flexShrink: 1, minSize: { width: 0 } },
+  /** A keybind row's label: the room its keys leave, its text wrapping there. */
+  keyLabel: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 } },
+  /** A keybind row's two key boxes: one column down the page whatever each row's label, as wide as a Field's control
+   *  (the kit's fieldControl), so they line up with the page's other rows too. */
+  keys: { flexDirection: "row", gap: "$space.2", flexShrink: 0, size: { width: "55%" }, minSize: { width: 280 } },
+  /** A key box: half of them. */
+  keyBox: { flexGrow: 1, flexShrink: 1, flexBasis: 0, minSize: { width: 0 } },
   muted: { color: "$muted" },
   danger: { color: "$danger" },
   attention: { color: "$warn" },
@@ -344,7 +347,9 @@ function Parted<T>({ cx, items, row }: { cx: Cx; items: readonly T[]; row: (item
 }
 
 /** A mod's setting as its input: a toggle, a choice, a slider, a number or a text (a color's too), a keybind. */
-function SettingInput({ cx, modId, s }: { cx: Cx; modId: string; s: ModsHostSetting }) {
+function SettingInput({ cx, modId, s: row }: { cx: Cx; modId: string; s: ModsHostSetting }) {
+  // (the game's own rows in the menu's language: a mod's own come in it already)
+  const s = hostWords(row);
   const set = (value: unknown) => edit("setting", { id: modId, key: s.id, value });
   // (a choice's labels read for its row alone, while it is shown: the tab holds none of them)
   const options = useHost(() => s.type === "choice" ? host.options(modId, s.id) : [],
@@ -392,9 +397,11 @@ function SettingInput({ cx, modId, s }: { cx: Cx; modId: string; s: ModsHostSett
       return (
         <Row style={look.line}>
           <Text style={look.keyLabel}>{s.label}</Text>
-          <Keybind {...props} style={look.keyBox} value={v?.key ?? ""} onChange={(key) => set({ key: key === "" ? null : key, pad: v?.pad ?? null })} />
-          <Keybind label={s.label} focusKey={`@setting:${s.id}:pad`} style={look.keyBox} pad disabled={props.disabled} value={v?.pad ?? ""}
-            onChange={(pad) => set({ key: v?.key ?? null, pad: pad === "" ? null : pad })} />
+          <Box style={look.keys}>
+            <Keybind {...props} style={look.keyBox} value={v?.key ?? ""} onChange={(key) => set({ key: key === "" ? null : key, pad: v?.pad ?? null })} />
+            <Keybind label={s.label} focusKey={`@setting:${s.id}:pad`} style={look.keyBox} pad disabled={props.disabled} value={v?.pad ?? ""}
+              onChange={(pad) => set({ key: v?.key ?? null, pad: pad === "" ? null : pad })} />
+          </Box>
         </Row>
       );
     }
@@ -456,8 +463,8 @@ function ModView({ cx, r }: { cx: Cx; r: ModsHostMod }) {
         // (the page the mod draws itself, if it mounted one: its own nodes and events)
         <Section title={t("Its page")}><ModPage of={p.id} /></Section>
       ) : null}
-      {p && p.live && p.permissions.some((q) => q.name === "ui.settings" && q.granted) ? (
-        // (its debug page, if it mounted one: the menu closes and the page opens in play, as its key opens it)
+      {p && p.debugPage ? (
+        // (its debug page, while it has one mounted: the menu closes and the page opens in play, as its key opens it)
         <Button {...focusOf(cx, "@debug-page", t("Enter closes the menu and opens {name}'s debug page in play, if it has "
           + "one. Its key (above) opens and closes it too; Esc closes it.", { name: modName(r) }))}
           onPress={() => edit("debug", { id: p.id })}>
@@ -538,20 +545,22 @@ function KeybindsPage({ cx }: { cx: Cx }) {
     <Column>
       <Head cx={cx} title={t("Keybinds")}>
         <Parted cx={cx} items={tab.keybinds} row={(k, i) => {
-          const label = `${nameOf(tab, k.modId)}: ${k.label}`;
+          const label = `${nameOf(tab, k.modId)}: ${hostWord(k.action, k.label)}`;
           const color = k.clashes.length ? look.danger : look.muted;
           if (k.setting) {
             // (a mod's keybind setting: rebound here, its key and its gamepad button)
             return (
               <Row key={`${k.modId}:${k.action}`} style={look.line}>
                 <Text style={k.clashes.length ? [look.keyLabel, look.danger] : look.keyLabel}>{label}</Text>
-                <Keybind label={label} style={look.keyBox} {...focusOf(cx, `@keybind:${i}`, k.clashes.length ? t("It shares a key.") : "")}
-                  value={k.key ?? ""} disabled={!cx.writable}
-                  onChange={(key) => edit("setting", { id: rowIdOf(tab, k.modId), key: k.action,
-                    value: { key: key === "" ? null : key, pad: k.pad } })} />
-                <Keybind label={label} focusKey={`@keybind:${i}:pad`} style={look.keyBox} pad value={k.pad ?? ""} disabled={!cx.writable}
-                  onChange={(pad) => edit("setting", { id: rowIdOf(tab, k.modId), key: k.action,
-                    value: { key: k.key, pad: pad === "" ? null : pad } })} />
+                <Box style={look.keys}>
+                  <Keybind label={label} style={look.keyBox} {...focusOf(cx, `@keybind:${i}`, k.clashes.length ? t("It shares a key.") : "")}
+                    value={k.key ?? ""} disabled={!cx.writable}
+                    onChange={(key) => edit("setting", { id: rowIdOf(tab, k.modId), key: k.action,
+                      value: { key: key === "" ? null : key, pad: k.pad } })} />
+                  <Keybind label={label} focusKey={`@keybind:${i}:pad`} style={look.keyBox} pad value={k.pad ?? ""} disabled={!cx.writable}
+                    onChange={(pad) => edit("setting", { id: rowIdOf(tab, k.modId), key: k.action,
+                      value: { key: k.key, pad: pad === "" ? null : pad } })} />
+                </Box>
               </Row>
             );
           }

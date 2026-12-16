@@ -295,18 +295,26 @@ pub fn pump() {
 /// The loader's writer of the profile's list when the game has a channel: the switches and the order sent as
 /// `set_mods` (the builder writes `profile.json` under its edit lock). `false` without a channel (the loader writes
 /// the file itself).
-pub fn set_mods(mods: &[(String, bool, Option<String>)]) -> bool {
+pub fn set_mods(mods: &[api::loader::SinkEntry]) -> bool {
     let Some(l) = builder_link::link() else { return false };
+    // (a list of names as sent: none of the unsafe tier's, which are the trust file's; an empty list for none)
+    let names = |json: Option<&str>| -> Vec<String> {
+        let all = json.and_then(|g| serde_json::from_str::<Vec<String>>(g).ok()).unwrap_or_default();
+        all.into_iter().filter(|n| !api::loader::trust::is_unsafe(n)).collect()
+    };
     let list: Vec<Value> = mods
         .iter()
-        .map(|(id, on, granted)| {
+        .map(|(id, on, granted, extras)| {
             let mut e = json!({"id": id, "on": on});
             // (the player's yes to its permissions, kept by the builder: the confined game cannot write the profile;
             // the unsafe tier's are the trust file's and never sent)
-            if let Some(g) = granted.as_deref().and_then(|g| serde_json::from_str::<Vec<String>>(g).ok()) {
-                let g: Vec<String> = g.into_iter().filter(|n| !api::loader::trust::is_unsafe(n)).collect();
-                e["granted"] = json!(g);
+            if granted.as_deref().and_then(|g| serde_json::from_str::<Vec<String>>(g).ok()).is_some() {
+                e["granted"] = json!(names(granted.as_deref()));
             }
+            // (apart from it, what was given without asking and what the player took back, #4048: an empty list takes
+            // the entry's key out)
+            e["unasked"] = json!(names(extras.unasked.as_deref()));
+            e["takenBack"] = json!(names(extras.taken_back.as_deref()));
             e
         })
         .collect();

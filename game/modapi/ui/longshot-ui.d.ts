@@ -850,9 +850,11 @@ declare module "longshot/ui/kit" {
   export function HelpLine(props: { placeholder?: string; style?: StyleRef }): UiNode;
   /** A label and a control in the menu's row; with no label, the control spans the row (labels' start to controls' end).
    *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
-   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter). */
+   *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter).
+   *  behind: what is drawn behind the row's label and control, across the row inside its edge, cut to its corners (a
+   *  bar of progress, a tint). */
   export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
-    children?: UiNode }): UiNode;
+    behind?: UiNode; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

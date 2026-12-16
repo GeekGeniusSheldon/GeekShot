@@ -118,7 +118,8 @@ say what they saw. The tests in the real game run in its test mode, which the pe
 Some things only you do, in the game, with your own keys, mouse or controller:
 
 - turning a mod on, and accepting a mod's code when it is new or changed;
-- granting a permission the mod asks for.
+- granting a permission the mod asks for (but those of a mod of low-risk permissions with no way off the PC, which
+  the game grants as the mod is turned on: [the permission prompt](scripting.md#the-permission-prompt)).
 
 No command and no agent can answer those questions for you: your profile's `trust.json` gains an acceptance or a grant
 only from your Accept, in the game or in the builder's own window (`mod allow`). An agent tells you before a question will come, asks before it adds a permission, and never adds an unsafe one

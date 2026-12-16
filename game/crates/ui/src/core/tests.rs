@@ -3488,6 +3488,76 @@ fn a_click_on_an_option_of_a_choice_in_a_fillers_filler_chooses_it() {
     assert!(!evs.iter().any(|e| e.kind == Ev::Press), "the rows under the list hear nothing: {evs:?}");
 }
 
+/// #4048: a filler's filler (a mod's own page in the Mods tab, which fills the menu's slot) is cut to every slot it is
+/// in: its rows the menu's Scroll hides are neither drawn past the Scroll (over the card's edge) nor reached there (the
+/// page's control under the Scroll takes the click).
+#[test]
+fn a_fillers_filler_is_cut_to_the_slot_its_owner_is_in() {
+    let mut u = Ui::new();
+    u.commit(scroll_page(0.0, 200.0));
+    let mount = |u: &mut Ui, serial: u32, id: &str, b: Value| {
+        let changes = Shadow::default().commit(&b, ALL, &|_| Ok(())).unwrap();
+        u.core.apply(Msg::Batch { mod_serial: serial, id: Arc::from(id), name: Arc::from(id), changes });
+    };
+    let column = json!(["style", 1, {"flexDirection": "column", "size": {"width": "100%"}}]);
+    let body = format!("{:x}", crate::ops::slot_hash("test", "body"));
+    let tab = json!([column, ["create", 5, "Box", {"style": 1}], ["create", 4, "Slot", {"name": "inner"}],
+        ["insert", 5, 4, 0], ["mount", 5, "slot", {"hash": body}]]);
+    mount(&mut u, 2, "mods-tab", tab);
+    // (the inner page: 8 red rows 60 high, 480 in all, in the Scroll's 200)
+    let inner = format!("{:x}", crate::ops::slot_hash("mods-tab", "inner"));
+    let row = json!({"size": {"width": 540, "height": 60}, "flexShrink": 0, "background": "#ff0000"});
+    let mut b = vec![column, json!(["style", 2, row]), json!(["create", 5, "Box", {"style": 1}])];
+    for i in 0..8 {
+        b.extend([
+            json!(["create", 10 + i, "Pressable", {"onPress": true, "style": 2}]),
+            json!(["insert", 5, 10 + i, 0]),
+        ]);
+    }
+    b.push(json!(["mount", 5, "slot", {"hash": inner}]));
+    mount(&mut u, 3, "page", Value::Array(b));
+    let host = Some(Host {
+        rect: [100.0, 100.0, 900.0, 700.0],
+        mod_id: "test".into(),
+        surface: 1,
+        density: 1.0,
+        ..Host::default()
+    });
+    let at = |p: [f32; 2], pressed, released| Input {
+        flags: flag::MENU_OPEN | flag::HOSTED | flag::POINTER_IN,
+        pointer: p,
+        pressed,
+        released,
+        buttons: if pressed != 0 { button::LEFT } else { 0 },
+        host: host.clone(),
+        ..Input::default()
+    };
+    let mut frame = None;
+    for _ in 0..5 {
+        frame = u.tick(&at([0.0, 0.0], 0, 0)).or(frame);
+    }
+    let f = frame.expect("a frame");
+    let shown = scroll_box(&u);
+    let red: Vec<_> = f.list.quads.iter().filter(|q| q.color[0] > 0.5 && q.color[1] < 0.1).collect();
+    assert!(!red.is_empty(), "the inner page's rows drawn");
+    for q in red {
+        let c = f.list.clips[q.clip as usize].rect;
+        assert!(c[1] >= shown[1] - 0.5 && c[3] <= shown[3] + 0.5, "cut to the menu's Scroll {shown:?}: {c:?}");
+    }
+    // (under the Scroll, where a row of the inner page is laid out: the page's own control)
+    let p = [(shown[0] + shown[2]) * 0.5, shown[3] + 20.0];
+    let s = u.core.scale;
+    let there = (10..18).filter_map(|id| u.core.layout_of(3, id)).any(|r| r[1] * s <= p[1] && (r[1] + r[3]) * s > p[1]);
+    assert!(there, "a row laid out there");
+    u.core.take_events();
+    u.tick(&at(p, 0, 0));
+    u.tick(&at(p, button::LEFT, 0));
+    u.tick(&at(p, 0, button::LEFT));
+    let evs = u.core.take_events();
+    assert!(evs.iter().any(|e| (e.mod_serial, e.node) == (1, 7) && e.kind == Ev::Press), "the page's control: {evs:?}");
+    assert!(!evs.iter().any(|e| e.mod_serial == 3), "no row the Scroll hides: {evs:?}");
+}
+
 /// The hosted page of [`mods_tab`] as the Insert menu's: its Slot (3) in a Scroll (2) `view` high, a Pressable (4)
 /// `above` high over it and one (7) 250 high under it.
 fn scroll_page(above: f32, view: f32) -> Value {
@@ -7443,6 +7513,34 @@ fn a_map_roots_drawing_is_cut_to_the_map_and_to_the_minimaps_circle() {
     assert!(u.core.hit((1, 7)).is_none());
 }
 
+/// #4048: a map root that is itself a `MapAnchor` or a `MapSide` is as wide and tall as its children, as one inside a
+/// Box is, not the whole screen a root is laid out over: centred on its spot, docked inside the map's edge.
+/// `map_box` says where each is drawn (the fake game's `game.ui.maps()`).
+#[test]
+fn a_map_root_that_is_an_anchor_or_a_side_is_placed_as_one_inside_a_box() {
+    let pressable = json!(["create", 3, "Pressable", {"style": 1, "onPress": true}]);
+    let style = json!(["style", 1, {"size": {"width": 40, "height": 20}, "background": "#ff0000"}]);
+    let mut u = Ui::new();
+    u.commit(json!([style, ["create", 1, "MapAnchor", {"mapPage": "Field", "mapXz": [0, 0]}], pressable,
+        ["insert", 1, 3, 0], ["mount", 1, "map", {"map": "pause"}]]));
+    u.core.apply(map_frame(false, 1.0, &[(1, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.hit((1, 3)).map(|h| h.rect), Some([940.0, 530.0, 980.0, 550.0]), "centred on (960, 540)");
+    assert_eq!(u.core.map_box((1, 1)), Some([940.0, 530.0, 980.0, 550.0]), "drawn there");
+    // (its spot off the map: hidden, drawn nowhere)
+    u.core.apply(map_frame(false, 1.0, &[]));
+    u.tick(&Input::default());
+    assert_eq!(u.core.map_box((1, 1)), None);
+    let mut u = Ui::new();
+    u.commit(json!([style, ["create", 1, "MapSide", null], pressable, ["insert", 1, 3, 0],
+        ["mount", 1, "map", {"map": "pause"}]]));
+    u.core.apply(map_frame(false, 1.0, &[]));
+    u.tick(&Input::default());
+    // (docked inside the pause map's area against its right edge, 24 px in from it and from its top)
+    assert_eq!(u.core.hit((1, 3)).map(|h| h.rect), Some([1376.0, 294.0, 1416.0, 314.0]));
+    assert_eq!(u.core.map_box((1, 1)), Some([1376.0, 294.0, 1416.0, 314.0]));
+}
+
 #[test]
 fn a_map_root_fades_with_its_map() {
     let mut u = map_ui("pause");
@@ -7532,6 +7630,28 @@ fn the_map_cursors_reticle_is_drawn_over_the_map_roots_uncut_while_the_cursor_is
     u.core.apply(map_frame(true, 1.0, &[]));
     let f = u.tick(&Input::default()).expect("a frame");
     assert!(f.roots.iter().all(|r| r.key != u64::MAX));
+}
+
+/// The system's pointer hides over the pause map while the built-in map cursor is on, its reticle the pointer there
+/// (#4048: both showed side by side); over a map root's control it is the control's, off the map the arrow, and with the
+/// cursor off (or on the minimap) the arrow again.
+#[test]
+fn the_pointer_hides_over_the_pause_map_while_its_cursor_is_on() {
+    use crate::input::cursor as c;
+    let mut u = map_ui("pause");
+    u.core.apply(map_frame(false, 1.0, &[(2, [0.5, 0.5])]));
+    u.tick(&Input::default());
+    let at = |p: [f32; 2]| Input { pointer: p, flags: flag::POINTER_IN, ..Input::default() };
+    u.tick(&at([600.0, 400.0]));
+    assert_eq!(u.core.output().cursor, c::NONE, "over the map, the cursor on");
+    let b = u.core.hit((1, 3)).map(|h| h.visible).expect("the anchor's control");
+    u.tick(&at([(b[0] + b[2]) / 2.0, (b[1] + b[3]) / 2.0]));
+    assert_eq!(u.core.output().cursor, c::POINTER, "over a map root's Pressable: a hand");
+    u.tick(&at([100.0, 100.0]));
+    assert_eq!(u.core.output().cursor, c::DEFAULT, "off the map");
+    u.core.apply(map_frame(true, 1.0, &[]));
+    u.tick(&at([600.0, 400.0]));
+    assert_eq!(u.core.output().cursor, c::DEFAULT, "the minimap: no cursor of its own");
 }
 
 /// A mouse resting over the pause map gives the cursor no pointer: the stick moves it until the mouse moves again (or

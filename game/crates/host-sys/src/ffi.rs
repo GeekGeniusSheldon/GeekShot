@@ -349,9 +349,10 @@ unsafe extern "C" {
     pub fn hos_vk_take_key_press(key: c_int) -> c_int;
     /// The pads' and the controls' buttons now, by position (HOS_PAD_*).
     pub fn hos_pad_raw() -> u32;
-    /// What the mods' chords read: `*kind` 1, the pads' inputs (`HOS_PAD_*`) while they were the game's input; 2, a
-    /// replay's word given to the game (`HOS_SW_*` buttons); 0, none (the mods' controller read has the buttons).
-    pub fn hos_pad_raw_player(kind: *mut i32) -> u32;
+    /// What the mods' chords read, as the game's input took it at the last read: *kind 1, the pads' inputs (HOS_PAD_*) while
+    /// they were the game's input; 2, a replay's word given to the game (HOS_SW_* buttons); 0, none (an exclusive source,
+    /// or the pads not counting): the mods' controller read has the buttons then.
+    pub fn hos_pad_raw_player(kind: *mut c_int) -> u32;
     /// 1 when the Keyboard row (Auto, On, Off) lets this key count.
     pub fn hos_keyboard_counts(vk: c_int) -> c_int;
     /// The face of the prompts in use (HOS_PROMPT_*).

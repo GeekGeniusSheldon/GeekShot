@@ -87,7 +87,7 @@ TEST_CASE("the cursor shapes") {
         CHECK(src_has(cursor, "pub const " + (*i)[1].str() + ": u32 = " + (*i)[2].str() + ";"));
         shapes.emplace_back(std::stoi((*i)[2]), (*i)[1]);
     }
-    CHECK(shapes.size() == 9);
+    CHECK(shapes.size() == 10);
     std::sort(shapes.begin(), shapes.end());
     CHECK(src_has(src_block(read_repo_file("gpu/vk/vk_ui.cpp"), "void ui_tick() {"),
                   "if (out.cursor != cursor_told && host->version >= 88 && host->cursor) host->cursor(cursor_told = out.cursor);"));
@@ -97,6 +97,7 @@ TEST_CASE("the cursor shapes") {
         {"MOVE", {9, "IDC_SIZEALL"}}, {"CROSSHAIR", {3, "IDC_CROSS"}}};
     std::string sdl_want = "{", idc_want;
     for (auto& [v, name] : shapes) {
+        if (name == "NONE") continue;   // (no system cursor: hidden, below)
         REQUIRE(of.count(name));
         sdl_want += (sdl_want.size() > 1 ? ", " : "") + std::to_string(of.at(name).first);
         idc_want += std::string(of.at(name).second) + " ";
@@ -104,7 +105,7 @@ TEST_CASE("the cursor shapes") {
     const std::string shape = repo_block("host/hos_sdl.c", "void hos_sdl_cursor_shape(int shape) {");
     src_has_all(shape, {(sdl_want + "}").c_str(), "if (!made[shape]) made[shape] =", "SetCursor)(made[shape])"});
     src_has_all(repo_block("host/posix/display_sdl.c", "static void cursor_apply(void) {"),
-                {"hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :", "if (shape != cursor_shape_set)"});
+                {"__atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE) == 9;", "hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?\n                      0 :", "if (shape != cursor_shape_set)"});
     const std::string win = read_repo_file("host/display.c");
     const std::string cof = src_block(win, "static HCURSOR cursor_of(LONG shape) {");
     std::string idc_got;
@@ -113,6 +114,7 @@ TEST_CASE("the cursor shapes") {
     for (std::sregex_iterator i(list.begin(), list.end(), idc), e; i != e; ++i) idc_got += i->str() + " ";
     CHECK(idc_got == idc_want);
     CHECK(src_has(cof, "if (!loaded[shape]) loaded[shape] = LoadCursor("));
+    CHECK(src_has(cof, "if (shape == 9) return NULL;"));   // (NONE: the pointer hidden)
     src_in_order(from_to(win, "case WM_SETCURSOR:", "case WM_MOVE:"), {"SetCursor(NULL);", "SetCursor(cursor_of(cursor_shape));"});
 }
 

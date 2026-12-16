@@ -454,6 +454,12 @@ order (whole-number keys first)."""
 # ---- permissions ----
 # Only the permissions something in the schema needs. The rest of the spec's table (12.4) arrives with the namespaces
 # that use them. "none" is not a permission: it is what a member that needs no grant says.
+# A risk is more than the prompt's label (#4048): a mod whose required permissions are all "low", and whose manifest
+# names no way off the PC (off_pc), is never asked (api::perms::quiet). So "low" is for what is harmless without the
+# player's yes: reading the game, drawing over it, its own sounds and data, the look of the picture; nothing that
+# changes how the game plays, costs the PC without a cap, or fills its disk. One exception, by parity:
+# content.patch changes the game's data, but only as a mod's patches/ folder does, which needs no permission at all,
+# so asking for it would protect nothing. The rest is "medium" or above.
 
 [[permission]]
 name = "state.read"
@@ -552,8 +558,9 @@ name = "input.read"
 risk = "low"
 told = "Can see the buttons you press on your controller"
 since = "0.1"
-# (spec 12.4.) Never the keyboard: a mod sees its own actions, the game's buttons and sticks, and the mouse only while
-# its own window has it (docs/modding/input.md).
+# (spec 12.4.) Never the keyboard as a whole: the game's buttons and sticks as the player's bindings make them (keys
+# bound to the game's controls included), and the mouse only while its own window has it. A mod's own keybind
+# settings' actions need no permission (docs/modding/input.md).
 
 [[permission]]
 name = "input.write"
@@ -563,11 +570,13 @@ since = "0.1"
 
 [[permission]]
 name = "camera.write"
-risk = "low"
+risk = "medium"
 told = "Can move the camera, pause the game and hide its HUD"
 since = "0.1"
 # (spec 12.4's camera.control, named for what it changes as state.write is.) game.pause and longshot/ui's hideGameHud
-# need it too: they are what a photo mode asks for beside the camera (docs/modding/camera.md).
+# need it too: they are what a photo mode asks for beside the camera (docs/modding/camera.md). Medium (#4048: a low one
+# is granted without asking): it changes how the game plays, not only what is drawn over it, as input.write does: the
+# view taken from the player, the world held still, the HUD hidden, for as long as the mod likes.
 
 [[permission]]
 name = "content.add"
@@ -678,11 +687,13 @@ since = "0.1"
 
 [[permission]]
 name = "gfx.capture"
-risk = "low"
+risk = "medium"
 told = "Can save screenshots of the game to your screenshots folder"
 since = "0.1"
-# (gfx.screenshot.) Low: the picture is written to the player's own folder and nothing of it is handed back to the
-# script (only the file's path), so the mod cannot send it anywhere by this permission alone.
+# (gfx.screenshot.) The picture is written to the player's own folder and nothing of it is handed back to the script
+# (only the file's path), so the mod cannot send it anywhere by this permission alone. Medium (#4048: a low one is
+# granted without asking): the files are the screen's size, as many as it asks for (4 waiting at once, a new name each
+# time), outside storage's quota, so a mod could fill the player's disk.
 
 [[permission]]
 name = "gfx.seen"
@@ -719,11 +730,13 @@ since = "0.1"
 
 [[permission]]
 name = "gfx.constants"
-risk = "low"
+risk = "medium"
 told = "Can change numbers the game's graphics programs read (draw distances)"
 since = "0.1"
-# (gfx.programs.scaleConstant.) Low: one float word of a program's uniform buffer scaled, in the copy the GPU reads,
-# where it is positive, by a checked factor; never the game's memory.
+# (gfx.programs.scaleConstant.) One float word of a program's uniform buffer scaled, in the copy the GPU reads, where it
+# is positive, by a checked factor; never the game's memory. Medium (#4048: a low one is granted without asking), as
+# gfx.shader: a distance, a radius or a count scaled by up to 1024 can multiply the GPU's work, and unlike a mod's own
+# effect that time is neither measured nor capped.
 
 [[permission]]
 name = "net:<origin>"
@@ -844,7 +857,8 @@ risk = "low"
 told = "Can change the game's data in checked ways"
 since = "0.1"
 # (spec 6.2, 12.4.) Typed patches registered from the mod's content module: content.patch, a patches/ file's JSON as a
-# call (docs/modding/content.md#typed-patches). A mod's patches/ folder needs no permission.
+# call (docs/modding/content.md#typed-patches). A mod's patches/ folder needs no permission: that is why this one is
+# low (#4048: granted without asking) though it changes the game's data, the exception the rule above names.
 
 [[permission]]
 name = "save.flags"

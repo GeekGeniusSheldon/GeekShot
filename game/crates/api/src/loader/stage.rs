@@ -15,8 +15,8 @@
 //!   values of its settings marked `restart`: a start with the same ones runs no script, and its plan goes through
 //!   [`Services::content_added`] as the module's own declarations would. A plan with saved flags is not taken while the
 //!   mod lacks `save.flags` (the module runs again, and says why). A module that read the game's data at the call
-//!   (`read.placementsSync`, `rowSync`, `mapParamSync`: the ordered view of the game with the changes of the mods above
-//!   it, `super::view`) keeps what it read in its plan, each file with the hash of its inputs: the plan is taken only
+//!   (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`: the ordered view of the game with the changes
+//!   of the mods above it, `super::view`) keeps what it read in its plan, each file with the hash of its inputs: the plan is taken only
 //!   while each hashes the same, so a mod above that changed a file it read runs it again.
 //! - `<key>/`: the outputs, by the plan, the game files they name and the mod's files they copy (size, last write):
 //!   a start with the same ones writes nothing. [`Loader::publish_layers`] serves them as the mod's own files: its
@@ -298,11 +298,15 @@ impl Loader {
         if let Some((name, _)) = m.all_permissions().find(|(p, _)| p.schema().system()) {
             return Err(format!("it asks for {name}, which only Longshot's built-in mods may hold"));
         }
-        let have = services.perms.borrow().granted(&r.id);
+        let perms = services.perms.borrow();
+        let have = perms.granted_for(m);
+        // (a mod of low-risk permissions with no way off the PC is never asked: what it requires is its own here, and
+        // the start's grant keeps it in profile.json, crate::perms::Perms::grant_quiet; but one the player took back,
+        // which it waits for as for any)
         let mut grants = Grants::default();
         let mut missing = Vec::new();
         for (p, optional) in m.all_permissions() {
-            if have.has(p) {
+            if have.has(p) || (!optional && perms.gives_unasked(m, p)) {
                 grants.insert(p.clone());
             } else if !optional {
                 missing.push(p.to_string());
@@ -397,7 +401,7 @@ impl Loader {
         let t0 = host_sys::time::now_ns();
         let id = ModId::new(self.rows[i].id.as_str());
         let system = self.rows[i].system;
-        services.perms.get_mut().listed(id.as_str(), self.rows[i].listed_granted.as_deref(), system);
+        self.list_grants(services, i, system);
         let grants = match self.stage_grants(services, i, m) {
             Ok(g) => g,
             Err(why) => {

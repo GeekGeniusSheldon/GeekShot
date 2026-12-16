@@ -77,6 +77,21 @@ pub fn done_look(key: u64) -> Look {
     Look { picture: name(key, Kind::Done), shadows: vec![name(key, Kind::Shadow)] }
 }
 
+/// The tick's own picture's key: the owner past every mod's ([`set`]'s count of a mod's pictures never reaches it).
+pub const TICK_KEY: u64 = 0xffff_ffff_0000_0000;
+/// The tick's picture's side, in pixels (a clear square; its done copy is the tick alone).
+const TICK_SIDE: u32 = 128;
+
+/// The look of a done badge over a marker whose picture is the game's with no checked picture of its own: the tick
+/// alone (the done copy of a clear square: the PNG's done copy's tick, the same size and place), no shadow. Its
+/// pixels handed to [`set`] the first time one is asked for.
+#[must_use]
+pub fn tick_look() -> Look {
+    static MADE: std::sync::Once = std::sync::Once::new();
+    MADE.call_once(|| set(TICK_KEY, Some((TICK_SIDE, TICK_SIDE, &vec![0u8; (TICK_SIDE * TICK_SIDE * 4) as usize]))));
+    Look { picture: name(TICK_KEY, Kind::Done), shadows: Vec::new() }
+}
+
 /// A look's name as a PNG's: its key and which texture. `None`: a game texture's name.
 fn parse(name: &str) -> Option<(u64, Kind)> {
     let rest = name.strip_prefix(PREFIX)?;

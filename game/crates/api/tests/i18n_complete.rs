@@ -1,7 +1,8 @@
 //! Every text a player sees has a translation in every language the game ships: the Insert menu's rows as the mods'
 //! mod.toml declare them (label, help, choices, hints, the *When texts ...; a text of paragraphs a text each) in the menu
 //! mod's strings/; the t("...") texts of the menu and Mods tab mods in their own strings/; the permissions' words
-//! (game/modapi/schema/api.toml `told`, and the risk names) in the Mods tab's; the engine's tr("...") texts
+//! (game/modapi/schema/api.toml `told`, and the risk names) and the host's own rows of a mod's page (Sound volume, Open
+//! debug page) in the Mods tab's; the engine's tr("...") texts
 //! (game/crates/longshot-game) in game/strings. Left in English on purpose: NAMES, the developer tools' rows, the
 //! cheats' place and item names, and the same word in the languages SAME_WORD lists.
 mod common;
@@ -274,6 +275,16 @@ fn menu_and_mods_tab_texts_are_translated() {
         let gaps = missing(&texts, &format!("{MODS}/{m}/strings"), same_word);
         assert!(gaps.is_empty(), "{m}: t() texts with no translation:\n{}", gaps.join("\n"));
     }
+}
+
+/// The host's own rows of a mod's page (Sound volume, Open debug page), which the Mods tab words in its own strings.
+#[test]
+fn host_rows_are_translated() {
+    let texts: BTreeSet<String> =
+        api::settings::service::host_rows().into_iter().flat_map(|s| [Some(s.label), s.help]).flatten().collect();
+    assert_eq!(texts.len(), 4);
+    let gaps = missing(&texts, "game/mods/mods-tab/strings", |_, _| false);
+    assert!(gaps.is_empty(), "the host's rows with no translation in the Mods tab's strings:\n{}", gaps.join("\n"));
 }
 
 #[test]

@@ -308,6 +308,46 @@ changed.on("try", () => log.info(`reset: ${player.resetAirPeak()}`));
     assert_eq!(cutscene.status, Status::Passed, "{r:#?}");
 }
 
+/// `player.actor()` through the script API: Link's own snapshot, as the list has him, read at each call (no handle to
+/// keep, none to find by listing), null outside play and back once he is in play again.
+#[test]
+fn links_own_actor_is_read_as_the_lists_actor() {
+    let s = Scratch::new("linkactor");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/linkactor", "name": "L", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["actors.read", "state.read"] }"#,
+        ),
+    );
+    s.write("src/main.js", "");
+    s.write(
+        "test/t.test.js",
+        r#"import player from "longshot/player";
+import actors from "longshot/actors";
+export default {
+  "Link, as the list has him": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 3, y: 0, z: 4 } });
+    await game.frames(1);
+    const me = player.actor();
+    assert.equal(me?.type, "Player");
+    assert.equal(me?.key, actors.list({ type: "Player" })[0]?.key, "the list's Link");
+    assert.deepEqual([me?.position?.x, me?.position?.z], [3, 4]);
+    assert.equal(actors.info(me.actor)?.type, "Player", "its handle asks again");
+    game.toTitle();
+    await game.frames(1);
+    assert.equal(player.actor(), null, "no Link on the title");
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(player.actor()?.type, "Player", "back in play: found again, no handle kept");
+  },
+};
+"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Link, as the list has him").status, Status::Passed, "{r:#?}");
+}
+
 /// `player.target()` through the script API: the fake game's lock-on (`setTarget`) read as the list's snapshot of that
 /// actor, null when locked on to nothing, outside play and for an actor gone.
 #[test]
@@ -587,8 +627,11 @@ export default {
     passes(&s, "t");
 }
 
+/// `player.setSpeedRate`: a mod's rate held, changed and cleared; several mods' rates multiply, a stopped mod's taken
+/// out; a rate for a gait is on only while `player.state().gait` is that one (`game.setGait`), on top of the rates on
+/// every path; `player.speeds()` is his own run and sprint.
 #[test]
-fn links_speed_rate_is_held_by_one_mod_until_it_clears_or_stops() {
+fn links_speed_rates_are_each_mods_own_and_multiply() {
     let s = Scratch::new("speed-rate");
     let manifest = |id: &str| {
         crate::testing::toml_of(&format!(
@@ -629,6 +672,32 @@ update.on(() => {
 });
 "#,
     );
+    // (a mod beside it: 1.5 while he sprints, held at its first update in play; his speeds, and his gait as it changes)
+    s.write("sprint/mod.toml", manifest("local/sprint"));
+    s.write(
+        "sprint/src/main.js",
+        r#"import player from "longshot/player";
+import { update, state } from "longshot/game";
+import log from "longshot/log";
+let held = false;
+let last;
+update.on(() => {
+  if (state().mode !== "play")
+    return;
+  if (!held) {
+    held = true;
+    log.info(`sprint: ${player.setSpeedRate(1.5, { gait: "sprint" })}`);
+    const s = player.speeds();
+    log.info(`speeds ${s.run.toFixed(2)} ${s.sprint.toFixed(2)}`);
+  }
+  const gait = player.state()?.gait ?? null;
+  if (gait !== last) {
+    last = gait;
+    log.info(`gait ${gait}`);
+  }
+});
+"#,
+    );
     s.write(
         "fast/test/t.test.js",
         r#"const said = (game) => game.logs.map((l) => l.text);
@@ -665,23 +734,96 @@ export default {
       "clear: true", "hold 1.5: true", "clear: true",
     ]);
   },
-  "one mod at once, let go when it stops": async (game, assert) => {
+  "several mods' rates multiply, a stopped mod's taken out": async (game, assert) => {
     const slow = game.addMod("../slow");
     await game.frames(1);
     game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
     game.setSetting("rate", 300);
     await game.frames(4);
     assert.deepEqual(said(game), ["hold 3: true"]);
-    assert.deepEqual(slow.logs.map((l) => l.text),
-      ["slow: ArgumentError: longshot/player setSpeedRate(): Link's speed rate is held by another mod (local/fast): it stays as that mod set it"]);
-    assert.equal(game.speedRate, 3, "the other mod's call changed nothing");
+    assert.deepEqual(slow.logs.map((l) => l.text), ["slow: true"], "another mod's rate: no error");
+    assert.equal(game.speedRate, 1.5, "3 x 0.5");
     game.stop();
     await game.frames(1);
-    assert.equal(game.speedRate, 1, "the holder's stop lets go");
+    assert.equal(game.speedRate, 0.5, "the stopped mod's rate out, the other's kept");
+    slow.stop();
+    await game.frames(1);
+    assert.equal(game.speedRate, 1);
+  },
+  "a rate for a gait is on while he moves at it": async (game, assert) => {
+    const sprint = game.addMod("../sprint");
+    await game.frames(1);
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } }).setGait("run");
+    await game.frames(2);
+    assert.equal(game.speedRate, 1, "running: the sprint's rate is not on");
+    game.setGait("sprint");
+    await game.frames(1);
+    assert.equal(game.speedRate, 1.5, "sprinting");
+    game.setSetting("rate", 200);
+    await game.frames(2);
+    assert.equal(game.speedRate, 3, "the rate on every path, 2, times the sprint's 1.5");
+    game.setGait(null);
+    await game.frames(1);
+    assert.equal(game.speedRate, 2, "not moving: the rate on every path alone");
+    assert.deepEqual(sprint.logs.map((l) => l.text),
+      ["sprint: true", "speeds 4.50 5.31", "gait run", "gait sprint", "gait null"]);
+    sprint.stop();
+    game.stop();
+    await game.frames(1);
+    assert.equal(game.speedRate, 1);
   },
 };"#,
     );
     passes(&s, "fast");
+}
+
+/// `items.equipmentChanged`: a mask put on and taken off, a sword changed, boots worn: each told once, with what was
+/// worn before; what Link wears when the mod starts to listen is not told, nor a slot set to what it was.
+#[test]
+fn what_link_wears_is_told_when_it_changes() {
+    let s = Scratch::new("equipment-changed");
+    s.write(
+        "w/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/wear", "name": "Wear", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "multiplayer": "all", "permissions": ["items.read"] }"#,
+        ),
+    );
+    s.write(
+        "w/src/main.js",
+        r#"import { equipmentChanged } from "longshot/items";
+import log from "longshot/log";
+equipmentChanged.on((e) => log.info(`${e.slot}: ${e.item} (was ${e.was})`));
+"#,
+    );
+    s.write(
+        "w/test/t.test.js",
+        r#"const said = (game) => game.logs.map((l) => l.text);
+export default {
+  "each change told once": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } })
+      .setEquipment("weapon", "Weapon_Sword_Kokiri")
+      .setEquipment("accessory", "Armor_Child_Mask_Bunny", { worn: false });
+    await game.frames(2);
+    assert.deepEqual(said(game), [], "what he wears as the mod starts to listen is not told");
+    game.setEquipment("accessory", "Armor_Child_Mask_Bunny");
+    await game.frames(2);
+    game.setEquipment("accessory", "Armor_Child_Mask_Bunny", { worn: false }).setEquipment("weapon", "Weapon_Sword_Master");
+    await game.frames(2);
+    game.setEquipment("boots", "Armor_Adult_HoverBoot").setEquipment("tunic", "Armor_Adult_Normal");
+    await game.frames(2);
+    game.setEquipment("weapon", "Weapon_Sword_Master");
+    await game.frames(2);
+    assert.deepEqual(said(game), [
+      "accessory: Armor_Child_Mask_Bunny (was null)",
+      "weapon: Weapon_Sword_Master (was Weapon_Sword_Kokiri)",
+      "accessory: null (was Armor_Child_Mask_Bunny)",
+      "boots: Armor_Adult_HoverBoot (was null)",
+    ]);
+  },
+};"#,
+    );
+    passes(&s, "w");
 }
 
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
@@ -2838,6 +2980,43 @@ mount(jsxs(Window, { title: "W", children: [
     assert_eq!(status_of(&r, "the labels").status, Status::Passed, "{r:#?}");
 }
 
+/// #4048: the kit's `Field` draws its `behind` across the row inside its edge, first (under its label and control), and
+/// takes no room of the row's: its label and control are where a plain Field's are.
+#[test]
+fn a_fields_behind_fills_its_row_and_keeps_the_kits_layout() {
+    let s = a_mod(
+        "field-behind",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { Choice, Field } from "longshot/ui/kit";
+import { jsx, jsxs } from "longshot/ui/jsx-runtime";
+const choice = () => jsx(Choice, { options: ["a", "b"], value: 0, onChange: () => {} });
+const fill = jsx(Text, { style: { size: { width: "100%", height: "100%" } }, children: "BEHIND" });
+mount(jsxs(Window, { title: "W", children: [
+  jsx(Field, { label: "Tinted row", behind: fill, children: choice() }),
+  jsx(Field, { label: "Plain row", children: choice() }),
+] }), { open: true });"#,
+        r#"export default {
+  "behind": async (game, assert) => {
+    await game.frames(3);
+    const label = game.ui.find("Tinted row"), plain = game.ui.find("Plain row");
+    assert.equal(game.ui.layout(label.id).x, game.ui.layout(plain.id).x, "its label where a plain row's starts");
+    const [a, b] = game.ui.findAll({ kind: "Choice" }).map((n) => game.ui.layout(n.id));
+    assert.deepEqual([a.x, a.width], [b.x, b.width], "its control where a plain row's is");
+    const row = game.ui.layout(label.parent), fill = game.ui.layout(game.ui.find("BEHIND").id);
+    assert.ok(fill.x >= row.x && fill.x <= row.x + 2.5 && fill.x + fill.width <= row.x + row.width + 0.5
+      && fill.width >= row.width - 4.5 && fill.height >= row.height - 4.5,
+      `across the row inside its edge: ${JSON.stringify([fill, row])}`);
+    const kids = game.ui.nodes().filter((n) => n.parent === label.parent);
+    assert.equal(kids[0].kind, "Box", "drawn first, under the label and the control");
+    assert.equal(game.ui.text(kids[0]), "BEHIND");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.window\"")));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "behind").status, Status::Passed, "{r:#?}");
+}
+
 /// `notify()` from a script: drawn in the engine's tree, replaced by its key, gone after its time.
 #[test]
 fn a_scripts_notice_is_drawn_replaced_and_gone() {
@@ -3089,6 +3268,38 @@ globalThis.b = mount(one(20), { surface: "map", map: "pause" });"#,
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "own anchors").status, Status::Passed, "{r:#?}");
+}
+
+/// #4048: a map root that is itself a `MapAnchor` or a `MapSide` is drawn as one inside a Box is: the anchor centred
+/// on its spot, the side docked inside the map's area, each as large as what it holds; `game.ui.maps()` gives the box
+/// each is drawn in.
+#[test]
+fn a_map_root_that_is_an_anchor_or_a_side_is_drawn_where_its_map_puts_it() {
+    let s = a_mod(
+        "map-root-anchor",
+        r#"import { MapAnchor, MapSide, Text, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(MapAnchor, { at: { page: "Field", xz: [10, 0] }, children: jsx(Text, { children: "a" }) }), { surface: "map" });
+mount(jsx(MapSide, { children: jsx(Text, { children: "side" }) }), { surface: "map" });"#,
+        r#"export default {
+  "drawn where the map puts it": async (game, assert) => {
+    game.map.open("Field");
+    await game.frames(2);
+    const m = game.ui.maps();
+    const [a] = m.roots.flatMap((r) => r.anchors);
+    const [side] = m.roots.flatMap((r) => r.sides);
+    assert.ok(a && a.box && side, `an anchor and a side drawn: ${JSON.stringify(m.roots)}`);
+    const mid = [a.box.x + a.box.width / 2, a.box.y + a.box.height / 2];
+    assert.deepEqual(mid.map(Math.round), [Math.round(a.x), Math.round(a.y)], `centred on its spot: ${JSON.stringify(a)}`);
+    assert.ok(a.box.width < 100, `as wide as its text, not the screen: ${a.box.width}`);
+    const c = m.pause.clip;
+    assert.ok(side.box.width < 200 && side.box.x >= c.x && side.box.x + side.box.width <= c.x + c.width
+      && side.box.y >= c.y, `inside the map's area: ${JSON.stringify(side.box)} ${JSON.stringify(c)}`);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "drawn where the map puts it").status, Status::Passed, "{r:#?}");
 }
 
 /// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the
@@ -5195,9 +5406,9 @@ actor({ id: "Esc", from: "Enemy_Tilde", components: { Life: { "LifeParameters/A~
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
-/// The content module's sync reads (`read.rowSync`, `placementsSync`, `mapParamSync`) answer at the call from the
-/// test's `contentData`, as its entry's reads do, and the module declares from them; in the mod's own script they are
-/// a ContextError (docs/modding/content.md, "Reading the game's data").
+/// The content module's sync reads (`read.rowSync`, `placementsSync`, `mapParamSync`, `mapPagesSync`) answer at the
+/// call from the test's `contentData`, as its entry's reads do, and the module declares from them; in the mod's own
+/// script they are a ContextError (docs/modding/content.md, "Reading the game's data").
 #[test]
 fn the_content_modules_sync_reads_answer_from_the_tests_data() {
     let s = a_mod(
@@ -5218,12 +5429,12 @@ update.on(() => {
         { id: "00000000000000a1", actor: "Obj_Chest", params: { Drop__DropActor: "Item_One" } },
         { id: "00000000000000b1", actor: "Obj_Rock" },
       ] },
-      mapParams: { Map_A: { TBox: [{ InstanceID: "00000000000000a1" }] } },
+      mapParams: { Map_A: { TBox: [{ InstanceID: "00000000000000a1" }] }, Map_A_MQ: {} },
     });
     game.enterMap("test-field");
     await game.frames(2);
     assert.equal(game.content.error, null);
-    assert.equal(Object.keys(game.content.names).sort().join(","), "Drops1,NoRow,Page1,Speed4");
+    assert.equal(Object.keys(game.content.names).sort().join(","), "Drops1,NoRow,Page1,Pages2MQ,Speed4");
     assert.ok(game.logs.some((l) => l.text === "entry ContextError"), JSON.stringify(game.logs.map((l) => l.text)));
   },
 };"#,
@@ -5245,6 +5456,8 @@ const drops = read.placementsSync("Map_A", { param: "Drop__DropActor" }) ?? [];
 item({ id: `Drops${drops.length}`, from: "Item_Test" });
 const page = read.mapParamSync("Map_A");
 item({ id: page === null ? "NoPage" : `Page${page.TBox.length}`, from: "Item_Test" });
+const pages = read.mapPagesSync();
+item({ id: `Pages${pages.length}${pages[1].file.startsWith("AoC1/") ? "MQ" : ""}`, from: "Item_Test" });
 if (read.rowSync("ActorInfo", "Enemy_None") === null) item({ id: "NoRow", from: "Item_Test" });"#,
     );
     let r = run_dir(&s, None);
@@ -5327,8 +5540,9 @@ update.on(async () => {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
-/// A map page is the test's `mapParams`, with the maps file the game reads it from and no map screen's place, capture
-/// or dungeon unless the test gives them; a page not given is null; a page that is no map's name is ArgumentError.
+/// A map page is the test's `mapParams`, with the maps file the game reads it from (Master Quest's for a Master Quest
+/// page) and no map screen's place, capture or dungeon unless the test gives them; a page not given is null; a page
+/// that is no map's name is ArgumentError. `read.mapPages` lists them, the normal quest's first.
 #[test]
 fn a_map_page_comes_from_the_tests_data_with_the_maps_file() {
     let s = a_mod(
@@ -5345,16 +5559,22 @@ update.on(async () => {
   log.info(`field ${field.page} ${field.file} ${field.TBox.length} ${field.menu}`);
   log.info(`none ${await read.mapParam("Nowhere")}`);
   try { await read.mapParam("Huge"); } catch (e) { log.info(`huge ${e.name}`); }
+  const mq = await read.mapParam("Cave_MQ");
+  log.info(`mq ${mq.page} ${mq.file} ${mq.capture.height}`);
+  const pages = await read.mapPages();
+  log.info(`pages ${pages.map((p) => `${p.page}:${p.file}:${p.capture?.height ?? "-"}:${p.menu?.location ?? "-"}`).join(",")}`);
   try { read.mapParam("Cave/../x"); } catch (e) { log.info(`bad ${e.name}`); }
 });"#,
         r#"export default {
   "map pages": async (game, assert) => {
     const chest = { InstanceID: "00000000000000a1", Trans: [1, 2, 3] };
     const dungeon = { param: "Cave", name: "Cave", field: false };
+    const capture = { x: 0, z: 0, height: 80, dungeon: true };
     game.contentData({ mapParams: {
       Cave: { MinFloor: 0, Floor: [{ name: "1F", TransY: 0, TBox: [chest] }], dungeon },
       Field: { TBox: [chest, chest] },
       Huge: { TBox: Array.from({ length: 6000 }, () => chest) },
+      Cave_MQ: { MinFloor: 0, menu: { location: "Cave", picture: "Cave" }, capture },
     } });
     game.enterMap("test-field");
     await game.waitFor(() => game.logs.some((l) => l.text.startsWith("bad ")), 60);
@@ -5363,6 +5583,10 @@ update.on(async () => {
     assert.equal(line("field"), "field Field Banc/BancBasedResource/MapParam.byml.zs 2 null", "menu null unless given");
     assert.equal(line("none"), "none null", "a page not given");
     assert.equal(line("huge"), "huge LimitError", "a page past the game's cap, as the game answers it");
+    const n = "Banc/BancBasedResource/MapParam.byml.zs", m = "AoC1/Banc/BancBasedResource/MapParam.byml.zs";
+    assert.equal(line("mq"), `mq Cave_MQ ${m} 80`, "a Master Quest page: Master Quest's file");
+    assert.equal(line("pages"), `pages Cave:${n}:-:-,Field:${n}:-:-,Huge:${n}:-:-,Cave_MQ:${m}:80:Cave`,
+      "the normal quest's pages, then Master Quest's, each with its file, capture and place");
     assert.equal(line("bad"), "bad ArgumentError");
   },
 };"#,
@@ -5370,6 +5594,51 @@ update.on(async () => {
     s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
     let r = run_dir(&s, None);
     let t = status_of(&r, "map pages");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// A whole map's placements are answered however large (#4048: a map past 256 KiB as JSON, the most one value holds,
+/// was refused, so a test fed big maps narrowed): handed over in parts, as the game's reader hands them; one placement
+/// past 256 KiB as JSON is LimitError and the content module's one answer past 8 MiB too, as in the game.
+#[test]
+fn a_whole_maps_placements_are_answered_in_parts_however_large() {
+    let s = a_mod(
+        "big-map",
+        r#"import { update } from "longshot/game";
+import { read } from "longshot/content";
+import log from "longshot/log";
+let n = 0;
+update.on(async () => {
+  if (++n !== 2) return;
+  const all = await read.placements("Big_Child");
+  log.info(`big ${all.length} ${all[0].id} ${all[5999].id} ${all[5999].params.k}`);
+  const pots = await read.placements("Big_Child", { actor: "Obj_Pot" });
+  log.info(`pots ${pots.length}`);
+  try { await read.placements("Fat_Child"); log.info("fat read"); } catch (e) { log.info(`fat ${e.name}`); }
+  log.info(`none ${await read.placements("Nowhere")}`);
+  log.info("done");
+});"#,
+        r#"export default {
+  "big maps": async (game, assert) => {
+    const big = Array.from({ length: 6000 }, (_, i) => ({ id: (i + 1).toString(16).padStart(16, "0"),
+      actor: i % 2 ? "Obj_Pot" : "Obj_Rock", position: [i, 0, -i], params: { k: i, Drop__DropActor: "Item_Arrow" } }));
+    const fat = [{ id: "00000000000000f1", actor: "Obj_Rock", params: { blob: "x".repeat(300 * 1024) } }];
+    game.contentData({ placements: { Big_Child: big, Fat_Child: fat } });
+    assert.ok(JSON.stringify(big).length > 512 * 1024, "the map is past two values' size");
+    game.enterMap("test-field");
+    await game.waitFor(() => game.logs.some((l) => l.text === "done"), 120);
+    const line = (w) => game.logs.find((l) => l.text.startsWith(w + " "))?.text;
+    const all = game.logs.map((l) => l.text).join("\n");
+    assert.equal(line("big"), "big 6000 0000000000000001 0000000000001770 5999", all);
+    assert.equal(line("pots"), "pots 3000", all);
+    assert.equal(line("fat"), "fat LimitError", "one placement past 256 KiB, as the game answers it: " + all);
+    assert.equal(line("none"), "none null", all);
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("\"ui.hud\"", "\"ui.hud\", \"content.read\"")));
+    let r = run_dir(&s, None);
+    let t = status_of(&r, "big maps");
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 

@@ -259,7 +259,7 @@ keep the decode to light and the encode back.
 
 ## Screenshots
 
-`gfx.screenshot({ name? })` (permission `gfx.capture`, low) saves the next frame shown as a PNG at the picture's own
+`gfx.screenshot({ name? })` (permission `gfx.capture`, medium: the files have no quota) saves the next frame shown as a PNG at the picture's own
 size: the game's output after the output effects (the player's ReShade preset and every mod's effects included),
 without Longshot's overlays (the Insert menu, the mods' UI, the FPS counter). It goes to the player's
 `screenshots/<mod>/` folder beside the mods' storage (the id's two parts as two folders: `some/photo/`), as `<name>.png`; a name is 1
@@ -327,7 +327,7 @@ frame. A mod has at most 256 hooks.
 | `afterDraw(program, { shader, params? })` | `gfx.afterdraw` (medium), and `gfx.shader` | an effect (as `gfx.effect`'s, the same template) run on the program's first colour target after each of its draws; an `Effect`, at `afterDraw` |
 | `blendHistory(program, { weight, radius?, channels? })` | `gfx.afterdraw` (medium) | the program's first colour target, when RGBA8, blended with its own last result after each of its draws: `weight` of the last (above 0, at most 0.95), bounded by the pixel's (2r+1)² neighbourhood with `radius` (1 to 4), in `channels` (some of `"rgba"`; the others kept as drawn) |
 | `overridePipeline({ program \| target, depthBias, replace? })` | `gfx.pipeline` (low) | a depth bias on a program's draws, or on every draw into targets of a shape (`{ colors, depth, square, minSide, maxSide }`), added to the game's or in its place |
-| `scaleConstant(program, { buffer, word, factor, reciprocal? })` | `gfx.constants` (low) | one float word of the program's uniform buffer `c<buffer>` (3 to 18) multiplied by `factor` (divided with `reciprocal`) where it is positive, in the copy the GPU reads; `ProgramHook.setFactor` changes it |
+| `scaleConstant(program, { buffer, word, factor, reciprocal? })` | `gfx.constants` (medium: the GPU's work it scales is not capped) | one float word of the program's uniform buffer `c<buffer>` (3 to 18) multiplied by `factor` (divided with `reciprocal`) where it is positive, in the copy the GPU reads; `ProgramHook.setFactor` changes it |
 | `patchCurve({ find, weights, curve })` | `gfx.curve` (low) | a curve of the mod's in place of a tone map fit, in every fragment program of the fit's shape whose code holds each of `find` (matched by content, not by key; below) |
 
 ```ts

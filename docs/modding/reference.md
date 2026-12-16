@@ -679,9 +679,9 @@ Takes over a button of the title screen, until it is released or the mod stops. 
 import player from "longshot/player";
 ```
 
-Link: position, velocity, health, rupees, the highest point of his jump, his movement speed, what he is Z-targeting and what Navi points out. Since 0.1.
+Link: position, velocity, health, rupees, the highest point of his jump, his gait and movement speed, his own actor, what he is Z-targeting and what Navi points out. Since 0.1.
 
-Exports: `state`, `target`, `attention`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
+Exports: `state`, `actor`, `target`, `attention`, `magic`, `refillMagic`, `setFullMagicHighlight`, `set`, `setPosition`, `kill`, `resetAirPeak`, `speeds`, `setSpeedRate`, `clearSpeedRate`, `setAge`, `provideStat`, and `default`.
 
 ### state()
 
@@ -699,6 +699,23 @@ Link as he is now, or null when there is no Link in play: on the title screen, t
 | Feature | `player.state` |
 | Returns | [PlayerState](#playerstate-record)?: Link in this frame, or null. |
 | Result | frozen; the same object for every call within one game frame |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### actor()
+
+```
+actor() -> ActorInfo?
+```
+
+Link's own actor: his snapshot, as `actors.info()` gives it (its `actor` handle, `onGround`, `behaviour`, `rotation` and the rest, beside `state()`'s fields), or null while he is not in play or the actor list does not have him yet. Read at each call and named through the actor list as it is then, so a mod need not keep his handle (a map's load ends it) nor list the actors to find him.
+
+| | |
+|---|---|
+| Permission | `actors.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.actor` |
+| Returns | [ActorInfo](#actorinfo-record)?: Link now, or null. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### target()
@@ -857,13 +874,30 @@ Sets the highest point of Link's jump (`state().airPeakY`) to where he is now, a
 | Returns | `bool`: True when the reset is accepted into the queue (made at his next update, unless he does not take it within three frames); false when it cannot be now. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
+### speeds()
+
+```
+speeds() -> PlayerSpeeds?
+```
+
+Link's own run and sprint for his age now, in metres a second: the speeds the game gives his character controller, before the Cheats mod's Movement speed and any mod's rate (`setSpeedRate`). What `state().gait` is classed against. Null while there is no Link in play (as `state()`), and on a game build whose speeds Longshot does not know (the feature absent).
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `player.speeds` |
+| Returns | [PlayerSpeeds](#playerspeeds-record)?: His run and sprint now, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
 ### setSpeedRate()
 
 ```
-setSpeedRate(rate: number) -> bool
+setSpeedRate(rate: number, options?: SpeedRateOptions) -> bool
 ```
 
-Holds Link's movement speed at `rate` times his own while the player steers him (1 normal, 0.5 half, 2 double): his walk, run and swim, the speeds the game gives his character controller, scaled as the Cheats mod's Movement speed scales them, from his next update until `clearSpeedRate` or the mod stopping (a reload too). Movement speed and this rate multiply, the two together kept from 0.25 to 4 times his own (Movement speed at 300% and a rate of 2 make 4). Only while the player steers him (the left stick, or the movement keys, as the player holds them: a stick only a mod's `input.pad.intercept` filter pushes does not count; while an input recording plays, or for a recorded frame's later reads, the recorded stick counts, which is the stick after the mods' filters): a scene's walk, a cutscene's and a ledge climb keep their pace, as does any one speed above 15 m/s; his animations keep theirs (`setAnimRate`). An input recording keeps Movement speed's percent, not this rate: a mod holds it again in a replay as it does live. 0.25 to 4. Taken in play only: false outside it, whoever holds it. One mod holds it at once (another's call in play is ArgumentError naming it); a call again from the same mod changes its rate. Once taken it holds across maps and loads.
+Holds Link's movement speed at `rate` times his own while the player steers him (1 normal, 0.5 half, 2 double): his walk, run and swim, the speeds the game gives his character controller, scaled as the Cheats mod's Movement speed scales them, from his next update until `clearSpeedRate` or the mod stopping (a reload too). With `options.gait`, only while his gait (`state().gait`) is that one: the gait is classed from the game's own speed and the rate applied to that speed in the same step, so a sprint's rate is on his sprint from its first frame. Each mod holds its own rates, one on every path and one for each gait: Movement speed, every mod's rate on every path and every mod's rate for his gait now multiply, all together kept from 0.25 to 4 times his own (Movement speed at 300% and a rate of 2 make 4). Only while the player steers him (the left stick, or the movement keys, as the player holds them: a stick only a mod's `input.pad.intercept` filter pushes does not count; while an input recording plays, or for a recorded frame's later reads, the recorded stick counts, which is the stick after the mods' filters): a scene's walk, a cutscene's and a ledge climb keep their pace, as does any one speed above 15 m/s; his animations keep theirs (`setAnimRate`). An input recording keeps Movement speed's percent, not the mods' rates: a mod holds them again in a replay as it does live. 0.25 to 4. Taken in play only: false outside it. A call again from the same mod for the same gait (or with none) changes that rate. With a gait on a game build whose speeds Longshot does not know (`has("player.state.gait")` false), false: no gait is classed there. Once taken it holds across maps and loads.
 
 | | |
 |---|---|
@@ -872,16 +906,17 @@ Holds Link's movement speed at `rate` times his own while the player steers him 
 | Since | 0.1 |
 | Feature | `player.setSpeedRate` |
 | `rate` | `number`: The speed factor, 0.25 to 4. |
-| Returns | `bool`: True when the rate is held from Link's next update; false outside play. |
+| `options` | [SpeedRateOptions](#speedrateoptions-record): The gait it is for; left out, every path. |
+| Returns | `bool`: True when the rate is held from Link's next update; false outside play, or with a gait where none is classed. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### clearSpeedRate()
 
 ```
-clearSpeedRate() -> bool
+clearSpeedRate(options?: SpeedRateOptions) -> bool
 ```
 
-Ends this mod's held speed rate: Link's speed is his own (or Movement speed's) again from his next update.
+Ends this mod's held speed rate for `options.gait`; with no gait, every rate this mod holds (on every path and for each gait). Link's speed is what the other mods' rates and Movement speed make it from his next update. (To end only the rate on every path, hold 1 there: `setSpeedRate(1)`.)
 
 | | |
 |---|---|
@@ -889,6 +924,7 @@ Ends this mod's held speed rate: Link's speed is his own (or Movement speed's) a
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `player.clearSpeedRate` |
+| `options` | [SpeedRateOptions](#speedrateoptions-record): The gait whose rate ends; left out, every rate this mod holds. |
 | Returns | `bool`: True when this mod held one to end. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -1265,7 +1301,7 @@ import items from "longshot/items";
 
 Items: the places Link checks, the items that reach his inventory, and items a mod gives. Items and places are named by the game's own names (an item's actor name, a map's name and a placement id), as docs/dev/reference/items.md says. Since 0.1.
 
-Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `checksReset`, and `default`.
+Exports: `grant`, `pending`, `held`, `remove`, `equipmentEligible`, `setEquipment`, `clearEquipment`, `equipmentWorn`, `setEquipmentWorn`, `setAccessoryWorn`, `nativeItemEligible`, `nativeItemSelected`, `selectNativeItem`, `setQuickSelectHidden`, `setUsableCount`, `registerUsable`, `isSelected`, `checked`, `granted`, `equipmentChanged`, `checksReset`, and `default`.
 
 ### grant()
 
@@ -1611,6 +1647,23 @@ An [event](#event). An item reached Link's inventory, whatever gave it: a chest,
 | Since | 0.1 |
 | on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
 
+### equipmentChanged
+
+```
+equipmentChanged.on(listener: (e: EquipmentChangedEvent) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`).
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #43 in its order |
+| Permission | `items.read` |
+| Feature | `items.equipmentChanged` |
+| Payload | [EquipmentChangedEvent](#equipmentchangedevent-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
 ### checksReset
 
 ```
@@ -1779,7 +1832,7 @@ Whether the mod holds the permission now. Any text: a permission the mod never d
 request(permission: string) -> Promise<bool>
 ```
 
-Asks the player for one of the manifest's `optionalPermissions`: the game shows what it allows in words, in its own window above everything a mod can draw, and the Promise settles with the answer at the next frame after it. One the mod holds already settles true at the next frame without asking; one the player turned down in this session settles false without asking again (the Mods tab can still grant it). The game does not wait: the mod's code after `await` runs once the player has answered. A name the manifest does not list is ArgumentError; a mod may have 4 requests waiting at once, and every mod together 32 (LimitError).
+Asks the player for one of the manifest's `optionalPermissions`: the game shows what it allows in words, in its own window above everything a mod can draw, and the Promise settles with the answer at the next frame after it. One the mod holds already settles true at the next frame without asking; one the player turned down in this session settles false without asking again (the Mods tab can still grant it). A mod whose permissions are all of the low risk, with no way off the PC, is granted a low one at the next frame without asking, unless the player took it back on its page ([the permission prompt](scripting.md#the-permission-prompt)). A mod whose data stays on the PC is refused a way off the PC (false, without asking) until its next start ([mods together](mods-together.md#game-data-stays-on-the-pc)). The game does not wait: the mod's code after `await` runs once the player has answered. A name the manifest does not list is ArgumentError; a mod may have 4 requests waiting at once, and every mod together 32 (LimitError).
 
 | | |
 |---|---|
@@ -2059,7 +2112,7 @@ When this game started, in Unix seconds: the same for the whole session (a mod r
 import input from "longshot/input";
 ```
 
-The controller: the mod's actions, the pad as the game reads it (`pad`), a filter on what the game reads, timed presses, rumble, and the mouse for the mod's own window (`pointer`). A mod never sees the keyboard: only its actions. Since 0.1.
+The controller: the mod's actions, the pad as the game reads it (`pad`), a filter on what the game reads, timed presses, rumble, and the mouse for the mod's own window (`pointer`). A mod never reads the keyboard as a whole: of the keys, only whether each of its own keybind settings' is down. Since 0.1.
 
 Exports: `action`, `press`, `rumble`, `pad`, `pointer`, and `default`.
 
@@ -2069,18 +2122,18 @@ Exports: `action`, `press`, `rumble`, `pad`, `pointer`, and `default`.
 action(setting: string, options?: ActionOptions) -> Action
 ```
 
-The action of one of the mod's keybind settings (mod.toml's `settings`: `{ "id", "type": "keybind", "label", "default": "F6", "pad": "L+R" }`). Its key is the setting's value (the player's, or the default); its controller buttons, `pad`, are one button or a chord joined with `+`, in any case (`"L+R"`): the controller's own buttons (`l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls`, `rs`, the D-pad's `dpadUp`..., `home`, `gl`, `gr`, `touchpad`), whatever the player bound the game's controls to; `a`, `b`, `x` and `y` are where the game's A, B, X and Y are. It is held while the key is down or every button of the chord is, and fires `pressed` and `released` at the frame's serial point. It needs `input.read`, as it reads a key of the keyboard (spec 9.9 has actions need nothing; a key read is a read of the player's input). A mod has at most 128 actions at once. Asking twice for one setting gives two handles of one action.
+The action of one of the mod's keybind settings (mod.toml's `settings`: `{ "id", "type": "keybind", "label", "default": "F6", "pad": "L+R" }`). Its key is the setting's value (the player's, or the default); its controller buttons, `pad`, are one button or a chord joined with `+`, in any case (`"L+R"`): the controller's own buttons (`l`, `r`, `zl`, `zr`, `plus`, `minus`, `ls`, `rs`, the D-pad's `dpadUp`..., `home`, `gl`, `gr`, `touchpad`), whatever the player bound the game's controls to; `a`, `b`, `x` and `y` are where the game's A, B, X and Y are. It is held while the key is down or every button of the chord is, and fires `pressed` and `released` at the frame's serial point. It needs no permission (spec 9.9): it tells only whether the mod's own declared key or chord is down, which the player sees and rebinds on the mod's page and the Keybinds page, and never while the menu or a window has the input; `consume` needs `input.write`. A mod has at most 128 actions at once. Asking twice for one setting gives two handles of one action.
 
 | | |
 |---|---|
-| Permission | `input.read` |
+| Permission | `none` |
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `input.action` |
 | `setting` | `string`: The keybind setting's id, as mod.toml declares it. |
 | `options` | [ActionOptions](#actionoptions-record): Whether its buttons are kept from the game; left out, they are not. |
 | Returns | [Action](#action-handle): The action, live until it is released or the mod stops. |
-| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError`, `LimitError` |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError`, `UnknownNameError`, `LimitError` |
 
 ### press()
 
@@ -2138,6 +2191,23 @@ The controller as the player holds it in this game frame, before any mod's filte
 | Returns | [PadState](#padstate-record): The controller in this frame. |
 | Result | frozen; the same object for every call within one game frame |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### pad.device()
+
+```
+pad.device() -> PadDevice
+```
+
+The kind of controller the player plays with, as `state().device` gives it, with no permission: the glyphs to show for a button (`keyboard` with no controller). It reads nothing the player presses.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `input.pad.device` |
+| Returns | [PadDevice](#paddevice-enum): The kind of controller now. |
+| Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
 
 ### pad.intercept()
 
@@ -4594,7 +4664,7 @@ A typed patch of a file the game reads, as a call: the JSON of a file of the mod
 
 ### read
 
-A namespace: `read` and its members. Facts from the game's data as it is played, after every mod's changes: rows of its tables, texts by label, actors' names. Facts of play, not the game's files: what is read is a value, never bytes. Each answers with a Promise: the first read of a table or a language's texts in a session reads and keeps that file (on a thread of the host's, never the game's), so later reads answer at the next frame. The content module has forms of its own, `placementsSync`, `rowSync` and `mapParamSync`, which answer at the call with the game's data and the changes of the mods above it in the list, never its own or a later mod's. Needs `content.read`. A mod's worker (`longshot/worker`) reads too, under the grant its mod held as it started the worker; its answers settle at the worker's next turn. Since 0.1. Feature `content.read`.
+A namespace: `read` and its members. Facts from the game's data as it is played, after every mod's changes: rows of its tables, texts by label, actors' names. Facts of play, not the game's files: what is read is a value, never bytes. Each answers with a Promise: the first read of a table or a language's texts in a session reads and keeps that file (on a thread of the host's, never the game's), so later reads answer at the next frame. The content module has forms of its own, `placementsSync`, `rowSync`, `mapParamSync` and `mapPagesSync`, which answer at the call with the game's data and the changes of the mods above it in the list, never its own or a later mod's. Needs `content.read`. A mod's worker (`longshot/worker`) reads too, under the grant its mod held as it started the worker; its answers settle at the worker's next turn. Since 0.1. Feature `content.read`.
 
 ### read.version()
 
@@ -4739,7 +4809,7 @@ What the game's own picture of a map on its map screen shows of the world, to pu
 read.mapParam(page: string) -> Promise<value>
 ```
 
-One page of the game's maps file (`Banc/BancBasedResource/MapParam`, as the layers serve it after the mods' changes): what its map screen and minimap show of an area or a dungeon, by the file's own keys, so a path read here (`TBox[0].Trans`) is the path a typed patch of the file changes (`<page>/TBox/0/Trans`). A page is a map's name as `state().map` gives it (`KokiriForest_Child`, `InsideTheDekuTree`). Its lists of the whole page: `Facility` (the places the map shows an icon of: `IconType`, `GameDataHashName`, `HeartPieceHash0`, `HeartPieceHash1`), `CollectSign` and `CollectSignAll` (Gold Skulltulas: `OriginTrans`, `IsUseOriginTrans`, `IsInBox`), `CollectHeart` and `CollectHeartAll` (Pieces of Heart: `ActorHash`, `GameDataHashName`, `Type`, `IsInvisible`) and `TBox` (chests), each entry with its `InstanceID` (its placement's id, as `placements` gives it) and its `Trans` (`[x, y, z]`). A dungeon's page has `MinFloor`, `FloorNum`, `BossRoomId` and `Floor`, its floors from the lowest up, each with `name` (as the map screen names it, `B1`, `1F`; null past `B9` to `9F`), `TransY` (the height it starts at) and its own `Facility`, `CollectSign`, `CollectHeart` and `TBox`; and `Room`, its rooms by index (a placement's `params.DefaultDungeonRoomIndex`), each with `Floor` (the floors it is on, as the file numbers them: `MinFloor` is the first), `CenterTrans`, `ZoomScale` and `IsInvisibleMiniMap`. `MapMode` is the page's own. Ids and hashes are 16 lower-case hex digits; a key the page lacks, or of a type other than the one named, is left out; an item that is no dictionary is null, so an item's index is the file's. Beside the file's: `page`, `file` (the maps file read: a patch's `target`), `menu` and `capture` (the map screen's place and the top-down capture its picture was made by, as `mapFrame` reads them: `location`, `picture`; the capture's middle `x` and `z`, the `height` along Z it shows, `dungeon` a dungeon's), and `dungeon` (the DungeonParam its map's game parameters name, `param`; `name` the dungeon whose `DungeonInfo.<name>` flags hold its map, compass and boss key, null when it names none or one of another name: only the DungeonParam's own name and that name without `_Child` or `_Adult` are tried; `field` an area's), each null when the game has none. Null when the maps file has no such page. A page past 256 KiB as JSON, or one that takes more than 4 Mi steps to read (a byte of the file's key table, an entry or an item looked at, a byte of a key compared: a page whose lists point at one big entry many times, or a file whose keys pass 4 MiB), is LimitError; a file that cannot be read or is broken is HostError.
+One page of the game's maps files (`Banc/BancBasedResource/MapParam`; a page it lacks, a Master Quest dungeon's, from Master Quest's `AoC1/Banc/BancBasedResource/MapParam`; each as the layers serve it after the mods' changes): what its map screen and minimap show of an area or a dungeon, by the file's own keys, so a path read here (`TBox[0].Trans`) is the path a typed patch of the file changes (`<page>/TBox/0/Trans`). A page is a map's name as `state().map` and `longshot/map`'s `screen().page` give it (`KokiriForest_Child`, `InsideTheDekuTree`, `InsideTheDekuTree_MQ`); `mapPages` lists them. Its lists of the whole page: `Facility` (the places the map shows an icon of: `IconType`, `GameDataHashName`, `HeartPieceHash0`, `HeartPieceHash1`), `CollectSign` and `CollectSignAll` (Gold Skulltulas: `OriginTrans`, `IsUseOriginTrans`, `IsInBox`), `CollectHeart` and `CollectHeartAll` (Pieces of Heart: `ActorHash`, `GameDataHashName`, `Type`, `IsInvisible`) and `TBox` (chests), each entry with its `InstanceID` (its placement's id, as `placements` gives it) and its `Trans` (`[x, y, z]`). A dungeon's page has `MinFloor`, `FloorNum`, `BossRoomId` and `Floor`, its floors from the lowest up, each with `name` (as the map screen names it, `B1`, `1F`; null past `B9` to `9F`), `TransY` (the height it starts at) and its own `Facility`, `CollectSign`, `CollectHeart` and `TBox`; and `Room`, its rooms by index (a placement's `params.DefaultDungeonRoomIndex`), each with `Floor` (the floors it is on, as the file numbers them: `MinFloor` is the first), `CenterTrans`, `ZoomScale` and `IsInvisibleMiniMap`. `MapMode` is the page's own. Ids and hashes are 16 lower-case hex digits; a key the page lacks, or of a type other than the one named, is left out; an item that is no dictionary is null, so an item's index is the file's. Beside the file's: `page`, `file` (the maps file read: a patch's `target`), `menu` and `capture` (the map screen's place and the top-down capture its picture was made by, as `mapFrame` reads them: `location`, `picture`; the capture's middle `x` and `z`, the `height` along Z it shows, `dungeon` a dungeon's; a Master Quest page no place names, its normal quest's map's: the same rooms, drawn by the same pictures), and `dungeon` (the DungeonParam its map's game parameters name, `param`; `name` the dungeon whose `DungeonInfo.<name>` flags hold its map, compass and boss key, null when it names none or one of another name: only the DungeonParam's own name and that name without `_Child` or `_Adult` are tried; `field` an area's), each null when the game has none. The page's scale is its capture's: its picture shows `height` metres of the world from top to bottom, so a picture drawn `h` pixels high draws `h / height` pixels a metre. Null when no maps file has such a page. A page past 256 KiB as JSON, or one that takes more than 4 Mi steps to read (a byte of the file's key table, an entry or an item looked at, a byte of a key compared: a page whose lists point at one big entry many times, or a file whose keys pass 4 MiB), is LimitError; a file that cannot be read or is broken is HostError.
 
 | | |
 |---|---|
@@ -4749,6 +4819,24 @@ One page of the game's maps file (`Banc/BancBasedResource/MapParam`, as the laye
 | Feature | `content.read.mapParam` |
 | `page` | `string`: The page, a map's name: `KokiriForest_Child`, `InsideTheDekuTree`. |
 | Returns | a Promise of [`value`](#values): The page, or null: `{ page, file, ..., Floor, Room, menu, capture, dungeon }`. |
+| Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### read.mapPages()
+
+```
+read.mapPages() -> Promise<value>
+```
+
+Every page of the game's maps files, as `mapParam` takes them: the normal quest's file's (`Banc/BancBasedResource/MapParam`) in its order, then those only Master Quest's has (`AoC1/Banc/BancBasedResource/MapParam`: its dungeons' pages, `InsideTheDekuTree_MQ`), each as the layers serve it after the mods' changes. Each is `{ page, file, menu, capture }`: `file` the maps file `mapParam` reads it from, `menu` and `capture` as `mapParam` gives them (the page's scale is its capture's `height`, the metres of the world its picture shows from top to bottom), each null when the map screen has none. A key of a file that is no page (its value no dictionary), or no name `mapParam` takes (1 to 63 letters, digits and `_`), is not listed. Empty when the game serves no maps file. The list past 256 KiB as JSON is LimitError; a file that cannot be read or is broken is HostError.
+
+| | |
+|---|---|
+| Permission | `content.read` |
+| Context | `mod`, `worker` |
+| Since | 0.1 |
+| Feature | `content.read.mapPages` |
+| Returns | a Promise of [`value`](#values): The pages: `{ page, file, menu, capture }[]`. |
 | Settles | at the next [`acquire`](#phases) phase after the answer is known, its continuations under that callback's budget ([async functions](#async-functions)) |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
@@ -4836,7 +4924,7 @@ read.rowSync(table: string, key: string) -> value
 read.mapParamSync(page: string) -> value
 ```
 
-`mapParam`, read at the call: for the content module. It reads the maps file and the map screen's files with the changes of the mods above this one in the list, as `placementsSync` does, and they are kept with the module's plan the same way. The same values and limits as `mapParam`: its `file` is the `target` of a typed patch that changes the page. Not in the mod's own script (ContextError: use `mapParam`).
+`mapParam`, read at the call: for the content module. It reads the maps files and the map screen's files with the changes of the mods above this one in the list, as `placementsSync` does, and they are kept with the module's plan the same way. The same values and limits as `mapParam`: its `file` is the `target` of a typed patch that changes the page. Not in the mod's own script (ContextError: use `mapParam`).
 
 | | |
 |---|---|
@@ -4846,6 +4934,23 @@ read.mapParamSync(page: string) -> value
 | Feature | `content.read.mapParamSync` |
 | `page` | `string`: The page, a map's name: `KokiriForest_Child`, `InsideTheDekuTree`. |
 | Returns | [`value`](#values): The page, or null, as `mapParam` gives it. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### read.mapPagesSync()
+
+```
+read.mapPagesSync() -> value
+```
+
+`mapPages`, read at the call: for the content module. It reads the maps files and the map screen's files with the changes of the mods above this one in the list, as `mapParamSync` does, and they are kept with the module's plan the same way. The same values and limits as `mapPages`. Not in the mod's own script (ContextError: use `mapPages`).
+
+| | |
+|---|---|
+| Permission | `content.read` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.read.mapPagesSync` |
+| Returns | [`value`](#values): The pages, as `mapPages` gives them. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/audio
@@ -7974,6 +8079,16 @@ An enum: one of these strings. A native player equipment slot. Since 0.1.
 | `accessory` | The accessory assigned to D-pad Up. |
 | `boots` | The footwear assigned to D-pad Down. |
 
+### Gait (enum)
+
+An enum: one of these strings. How Link moves as the player steers him (`player.state().gait`), and the gait a speed rate holds for (`player.setSpeedRate`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `walk` | Slower than 0.8 of his run. |
+| `run` | From 0.8 of his run to 1.09 of it. |
+| `sprint` | From 1.09 of his run: the game's sprint, 1.18 his run. |
+
 ### ProgressState (enum)
 
 An enum: one of these strings. A line of the Progress catalogue in the save being played (`longshot/progress`). Since 0.1.
@@ -8522,6 +8637,16 @@ A record. The game's state as a whole, in one game frame. Frozen. Since 0.1.
 | `savedPlace` | `string`? | The place the game last named for the save's caption (its `CaptionData.LocationName`, such as `LakeHylia` inside the map `HyruleField`): finer than `map`, but written when the game saves, so it can be behind where Link is now. Null before a save is loaded. |  |
 | `loading` | `bool` | The game's own flag that a map loads, on the title screen too: a save's load from the file select sets it while `mode` still says `title` (there is no map yet). `mode` is `loading` for a load once Link is in a map. |  |
 
+### EquipmentChangedEvent (record)
+
+A record. What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one assigned there while it is worn, null while it is not. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `slot` | [EquipmentSlot](#equipmentslot-enum) | The slot. |  |
+| `item` | `string`? | What he wears there now, by the game's actor name (`Armor_Child_Mask_Bunny`, `Weapon_Sword_Master`); null for nothing (for the tunic: his own, the Kokiri Tunic). |  |
+| `was` | `string`? | What he wore there before, as `item`. |  |
+
 ### MagicMeter (record)
 
 A record. The live magic meter in the game's own units. Since 0.1.
@@ -8548,6 +8673,24 @@ A record. Link, in one game frame. Frozen. A field whose feature this build lack
 | `skulltulas` | `int`? | The Gold Skulltula tokens Link holds, as the game's pouch counts them: read on the game's thread every 2 s, so up to 2 s old; null before the first count. | `player.state.skulltulas` (null without it) |
 | `heartPieces` | `int`? | The pieces of heart Link has found in all, those made into hearts too: 4 × (heart containers − 3 − the boss containers he took) + the pieces he holds (0 to 3), read every 2 s. The boss containers taken are a mod's count (`provideStat("heartContainers", n)`: the system mod Heart containers reads where they are in the game's own files, off the game's thread, and their flags), so null until one gives it, while none does, and on a save whose numbers do not add up. | `player.state.heartPieces` (null without it) |
 | `airPeakY` | `number`? | The highest y Link reached since he last stood on the ground, in metres, as the game keeps it for his fall damage: his own y while he stands, and the top of his jump or the ledge he dropped from while he is in the air. A fall is measured from it. `resetAirPeak()` sets it to where he is now. Null when it cannot be read. | `player.state.airPeakY` (null without it) |
+| `gait` | [Gait](#gait-enum)? | How Link moves as the player steers him: `"walk"`, `"run"` or `"sprint"`, classed from the forward speed the game sets on his character controller (his own, before Movement speed and any mod's rate) against his run for his age (`speeds()`): below 0.8 of it a walk, up to 1.09 a run, from there a sprint (the game's sprint is 1.18 his run). Null while he is not moving (below 0.05 m/s), while the player does not steer him (a scene's walk, a cutscene), while the game sets no such speed (in the air, climbing, a ledge), and on a game build whose speeds Longshot does not know. Read in his last update; a swim is classed by the same shares of his run. Longshot classes it only while a running mod wants it: one that names `player.state.gait` in its manifest's `requires`, or holds a rate for a gait (`setSpeedRate(rate, { gait })`); otherwise it is null, and nothing of it is worked out at his update. Preview: a full run read as `"run"` in a game run (Linux, adult Link); the walk's and the sprint's thresholds are not confirmed by a run yet. | `player.state.gait` (null without it) |
+
+### PlayerSpeeds (record)
+
+A record. Link's own speeds for his age now, in metres a second: what the game gives his character controller before Movement speed and any mod's rate (`player.speeds()`). This game build's, measured in runs on it. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `run` | `number` | His run (the child's 4.5, the adult's 5.4). |  |
+| `sprint` | `number` | His sprint, 1.18 his run. |  |
+
+### SpeedRateOptions (record)
+
+An options record: every field may be left out. The options of `player.setSpeedRate` and `player.clearSpeedRate`: each may be left out. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `gait` | [Gait](#gait-enum) | The gait the rate is for: it applies while `state().gait` is that one, on top of a rate on every path. Left out, the rate on every path (walk, run, sprint and swim). |  |
 
 ### PlayerChanges (record)
 
@@ -10073,6 +10216,7 @@ An options record: every field may be left out. What `map.override` does to the 
 | `show` | [MapShow](#mapshow-enum) | Whether they show: `always`, `never`, or `game`, as the game decides (the override's show let go). Left out, `game`. |  |
 | `done` | `bool` | Their done look forced on or off; left out, as the game draws it. |  |
 | `totals` | `bool` | With `"counters"`: the area's chest and Gold Skulltula counters show the totals there are as well as those found (`3/7`); false, the game's own count. |  |
+| `screen` | [MapKind](#mapkind-enum) | The one map screen it is drawn on, `pause` or `minimap`, so each screen can have its own rule from the frame it opens; left out, both. One for a screen stands over one for both there. |  |
 
 ### ScreenPoint (record)
 
@@ -10162,7 +10306,7 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
@@ -10271,6 +10415,8 @@ A field's feature is the path of the function returning its record, then the fie
 | `content.read.item` | function |
 | `content.read.mapFrame` | function |
 | `content.read.mapName` | function |
+| `content.read.mapPages` | function |
+| `content.read.mapPagesSync` | function |
 | `content.read.mapParam` | function |
 | `content.read.mapParamSync` | function |
 | `content.read.placements` | function |
@@ -10369,6 +10515,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `input` | namespace |
 | `input.action` | function |
 | `input.pad` | namespace |
+| `input.pad.device` | function |
 | `input.pad.intercept` | filter |
 | `input.pad.state` | function |
 | `input.pointer` | namespace |
@@ -10381,6 +10528,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `items.checked` | event |
 | `items.checksReset` | event |
 | `items.clearEquipment` | function |
+| `items.equipmentChanged` | event |
 | `items.equipmentEligible` | function |
 | `items.equipmentWorn` | function |
 | `items.grant` | function |
@@ -10453,6 +10601,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `permissions.has` | function |
 | `permissions.request` | function |
 | `player` | namespace |
+| `player.actor` | function |
 | `player.attention` | function |
 | `player.clearSpeedRate` | function |
 | `player.kill` | function |
@@ -10465,8 +10614,10 @@ A field's feature is the path of the function returning its record, then the fie
 | `player.setFullMagicHighlight` | function |
 | `player.setPosition` | function |
 | `player.setSpeedRate` | function |
+| `player.speeds` | function |
 | `player.state` | function |
 | `player.state.airPeakY` | field |
+| `player.state.gait` | field |
 | `player.state.heartPieces` | field |
 | `player.state.life` | field |
 | `player.state.maxLife` | field |

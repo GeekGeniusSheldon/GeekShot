@@ -504,6 +504,7 @@ void hos_display_cursor(uint32_t shape) {
     if (InterlockedExchange(&cursor_shape, (LONG)shape) != (LONG)shape && hwnd) PostMessageA(hwnd, WM_APP + 16, 0, 0);
 }
 static HCURSOR cursor_of(LONG shape) {
+    if (shape == 9) return NULL;   /* (MKW_UI_CURSOR_NONE: hidden, the pause map's own cursor shown in its place) */
     static const LPCTSTR ids[] = {IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_NO, IDC_SIZEWE, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEALL,
                                   IDC_CROSS};   /* (in MKW_UI_CURSOR_*'s order) */
     static HCURSOR loaded[sizeof ids / sizeof ids[0]];

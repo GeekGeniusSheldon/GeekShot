@@ -28,6 +28,20 @@ pub enum Slot {
 }
 
 impl Slot {
+    /// Every slot, in the API's order (`EquipmentSlot`).
+    pub const ALL: [Self; 5] = [Self::Weapon, Self::Shield, Self::Tunic, Self::Accessory, Self::Boots];
+
+    /// The `PlayerStatus` flag that names what the slot holds.
+    fn flag(self) -> &'static [u8] {
+        match self {
+            Self::Weapon => b"PlayerStatus.EquipWeapon",
+            Self::Shield => b"PlayerStatus.EquipShield",
+            Self::Tunic => b"PlayerStatus.EquipArmor",
+            Self::Accessory => b"PlayerStatus.EquipHeadArmor",
+            Self::Boots => b"PlayerStatus.EquipBoot",
+        }
+    }
+
     fn member(self) -> u32 {
         hash(match self {
             Self::Weapon => b"EquipWeapon",
@@ -220,6 +234,24 @@ pub fn apply(slot: Slot, desired: Option<&str>) -> bool {
     let accepted = apply_inner(slot, desired).is_some();
     quick_select::invalidate_candidates();
     accepted && assignment(slot).is_some_and(|value| value.actor == desired.unwrap_or_default())
+}
+
+/// What Link wears in `slot` now, as the game's `PlayerStatus` flags show it (a frame or so after a change): the sword,
+/// shield and tunic equipped (the default tunic, `""` or `Armor_Adult_Normal`, is none); the mask or the boots assigned
+/// while worn (the mask's wear `PlayerStatus.IsActiveHeadArmor`, the boots' the game's own wear getter, as
+/// [`is_worn`] reads it). `Some(None)` for nothing worn there; `None` when it cannot be read now (no flags, no pouch).
+pub fn wearing(slot: Slot) -> Option<Option<String>> {
+    let manager = GameData::current()?;
+    let name = manager.text(hash(slot.flag()))?;
+    if name.is_empty() || (slot == Slot::Tunic && name == "Armor_Adult_Normal") {
+        return Some(None);
+    }
+    let on = match slot {
+        Slot::Accessory => manager.bool(hash(b"PlayerStatus.IsActiveHeadArmor"))?,
+        Slot::Boots => worn(quick_select::context()?, BOOTS_CATEGORY)?,
+        Slot::Weapon | Slot::Shield | Slot::Tunic => true,
+    };
+    Some(on.then_some(name))
 }
 
 /// Whether the native shortcut's assignment is currently worn.

@@ -6,8 +6,8 @@
 //! ([`Services::together_step`]), in the callee's runtime ([`ScriptHost::export_call`]) with the caller's id as
 //! `caller()`; its answer settles the caller's promise in the same step (a few rounds, so a call made while answering
 //! is answered too), and its time is charged to the caller's frame. Events and registries' changes are heard at the
-//! same step, in the mods' load order. Nothing crosses from a mod holding raw game data to one holding a way off the
-//! PC (spec 12.5).
+//! same step, in the mods' load order. Nothing crosses from a mod holding raw game data, or grants given without
+//! asking (#4048), to one holding a way off the PC (spec 12.5, [`Services::stays_on_pc`]).
 //!
 //! The service is on the main thread (`RefCell`), and never holds its borrow across a call into a runtime: the step
 //! takes what it runs out of the queue first.
@@ -375,6 +375,24 @@ impl Services {
             .is_some_and(|m| m.permissions.iter().chain(&m.optional_permissions).any(|p| p.schema().raw()))
     }
 
+    /// Whether what a mod gives other mods must stay on the PC: it holds raw data ([`Services::raw_data`]), or, for the
+    /// rest of its run (#4048, [`crate::perms::Perms::stays`]), it held a grant given without asking or received
+    /// anything from a mod whose data stays on the PC. The player never agreed that such data leaves the PC: none of
+    /// its answers, events or registry entries reaches a mod holding a way off it ([`Services::has_net`]), nor does a
+    /// call from it, and a mod that receives any of them stays on the PC in turn ([`Services::received_from`]).
+    #[must_use]
+    pub fn stays_on_pc(&self, id: &ModId) -> bool {
+        self.raw_data(id) || self.perms.borrow().stays(id.as_str())
+    }
+
+    /// A mod given something (`raw`: it came from a mod whose data stays on the PC, [`Services::stays_on_pc`] when it
+    /// was sent): the restriction follows the data, so the mod's own data stays on the PC for the rest of its run.
+    fn received_from(&self, to: &ModId, raw: bool) {
+        if raw {
+            self.perms.borrow_mut().keep_on_pc(to.as_str());
+        }
+    }
+
     /// Whether a mod holds a way off the PC (spec 12.5): granted any origin, `net:*`, or a permission whose `off_pc`
     /// is set.
     #[must_use]
@@ -453,7 +471,7 @@ impl Services {
                 "a call to {id}'s {name}: its arguments do not fit in the mod's heap"
             )));
         }
-        let raw = self.raw_data(cx.mod_id);
+        let raw = self.stays_on_pc(cx.mod_id);
         self.together.borrow_mut().queue.push_back(Queued::Call {
             caller: cx.mod_id.clone(),
             callee: ModId::new(id),
@@ -523,7 +541,7 @@ impl Services {
         if charge.is_none() {
             return Err(ApiError::limit(format!("event \"{full}\" emit(): its data does not fit in the mod's heap")));
         }
-        let raw = self.raw_data(cx.mod_id);
+        let raw = self.stays_on_pc(cx.mod_id);
         let mut t = self.together.borrow_mut();
         if let Some(m) = t.mods.get_mut(cx.mod_id) {
             m.emits += 1;
@@ -597,7 +615,7 @@ impl Services {
         let key = self.live_add(main, &me, format!("an entry of the registry {name}"), move |s, _| {
             s.together.borrow_mut().entry_gone(&reg, &who, n);
         });
-        let raw = self.raw_data(&me);
+        let raw = self.stays_on_pc(&me);
         let mut t = self.together.borrow_mut();
         let r = &mut t.registries[i];
         r.entries.push(Entry { owner: me, n, json, raw, key });
@@ -633,6 +651,8 @@ impl Services {
         let Some(i) = t.registry(name) else { return Ok(Value::List(Vec::new())) };
         let mut entries: Vec<&Entry> = t.registries[i].entries.iter().filter(|e| !(e.raw && net)).collect();
         entries.sort_by_key(|e| (place(&e.owner), e.n));
+        // (a stays-on-PC mod's entries listed: the restriction follows them)
+        self.received_from(cx.mod_id, entries.iter().any(|e| e.raw));
         Ok(Value::List(
             entries
                 .into_iter()
@@ -704,7 +724,7 @@ impl Services {
     pub fn together_answer(&self, key: u64, result: Result<Json, ApiError>, charge: Option<HeapCharge>) {
         let mut t = self.together.borrow_mut();
         let Some(a) = t.awaiting.remove(&key) else { return };
-        let raw = self.raw_data(&a.callee);
+        let raw = self.stays_on_pc(&a.callee);
         t.queue.push_back(Queued::Answer {
             caller: a.caller,
             callee: a.callee,
@@ -788,6 +808,7 @@ impl Services {
             if e.raw && self.has_net(m) {
                 continue; // (spec 12.5: not delivered)
             }
+            self.received_from(m, e.raw);
             let t0 = host_sys::time::thread_user_ns();
             let args = [Value::String(e.name.clone()), Value::Json(e.data.clone()), Value::String(e.from.to_string())];
             scripts.deliver(main, self, m, "event", &args);
@@ -806,8 +827,9 @@ impl Services {
             return Ran::Wait(Queued::Call { caller, callee, name, args, promise, raw, charge });
         }
         drop(charge); // (the arguments are the callee's now)
-        let answer = |s: &mut Services, result: Result<Json, ApiError>| {
-            let raw = s.raw_data(&callee);
+        // (`from_callee`: the callee's own answer or error, which carries its data; the game's own errors carry none)
+        let answer = |s: &mut Services, result: Result<Json, ApiError>, from_callee: bool| {
+            let raw = from_callee && s.stays_on_pc(&callee);
             s.together.get_mut().queue.push_back(Queued::Answer {
                 caller: caller.clone(),
                 callee: callee.clone(),
@@ -824,20 +846,20 @@ impl Services {
                 "not-running",
                 format!("{callee} is not running (not installed, off, failed or stopped)"),
             );
-            answer(self, Err(e));
+            answer(self, Err(e), false);
             return Ran::Done;
         }
         if raw && self.has_net(&callee) {
             let e = ApiError::mod_call(
                 callee.as_str(),
                 "refused",
-                format!(
-                    "{caller} holds raw game data and {callee} the network: no value crosses between them (spec 12.5)"
-                ),
+                format!("{caller}'s data stays on the PC and {callee} holds the network: nothing crosses (spec 12.5)"),
             );
-            answer(self, Err(e));
+            answer(self, Err(e), false);
             return Ran::Done;
         }
+        // (the arguments reach the callee: the restriction follows them)
+        self.received_from(&callee, raw);
         let key = self.together.get_mut().key();
         let call = ExportCall { caller: &caller, callee: &callee, name: &name, args: &args, key, budget_ns };
         match scripts.export_call(main, self, &call) {
@@ -849,9 +871,9 @@ impl Services {
                         "value",
                         format!("{callee}'s {name} answered with more than the caller's heap has room for"),
                     );
-                    answer(self, Err(e));
+                    answer(self, Err(e), false);
                 } else {
-                    let raw = self.raw_data(&callee);
+                    let raw = self.stays_on_pc(&callee);
                     self.together.get_mut().queue.push_back(Queued::Answer {
                         caller: caller.clone(),
                         callee: callee.clone(),
@@ -863,7 +885,7 @@ impl Services {
                     });
                 }
             }
-            ExportOutcome::Answered(Err(e)) => answer(self, Err(e)),
+            ExportOutcome::Answered(Err(e)) => answer(self, Err(e), true),
             ExportOutcome::Pending => {
                 self.together.get_mut().awaiting.insert(
                     key,
@@ -872,7 +894,7 @@ impl Services {
             }
             ExportOutcome::NotRunning => {
                 let e = ApiError::mod_call(callee.as_str(), "not-running", format!("{callee} is not running"));
-                answer(self, Err(e));
+                answer(self, Err(e), false);
             }
         }
         Ran::Done
@@ -891,10 +913,12 @@ impl Services {
             Err(ApiError::mod_call(
                 callee.as_str(),
                 "refused",
-                "the answer came from a mod with raw game data, and this mod holds the network: nothing of it crosses \
-                 (spec 12.5)",
+                "the answer came from a mod whose data stays on the PC, and this mod holds the network: nothing of it \
+                 crosses (spec 12.5)",
             ))
         } else {
+            // (the answer reaches the caller: the restriction follows it)
+            self.received_from(&caller, raw);
             result
         };
         drop(charge);

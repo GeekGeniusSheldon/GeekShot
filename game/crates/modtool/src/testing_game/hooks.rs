@@ -1077,6 +1077,34 @@ fn call(g: &mut Game, services: Option<&Services>, main: Option<&MainThread>, op
         "rulesPublished" => Ok(json!(g.world.rules_published)),
         // (Link's speed rate as his update takes it: the Cheats mod's Movement speed times a mod's player.setSpeedRate)
         "speedRate" => Ok(json!(game_core::debug::speed_rate())),
+        // (Link's gait as the speed sites would class it, from now: player.state().gait, and the rate for it)
+        "setGait" => {
+            use game_core::debug::Gait;
+            let gait = match a.as_str() {
+                None if a.is_null() => None,
+                Some("walk") => Some(Gait::Walk),
+                Some("run") => Some(Gait::Run),
+                Some("sprint") => Some(Gait::Sprint),
+                _ => return Err("setGait(gait): \"walk\", \"run\", \"sprint\" or null".into()),
+            };
+            game_core::debug::set_gait_for_test(gait);
+            Ok(J::Null)
+        }
+        // (what Link wears in a slot: its PlayerStatus flag, and for the accessory and the boots whether it is on)
+        "setEquipment" => {
+            const SLOTS: [&str; 5] = ["weapon", "shield", "tunic", "accessory", "boots"];
+            let usage = "setEquipment(slot, item, { worn }): slot one of weapon, shield, tunic, accessory, boots; item \
+                         an actor's name or null";
+            let slot = a["slot"].as_str().and_then(|s| SLOTS.iter().position(|n| *n == s)).ok_or(usage)?;
+            let item = match &a["item"] {
+                J::Null => "",
+                J::String(s) if s.len() < 64 => s.as_str(),
+                _ => return Err(usage.into()),
+            };
+            let worn = a["worn"].as_bool().unwrap_or(true);
+            g.world.set_equipment(slot, item, worn);
+            Ok(J::Null)
+        }
         "writes" => {
             // (the game's trace of the mod's flag writes, oldest first: what became of each)
             let Some(s) = services else { return Ok(json!([])) };

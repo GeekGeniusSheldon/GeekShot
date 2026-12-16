@@ -86,6 +86,20 @@ whether this build reads them), and both are **Preview**: read from the game's c
 `behaviour`'s names come from the game you play, not from Longshot, so compare them with what you see in a run
 (`log.info(a.behaviour)` while the actor walks, attacks, flees) rather than with a list: there is none to give.
 
+### Link's own actor
+
+`player.actor()` (`longshot/player`, `actors.read`) is Link himself as the list has him: his snapshot, as `info()`
+gives it (`onGround`, `behaviour`, `rotation` and the rest, beside `player.state()`'s fields), or null while he is not
+in play (or in his first frame after a load, before the list has him). It is read at each call, so a mod keeps no
+handle of his (a load ends it) and lists no actors to find him. Feature `player.actor`.
+
+```js
+import player from "longshot/player";
+
+const me = player.actor();
+if (me?.onGround === false) log.info(`in the air, ${me.behaviour}`);
+```
+
 ### What Link is Z-targeting
 
 `player.target()` (`longshot/player`, `actors.read`) is what Link is locked on to now: that actor's snapshot, as

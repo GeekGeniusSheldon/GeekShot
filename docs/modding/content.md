@@ -973,7 +973,10 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   ```
 - **`mapParam(page)`**: one page of the game's maps file (`Banc/BancBasedResource/MapParam`): what its map screen and
   minimap show of an area or a dungeon, as the file has it after every mod's changes. A page is a map's name as
-  `state().map` gives it (`KokiriForest_Child`, `InsideTheDekuTree`).
+  `state().map` and the map's `screen().page` ([the map](map.md)) give it (`KokiriForest_Child`, `InsideTheDekuTree`).
+  A Master Quest dungeon's page (`InsideTheDekuTree_MQ`) is read from Master Quest's maps file
+  (`AoC1/Banc/BancBasedResource/MapParam`), which has it where the normal quest's has none: `file` says which file a
+  page came from.
 
   The keys are the file's own, so a path you read is the path a [typed patch](#typed-patches) of the file changes:
 
@@ -998,10 +1001,14 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
   "DungeonInfo.InsideTheDekuTree.IsGetCompass")`), `null` when it names none (an area's: `field` is true) or one
   of another name: only the DungeonParam's own name (`param`) and that name without `_Child` or `_Adult` are tried, so
   a mod's DungeonParam whose target is a dungeon of another name reads `null` too. Each is `null` when the game has
-  none, `menu` and `capture` each on its own (a place with no capture still has its `menu`). `null` when the file has
-  no such page; a page past 256 KiB as JSON, or one that takes more than 4 Mi steps to read (a byte of the file's
-  key table, an entry or an item looked at, a byte of a key compared: a mod's page whose lists point at one big entry
-  many times, or a file whose keys pass 4 MiB, for any page), is `LimitError`,
+  none, `menu` and `capture` each on its own (a place with no capture still has its `menu`). A Master Quest page that
+  no place of the map screen names has its normal quest's map's `menu` and `capture`: the same rooms, drawn by the
+  same pictures. The page's **scale** is its capture's: its picture shows `capture.height` metres of the world from
+  top to bottom, so a picture drawn `h` pixels high draws `h / capture.height` pixels a metre (on a map screen that is
+  open, `toScreen` places a point for you). `null` when no maps file has such a page; a page past 256 KiB as JSON, or
+  one that takes more than 4 Mi steps to read (a byte of the file's key table, an entry or an item looked at, a byte
+  of a key compared: a mod's page whose lists point at one big entry many times, or a file whose keys pass 4 MiB, for
+  any page), is `LimitError`,
   a file that cannot be read or is broken (a list, an entry or a key the page names outside the file, a key
   without its end) `HostError`. Each call reads the file again (some 120 KiB, on Longshot's reader thread): read the
   pages you need once and keep them.
@@ -1015,6 +1022,16 @@ const fr = await read.text("ActorMsg/PouchContent.msbt", "Obj_Rupee_Blue_Name", 
 
   A typed patch takes a 64-bit value (an `InstanceID`) as a JSON number, which a script holds exactly only up to 2^53;
   a path to an entry the game already has needs no id.
+- **`mapPages()`**: every page `mapParam` takes, `{ page, file, menu, capture }[]`: the normal quest's maps file's
+  pages in its order, then those only Master Quest's has, each with the file `mapParam` reads it from and its `menu`
+  and `capture` as `mapParam` gives them (so each page's scale without reading the page). A key of a file that is no
+  page, or no name `mapParam` takes, is not listed; empty when the game serves no maps file. Past 256 KiB as JSON it
+  is `LimitError`, a file that cannot be read or is broken `HostError`.
+
+  ```ts
+  for (const { page, capture } of await read.mapPages())
+    if (capture) log.info(`${page}: ${capture.height} m from top to bottom`);
+  ```
 - **The language**: the game's own (the Insert menu's Game language) unless you give one: an archive's
   code (`USen`, `EUen`, `EUfr`, `USfr`, `JPja`...) or a language (`en`, `en-GB`, `fr`, `fr-CA`, `es-419`, `pt-BR`,
   `zh-Hans`...). One the game has no archive of is `ArgumentError`.
@@ -1060,7 +1077,10 @@ top: -50, bottom: 50, floors: [] } }` is what `read.mapFrame` answers (a floor's
 mapIcon>` shows (made up: one grey, 16 x 16). A picture or an icon not given fails, as one the game has not.
 `mapParams: { InsideTheDekuTree: { MinFloor: -1, Floor: [{ name: "B1", TransY: 0, TBox: [{ InstanceID:
 "00000000000000a1", Trans: [1, 2, 3] }] }] } }` is what `read.mapParam` answers for a page, as written,
-with `page` and `file` filled in as the game's and `menu`, `capture` and `dungeon` `null` unless given. `items: {
+with `page` and `file` filled in as the game's (a Master Quest page, `<map>_MQ`, Master Quest's file) and `menu`,
+`capture` and `dungeon` `null` unless given; `read.mapPages` lists them, the normal quest's then Master Quest's, each
+by name. `placements` are handed over in parts as the game's are, so a whole map is given whole, however large (one
+placement past 256 KiB as JSON is `LimitError`, as in the game). `items: {
 Item_Arrow_10: { alias: "Item_Arrow", bundle: ["Item_Arrow"], icon: "Item_Arrow" } }` is what the packs say of the
 items `read.item` asks for (an actor not given has no pack: `null`), its `name` read from `texts` as the game reads
 it. Your content module's texts (`patch`'s too), rows, component changes and changed placements are applied
@@ -1076,8 +1096,9 @@ such a pack is refused), a path through another file a component names, trees an
 ### In the content module: ordered reads
 
 Your content module reads the game's data at the call with **`read.placementsSync(map, { param, actor })`**,
-**`read.rowSync(table, key)`** and **`read.mapParamSync(page)`**. They take the same arguments, give the same values
-and have the same limits as `placements`, `row` and `mapParam` (but `placementsSync` gives one answer: see below), and
+**`read.rowSync(table, key)`**, **`read.mapParamSync(page)`** and **`read.mapPagesSync()`**. They take the same
+arguments, give the same values and have the same limits as `placements`, `row`, `mapParam` and `mapPages` (but
+`placementsSync` gives one answer: see below), and
 need `content.read` too. A change made from the
 player's own game, at the first start, with nothing kept from an earlier session:
 
@@ -1129,9 +1150,10 @@ for (const p of read.placementsSync("KokiriForest_Child", { param: "Drop__DropAc
   files (a map's two, the maps file some 120 KiB) each time they are read, the last few kept, before the game starts,
   and counted in your module's time (1 s of CPU). A start that keeps the plan reads no game file, only the sizes of the
   files read, the listings of the folders looked through and the patch files of the mods above yours.
-- **Only these three.** Texts, actors' names, components, map names and map frames have no sync form yet: read them
+- **Only these four.** Texts, actors' names, components, map names and map frames have no sync form yet: read them
   from your entry.
-- In your entry the sync forms are `ContextError`: there `placements`, `row` and `mapParam` answer with a Promise,
+- In your entry the sync forms are `ContextError`: there `placements`, `row`, `mapParam` and `mapPages` answer with a
+  Promise,
   with every mod's changes, your own too.
 
 In the fake game the sync forms answer from `game.contentData`, as the entry's reads do: it has no mods above yours.

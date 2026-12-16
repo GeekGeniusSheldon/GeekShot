@@ -135,7 +135,10 @@ in the list wins a file two mods have. Each entry is one of two kinds (`api::loa
 | `{ "id", "path": "mods/<name>", "on" }` | A **manual mod**: the folder or package `<folder>/mods/<name>` the player put there. A manual mod new to the list is written with its `"path"`, after the named ones |
 | `{ "id", "version", "hash", "on" }` | A **source mod**: a version the builder installed in its mod store (the builder cache's `mods/`), read in place through the store's record when the builder names its store (`LONGSHOT_MOD_STORE`). Without it there are no source mods: the log says so in one line and they are left out, their entries kept |
 
-An entry without `"on"` is on. Keys the game does not know (`"granted"` is the loader's own) and entries of mods that
+An entry without `"on"` is on. Keys the game does not know (`"granted"`, `"unasked"` and `"takenBack"` are the
+loader's own: the permissions the player granted, apart from them those given without asking, which an older
+Longshot does not read as a yes, and those the player took back, [the permission
+prompt](../../modding/scripting.md#the-permission-prompt)) and entries of mods that
 are not there are kept as written, in their places. A `"mods"` that is not an array of objects with one string `"id"`
 and at most one `true`/`false` `"on"` is not read: the game reads no switch from it (mods in the emulators' layout on,
 manifest mods off), says so in its log, and leaves the file as it is (it never puts the file aside). The confined game cannot make a file in the folder, so its Mods tab writes

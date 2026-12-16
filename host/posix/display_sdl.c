@@ -273,7 +273,9 @@ static int cursor_shape_set;
 void hos_display_cursor(uint32_t shape) { __atomic_store_n(&cursor_wanted, (int)shape, __ATOMIC_RELEASE); }
 static void cursor_apply(void) {
     gm_idle_tick();
-    const int hide = !menu_open && hos_posix_window[0] && !gm_cursor_shown();
+    /* (MKW_UI_CURSOR_NONE, 9: hidden while UI asks, the pause map's own cursor shown in its place) */
+    const int hide = (!menu_open && hos_posix_window[0] && !gm_cursor_shown()) ||
+                     __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE) == 9;
     if (hide != cursor_hidden) cursor_hidden = hide, hos_sdl_cursor(!hide);
     const int shape = hide || __atomic_load_n(&mouse_captured, __ATOMIC_RELAXED) ?
                       0 : __atomic_load_n(&cursor_wanted, __ATOMIC_ACQUIRE);

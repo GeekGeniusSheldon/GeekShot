@@ -1,6 +1,6 @@
 //! The content stage's ordered view (docs/dev/reference/content.md#the-ordered-view): what a content module's sync
-//! reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read. A file as the merge would serve it if only the mods
-//! above the module in the list were on: the top whole copy of it among their layers (a layer's `romfs/` over its
+//! reads (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) read. A file as the merge would serve it
+//! if only the mods above the module in the list were on: the top whole copy of it among their layers (a layer's `romfs/` over its
 //! `romfslite/` over its content stage's `romfs/`; an asset patch where the layer has no whole copy, applied to the
 //! game's own file), else the game's own, then those layers' typed patches of it (their `patches/` and their content
 //! stages' `patches/`, by layer and then by path) through the merge's applier ([`content::merge::apply_patches`]). Never
@@ -523,6 +523,7 @@ impl StageReader for StageView {
                 served::placements(self, map, param.as_deref(), actor.as_deref(), *whole)
             }
             ReadJob::MapParam { page } => served::map_param(self, page),
+            ReadJob::MapPages => served::map_pages(self),
             _ => Err((ErrorClass::NotAvailable, "the content stage reads placements, rows and map pages only".into())),
         }
     }

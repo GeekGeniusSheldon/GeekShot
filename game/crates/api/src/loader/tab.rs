@@ -53,15 +53,28 @@ pub struct Page {
     pub live: bool,
     /// Its page offers Start again.
     pub can_restart: bool,
-    /// Its settings' rows (its declared ones, then the host's Sound volume).
+    /// Its settings' rows (its declared ones, then the host's Sound volume), its own words (label, help, choices) in the
+    /// menu's language ([`crate::services::i18n::ManifestWords`]).
     pub settings: Vec<SettingRow>,
-    /// Its "Open debug page" row, when it asks for `ui.settings`.
+    /// Its "Open debug page" key row, when it asks for `ui.settings`: the key works in play from the game's start (the
+    /// page may mount later); the page shows the row only with a page mounted ([`Page::debug_key_shown`]).
     pub debug_key: Option<SettingRow>,
+    /// It has a debug page mounted now: the page's Open debug page line shows.
+    pub debug_page: bool,
     /// Its permissions' rows (required, then optional).
     pub permissions: Vec<PermissionRow>,
     /// What its last stop undid of its writes to the game's state, while it is off or stopped (`""` none):
     /// [`changes_text`].
     pub changes: String,
+}
+
+impl Page {
+    /// Its "Open debug page" key row as the page lists it: only while it has a debug page mounted, as the Open debug
+    /// page line (a key for a page it has not got opens nothing).
+    #[must_use]
+    pub fn debug_key_shown(&self) -> Option<&SettingRow> {
+        self.debug_key.as_ref().filter(|_| self.debug_page)
+    }
 }
 
 /// The page's line for a stopped mod's writes (the undo journal's [`crate::journal::Counts`]): what its stop put back,
@@ -329,6 +342,23 @@ pub struct ControlRow {
     pub granted: Grants,
 }
 
+/// A page's rows with the mod's own words in the menu's language: each declared setting's label, help and choices
+/// looked up in its strings (`words`); the host's rows (an id starting `$`: Sound volume, Open debug page) as they are,
+/// worded by the Mods tab in its own strings.
+fn worded(mut rows: Vec<SettingRow>, words: &crate::services::i18n::ManifestWords) -> Vec<SettingRow> {
+    for r in rows.iter_mut().filter(|r| !r.spec.id.starts_with('$')) {
+        let s = &mut r.spec;
+        s.label = words.of(&s.label);
+        s.help = s.help.as_deref().map(|h| words.of(h));
+        if let crate::manifest::SettingType::Choice { options } = &mut s.kind {
+            for o in options.iter_mut() {
+                *o = words.of(o);
+            }
+        }
+    }
+    rows
+}
+
 /// Row `i` as the tab shows it; a page's settings and permissions only once the services are made (`None`: the scan's
 /// snapshot, before the first frame).
 pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRow {
@@ -357,6 +387,7 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
         };
         let running = r.state == State::Running;
         let stopped = matches!(status, PageStatus::Off | PageStatus::Stopped | PageStatus::Failed);
+        let debug_page = running && services.is_some_and(|s| s.ui_has_debug(&crate::call::ModId::new(r.id.as_str())));
         Page {
             id: m.id.clone(),
             name: m.name.clone(),
@@ -367,9 +398,13 @@ pub(super) fn row_of(l: &Loader, i: usize, services: Option<&Services>) -> TabRo
             live: r.live,
             can_restart: r.chosen.is_some() && matches!(r.state, State::Stopped | State::Failed),
             settings: services.map_or_else(Vec::new, |s| {
-                s.settings.borrow().rows(&r.id, m, running, s.storage.borrow().save_open(), &s.storage.borrow())
+                let rows =
+                    s.settings.borrow().rows(&r.id, m, running, s.storage.borrow().save_open(), &s.storage.borrow());
+                let folder = r.root.as_deref().unwrap_or(&r.path);
+                worded(rows, &s.manifest_words(&crate::call::ModId::new(r.id.as_str()), Some(folder)))
             }),
             debug_key: services.and_then(|s| s.settings.borrow().debug_key_row(&r.id, m, &s.storage.borrow())),
+            debug_page,
             permissions: services.map_or_else(Vec::new, |s| {
                 s.perms.borrow().rows(&r.id, m, r.system || matches!(r.kind, RowKind::NativeSystem(_)))
             }),

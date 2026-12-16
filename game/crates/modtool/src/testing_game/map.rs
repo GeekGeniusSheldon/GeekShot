@@ -79,15 +79,21 @@ impl State {
     /// The game's icons of a page after the overrides.
     fn icons(&self, page: &str) -> Vec<GameIcon> {
         let Some((_, icons)) = self.pages.get(page) else { return Vec::new() };
+        // (as the screen showing the page draws it, the pause map's before the minimap's, as the game: an override for
+        //  one screen counts on that one, the last of a selection's over those before)
+        let screen = [MapKind::Pause, MapKind::Minimap]
+            .into_iter()
+            .find(|k| self.shown(*k).is_some_and(|s| s.screen.page == page))
+            .unwrap_or(MapKind::Pause);
+        let on = |o: &&Override| o.on.is_none_or(|k| k == screen);
         icons
             .iter()
             .map(|i| {
                 let mut i = i.clone();
-                let by_kind = self.overrides.0.iter().find(|o| o.select == IconSelector::Kind(i.kind));
-                let by_place = i
-                    .placement
-                    .as_ref()
-                    .and_then(|p| self.overrides.0.iter().find(|o| o.select == IconSelector::Placement(p.clone())));
+                let by_kind = self.overrides.0.iter().filter(on).rfind(|o| o.select == IconSelector::Kind(i.kind));
+                let by_place = i.placement.as_ref().and_then(|p| {
+                    self.overrides.0.iter().filter(on).rfind(|o| o.select == IconSelector::Placement(p.clone()))
+                });
                 for o in [by_kind, by_place].into_iter().flatten() {
                     match o.show {
                         Show::Always => i.shown = true,
@@ -278,7 +284,7 @@ impl FakeMap {
         J::Array(out)
     }
 
-    /// `game.map.overrides`: `{ icons: [{ kind | placement, show, done }], totals }`.
+    /// `game.map.overrides`: `{ icons: [{ kind | placement, show, done, screen }], totals }`.
     pub fn overrides(&self) -> J {
         let st = self.lock();
         let icons: Vec<J> = st
@@ -296,6 +302,7 @@ impl FakeMap {
                     Show::Never => "never",
                 });
                 v["done"] = json!(o.done);
+                v["screen"] = json!(o.on.map(|k| if k == MapKind::Pause { "pause" } else { "minimap" }));
                 v
             })
             .collect();

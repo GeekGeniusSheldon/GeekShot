@@ -1812,6 +1812,16 @@ impl Core {
         }
     }
 
+    /// Where a `MapAnchor` or a `MapSide` was last drawn: its box where its map put it, target px (left, top, right,
+    /// bottom); `None` while it is hidden (for `mod test`'s `game.ui.maps`).
+    #[must_use]
+    pub fn map_box(&self, k: Key) -> Option<[f32; 4]> {
+        self.roots
+            .iter()
+            .filter(|(rk, r)| rk.0 == k.0 && r.shown)
+            .find_map(|(_, r)| r.painted.map_boxes.iter().find(|b| b.0 == k.1).map(|b| b.1))
+    }
+
     /// The box of a node as last laid out: x, y, width, height, virtual px of the screen (for `mod test`).
     #[must_use]
     pub fn layout_of(&self, mod_serial: u32, id: u32) -> Option<[f32; 4]> {
@@ -2699,6 +2709,29 @@ impl Core {
         hits
     }
 
+    /// The cursor's shape at `p` (target px) under no window: a map root's control's (its own `cursor`, else a hand on a
+    /// Pressable, the arrow on a Canvas), else none over the pause map while the built-in map cursor is on (its reticle
+    /// is the pointer there: the system's beside it was a second one), else the arrow.
+    fn map_cursor_at(&self, p: [f32; 2]) -> u32 {
+        use crate::input::cursor as c;
+        if let Some(h) = self.map_hit_at(p) {
+            return h.props.cursor.unwrap_or(if h.kind == Kind::Pressable { c::POINTER } else { c::DEFAULT });
+        }
+        match self.map.views[usize::from(crate::map::view::PAUSE)].filter(|v| v.cursor.is_some()) {
+            #[allow(clippy::cast_precision_loss)]
+            Some(v)
+                if crate::map::inside(
+                    crate::map::to_px(v.clip, [self.size[0] as f32, self.size[1] as f32]),
+                    v.round,
+                    p,
+                ) =>
+            {
+                c::NONE
+            }
+            _ => c::DEFAULT,
+        }
+    }
+
     /// The top control of the map roots shown at `p` (target px) the pointer reaches: a Pressable, or a Canvas hearing
     /// the pointer, not disabled. The map roots take no focus and no keys: only these, by the pointer.
     fn map_hit_at(&self, p: [f32; 2]) -> Option<paint::Hit> {
@@ -3486,8 +3519,9 @@ impl Core {
         let mut inside = Vec::new();
         self.fillers_in(*k, 0, &mut inside);
         for (fk, slot) in inside {
-            if let (Some(fr), Some(sa)) = (self.roots.get(&fk), self.slot_at.get(&slot)) {
-                push(to, &fr.painted.list, Some(sa.visible));
+            // (cut to every slot it is in: a filler's filler to its owner's slot's view too)
+            if let (Some(fr), Some(view)) = (self.roots.get(&fk), self.slot_view(slot)) {
+                push(to, &fr.painted.list, Some(view));
             }
         }
         if let Some((d, p)) = easing {
@@ -3659,7 +3693,7 @@ impl Core {
         if self.popup_hit_at().is_some_and(|r| inside(r, p)) {
             return c::POINTER; // (an open dropdown's options)
         }
-        let Some(w) = self.window_at(p) else { return c::DEFAULT };
+        let Some(w) = self.window_at(p) else { return self.map_cursor_at(p) };
         if !self.hosted.is_some_and(|h| h.0 == w) {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
@@ -4576,6 +4610,23 @@ impl Core {
         root == host || self.fills(host, root)
     }
 
+    /// What of slot `slot` shows, target px: its own view, cut by the view of each slot its root fills in turn, as deep
+    /// as [`Core::fillers_in`] follows them (a mod's own page in the Mods tab: the Mods tab's slot in the menu's Scroll
+    /// too, so the page is drawn and reached only inside the menu's card). `None` for a slot not painted.
+    fn slot_view(&self, slot: Key) -> Option<[f32; 4]> {
+        let root_of = |k: Key| self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)));
+        let mut view = self.slot_at.get(&slot)?.visible;
+        let mut at = root_of(slot);
+        for _ in 0..=3 {
+            let Some(outer) = at.and_then(|r| self.filler_of.get(&r)).copied() else { break };
+            if let Some(sa) = self.slot_at.get(&outer) {
+                view = crate::draw::intersect(view, sa.visible);
+            }
+            at = root_of(outer);
+        }
+        Some(view)
+    }
+
     /// Whether root `r` fills a slot of root `w`, or of a filler of its, as deep as [`Core::fillers_in`] follows them.
     fn fills(&self, w: Key, r: Key) -> bool {
         let mut fillers = Vec::new();
@@ -4586,8 +4637,7 @@ impl Core {
     /// Where a pause widget or slot filler is clipped, including its open dropdown, in target pixels.
     fn drawn_cut(&self, k: Key) -> Option<[f32; 4]> {
         let root = self.mods.get(&k.0).map(|d| (k.0, d.root_of(k.1)))?;
-        self.pause_clip(root)
-            .or_else(|| self.filler_of.get(&root).and_then(|slot| self.slot_at.get(slot)).map(|sa| sa.visible))
+        self.pause_clip(root).or_else(|| self.filler_of.get(&root).and_then(|slot| self.slot_view(*slot)))
     }
 
     /// The open dropdown's box as the pointer meets it (target px): cut as it is drawn, so the part of a filler's list
@@ -4652,10 +4702,13 @@ impl Core {
         self.fillers_in(w, 0, &mut inside);
         let single = inside.is_empty();
         for (f, slot) in inside {
-            let (Some(r), Some(sa)) = (self.roots.get(&f), self.slot_at.get(&slot)) else { continue };
+            let (Some(r), Some(sa), Some(view)) = (self.roots.get(&f), self.slot_at.get(&slot), self.slot_view(slot))
+            else {
+                continue;
+            };
             for h in &r.painted.hits {
                 let mut h = h.clone();
-                h.visible = crate::draw::intersect(h.visible, sa.visible);
+                h.visible = crate::draw::intersect(h.visible, view);
                 h.scrollers.extend(sa.scrollers.iter().copied());
                 out.push(h);
             }

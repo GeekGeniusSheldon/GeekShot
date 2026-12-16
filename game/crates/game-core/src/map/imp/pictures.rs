@@ -35,6 +35,31 @@ pub struct Job {
     pub index: u64,
     pub looks: Vec<Look>,
     pub scale: f32,
+    /// A done badge's: the index of the marker it ticks, drawn only when that marker has no checked picture of the
+    /// game's (its first look not found), else shrunk to nothing.
+    pub badge_of: Option<u64>,
+}
+
+/// Whether a marker gets a done badge ([`badge_jobs`]): done, drawn with a game picture and no done picture of its own
+/// (a PNG's done copy has its tick; a done picture given is the mod's own look).
+#[must_use]
+pub fn wants_badge(m: &super::super::Marker) -> bool {
+    m.state == MarkerState::Done && m.done_picture.is_none() && matches!(m.picture, Picture::Game(_))
+}
+
+/// The done badges of markers `of` (their indexes in the place list, each with its marker's scale), written from entry
+/// `from`: a tick over each, for a game picture with no checked one (#4048: only a PNG's done copy had a tick).
+#[must_use]
+pub fn badge_jobs(from: u64, of: &[(u64, f32)]) -> Vec<Job> {
+    of.iter()
+        .enumerate()
+        .map(|(n, &(marker, scale))| Job {
+            index: from + n as u64,
+            looks: vec![host::tick_look()],
+            scale: if scale.is_finite() && scale > 0.0 { scale } else { 1.0 },
+            badge_of: Some(marker),
+        })
+        .collect()
 }
 
 /// A word put in a texture name before its number: `MapIconTreasure_00` + `Sh` -> `MapIconTreasureSh_00`.
@@ -88,6 +113,7 @@ pub fn jobs(from: u64, list: &[&Placed]) -> Vec<Job> {
                 index: from + n as u64,
                 looks,
                 scale: if m.scale.is_finite() && m.scale > 0.0 { m.scale } else { 1.0 },
+                badge_of: None,
             })
         })
         .collect()
@@ -293,6 +319,8 @@ pub fn bind(g: &mut GuestCtx<'_>, icons: u64, jobs: &[Job]) {
     let mut guard = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     let c = guard.get_or_insert_with(Cache::default);
     let mut kept: Vec<(u64, u64)> = Vec::new();
+    // (the markers drawn with the game's checked picture: their badges shrunk to nothing, the game's tick is there)
+    let mut game_ticked: Vec<u64> = Vec::new();
     for job in jobs {
         if job.index >= u64::from(count) {
             continue;
@@ -336,14 +364,18 @@ pub fn bind(g: &mut GuestCtx<'_>, icons: u64, jobs: &[Job]) {
         };
         // (the first look whose picture the game has, and the first of its shadows it has)
         let mut chosen = None;
-        for look in &job.looks {
+        for (i, look) in job.looks.iter().enumerate() {
             if let Some(t) = found(c, g, 0, &look.picture) {
                 let shadow = look.shadows.iter().find_map(|n| found(c, g, 1, n));
                 chosen = Some((t, shadow));
+                if i == 0 && job.looks.len() > 1 && job.badge_of.is_none() {
+                    game_ticked.push(job.index);
+                }
                 break;
             }
         }
         let Some((picture, shadow)) = chosen else { continue };
+        let job_scale = if job.badge_of.is_some_and(|m| game_ticked.contains(&m)) { 0.0 } else { job.scale };
         for (pane, t) in [(0, Some(picture)), (1, shadow)] {
             let Some(t) = t else { continue };
             if mem::write::<u64>(s.found, 0, t.handle) {
@@ -371,13 +403,13 @@ pub fn bind(g: &mut GuestCtx<'_>, icons: u64, jobs: &[Job]) {
             }
         }
         #[allow(clippy::float_cmp, reason = "1 exactly is the game's own size")]
-        let scaled = job.scale != 1.0;
+        let scaled = job_scale != 1.0;
         if let Some(scale) = f.scale
             && (scaled || was.scaled.is_some())
         {
             for pane in panes.panes {
-                g.set_vreg_f32(0, job.scale);
-                g.set_vreg_f32(1, job.scale);
+                g.set_vreg_f32(0, job_scale);
+                g.set_vreg_f32(1, job_scale);
                 g.set_vreg_f32(2, 1.0);
                 let _ = call(g, scale, &s, &[pane]);
             }
@@ -413,6 +445,28 @@ mod tests {
         assert_eq!(shadow_of("MapIconPoe"), "MapIconPoeSh");
         assert_eq!(shadow_of("Odd_"), "Odd_Sh");
         assert_eq!(with_word("MapIconCollectHeartPiece_00", lm::CHECK_WORD), "MapIconCollectHeartPieceCheck_00");
+    }
+
+    /// A done marker of a game picture gets a badge (the tick alone, over it, written after the markers); a PNG's
+    /// (its done copy is ticked), one with a done picture of its own, or one not done gets none (#4048).
+    #[test]
+    fn a_done_game_picture_gets_a_tick_badge() {
+        let mut m = super::super::layers::tests_marker("a");
+        assert!(!wants_badge(&m), "not done");
+        m.state = MarkerState::Done;
+        assert!(wants_badge(&m));
+        m.done_picture = Some(Picture::Game("MapIconTreasureCheck_00".into()));
+        assert!(!wants_badge(&m), "its own done picture");
+        m.done_picture = None;
+        m.picture = Picture::Texture(7);
+        assert!(!wants_badge(&m), "a PNG: its done copy has the tick");
+        let jobs = badge_jobs(12, &[(3, 1.5), (5, f32::NAN)]);
+        assert_eq!(
+            jobs.iter().map(|j| (j.index, j.badge_of, j.scale)).collect::<Vec<_>>(),
+            [(12, Some(3), 1.5), (13, Some(5), 1.0)]
+        );
+        assert_eq!(jobs[0].looks, [host::tick_look()]);
+        assert!(jobs[0].looks[0].shadows.is_empty(), "no shadow under the tick");
     }
 
     #[test]

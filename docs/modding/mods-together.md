@@ -262,10 +262,21 @@ the PC (spec 12.5): its answers and its errors alike are refused (`ModCallError`
 to such a mod, and its registry entries are not listed to one. The raw permissions are the
 [unsafe tier](unsafe.md)'s.
 
-What the rule does not cover, stated plainly: a value can be passed on by a third mod that holds neither (the raw mod
-calls a mod without the network, which then calls one with it), and a mod can signal a bit at a time through what every
-mod can see (whether it holds a claim, whether a registry changed, its timing). The guard against both is review: the
-portal flags a mod with raw-data permissions that exports functions or emits events.
+The same rule holds, for the rest of its run (from its start to its stop), for a running mod that started holding a
+grant given without asking (one of low-risk permissions with no way off the PC, [the permission
+prompt](scripting.md#the-permission-prompt)) or was given one since: the player never agreed that what it reads leaves
+the PC, and taking the grant back does not end it, as the script keeps what it read. One whose grants the player gave
+at a prompt is not held to it.
+
+The rule follows the data: a mod that receives anything from a mod whose data stays on the PC (an export's answer or
+error, an argument of a call to it, an event, a registry's entries listed to it) keeps its own data on the PC in turn,
+for the rest of its run, so it cannot pass the value on later to a mod with the network. And such a mod gains no way
+off the PC while it runs: its `request()` of one settles `false` without asking, and one the player grants on its
+page, or at a prompt asked before, applies from its next start.
+
+What the rule does not cover, stated plainly: a mod can signal a bit at a time through what every mod can see (whether
+it holds a claim, whether a registry changed, its timing). The guard against it is review: the portal flags a mod with
+raw-data permissions that exports functions or emits events.
 
 ## For system mods: inspect() and the switches
 

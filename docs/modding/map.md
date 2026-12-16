@@ -33,7 +33,10 @@ when the cursor is on it.
 ## Pages, floors and points
 
 The game's maps file (`content.read.mapParam`) splits the world into **pages**: `"Field"`, each dungeon's page, and
-others. A page with floors (a dungeon's) shows one at a time; `floor` numbers them as the game does, from its lowest.
+others; Master Quest's dungeons have pages of their own (`InsideTheDekuTree_MQ`). `content.read.mapPages` lists them
+all, each with the capture its picture was made by: its `height` is the page's scale, the metres of the world the
+picture shows from top to bottom. A page with floors (a dungeon's) shows one at a time; `floor` numbers them as the
+game does, from its lowest.
 
 A point of a page is given as `xz`: the **world's** X and Z, in metres, as the game keeps its own icons' spots (a
 chest's is its placement's position); the game moves the page's picture over them by the page's frame
@@ -85,6 +88,10 @@ extra.set({ state: "done" });                    // only the fields given change
 extra.dispose();
 ```
 
+A game icon a page lacks is a marker with the game's picture: the Master Quest Water Temple's page has no boss room
+icon, so a tracker adds one, `{ id: "boss", at: { page, xz }, icon: { game: "MapIconBoss_01" } }`, which the game
+draws and the cursor targets as any marker. To hide one of the game's own icons instead, see `override` below.
+
 - `layer(name, { order }?)` is the mod's layer of that name (1 to 64 bytes). `order` puts it among the layers, lower
   under higher (0 when left out; ties by which mod made its first layer or turned the cursor on first, then the name); given again, it changes the layer's.
 - `layer.set(markers)` replaces the layer's markers with these, matched by `id`: a marker whose id was there is
@@ -105,7 +112,7 @@ A marker:
 | `at` | Where it is: `{ page, xz: [x, z] }` on the page, or `{ page, pos: { x, y, z } }` in the world |
 | `floor` | The floor it is on, for a page with floors; left out, every floor |
 | `icon` | Its picture: `{ game: "MapIcon..." }`, one of the game's map icons by its texture's name (as `<Icon mapIcon>` names one), or `{ file: "icons/x.png" }`, a PNG of the mod's folder, read as a UI image is (a larger one made smaller to fit 256 pixels a side; centred on a square, as the game's icons are; its shadow drawn from its outline) |
-| `done` | Its picture once done; left out, the game's checked picture of `icon` where it has one, else `icon` as it is; for a PNG, the PNG with a tick over its lower right corner |
+| `done` | Its picture once done; left out, the game's checked picture of `icon` where it has one, else `icon` with a tick drawn over its lower right corner (a badge of its own, in the screen's room for markers); for a PNG, the PNG with the same tick |
 | `state` | `"todo"` (the default), `"done"`, or `"hidden"`: kept, not drawn |
 | `show` | `{ pause, minimap }`: which screens show it; left out, both |
 | `scale` | Its size, 1 the game's own icons' (0.25 to 4) |
@@ -142,6 +149,7 @@ import { gameIcons, override } from "longshot/map";
 const open = gameIcons("Field").filter((i) => i.kind === "chest" && !i.done);
 override("chest", { show: "always" });                         // every chest, compass or not
 override({ placement: "00a1b2c3d4e5f607" }, { show: "never" }); // one placement's icon
+override("boss", { show: "never", screen: "minimap" });        // the minimap's alone
 override("counters", { totals: true });                        // the area's counters: 3/7
 ```
 
@@ -154,7 +162,12 @@ override("counters", { totals: true });                        // the area's cou
   every icon of a kind, or one placement's (which stands over its kind's). `show` is `"always"`, `"never"` or
   `"game"` (as the game decides); `done` forces the done look on or off. `show: "game"` with no `done` lets the
   override go. What the game can draw is less for some kinds (below): an override it cannot draw is an
-  `ArgumentError` naming what it can. `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals
+  `ArgumentError` naming what it can. `screen` (`"pause"` or `"minimap"`) keeps an override to that screen, so each has
+  its own rule from the frame it opens (a rule changed at `changed` would draw the other screen's for that frame);
+  left out, it is both screens'. One for a screen stands over one for both there, and letting one for a screen go
+  (`show: "game"`) leaves the one for both elsewhere; one for both replaces the selection's every override.
+  `gameIcons` tells `shown` and `done` as the screen showing the page draws them (the pause map's before the
+  minimap's). `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals
   there are beside those found. Overrides stand until the mod changes them or stops.
 
 | Kind | `show` by kind | `show` by placement | `done` |
@@ -163,7 +176,8 @@ override("counters", { totals: true });                        // the area's cou
 | `skull`, `heart` | yes | yes | no: their tick is the game's done mark itself |
 | `boss` | yes | yes | no |
 | `tablet` | yes | no: the game shows a page's tablets all or none | no |
-| `facility`, `other` | no | no | no |
+| `facility` | `"never"` (or `"game"`): the game draws every place it has | the same | no |
+| `other` | no | no | no |
 
 A placement's override is checked by its icon's kind when a page the game loaded this session has that icon; one not
 seen yet is taken, and the game draws of it what its kind allows.
@@ -198,10 +212,13 @@ markers (its `layer`, `id` and `data` given), `"other"` for another mod's marker
 
 The game's map has no cursor of its own. `cursor.enable()` turns one on over the pause map's area page, moved by the
 right stick or the mouse, kept to the map's visible area, snapping to the markers and icons as it goes
-(`{ snap: false }`: it glides). Longshot's UI draws it: a reticle (a ring and a dot in the menu theme's focus colour,
-outlined in its shade) over the map and over every mod's map root ([the map surface](ui.md#the-map-surface)), faded
-with the map. It is on while any mod enables it, and off once every one has called
-`cursor.disable()` or stopped.
+(`{ snap: false }`: it glides). Snapped with the mouse, it stays on its target until the pointer is 72 pixels away (it
+snaps within 48), so a slow mouse at a target's edge does not flip it, and the focus, back and forth. Longshot's UI
+draws it: a reticle (a ring and a dot in the menu theme's focus colour, outlined in its shade) over the map and over
+every mod's map root ([the map surface](ui.md#the-map-surface)), faded with the map; the system's pointer is hidden
+over the map meanwhile (the reticle is the pointer there), and shown over a map root's control and off the map. It is
+on while any mod enables it, and off once every one has called `cursor.disable()` or stopped. Turned off and on again,
+or with the map closed and opened, it comes back where it was.
 
 ```ts
 import { chosen, cursor, focused } from "longshot/map";
@@ -212,15 +229,18 @@ chosen.on((t) => { if (t.target === "marker") tick(t.id!); });
 const at = cursor.position();        // { x, y } in HUD pixels, or null
 ```
 
-- `focused` fires when the cursor moves onto a marker or a game icon, or off it (`target: "none"`).
-- `chosen` fires when the player chooses what the cursor is on (A, or a click).
+- `focused` fires when the cursor moves onto a marker or a game icon, or off it (`target: "none"`); and again when
+  it comes back on what it was on (turned on again, the map opened again), with no move needed.
+- `chosen` fires when the player chooses what the cursor is on (A, or a click). Which controller the player uses (to
+  name its button in a hint) is `pad.device()` (`longshot/input`), which needs no permission.
 - Each mod is told its own view of the target: its own marker in full, another mod's as `"other"`.
 - `cursor.position()` is where the cursor is, null while it is off or the pause map is not open on an area page; a
   mod that adds a marker where the player points reads it and gives it to `fromScreen`.
 
 While the cursor is shown, the right stick and A are its, and the game does not see them (it would change the floor
-with the right stick, and choose with A, under the cursor): the floor changes with the mouse wheel, or with
-`setFloor`. A mod that wants a button for it binds an action of its own (`longshot/input`) and calls `setFloor`.
+with the right stick, and choose with A, under the cursor): the floor changes with the mouse wheel over the map, or
+with `setFloor`. The wheel on the Map page is the cursor's alone then: it no longer turns the floor wherever the pointer
+is, nor zooms (the stick the zoom holds moved the cursor); over the menu's tab bar it still turns the page. A mod that wants a button for it binds an action of its own (`longshot/input`) and calls `setFloor`.
 
 `setFloor(floor)` shows a floor of the open pause map's page, as the floor buttons do: false when the pause map is not
 open on a page with that floor.

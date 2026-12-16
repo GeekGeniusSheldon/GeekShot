@@ -6,7 +6,7 @@ license = "GPL-3.0-or-later"
 api = "0.1"
 runtime = "js"
 entry = "src/main.tsx"
-permissions = ["state.read", "input.read", "map.draw", "ui.hud"]
+permissions = ["state.read", "map.draw", "ui.hud"]
 requires = ["map.layer", "map.layer.file", "map.cursor", "map.focused", "player.state.position"]
 
 [game]

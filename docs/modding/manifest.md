@@ -146,7 +146,7 @@ a mod naming itself, a default outside its own setting's bounds, and the reserve
 | `multiplayer` | string | no | `"local"` | Who in a room needs the mod: `"local"` (each player's choice), `"all"` (everyone, the same version), `"host"` (only the host). A mod with `state.write`, `items.grant`, `content.add`, `actors.spawn` or `actors.remove`, in either permission list, cannot be `"local"` |
 | `order` | string | no | `"normal"` | `"last"` keeps the mod at the bottom of the mod list ([loading last](#loading-last-order)) |
 | `saves` | string | no | `"shared"` | `"shared"` or `"separate"`: whether the mod's saves are the game's own slots or a set of their own |
-| `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting |
+| `settings` | array of objects | no | `[]` | Declared settings, at most 512: each an object with an `id`, a `type` (`toggle`, `choice`, `slider`, `number`, `text`, `keybind`, `color`), a `label` and its type's fields, checked as [the settings guide](settings.md#declaring-them) says. One that breaks a rule refuses the manifest, naming the setting. The Mods tab shows a label, help and choices in the player's language from the mod's `strings/` ([In the player's language](settings.md#in-the-players-language)) |
 | `saveFlags` | array of objects | no | `[]` | The mod's own save flags, at most 256: each an `id` (1 to 64 of letters, digits, `.`, `_`, `-`), a `kind` (`switch` or `counter`), and for a counter `min` and `max` (whole numbers of 32 bits; 0 and 2147483647 when not given); `default` within them. Needs `storage`. Kept with the save slot in `storage.save` and read with `save.flags` ([storage.md](storage.md#save-flags)). One that breaks a rule refuses the manifest (field `saveFlags`) |
 | `defaultLanguage` | string | no | none | Which of the mod's languages fills in the others, a code like `"USen"` (two capitals, two lower-case letters) |
 | `gameLanguages` | array of objects | no | `[]` | Game languages the mod adds, at most 8: each an `id` (a language code none of the game's 16 is, `"sv"`, `"en-US-x-retold"`), a `name` (the Game language row's, 1 to 64 bytes) and a `base` (the game's language it is played in, `"en-US"`). Its texts are the mod's `languages/<id>/` ([game languages](i18n.md#game-languages)). Needs no permission and no `runtime` |
@@ -356,7 +356,7 @@ permission table](permissions.md)); the game's manifest reader takes those and n
 | Permission | |
 |---|---|
 | `state.read`, `actors.read`, `items.read`, `input.read`, `content.read` | read what happens in the game |
-| `ui.hud`, `ui.window`, `ui.settings`, `gfx.world`, `gfx.textures`, `audio`, `storage`, `content.patch` | draw, play sounds, keep its own data, change game data in checked ways |
+| `ui.hud`, `ui.window`, `ui.settings`, `gfx.world`, `gfx.textures`, `audio`, `storage`, `content.patch` | draw, play sounds, keep its own data, change game data in checked ways (as a `patches/` file does) |
 | `discord.status` | put its own lines in your Discord status, which your friends see (through Longshot's Discord status, [system mods](system-mods.md#other-mods-and-the-discord-status)) |
 | `state.write`, `actors.write`, `actors.spawn`, `actors.remove`, `items.grant`, `input.write`, `camera.write`, `gfx.shader`, `content.add` | change the game |
 | `net:<scheme>://<host>[:<port>]` | talk to one server. Written for each origin of `net` (or listed here directly, which declares it too). Scheme `wss` or `https` only: `ws:` and `http:` are refused. A lower-case host; no path |
@@ -364,6 +364,18 @@ permission table](permissions.md)); the game's manifest reader takes those and n
 | `net:*`, `net.lan` | any server / your home network |
 | `memory.read`, `memory.write`, `hooks.unsafe`, `hooks.call`, `exefs` | full access to the running game: **unsafe** |
 | `mods.inspect`, `mods.control`, `ipc` | [system mods only](system-mods.md#system-only-permissions): a manifest may name them, and the loader keeps every other mod that does off |
+
+**Ask for no more than the mod needs: a mod of low-risk permissions starts with no prompt.** When every permission in
+`permissions` is of the low risk ([the table](permissions.md)) and neither list names a way off the PC (`net` or a
+`net:` permission, `net.lan`, `ipc`, `discord.status`), the game grants them as the player turns the mod on, or as it
+starts, kept apart as given unasked ([the permission prompt](scripting.md#the-permission-prompt)). One medium
+permission, or one way off the PC (an optional one too: the player sees what the mod reads before it can send
+anything), and the player is asked for all it lacks, those it was given unasked before included. While it runs holding
+one, what it gives other mods through `longshot/mods` never reaches one with a way off the PC, nor does what those
+pass on, and it gains no way off the PC itself before its next start ([game data stays on the
+PC](mods-together.md#game-data-stays-on-the-pc)). A key of the mod's own is an [action](input.md#actions-keys-and-buttons-the-player-binds)
+of a keybind setting, which needs no permission at all; put a riskier permission the mod can do without in
+`optionalPermissions` and `request()` it when it is needed.
 
 An unknown permission refuses the manifest (`ui.windows` too: the `ui.` ones are the three above): a mod never silently
 runs without something it asked for, and never asks for one the player is not told of. `exefs` lets the build apply the mod's own `exefs/`

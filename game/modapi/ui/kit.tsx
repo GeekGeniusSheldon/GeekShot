@@ -231,6 +231,9 @@ const s = styles({
   fieldCompact: { flexDirection: "column", flexShrink: 0, margin: { left: "auto", right: "$space.3" } },
   // (a Field with no label: its control across the whole row, from where the labels start to where the controls end)
   fieldWhole: { flexDirection: "column", flexGrow: 1, minSize: { width: 0 } },
+  // (what a Field draws behind its row: out of the row's flow, over all of it inside its edge, cut to its corners; its
+  //  label and control drawn after it, over it)
+  fieldBehind: { position: "absolute", inset: 0, overflow: "clip", borderRadius: "$radius" },
   // (a PickList's button: its name at the start, the check of the value chosen at its end)
   pickName: { flexGrow: 1, flexShrink: 1, minSize: { width: 0 }, textWrapMode: "noWrap" },
   pickMark: { color: "$good", fontSize: "$icon", flexShrink: 0 },
@@ -754,17 +757,22 @@ export function HelpLine(p: { placeholder?: string; style?: StyleRef }): UiNode 
 }
 
 /** A labelled row: the label at the start, the control at the end, the menu's row height. With no label, its control
- *  spans the row: from where the other rows' labels start to where their controls end */
-export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; children?: UiNode }):
-  UiNode {
+ *  spans the row: from where the other rows' labels start to where their controls end. `behind`: what is drawn
+ *  behind the row's label and control, across the row inside its edge and cut to its corners (a bar of progress, a
+ *  tint), so a mod fills a row and keeps the kit's layout */
+export function Field(p: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean; behind?: UiNode;
+  children?: UiNode }): UiNode {
+  const behind = p.behind === undefined || p.behind === null ? null : <Box style={s.fieldBehind}>{p.behind}</Box>;
   if (p.label === undefined)
     return (
       <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+        {behind}
         <Box style={s.fieldWhole}>{p.children}</Box>
       </Box>
     );
   return (
     <Box style={withStyle(s.field, p.style)} focusRow focusEnter={p.enter}>
+      {behind}
       <Text style={s.fieldLabel} maxLines={1}>{p.label}</Text>
       <Box style={p.compact ? s.fieldCompact : s.fieldControl}>{p.children}</Box>
     </Box>

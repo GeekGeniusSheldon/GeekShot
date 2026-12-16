@@ -14,9 +14,10 @@ use std::rc::Rc;
 use game_sites::MainThread;
 
 use crate::bindings::{
-    ActorInfo, Age, EventId, FilterId, FlagChange, FlagsChange, GameApi, GameFlagKind, GameFlagsApi, GameMode,
-    GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerStat,
-    PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource, TextShown, Vec3,
+    ActorInfo, Age, EventId, FilterId, FlagChange, FlagsChange, Gait, GameApi, GameFlagKind, GameFlagsApi, GameMode,
+    GamePaused, GameState, MagicMeter, MapLoaded, MapLoading, PlayerApi, PlayerAttention, PlayerChanges, PlayerSpeeds,
+    PlayerStat, PlayerState, PositionOptions, SaveWriting, Song, SongPlayed, SongSource, SpeedRateOptions, TextShown,
+    Vec3,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -905,7 +906,24 @@ impl PlayerApi for Services {
             skulltulas: p.tokens,
             heart_pieces: p.pieces,
             air_peak_y: p.air_peak.map(f64::from),
+            gait: game_core::debug::gait_now().map(|g| match g {
+                game_core::debug::Gait::Walk => Gait::Walk,
+                game_core::debug::Gait::Run => Gait::Run,
+                game_core::debug::Gait::Sprint => Gait::Sprint,
+            }),
         }))
+    }
+
+    fn speeds(&self, _cx: &mut CallCx<'_>) -> ApiResult<Option<PlayerSpeeds>> {
+        if game_core::player::actor().is_none() {
+            return Ok(None);
+        }
+        Ok(game_core::debug::own_speeds()
+            .map(|(run, sprint)| PlayerSpeeds { run: f64::from(run), sprint: f64::from(sprint) }))
+    }
+
+    fn actor(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
+        self.player_actor(cx)
     }
 
     fn target(&self, cx: &mut CallCx<'_>) -> ApiResult<Option<ActorInfo>> {
@@ -933,12 +951,12 @@ impl PlayerApi for Services {
         self.player_reset_air_peak(cx)
     }
 
-    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64) -> ApiResult<bool> {
-        self.player_set_speed_rate(cx, rate)
+    fn set_speed_rate(&self, cx: &mut CallCx<'_>, rate: f64, options: &SpeedRateOptions) -> ApiResult<bool> {
+        self.player_set_speed_rate(cx, rate, options.gait)
     }
 
-    fn clear_speed_rate(&self, cx: &mut CallCx<'_>) -> ApiResult<bool> {
-        Ok(self.player_clear_speed_rate(cx))
+    fn clear_speed_rate(&self, cx: &mut CallCx<'_>, options: &SpeedRateOptions) -> ApiResult<bool> {
+        Ok(self.player_clear_speed_rate(cx, options.gait))
     }
 
     fn set_age(&self, cx: &mut CallCx<'_>, age: &str, promise: Promise) -> ApiResult<()> {

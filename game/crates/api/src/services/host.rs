@@ -672,11 +672,13 @@ pub enum ReadJob {
         /// The map.
         map: String,
     },
-    /// A page of the maps file ([`content::read::map_param`]).
+    /// A page of the maps files ([`content::read::map_param_in`]).
     MapParam {
         /// The page (a map's name).
         page: String,
     },
+    /// Every page of the maps files, with each one's file, place and capture ([`super::served::map_pages`]).
+    MapPages,
 }
 
 /// The bytes of a part of an answer a reader sends in parts, about (a part ends after the member that passes them).
@@ -744,7 +746,8 @@ pub trait ContentReader: Send + Sync {
     }
 }
 
-/// What the content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`) read with, at the call:
+/// What the content module's sync reads (`read.placementsSync`, `rowSync`, `mapParamSync`, `mapPagesSync`) read
+/// with, at the call:
 /// the loader's ordered view in the game (`crate::loader::view`, the game's files with the changes of the mods above
 /// the running one), a fake game's data in a mod's tests ([`ReaderStage`]). On the thread the stage runs on.
 pub trait StageReader {

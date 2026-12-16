@@ -941,7 +941,10 @@ uint32_t hos_ui_texture_make(uint32_t slot, uint32_t format, uint32_t width, uin
     d.format = format ? NVN_FORMAT_R8 : NVN_FORMAT_RGBA8_SRGB;   /* (the game's UI pictures are sRGB, its shadows one channel) */
     d.flags = NVN_TEXTURE_FLAGS_LINEAR;
     d.width = width, d.height = height, d.depth = d.levels = 1;
-    d.swizzle_r = 2, d.swizzle_g = 3, d.swizzle_b = 4, d.swizzle_a = 5;
+    /* (RGBA as stored; a one-channel picture (a marker's shadow) as 1,1,1,R, as the game reads its own BC4 shadows:
+       white, its one channel the alpha. Read as R,G,B,A it was red where the shadow is and opaque everywhere else) */
+    if (format) d.swizzle_r = d.swizzle_g = d.swizzle_b = 1, d.swizzle_a = 2;
+    else d.swizzle_r = 2, d.swizzle_g = 3, d.swizzle_b = 4, d.swizzle_a = 5;
     nvn_texlayout L;
     nvn_tex_layout(&d, &L);
     const uint32_t bpp = format ? 1 : 4, stride = nvn_tex_linear_stride(&d);

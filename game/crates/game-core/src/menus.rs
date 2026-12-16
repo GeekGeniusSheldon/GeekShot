@@ -1178,11 +1178,16 @@ impl Mouse {
                 self.panel_wheel(page, wheel, now);
                 list = false;
                 pan_off = true;
+            } else if map && crate::map::cursor_shown() {
+                // (the built-in map cursor shown: the wheel is its own, the floors (`map::cursor_input`, fed by the UI
+                //  over the map); the pad's taps here and the stick held for the zoom moved its ring, #4048)
+                list = false;
+                pan_off = true;
             }
             // The Map page, anywhere: a dungeon's floors (the pad's up and down, a notch each) and the world map's
             // zoom (the right stick, below): each view takes its own and lets the other be. The view shown is not
             // known.
-            if map && !panel_turn {
+            if map && !pan_off {
                 let dir = if wheel > 0 { "UP" } else { "DOWN" };
                 for i in 0..k.min(4) {
                     let comma = if taps.is_empty() { "" } else { "," };
@@ -2459,6 +2464,42 @@ mod tests {
             hidden: false,
         };
         host_sys::fake::set_mouse(host_sys::fake::MouseState { pointer: Some(pointer), ..Default::default() });
+    }
+
+    /// The built-in map cursor shown: the Map page's wheel is its own (the floors, fed by the UI over the map), with no
+    /// floor tap and no zoom stick from here, which moved its ring (#4048); the tab bar still turns the page.
+    #[test]
+    fn the_map_pages_wheel_is_the_map_cursors_while_it_is_shown() {
+        let _alone = lock(&MENU_STATE);
+        host_sys::fake::reset();
+        host_sys::fake::map(0x8000_0000, 0x1000);
+        host_sys::fake::set_now(1_000_000_000_000);
+        let panel = screen(0x8000_0200, layout::PANEL_FRAME_VTABLE);
+        let mut m = Mouse::new();
+        let run = |m: &mut Mouse, at: (i32, i32), wheel: i32| {
+            host_sys::fake::advance(300_000_000);
+            wheel_at(at.0, at.1, wheel);
+            m.tick(&mut crate::call::OwnThread, panel);
+        };
+        let sticks = || {
+            host_sys::fake::input_events().iter().filter(|e| matches!(e, host_sys::fake::InputEvent::Stick(..))).count()
+        };
+        MAP_PAGE.store(true, Ordering::Relaxed);
+        crate::map::CURSOR_SHOWN_IN_TEST.store(true, Ordering::Relaxed);
+        run(&mut m, (0, 0), -1);
+        let (taps, held) = (host_sys::fake::taps(), sticks());
+        crate::map::CURSOR_SHOWN_IN_TEST.store(false, Ordering::Relaxed);
+        run(&mut m, (0, 0), -1);
+        let (taps_off, held_off) = (host_sys::fake::taps(), sticks());
+        crate::map::CURSOR_SHOWN_IN_TEST.store(true, Ordering::Relaxed);
+        run(&mut m, (0, 1000), -1);
+        let tab = host_sys::fake::taps();
+        crate::map::CURSOR_SHOWN_IN_TEST.store(false, Ordering::Relaxed);
+        MAP_PAGE.store(false, Ordering::Relaxed);
+        assert_eq!((taps.len(), held), (0, 0), "no floor tap and no zoom stick under the map cursor: {taps:?}");
+        assert_eq!(taps_off, ["0.00:DOWN/75"], "the cursor off: the floors, as before");
+        assert!(held_off <= 1, "the cursor off: the zoom's stick, as before (when no row is focused)");
+        assert_eq!(tab[1..], ["0.00:R/75"], "the tab bar turns the page under the map cursor too");
     }
 
     #[test]

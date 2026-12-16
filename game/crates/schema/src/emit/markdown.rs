@@ -656,7 +656,15 @@ pub fn permissions(s: &Schema) -> String {
     let mut o = md_header(&format!("Modding API permissions, version {}", s.version));
     o += "Each permission a manifest can ask for, what the player is told at the grant, its risk, and what in the API\n\
           needs it ([the reference](reference.md)). This table grows with the modules: the spec's full list (12.4)\n\
-          arrives one permission at a time, with its first user. Members marked `none` need no grant.\n\n";
+          arrives one permission at a time, with its first user. Members marked `none` need no grant.\n\n\
+          The risk decides whether the player is asked: a mod whose `permissions` are all `low`, and that names no way\n\
+          off the PC (`net`, `net:`, `net.lan`, `ipc`, `discord.status`, in either list), is turned on and started with\n\
+          no prompt; its request of a `low` optional one is granted at once too, but one the player took back, which\n\
+          is asked. Such grants are kept apart from the player's yes: the mod holds one only while it is so and the\n\
+          permission is still `low`, else it is asked for it with the rest. While it runs holding one, what it gives\n\
+          other mods never reaches one with a way off the PC ([game data stays on the\n\
+          PC](mods-together.md#game-data-stays-on-the-pc)). Any other mod is asked for everything it lacks ([the\n\
+          manifest's permissions](manifest.md#permissions)).\n\n";
     o += "| Permission | The player is told | Risk | Since | Needed by |\n|---|---|---|---|---|\n";
     let at =
         |n: &Namespace, member: &str, suffix: &str| format!("`{}{suffix}` (`{}`)", local_name(n, member), n.module);

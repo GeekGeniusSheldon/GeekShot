@@ -28,7 +28,11 @@ contexts = ["mod"]
 doc = """Asks the player for one of the manifest's `optionalPermissions`: the game shows what it allows in words, in \
 its own window above everything a mod can draw, and the Promise settles with the answer at the next frame after it. \
 One the mod holds already settles true at the next frame without asking; one the player turned down in this session \
-settles false without asking again (the Mods tab can still grant it). The game does not wait: the mod's code after \
+settles false without asking again (the Mods tab can still grant it). A mod whose permissions are all of the low risk, \
+with no way off the PC, is granted a low one at the next frame without asking, unless the player took it back on its \
+page ([the permission prompt](scripting.md#the-permission-prompt)). A mod whose data stays on the PC is refused a way \
+off the PC (false, without asking) until its next start ([mods together](mods-together.md#game-data-stays-on-the-pc)). \
+The game does not wait: the mod's code after \
 `await` runs once the player has answered. A name the manifest does not list is ArgumentError; a mod may have 4 requests \
 waiting at once, and every mod together 32 (LimitError)."""
 params = [{ name = "permission", type = "string", doc = "One of the manifest's `optionalPermissions` (or `permissions`)." }]

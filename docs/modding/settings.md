@@ -78,8 +78,8 @@ At most 512 settings. Every setting has:
 |---|---|---|
 | `id` | yes | A lower-case letter, then letters, digits and `_` (and `-` with a `store`), at most 64; unique in the mod. What `get` and `set` take, and with `store = "options"` its key in the player's `settings.toml`, under the mod's id |
 | `type` | yes | `toggle`, `choice`, `slider`, `number`, `text`, `keybind` or `color` |
-| `label` | yes | Its row's name, one line of 1 to 128 bytes, no line break or other control character |
-| `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs) |
+| `label` | yes | Its row's name, one line of 1 to 128 bytes, no line break or other control character; in the Mods tab, in the player's language from the mod's `strings/` ([In the player's language](#in-the-players-language)) |
+| `help` | no | What the help box says when its row is selected, up to 1024 bytes; it may have [line breaks](manifest.md#line-breaks) (a blank line between paragraphs); in the Mods tab, translated as `label` is |
 | `scope` | no | Where its value is kept: `global`, `profile` (the default) or `save` ([Scopes](#scopes)) |
 | `store` | no | In place of `scope`: `"options"`, kept in the profile's `settings.toml` under its id, as Longshot's own settings are ([The options file](#the-options-file)); `"run"`, kept for the run alone (its default at every start) |
 | `restart` | no | `true`: it applies at the next start, and its row says so (the mod still reads the new value at once) |
@@ -380,12 +380,13 @@ row changed from its default is marked. Its help box shows `help`, then a choice
 setting](#locked-by-another-setting), [Locking a row](#locking-a-row)). The option's line and the lock are the running
 mod's: a mod that is off or stopped shows its help alone, and its rows take the player's change. A mod that asks for
 `audio` has one more row after its own, the game's: **Sound volume** (0 to 100%), how loud its sounds are
-([Audio](audio.md#options)); the mod does not declare it and cannot read it. A mod with a debug page mounted has one
-more, the game's too: **Open debug page**, a keybind with no key until the player sets one, kept in the mod's settings
-store as `$debugKey` (not longshot_options.ini; for a mod that asks for `ui.settings`), which opens the page in play; the
-mod cannot read it either. Then its own settings page, when it mounts one, and "About": its version and author, its
-state, its files and notes, **Start again** for a mod stopped by its faults or whose start failed,
-and last, while it has a debug page mounted, **Debug**, which opens it. A mod's cheats are on its page, under Cheats, before About (a folder of the emulators' layout: a mod with
+([Audio](audio.md#options)); the mod does not declare it and cannot read it. A mod that asks for `ui.settings` has one
+more, the game's too, while it has a debug page mounted: **Open debug page**, a keybind with no key until the player
+sets one, kept in the mod's settings store as `$debugKey` (not longshot_options.ini), which opens the page in play; the
+mod cannot read it either. A key set stays set while the page is not mounted, and opens the page once it is. Then its
+own settings page, when it mounts one; while it has a debug page mounted, **Open debug page**, which opens it; and
+"About": its version and author, its state, its files and notes, **Start again** for a mod stopped by its faults or
+whose start failed. A mod's cheats are on its page, under Cheats, before About (a folder of the emulators' layout: a mod with
 `mod.toml` brings none).
 Its help box shows who made it and what its script costs a frame (the last frame's and the average). The Permissions page lists the permissions the mod needs, then those it may ask for: each a
 checkbox row in its words (never its id, which the help card gives with its risk), a high-risk one marked under it;
@@ -399,6 +400,16 @@ button or a chord: press it (or click it), then press the button, or hold the ch
 or five seconds with no button down (the A that started it counts as down until let go), cancels; Delete clears. A
 face button is saved by the game's letter on it (`a`), any other button by its own name, even with a face moved onto it
 (`l`); with Touchpad Map and Pause on, the touchpad's click is Map's or Pause's and records nothing. A change reaches the mod's [action](input.md) at once.
+
+### In the player's language
+
+A setting's `label`, `help` and a choice's `options` are shown in the menu's language when the mod's
+[`strings/`](i18n.md) has them: each is looked up as a key, as `t` looks one up (the menu's language, then its first
+part, then English), and shown as written when no file has it. So a mod may write its English in `mod.toml` and key
+each translation by it (`fr.json`: `{ "Tell me": "Préviens-moi" }`), or write a key there and give its English in
+`en.json`. The Keybinds page shows a keybind setting's label so too; the game's own rows (Sound volume, Open debug
+page) are in the menu's language whatever the mod's files say. A setting's row in the Insert menu (`place`) is not
+looked up so: it shows its words as written.
 
 ## What needs the game to check
 

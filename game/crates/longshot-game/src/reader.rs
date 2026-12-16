@@ -23,10 +23,13 @@
 //! - **Map frames**: the map screen's places and captures (`content::read::MAP_MENU_FILE`, `MAP_CAPTURE_FILE`, not
 //!   compressed, read at each call) and the size of the map's picture (`UI/CustomTex/Map/Field/<picture>.bntx.zs`);
 //!   a dungeon's floors are the pictures the game serves (`UI/CustomTex/Map/Dungeon/<dungeon>_<floor>_...`), their
-//!   heights, places and rooms the dungeons' maps file's (`content::read::MAP_PARAM_FILE`, read at each call).
-//! - **Map pages**: a page of the maps file (`content::read::MAP_PARAM_FILE`, read at each call), with the map
-//!   screen's place and capture of it and the dungeon its map's game parameters name (`Banc/GameBancParam/`,
-//!   `Scene/Component/DungeonParam/`, not compressed).
+//!   heights, places and rooms the dungeons' maps file's that has the map's page (`content::read::MAP_PARAM_FILES`:
+//!   the normal quest's, else Master Quest's, read at each call). A Master Quest map no place names has its normal
+//!   quest's map's place, picture and capture.
+//! - **Map pages**: a page of the maps files (`content::read::MAP_PARAM_FILES`, the first that has it, read at each
+//!   call), with the map screen's place and capture of it and the dungeon its map's game parameters name
+//!   (`Banc/GameBancParam/`, `Scene/Component/DungeonParam/`, not compressed); and the list of every page, each with
+//!   its file, place and capture (`api::services::served::map_pages`).
 //!
 //! A table's file, a map's placements and a page of the maps file are found and read as `api::services::served`
 //! does it, which the content stage's ordered reads share (`read.*Sync`).
@@ -402,12 +405,16 @@ impl RomfsReader {
             (None, Vec::new())
         };
         if frame.dungeon {
-            // (without the dungeons' maps file, floors of no height, places or rooms)
-            let rel = content::read::MAP_PARAM_FILE;
-            match read_served(rel).map(|b| content::read::floor_params(&b, map, &mut floors)) {
-                Some(Ok(())) => {}
-                Some(Err(e)) => warn(&format!("{rel}: {e}")),
-                None => warn(&format!("{rel}: it cannot be read or decompressed")),
+            // (from the maps file that has the map's page, a Master Quest map's from Master Quest's; without one,
+            //  floors of no height, places or rooms)
+            match served::map_param_file(&Layered, map) {
+                Ok(Some((rel, b))) => {
+                    if let Err(e) = content::read::floor_params(&b, map, &mut floors) {
+                        warn(&format!("{rel}: {e}"));
+                    }
+                }
+                Ok(None) => {}
+                Err((_, why)) => warn(&why),
             }
         }
         let sized = if frame.dungeon {
@@ -471,8 +478,9 @@ impl RomfsReader {
                         ),
                         e => host(format!("{rel}: {e}")),
                     })?;
-                if buf.len() >= PART_BYTES {
-                    // (a full part: the one before it sent, this one held for the next)
+                if buf.len() >= PART_BYTES || matches!(end, PartEnd::Full) {
+                    // (a full part, or one the next placement would take past a value's bytes: the one before it
+                    // sent, this one held for the next)
                     if let Some(r) = ready.take() {
                         parts += 1;
                         if !send(out, &r, false)? {
@@ -550,6 +558,7 @@ impl ContentReader for RomfsReader {
             }
             ReadJob::MapFrame { map } => Self::map_frame(map),
             ReadJob::MapParam { page } => served::map_param(&Layered, page),
+            ReadJob::MapPages => served::map_pages(&Layered),
         }
     }
 

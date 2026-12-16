@@ -197,25 +197,36 @@ fn the_keybinds_page_lists_every_mods_keys_and_their_clashes() {
     add(&s, &main, "app/one", "keybinds", json!({"id": "photo", "label": "Photo", "pad": "rs+l"}));
     add(&s, &main, "app/one", "keybinds", json!({"id": "idle", "label": "Idle"}));
     add(&s, &main, "app/two", "keybinds", json!({"id": "bad", "label": "Bad", "key": "NotAKey"}));
-    let v = s.shared_view();
     type Row<'a> = (&'a str, &'a str, Option<&'a str>, Option<&'a str>, bool);
-    let list: Vec<Row<'_>> = v
-        .keybinds
-        .iter()
-        .map(|b| (b.mod_id.as_str(), b.action.as_str(), b.key.as_deref(), b.pad.as_deref(), b.setting))
-        .collect();
-    assert_eq!(
-        list,
-        vec![
-            ("app/one", "go", Some("F6"), Some("L"), true),
-            ("app/one", "photo", None, Some("rs+l"), false),
-            ("app/two", "jump", Some("F6"), None, true),
-            ("app/two", "$debugKey", None, None, true),
-        ]
-    );
+    fn listed(v: &SharedView) -> Vec<Row<'_>> {
+        v.keybinds
+            .iter()
+            .map(|b| (b.mod_id.as_str(), b.action.as_str(), b.key.as_deref(), b.pad.as_deref(), b.setting))
+            .collect()
+    }
+    let mut rows: Vec<Row<'_>> = vec![
+        ("app/one", "go", Some("F6"), Some("L"), true),
+        ("app/one", "photo", None, Some("rs+l"), false),
+        ("app/two", "jump", Some("F6"), None, true),
+    ];
+    // (app/two asks for ui.settings but has no debug page mounted: no Open debug page key to set)
+    let v = s.shared_view();
+    assert_eq!(listed(&v), rows);
     assert_eq!(v.keybinds[0].clashes, vec![2]);
     assert_eq!(v.keybinds[2].clashes, vec![0]);
     assert_eq!(v.refused, 1);
+    // (its debug page mounted: the key's row, after its own)
+    let grants = game_ui::shadow::Grants { hud: false, window: false, settings: true, world: false, pause: false };
+    let mount = json!([["create", 1, "Box", {}], ["mount", 1, "debug", {}]]);
+    s.ui.borrow_mut()
+        .mods
+        .entry(ModId::new("app/two"))
+        .or_default()
+        .shadow
+        .commit(&mount, grants, &|_| Ok(()))
+        .unwrap();
+    rows.push(("app/two", "$debugKey", None, None, true));
+    assert_eq!(listed(&s.shared_view()), rows);
 }
 
 /// A native system mod's keybind setting (the game's settings menu's row) is on the Keybinds page with the mods' keys,

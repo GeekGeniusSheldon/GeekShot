@@ -13,8 +13,8 @@
 //! ([`Services::content_scripts`]), and the stage's declarations are features (`has()`) from then on. A saved flag is
 //! declared only by a mod that holds `save.flags` (`allow_saved`).
 //!
-//! **Sync reads.** The content module's `read.placementsSync`, `rowSync` and `mapParamSync` check their names as the
-//! entry's reads do and read at the call, through the [`StageReader`] the stage gives the running module
+//! **Sync reads.** The content module's `read.placementsSync`, `rowSync`, `mapParamSync` and `mapPagesSync` check
+//! their names as the entry's reads do and read at the call, through the [`StageReader`] the stage gives the running module
 //! ([`Services::content_reads`]): in the game, the loader's ordered view (the game's files with the changes of the mods
 //! above the module, `crate::loader::view`); in a mod's tests, the fake game's data.
 //!
@@ -674,6 +674,14 @@ impl ContentReadApi for Services {
 
     fn map_param_sync(&self, _cx: &mut CallCx<'_>, page: &str) -> ApiResult<Json> {
         self.read_now(&map_param_job(page)?)
+    }
+
+    fn map_pages(&self, _cx: &mut CallCx<'_>, promise: Promise) -> ApiResult<()> {
+        self.read_enqueue(ReadJob::MapPages, promise, resolve::content_read_map_pages)
+    }
+
+    fn map_pages_sync(&self, _cx: &mut CallCx<'_>) -> ApiResult<Json> {
+        self.read_now(&ReadJob::MapPages)
     }
 
     fn component(&self, cx: &mut CallCx<'_>, actor: &str, name: &str, promise: Promise) -> ApiResult<()> {

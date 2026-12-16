@@ -729,7 +729,8 @@ fn status_of(name: &str) -> PageStatus {
 
 /// `game.modsTab.put(tab)`: the tab from now on. Each mod `{ id, name?, enabled?, system?, required?, live?, detail?,
 /// note?, listNoted?, loadsLast?, folder? (the id's last part by default), warning?, asks?, build?, dependents?, cheatsFolder?, page?: { state?, status?, version?, author?, canRestart?,
-/// changes? } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
+/// changes?, debugKey? (its Open debug page key, last of its settings while debugPage), debugPage? (it has a debug page
+/// mounted) } }` (a mod with a page by default); and `changed`, `rebuild`, `listBad`, `builder`, `safeStart`, `reload: { later
 /// }`, `cheats: [{ name, folder, note?, kind, on }]`, `keybinds: [{ modId, action, label, key?, pad?, setting? }]`,
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place) and
 /// `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
@@ -763,7 +764,19 @@ pub fn put(a: &J) -> Result<J, String> {
                     live,
                     can_restart: b(&p, "canRestart").unwrap_or(false),
                     settings: page_settings(&p)?,
-                    debug_key: None,
+                    // (its Open debug page key, the host's row, at its default)
+                    debug_key: b(&p, "debugKey").unwrap_or(false).then(|| {
+                        let [_, spec] = api::settings::service::host_rows();
+                        api::settings::SettingRow {
+                            value: spec.default.to_string(),
+                            is_default: true,
+                            editable: true,
+                            hint: String::new(),
+                            locked: String::new(),
+                            spec,
+                        }
+                    }),
+                    debug_page: b(&p, "debugPage").unwrap_or(false),
                     // (each { name, granted?, optional?, names? }: its words and risk the schema's)
                     permissions: p
                         .get("permissions")

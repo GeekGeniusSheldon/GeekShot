@@ -35,7 +35,7 @@ The button on the game's pause menu that opens the Insert menu is `system/menu-b
 | Where it is | the profile's `mods/` (a folder or a package), or the builder's mod store | in the program itself, read at `<game folder>/system_mods/<name>/`, a folder in no disk; never `mods/` |
 | Id | `owner/name`, `local/...` | `system/<name>`. A mod the player installs that names a `system/` id is refused |
 | The profile's `profile.json` | its entry: order, switch, version, grants | its switch only, and only once the player changes it. Its files are never named there |
-| Permissions | asked for at the prompt | granted without a prompt: everything its manifest lists |
+| Permissions | asked for at the prompt (none for a mod of low-risk ones with no way off the PC) | granted without a prompt: everything its manifest lists |
 | System-only permissions | never | `mods.inspect`, `mods.control`, `ipc` |
 | Order | the player's | first, before every mod of the player's. It cannot be moved |
 | Uninstalling | the player's | not possible. It can be switched off unless it is `required` |

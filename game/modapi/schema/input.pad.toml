@@ -15,6 +15,15 @@ doc = """The controller as the player holds it in this game frame, before any mo
 frozen, and the same object for every call within one game frame (its `frame` says which)."""
 returns = { type = "PadState", doc = "The controller in this frame." }
 
+[[function]]
+name = "device"
+since = "0.1"
+permission = "none"
+contexts = ["mod"]
+doc = """The kind of controller the player plays with, as `state().device` gives it, with no permission: the glyphs \
+to show for a button (`keyboard` with no controller). It reads nothing the player presses."""
+returns = { type = "PadDevice", doc = "The kind of controller now." }
+
 [[filter]]
 name = "intercept"
 since = "0.1"

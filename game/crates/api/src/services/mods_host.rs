@@ -112,7 +112,7 @@ pub fn setting_json(r: &SettingRow) -> J {
 /// The options of choice `setting` of the mod of row `id` in `snap` (`options()`), `None` for none.
 fn choice_options(snap: &TabSnapshot, id: &str, setting: &str) -> Option<Vec<String>> {
     let page = snap.rows.iter().find(|m| m.id == id)?.page.as_ref()?;
-    let row = page.settings.iter().chain(page.debug_key.as_ref()).find(|r| r.spec.id == setting)?;
+    let row = page_rows(page).find(|r| r.spec.id == setting)?;
     match &row.spec.kind {
         SettingType::Choice { options } => Some(options.clone()),
         _ => None,
@@ -129,9 +129,9 @@ pub const FOUND_MAX: usize = 64;
 /// The most rows `find()` is told to skip.
 pub const FIND_SKIP_MAX: usize = 65_536;
 
-/// A page's settings in the order the page lists them: its own, then its debug page's key.
+/// A page's settings in the order the page lists them: its own, then its debug page's key (with a page mounted).
 fn page_rows(page: &Page) -> impl Iterator<Item = &SettingRow> {
-    page.settings.iter().chain(page.debug_key.as_ref())
+    page.settings.iter().chain(page.debug_key_shown())
 }
 
 /// A row's options' bytes, as a part counts them (each with its quotes and comma).
@@ -274,7 +274,7 @@ pub fn find_json(
             for s in page_rows(p) {
                 let spec = &s.spec;
                 // (no input on the page: a button, a binding; Longshot's own mods' debug keys are not listed)
-                let own_debug = r.system && p.debug_key.as_ref().is_some_and(|d| std::ptr::eq(d, s));
+                let own_debug = r.system && p.debug_key_shown().is_some_and(|d| std::ptr::eq(d, s));
                 if matches!(spec.kind, SettingType::Button | SettingType::Binding { .. })
                     || own_debug
                     || skip.contains(&format!("{}:{}", p.id, spec.id))
@@ -333,8 +333,8 @@ pub fn row_json(r: &TabRow) -> J {
             // (its settings are read a part at a time, `settings()`: every mod's labels and help together would be
             // past the script's heap)
             "settings": [],
-            "settingCount": p.settings.len() + usize::from(p.debug_key.is_some()),
-            "debugKey": p.debug_key.as_ref().map(setting_json),
+            "settingCount": p.settings.len() + usize::from(p.debug_key_shown().is_some()),
+            "debugKey": p.debug_key_shown().map(setting_json), "debugPage": p.debug_page,
             "permissions": p.permissions.iter().map(permission_json).collect::<Vec<_>>(),
             "changes": p.changes,
         })

@@ -145,6 +145,9 @@ pub struct Painted {
     pub banner: Option<BannerTabs>,
     /// Each Tabs' titles' scroll as painted (its id, virtual px), kept for the next paint ([`tab_cells`]).
     pub tab_offs: Vec<(u32, f32)>,
+    /// Each `MapAnchor` and `MapSide` drawn: its id and its box where the map put it, target px (left, top, right,
+    /// bottom).
+    pub map_boxes: Vec<(u32, [f32; 4])>,
 }
 
 /// What painting reads.
@@ -662,7 +665,14 @@ impl P<'_, '_> {
             clip
         };
         let look = self.cx.looks.get(&(self.doc.serial, n.id)).map(|a| a.out);
-        let Some(t) = self.transform(n, shift, look) else {
+        let t = self.transform(n, shift, look);
+        if matches!(n.kind, Kind::MapAnchor | Kind::MapSide) {
+            let (s, o, v) = (self.cx.scale, self.cx.origin, n.rect);
+            let (x0, y0) = (o[0] + (v[0] - shift[0]) * s, o[1] + (v[1] - shift[1]) * s);
+            let laid = [x0, y0, x0 + v[2] * s, y0 + v[3] * s];
+            self.out.map_boxes.push((n.id, t.as_ref().map_or(laid, |t| t.rect(laid))));
+        }
+        let Some(t) = t else {
             self.body(i, shift, alpha, clip, scrollers, look);
             return;
         };

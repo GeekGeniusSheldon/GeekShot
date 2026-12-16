@@ -403,6 +403,110 @@ fn nothing_crosses_from_a_raw_mod_to_one_with_the_network() {
     assert_eq!(e.fields[1].as_deref(), Some("refused"));
 }
 
+/// A mod granted without asking (#4048) is held to the raw data's rule: what it reads never reaches a mod that may
+/// send it off the PC, the player having agreed to neither.
+#[test]
+fn nothing_crosses_from_a_mod_granted_unasked_to_one_with_the_network() {
+    let main = MainThread::for_tests();
+    host_sys::fake::reset();
+    let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+    let quiet = manifest(
+        r#"{"id":"app/quiet","name":"Quiet","version":"1.0.0","permissions":["state.read"],"dependencies":["app/net"]}"#,
+        Reader::Player,
+    );
+    let net = manifest(
+        r#"{"id":"app/net","name":"Net","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["net:*"],"exports":["f"]}"#,
+        Reader::Player,
+    );
+    s.perms.get_mut().listed("app/quiet", None, false);
+    s.perms.get_mut().listed_extras("app/quiet", Some("[\"state.read\"]"), None);
+    s.mod_starting(&main, &ModId::new("app/quiet"), &quiet, &Grants::from_names(["state.read"]), false);
+    s.mod_starting(&main, &ModId::new("app/net"), &net, &Grants::from_names(["net:*"]), false);
+    s.set_resolved(vec![(ModId::new("app/quiet"), Arc::clone(&quiet)), (ModId::new("app/net"), Arc::clone(&net))]);
+    assert!(s.stays_on_pc(&ModId::new("app/quiet")) && !s.raw_data(&ModId::new("app/quiet")));
+    assert!(!s.stays_on_pc(&ModId::new("app/net")));
+    let mut host = Host::new();
+    {
+        let me = ModId::new("app/quiet");
+        let mut cx = CallCx::on_main(&main, &me, &mut host);
+        s.together_call(&mut cx, "app/net", "f", &Value::Null).unwrap();
+    }
+    let mut engine = Engine::default();
+    s.together_step(&main, &mut engine);
+    assert!(engine.calls.is_empty(), "the export was never called");
+    let e = engine.settled[0].2.clone().unwrap_err();
+    assert_eq!(e.fields[1].as_deref(), Some("refused"));
+    // (the grant taken back: the script keeps what it read, so its data still stays, until it stops)
+    assert!(s.perms.get_mut().switch("app/quiet", "state.read", false, false).is_some());
+    s.perms.get_mut().frame(&main);
+    assert!(s.stays_on_pc(&ModId::new("app/quiet")));
+    s.mod_stopped(&main, &ModId::new("app/quiet"));
+    assert!(!s.stays_on_pc(&ModId::new("app/quiet")));
+}
+
+/// The restriction follows the data (#4048): a mod that receives anything from a mod whose data stays on the PC (an
+/// export's answer, an event) keeps its own on the PC for the rest of its run, so it cannot pass it on to a mod with
+/// the network later.
+#[test]
+fn a_mod_that_receives_data_that_stays_on_the_pc_keeps_its_own_there() {
+    let main = MainThread::for_tests();
+    host_sys::fake::reset();
+    let mut s = Services::for_tests(Arc::new(MemDisk::new()));
+    let m = |json: &str| manifest(json, Reader::Player);
+    let quiet = m(
+        r#"{"id":"app/quiet","name":"Q","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["state.read"],"exports":["g"]}"#,
+    );
+    let relay = m(
+        r#"{"id":"app/relay","name":"R","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","dependencies":["app/quiet","app/net"]}"#,
+    );
+    let ear = m(
+        r#"{"id":"app/ear","name":"E","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","dependencies":["app/quiet"]}"#,
+    );
+    let net = m(
+        r#"{"id":"app/net","name":"N","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["net:*"],"exports":["f"]}"#,
+    );
+    s.perms.get_mut().listed("app/quiet", None, false);
+    s.perms.get_mut().listed_extras("app/quiet", Some("[\"state.read\"]"), None);
+    s.mod_starting(&main, &ModId::new("app/quiet"), &quiet, &Grants::from_names(["state.read"]), false);
+    s.mod_starting(&main, &ModId::new("app/relay"), &relay, &Grants::default(), false);
+    s.mod_starting(&main, &ModId::new("app/ear"), &ear, &Grants::default(), false);
+    s.mod_starting(&main, &ModId::new("app/net"), &net, &Grants::from_names(["net:*"]), false);
+    s.set_resolved(vec![
+        (ModId::new("app/quiet"), Arc::clone(&quiet)),
+        (ModId::new("app/relay"), Arc::clone(&relay)),
+        (ModId::new("app/ear"), Arc::clone(&ear)),
+        (ModId::new("app/net"), Arc::clone(&net)),
+    ]);
+    let (q, r, e) = (ModId::new("app/quiet"), ModId::new("app/relay"), ModId::new("app/ear"));
+    assert!(s.stays_on_pc(&q) && !s.stays_on_pc(&r) && !s.stays_on_pc(&e));
+    let mut host = Host::new();
+    {
+        let mut cx = CallCx::on_main(&main, &e, &mut host);
+        s.together_listen(&mut cx, "app/quiet:ping", true).unwrap();
+        let mut cx = CallCx::on_main(&main, &r, &mut host);
+        s.together_call(&mut cx, "app/quiet", "g", &Value::Null).unwrap();
+        let mut cx = CallCx::on_main(&main, &q, &mut host);
+        s.together_emit(&mut cx, "ping", &Value::Json(Json::parse("{\"x\":1}").unwrap())).unwrap();
+    }
+    let mut engine = Engine::default();
+    engine.answers.insert("g".into(), ExportOutcome::Answered(Ok(Json::parse("1").unwrap())));
+    s.together_step(&main, &mut engine);
+    assert_eq!(engine.settled.len(), 1, "the relay has the quiet mod's answer");
+    assert!(engine.settled[0].2.is_ok());
+    assert!(engine.delivered.iter().any(|(to, kind, _)| to == "app/ear" && kind == "event"), "the ear has its event");
+    assert!(s.stays_on_pc(&r), "the answer's restriction followed it");
+    assert!(s.stays_on_pc(&e), "the event's restriction followed it");
+    // (later, the relay calls the mod with the network: refused, it was never called)
+    {
+        let mut cx = CallCx::on_main(&main, &r, &mut host);
+        s.together_call(&mut cx, "app/net", "f", &Value::Null).unwrap();
+    }
+    let mut engine = Engine::default();
+    s.together_step(&main, &mut engine);
+    assert!(engine.calls.is_empty(), "the export was never called");
+    assert_eq!(engine.settled[0].2.clone().unwrap_err().fields[1].as_deref(), Some("refused"));
+}
+
 #[test]
 fn the_frames_check_of_the_linked_manifests_is_the_same_list_in_order() {
     let s = Services::for_tests(Arc::new(MemDisk::new()));

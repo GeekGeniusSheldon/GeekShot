@@ -554,7 +554,8 @@ impl FakeUi {
                 J::Array(out)
             })),
             // (the map screens up and the map roots on them, as the main thread placed them this frame: each view's clip
-            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden))
+            //  in target px, each root's view, each anchor's point in target px (the anchors not listed are hidden) and
+            //  the box it is drawn in, and each side drawn and its box)
             "maps" => Ok(with(|g| {
                 let size = [SIZE[0] as f32, SIZE[1] as f32];
                 let view = |i: usize| {
@@ -579,25 +580,44 @@ impl FakeUi {
                             .roots
                             .get(&key)
                             .map(|v| if *v == game_ui::map::view::PAUSE { "pause" } else { "minimap" });
-                        // (this root's own anchors: the nodes of its tree, not its mod's other roots')
-                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>) {
+                        // (this root's own anchors: the nodes of its tree, not its mod's other roots'; and its sides)
+                        fn ids(n: &J, out: &mut std::collections::BTreeSet<u64>, sides: &mut Vec<u32>) {
                             if let Some(id) = n["id"].as_u64() {
                                 out.insert(id);
+                                if n["kind"] == "MapSide" {
+                                    sides.push(id as u32);
+                                }
                             }
                             for c in n["children"].as_array().into_iter().flatten() {
-                                ids(c, out);
+                                ids(c, out, sides);
                             }
                         }
-                        let mut mine = std::collections::BTreeSet::new();
-                        ids(&r["node"], &mut mine);
+                        let (mut mine, mut side_ids) = (std::collections::BTreeSet::new(), Vec::new());
+                        ids(&r["node"], &mut mine, &mut side_ids);
+                        // (where the node is drawn, target px: the box the map put it in; null while it is not drawn)
+                        let drawn = |node: u32| {
+                            g.core.map_box((key.0, node)).map_or(
+                                J::Null,
+                                |b| json!({ "x": b[0], "y": b[1], "width": b[2] - b[0], "height": b[3] - b[1] }),
+                            )
+                        };
                         let anchors: Vec<J> = g
                             .map
                             .anchors
                             .range((key.0, 0)..=(key.0, u32::MAX))
                             .filter(|((_, node), _)| mine.contains(&u64::from(*node)))
-                            .map(|((_, node), p)| json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1] }))
+                            .map(|((_, node), p)| {
+                                json!({ "node": node, "x": p[0] * size[0], "y": p[1] * size[1], "box": drawn(*node) })
+                            })
                             .collect();
-                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors })
+                        let sides: Vec<J> = side_ids
+                            .into_iter()
+                            .filter_map(|node| {
+                                let b = drawn(node);
+                                (!b.is_null()).then(|| json!({ "node": node, "box": b }))
+                            })
+                            .collect();
+                        json!({ "mod": key.0, "root": r["node"], "on": on, "anchors": anchors, "sides": sides })
                     })
                     .collect();
                 json!({ "pause": view(0), "minimap": view(1), "roots": roots })

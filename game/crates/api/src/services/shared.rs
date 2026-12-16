@@ -532,8 +532,8 @@ impl Services {
             .collect()
     }
 
-    /// The bindings of every running mod: its keybind settings (and its debug page's key), then its `keybinds`
-    /// entries, with their clashes found. `refused`: the entries left out.
+    /// The bindings of every running mod: its keybind settings (their labels in the menu's language, from its strings)
+    /// and its debug page's key (while it has one mounted), then its `keybinds` entries, with their clashes found. `refused`: the entries left out.
     fn keybinds(&self, refused: &mut usize) -> Vec<KeyBinding> {
         let order = Rc::clone(&self.load_order.borrow());
         let entries = self.builtin_entries("keybinds");
@@ -542,13 +542,15 @@ impl Services {
             let mut own = Vec::new();
             let (settings, storage) = (self.settings.borrow(), self.storage.borrow());
             if let Some(m) = self.manifest(id.as_str()) {
+                // (its labels in the menu's language, from its strings; the debug page's key the Mods tab words)
+                let words = self.manifest_words(id, None);
                 let mut keys: Vec<(String, String)> = m
                     .settings
                     .iter()
                     .filter(|s| s.kind == SettingType::Keybind)
-                    .map(|s| (s.id.clone(), s.label.clone()))
+                    .map(|s| (s.id.clone(), words.of(&s.label)))
                     .collect();
-                if m.asks(Permission::UiSettings) {
+                if m.asks(Permission::UiSettings) && self.ui_has_debug(id) {
                     keys.push((DEBUG_KEY.to_owned(), "Open debug page".to_owned()));
                 }
                 for (key, label) in keys {

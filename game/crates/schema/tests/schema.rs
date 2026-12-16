@@ -571,3 +571,26 @@ fn a_handles_own_release_is_its_dispose() {
         assert!(f.dispose, "{}.{rel} is not {}'s [Symbol.dispose]", h.name, h.name);
     }
 }
+
+/// A mod whose required permissions are all of the low risk, and whose manifest names no way off the PC, is never asked
+/// (#4048, `api::perms::quiet`): so no way off the PC is low, and what changes how the game plays, costs the PC with no
+/// cap or fills its disk is not low either.
+#[test]
+fn a_low_permission_is_harmless_without_asking() {
+    let s = Schema::load(&repository()).unwrap();
+    let risk = |name: &str| s.permissions.iter().find(|p| p.name == name).unwrap_or_else(|| panic!("{name}")).risk;
+    for p in s.permissions.iter().filter(|p| p.off_pc) {
+        assert!(p.risk > schema::Risk::Low, "{} is a way off the PC and is {}", p.name, p.risk.name());
+    }
+    // (the game paused and its view taken; screenshots with no quota; the GPU's work scaled with no cap)
+    for name in ["camera.write", "gfx.capture", "gfx.constants"] {
+        assert_eq!(risk(name), schema::Risk::Medium, "{name}");
+    }
+    // (reading the game and drawing over it, as a map or a HUD mod does, stays low)
+    for name in ["state.read", "input.read", "map.draw", "ui.hud", "storage", "stats.read", "hooks.observe"] {
+        assert_eq!(risk(name), schema::Risk::Low, "{name}");
+    }
+    // (the rule's one exception, by parity: typed patches change the game's data as a patches/ folder does, which needs
+    // no permission at all)
+    assert_eq!(risk("content.patch"), schema::Risk::Low);
+}

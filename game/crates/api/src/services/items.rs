@@ -52,8 +52,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use game_sites::MainThread;
 
 use crate::bindings::{
-    EquipmentSlot, EventId, GrantOptions, GrantResult, ItemCheckedEvent, ItemChecksReset, ItemGrantedEvent, ItemReason,
-    ItemsApi, Permission, RemoveOptions,
+    EquipmentChangedEvent, EquipmentSlot, EventId, GameMode, GrantOptions, GrantResult, ItemCheckedEvent,
+    ItemChecksReset, ItemGrantedEvent, ItemReason, ItemsApi, Permission, RemoveOptions,
 };
 use crate::call::{CallCx, ModId, Promise};
 use crate::error::{ApiError, ApiResult, ErrorClass};
@@ -336,7 +336,38 @@ pub(crate) struct ItemsService {
     pouch_rows: Arc<Mutex<HashMap<String, PouchAsk>>>,
     /// The last ask's id ([`PouchAsk::id`]).
     pouch_asks: u64,
+    /// What Link wore at the last read, by slot ([`EQUIPMENT_SLOTS`]' order): `None` a slot not read since no mod
+    /// listened to `items.equipmentChanged` (or the title), `Some(None)` nothing worn there ([`worn_changes`]).
+    worn_seen: [Option<Option<String>>; 5],
     pub(crate) path: Option<PathBuf>,
+}
+
+/// The API's equipment slots, in `game_core::gear::Slot::ALL`'s order.
+const EQUIPMENT_SLOTS: [EquipmentSlot; 5] = [
+    EquipmentSlot::Weapon,
+    EquipmentSlot::Shield,
+    EquipmentSlot::Tunic,
+    EquipmentSlot::Accessory,
+    EquipmentSlot::Boots,
+];
+
+/// What changed in what Link wears: each slot as read `now` (`None`: not read now, kept as it was) against `seen`, the
+/// last read, which it becomes. A slot with no last read takes this one with no change told (the first read after a
+/// mod starts to listen, or after the title). The changes as (the slot's index, what he wears now, what he wore).
+fn worn_changes(
+    seen: &mut [Option<Option<String>>; 5],
+    now: [Option<Option<String>>; 5],
+) -> Vec<(usize, Option<String>, Option<String>)> {
+    let mut out = Vec::new();
+    for (i, (last, read)) in seen.iter_mut().zip(now).enumerate() {
+        let Some(read) = read else { continue };
+        if let Some(was) = last.replace(read.clone())
+            && was != read
+        {
+            out.push((i, read, was));
+        }
+    }
+    out
 }
 
 /// One name's ask of whether the game has pouch content of it ([`Services::pouch_content`]).
@@ -886,6 +917,25 @@ impl Services {
         let it = self.items.get_mut();
         if it.dirty {
             it.write(disk.as_ref());
+        }
+    }
+
+    /// `items.equipmentChanged`: what Link wears read each frame while a mod that may be told listens (in any mode but
+    /// the title: a save loaded from it is no change), each slot that changed told once ([`worn_changes`]). While none
+    /// listens nothing is read, and the next listener's first frame takes what he wears then with nothing told.
+    pub(crate) fn equipment_step(&mut self, main: &MainThread, scripts: &mut dyn ScriptHost) {
+        let ev = EventId::ItemsEquipmentChanged;
+        if !self.heard(&*scripts, ev, Permission::ItemsRead)
+            || !game_core::gear::available()
+            || self.game_mode() == GameMode::Title
+        {
+            self.items.get_mut().worn_seen = Default::default();
+            return;
+        }
+        let now = game_core::gear::Slot::ALL.map(game_core::gear::wearing);
+        for (i, item, was) in worn_changes(&mut self.items.get_mut().worn_seen, now) {
+            let change = EquipmentChangedEvent { slot: EQUIPMENT_SLOTS[i], item, was };
+            scripts.fire(main, self, ev as u16, &change.to_value(), None);
         }
     }
 
@@ -2375,5 +2425,35 @@ mod tests {
         assert!(ItemsApi::grant(&s, &mut cx, "Item_Bomb", &opts, p).is_err());
         assert!(ItemsApi::pending(&s, &mut cx).is_err());
         assert!(s.items.borrow().grants.is_empty());
+    }
+
+    /// `items.equipmentChanged`: the first read of a slot is told as no change; a slot that changed is told once, with
+    /// what he wore; a slot not read now (the flags not there) keeps its last read and tells nothing, nor when it is
+    /// read again the same.
+    #[test]
+    fn what_link_wears_is_told_once_for_each_slot_that_changed() {
+        let s = |v: &str| Some(Some(v.to_owned()));
+        let none = Some(None);
+        let mut seen: [Option<Option<String>>; 5] = Default::default();
+        let start = [s("Weapon_Sword_Kokiri"), s("Weapon_Shield_Deku"), none.clone(), none.clone(), None];
+        assert!(worn_changes(&mut seen, start.clone()).is_empty(), "the first read: nothing told");
+        assert!(worn_changes(&mut seen, start).is_empty(), "the same again");
+        // (the Bunny Hood on, the boots read for the first time)
+        let sword = s("Weapon_Sword_Kokiri");
+        let hood = [sword.clone(), s("Weapon_Shield_Deku"), none.clone(), s("Armor_Child_Mask_Bunny"), none.clone()];
+        assert_eq!(worn_changes(&mut seen, hood), [(3, Some("Armor_Child_Mask_Bunny".to_owned()), None)]);
+        // (nothing read this frame: kept)
+        assert!(worn_changes(&mut seen, Default::default()).is_empty());
+        // (the hood off and the shield changed in one frame: both, in the slots' order)
+        let off = [s("Weapon_Sword_Kokiri"), s("Weapon_Shield_Hylian"), none.clone(), none.clone(), none.clone()];
+        assert_eq!(
+            worn_changes(&mut seen, off),
+            [
+                (1, Some("Weapon_Shield_Hylian".to_owned()), Some("Weapon_Shield_Deku".to_owned())),
+                (3, None, Some("Armor_Child_Mask_Bunny".to_owned())),
+            ]
+        );
+        assert_eq!(EQUIPMENT_SLOTS[3], EquipmentSlot::Accessory);
+        assert_eq!(EQUIPMENT_SLOTS.map(native_slot), game_core::gear::Slot::ALL, "the same order");
     }
 }

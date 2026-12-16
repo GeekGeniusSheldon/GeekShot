@@ -3,7 +3,7 @@
 // `Longshot.exe mod test`: game/crates/modtool/src/testing_game/); `Longshot.exe mod types` writes this file into a
 // mod's types/ folder (types/longshot-testing.d.ts). Types only: a test imports them with `import type`.
 declare module "longshot/testing" {
-  import type { ActorInfo, ActorQuery, Age, ErrorName, Feature, GameState, GrantResult, ItemReason, LiftState,
+  import type { ActorInfo, ActorQuery, Age, EquipmentSlot, ErrorName, Feature, Gait, GameState, GrantResult, ItemReason, LiftState,
     PadButton, PadButtons, PauseMenuStockTab, PauseMenuFooterShortcut, Permission, PlayerState, Rotation, Song, SongSource, Stick, Value, Vec3,
     Version } from "longshot";
 
@@ -650,6 +650,10 @@ declare module "longshot/testing" {
   export interface UiMapView {
     clip: { x: number; y: number; width: number; height: number }; round: boolean; alpha: number; cursor: boolean;
   }
+  /** Where a MapAnchor or a MapSide is drawn, target px. */
+  export interface UiMapBox {
+    x: number; y: number; width: number; height: number;
+  }
   export interface UiWindow {
     mod: number; root: number; title: string; open: boolean; focused: boolean;
     x: number; y: number; width: number; height: number;
@@ -758,12 +762,13 @@ declare module "longshot/testing" {
     worlds(): { mod: number; root: UiTreeNode; visible: boolean; x: number; y: number; fx: number; fy: number;
       depth: number; alpha: number; point: { x: number; y: number; z: number } | null }[];
     /** The map screens up (clip target px; null while down) and each map root (mount(el, { surface: "map" })): the map
-     *  it shows on now (null: hidden) and its MapAnchors shown, each at its spot's point (target px; one not listed is
-     *  hidden: off the map, another page or floor). */
+     *  it shows on now (null: hidden), its MapAnchors shown, each at its spot's point with the box it is drawn in (one
+     *  not listed is hidden: off the map, another page or floor), and its MapSides drawn with theirs (all target px). */
     maps(): {
       pause: UiMapView | null; minimap: UiMapView | null;
       roots: { mod: number; root: UiTreeNode; on: "pause" | "minimap" | null;
-        anchors: { node: number; x: number; y: number }[] }[];
+        anchors: { node: number; x: number; y: number; box: UiMapBox | null }[];
+        sides: { node: number; box: UiMapBox }[] }[];
     };
     /** A window by its title, open or closed by the player; null none. */
     window(title: string): UiWindow | null;
@@ -980,9 +985,18 @@ declare module "longshot/testing" {
     readonly rules: { side: string; rule: { [field: string]: unknown } }[];
     /** How many times the game was given a table of rules. */
     readonly rulesPublished: number;
-    /** Link's speed rate as his next update takes it (1: his own): the Cheats mod's Movement speed times the rate a
-     *  mod holds (player.setSpeedRate), 0.25 to 4. */
+    /** Link's speed rate as his next update takes it with his gait now (1: his own): the Cheats mod's Movement speed
+     *  times the mods' rates on every path and their rates for his gait (player.setSpeedRate), 0.25 to 4. */
     readonly speedRate: number;
+    /** Link moves at this gait from now, as the game's speed sites would class it (null: not moving, not steered):
+     *  player.state().gait reads it (while a mod requires player.state.gait or holds a rate for a gait, as in the
+     *  game) and speedRate is the rate for it, until another setGait (on a game build whose speeds Longshot does not
+     *  know, setVersion's, the gait is null whatever this says). */
+    setGait(gait: Gait | null): this;
+    /** What Link wears in a slot from now, as the game's PlayerStatus flags show it: `item` an actor's name, null for
+     *  nothing; for the accessory and the boots, `worn` (true when left out) whether it is on. items.equipmentChanged
+     *  tells the change at the next frame. */
+    setEquipment(slot: EquipmentSlot, item: string | null, options?: { worn?: boolean }): this;
     /** What a placement drops when the game sets it up: the reward for its location (map/id, or the id), else `item`. */
     dropFor(location: string, item: string): string;
     /** The rewards the game applies now, by placement id. */
@@ -1000,7 +1014,8 @@ declare module "longshot/testing" {
       texts?: { readonly [code: string]: { readonly [file: string]: { readonly [label: string]: string } } };
       language?: string;
       components?: { readonly [actor: string]: { readonly [reference: string]: unknown } };
-      /** what read.placements(map) answers: the maps' placements (a map not given answers null) */
+      /** what read.placements(map) answers: the maps' placements (a map not given answers null), whole however many:
+       *  handed over in parts as the game's are; one placement past 256 KiB as JSON is LimitError, as in the game */
       placements?: { readonly [map: string]: readonly { readonly id: string; readonly actor: string; readonly layer?: "dynamic" | "static";
         readonly position?: readonly [number, number, number]; readonly links?: readonly string[]; readonly params?: { readonly [key: string]: unknown } }[] };
       /** the Banc/ folder each map's files are in, for read.mapName (a map not given: its placements' folder) */
@@ -1016,8 +1031,10 @@ declare module "longshot/testing" {
         /** the part of its picture the map is drawn on, in fractions of it (left out: all of it) */
         readonly drawn?: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number } } };
       /** what read.mapParam(page) answers, by page, by the maps file's own keys (`MapMode`, `Facility`, `TBox`, `Floor`,
-       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are, and `menu`,
-       *  `capture` and `dungeon` are null unless given */
+       *  `Room`...: a page not given answers null); `page` and `file` are filled in as the game's are (a Master Quest
+       *  page, `<map>_MQ`, from Master Quest's maps file), and `menu`, `capture` and `dungeon` are null unless given.
+       *  read.mapPages lists them, the normal quest's then Master Quest's, each by name, with its `menu` and
+       *  `capture` */
       mapParams?: { readonly [page: string]: { readonly [key: string]: unknown } };
       /** the map icons `<Icon mapIcon>` shows (made up: one grey, 16 x 16); another name fails */
       mapIcons?: readonly string[];
