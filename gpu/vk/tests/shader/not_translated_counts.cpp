@@ -51,6 +51,7 @@ void translate_mesh_into(Program& p, const char* what) {
     } catch (const std::exception& e) {
 #include "cut/fail_mesh_catch.inc"
 }
+std::atomic<int64_t> st_cache_hits;   // (shader_stats's program cache line: not this test's)
 #include "cut/fail_lines.inc"
 const Program* seed_translate(const Code& c, uint64_t key) {   // (seed_translate's and seed_compute's return)
     return seed_stage_failed(c, key), st_failed++, nullptr;
@@ -126,6 +127,11 @@ TEST_CASE("each reason's count line, the ones past its 30 named lines included")
         total += count_of(got.substr(0, got.find(" (")));
     }
     CHECK(total == 112);
+    /* the performance summary's program_failed (perf_report.cpp): every failure but the networks left out on purpose */
+    int64_t translated = -1, failed = -1, not_translated = -1;
+    shader_stats(&translated, &failed, &not_translated);
+    CHECK(failed == 112);
+    CHECK_MESSAGE(not_translated == 40 + 2 + 1, "a reason's failures left out, or the networks left out taken in");
 }
 
 TEST_CASE("each failure counted goes with one count line, logged right after the preparation's") {

@@ -100,7 +100,16 @@ between = ["        p.failed = true;\n        st_failed++;\n        if (st_mesh_
 
 [fail_lines]
 source = "gpu/vk/vk_shader.cpp"
-parts = [{block = "void seed_stage_failed(const Code& c, uint64_t program) {"}, {block = "void shader_fail_lines() {"}]
+parts = [{block = "void seed_stage_failed(const Code& c, uint64_t program) {"}, {block = "void shader_fail_lines() {"},
+         {block = "void shader_stats(int64_t* translated, int64_t* failed, int64_t* not_translated) {"}]
+
+[[fail_lines.mutant]]
+name = "the performance summary's not translated leaves out the mesh programs"
+replace = [["st_not_translated + st_mesh_not_translated + st_stage_failed", "st_not_translated + st_stage_failed"]]
+
+[[fail_lines.mutant]]
+name = "the performance summary's not translated takes in the networks left out"
+replace = [["st_not_translated + st_mesh_not_translated + st_stage_failed", "st_failed"]]
 
 # (batch 11: a stage's code read and lowered once at its first use)
 [live_readers]

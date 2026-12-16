@@ -80,7 +80,7 @@ int64_t started_ns = 0, last_movie[5] = {};
 double since_map = 0, since_summary = 0, avg_ms = 0, last_ms = 0;
 bool first = true;
 int seq = 0;
-int64_t l_failed = 0;   // (the renderer's counts at the summary before: at the start, perf_report_init)
+int64_t l_failed = 0;   // (the programs the renderer did not translate, at the summary before: no network it left out on purpose)
 uint64_t l_swap = 0;
 
 bool ticked(const std::filesystem::path& dir) {
@@ -359,9 +359,9 @@ void summarize(bool now) {
     where_now();
     read_settings();
     {   // (the renderer's events, onto the map they ended on: there are few)
-        int64_t translated = 0, failed = 0;
-        shader_stats(&translated, &failed);
-        current->event[pr::kProgramFailed] += failed - l_failed, l_failed = failed;
+        int64_t translated = 0, failed = 0, not_translated = 0;
+        shader_stats(&translated, &failed, &not_translated);
+        current->event[pr::kProgramFailed] += not_translated - l_failed, l_failed = not_translated;
         const uint64_t swap = dev.swapchain_generation;
         current->event[pr::kSwapchainRecreated] += (int64_t)(swap - l_swap);
         l_swap = swap;
@@ -437,8 +437,8 @@ bool perf_report_init() {
                  : pr::kPeriodDefault;
     if (host->perf_tracking) host->perf_tracking(1);
     started_ns = fps_clock();
-    int64_t translated = 0;
-    shader_stats(&translated, &l_failed);   // (the renderer's counts so far: only what comes after is counted)
+    int64_t translated = 0, failed = 0;
+    shader_stats(&translated, &failed, &l_failed);   // (the renderer's counts so far: only what comes after is counted)
     l_swap = dev.swapchain_generation;
     std::atexit(at_exit);
     logf("vk: performance statistics on (the launcher's Send performance statistics): a summary every %.0f s into perf_pending",

@@ -3648,10 +3648,13 @@ const Program* program_find(uint64_t key, uint64_t variant) {
     return nullptr;
 }
 
-void shader_stats(int64_t* translated, int64_t* failed) {
+void shader_stats(int64_t* translated, int64_t* failed, int64_t* not_translated) {
     static int64_t hits_logged;
     if (st_cache_hits.load() >= hits_logged + 500) logf("vk: %lld programs from the program cache", (long long)(hits_logged = st_cache_hits.load()));
     *translated = st_translated, *failed = st_failed;
+    // (each failure is in one of the four counts: the three that are no network left out, each only ever growing, so their
+    // sum read now is never below the one read before)
+    if (not_translated) *not_translated = st_not_translated + st_mesh_not_translated + st_stage_failed;
 }
 /// (longshot) After the preparation's "N failed" (vk_draw.cpp prepare_run): how many programs each "not translated" line stands
 /// for, whenever it stood for any. Those lines stop at kFailNamed programs each; these add up to N, so no failure goes uncounted.

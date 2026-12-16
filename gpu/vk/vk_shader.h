@@ -285,7 +285,8 @@ const Program* program_find_plain(uint64_t key);
 void log_program_stages(const NvnState& s, const char* why);
 Shader::AttributeType attribute_type_of(uint32_t vattr);
 Shader::TextureType handle_texture_type(uint32_t handle);
-void shader_stats(int64_t* translated, int64_t* failed);
+/// not_translated: the failed less the networks left out on purpose (network_left_out, device_policy.h networks_left_out)
+void shader_stats(int64_t* translated, int64_t* failed, int64_t* not_translated = nullptr);
 /// (longshot) After the preparation's "N failed": a line for each "not translated" line's programs, all of them (those lines stop at 30)
 void shader_fail_lines();
 double shader_translate_ms();
