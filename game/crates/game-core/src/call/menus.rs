@@ -12,8 +12,12 @@ pub fn set_focus(c: &mut impl Caller, screen: u64, button: u64) -> Result<bool, 
     Ok(c.call(f, &[screen, button, 0])? & 1 != 0)
 }
 
-/// The pause overlay's native directional cue.
+/// The pause overlay's native directional cue. Its sound event was read on one game build only: on a build nobody has
+/// read it the cue is left unplayed, rather than made at an address that that build may use for something else.
 pub fn pause_tab_sound(c: &mut impl Caller, overlay: u64, right: bool) -> bool {
+    if !host_sys::info::build_id().starts_with(layout::TAB_SOUND_BUILD) {
+        return false;
+    }
     let Ok(f) = call::fixed(guest::GameFn(0x8045_e400), "pause overlay sound event") else { return false };
     let Some(sp) = c.stack_pointer().and_then(|sp| sp.checked_sub(16)).map(|sp| sp & !15) else { return false };
     let key = if right { b"mc_TabToRight\0".as_slice() } else { b"mc_TabToLeft\0".as_slice() };

@@ -5183,6 +5183,54 @@ name = "map.floorRequest" # The pause map asked for its floor shown's picture (s
 builds.e0f3ccfa = { fn = "f_80b4a5f0" }
 builds.b2881798 = { fn = "f_80b75960" }
 [[location]]
+name = "menu.buttonPart" # A layout's part by its name (page, name) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_8045c3e0" }
+builds.b2881798 = { fn = "f_80469240" }
+[[location]]
+name = "menu.buttonAlloc" # The game's allocation (size, heap, alignment) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_8005ebe0" }
+builds.b2881798 = { fn = "f_80068540" }
+[[location]]
+name = "menu.buttonNew" # A button object's constructor (button, part) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_80f99390" }
+builds.b2881798 = { fn = "f_80f78c10" }
+[[location]]
+name = "menu.buttonInit" # A button object's set-up (button, heap) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_8045c6c0" }
+builds.b2881798 = { fn = "f_80469520" }
+[[location]]
+name = "menu.buttonAnimPlay" # Starts a layout animation (animation, s0 the speed, w1 a flag the game gives 1 for the cursor loop and 0 for the others) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_802ee030" }
+builds.b2881798 = { fn = "f_803690a0" }
+[[location]]
+name = "menu.buttonAnimStop" # Stops a layout animation (animation) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_802f0fe0" }
+builds.b2881798 = { fn = "f_803663d0" }
+[[location]]
+name = "menu.buttonDecide" # A button object's Decide animation, the click (button object) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_833ddbf0" }
+builds.b2881798 = { fn = "f_833b5430" }
+[[location]]
+name = "menu.buttonSelect" # A button control's Select animation: the glow of a button the cursor is on (control) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_80ad4fa0" }
+builds.b2881798 = { fn = "f_80a96af0" }
+[[location]]
+name = "menu.buttonUnselect" # A button control's UnSelect animation: the look of a button the cursor is not on (control) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_80ad51a0" }
+builds.b2881798 = { fn = "f_80a96cf0" }
+[[location]]
+name = "menu.buttonSound" # The pause screen's UI sound, picked by the control's name and the suffix (owner, control, suffix) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_80462940" }
+builds.b2881798 = { fn = "f_80b8bf50" }
+[[location]]
+name = "menu.buttonPane" # A layout's pane by index (layout, index) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_8045b1f0" }
+builds.b2881798 = { fn = "f_80468050" }
+[[location]]
+name = "menu.buttonText" # A text box given a message (pane, {text, length, -1}, 0) (game_core::pause_buttons' buttons)
+builds.e0f3ccfa = { fn = "f_80459520" }
+builds.b2881798 = { fn = "f_80466380" }
+[[location]]
 name = "map.floorTab" # A floor tab of the pause map chosen or not (tab, chosen, animated)
 builds.e0f3ccfa = { fn = "f_80b49190" }
 builds.b2881798 = { fn = "f_80b74500" }

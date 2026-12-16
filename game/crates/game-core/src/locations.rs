@@ -166,6 +166,30 @@ locations! {
     light_boxVtable = "light.boxVtable",
     /// The map preload manager's class.
     map_bancMgrVtable = "map.bancMgrVtable",
+    /// A layout's part by its name (page, name).
+    menu_buttonPart = "menu.buttonPart",
+    /// The game's allocation (size, heap, alignment).
+    menu_buttonAlloc = "menu.buttonAlloc",
+    /// A button object's constructor (button, part).
+    menu_buttonNew = "menu.buttonNew",
+    /// A button object's set-up (button, heap).
+    menu_buttonInit = "menu.buttonInit",
+    /// Starts a layout animation (animation, s0 the speed, w1 a flag the game gives 1 for the cursor loop and 0 for the others).
+    menu_buttonAnimPlay = "menu.buttonAnimPlay",
+    /// Stops a layout animation (animation).
+    menu_buttonAnimStop = "menu.buttonAnimStop",
+    /// A button object's Decide animation, the click (button object).
+    menu_buttonDecide = "menu.buttonDecide",
+    /// A button control's Select animation: the glow of a button the cursor is on (control).
+    menu_buttonSelect = "menu.buttonSelect",
+    /// A button control's UnSelect animation: the look of a button the cursor is not on (control).
+    menu_buttonUnselect = "menu.buttonUnselect",
+    /// The pause screen's UI sound, picked by the control's name and the suffix (owner, control, suffix).
+    menu_buttonSound = "menu.buttonSound",
+    /// A layout's pane by index (layout, index).
+    menu_buttonPane = "menu.buttonPane",
+    /// A text box given a message (pane, {text, length, -1}, 0).
+    menu_buttonText = "menu.buttonText",
     /// A physics body's velocity set.
     actors_bodySetVelocity = "actors.bodySetVelocity",
     /// A physics body's transform set.

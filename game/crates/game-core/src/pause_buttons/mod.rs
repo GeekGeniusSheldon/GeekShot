@@ -25,6 +25,7 @@ use game_sites::SiteCx;
 use guest::{GameFn, GuestCtx};
 
 use crate::call::{self, Caller, GameCallError};
+use crate::locations::Location;
 use crate::mem;
 
 pub use layout::SLOTS;
@@ -32,36 +33,73 @@ pub use layout::SLOTS;
 /// The longest label a button shows, in bytes of UTF-8.
 pub const LABEL_MAX: usize = 48;
 
-// ---- the game's functions (build e0f3ccfa) ----
+// ---- the game's functions, as the loaded build names them ----
 
-/// A layout's part by its name (page, name).
-const PART: GameFn = GameFn(0x8045_c3e0);
-/// The game's allocation (size, heap, alignment).
-const ALLOC: GameFn = GameFn(0x8005_ebe0);
-/// A button object's constructor (button, part).
-const BUTTON_NEW: GameFn = GameFn(0x80f9_9390);
-/// ... and its set-up (button, heap).
-const BUTTON_INIT: GameFn = GameFn(0x8045_c6c0);
-/// A part's layout (part + 0x40).
-const PART_LAYOUT: GameFn = GameFn(0x8045_c040);
-/// Starts a layout animation (animation, s0 the speed, w1 a flag the game gives 1 for `CursorLoop` and 0 for the
-/// others).
-const ANIM_PLAY: GameFn = GameFn(0x802e_e030);
-/// Stops a layout animation (animation).
-const ANIM_STOP: GameFn = GameFn(0x802f_0fe0);
-/// Plays a button object's `Decide` animation, the click (button object).
-const BUTTON_DECIDE: GameFn = GameFn(0x833d_dbf0);
-/// Plays a button control's `Select` animation (control): the static glow of a button the cursor is on.
-const CONTROL_SELECT: GameFn = GameFn(0x80ad_4fa0);
-/// Plays a button control's `UnSelect` animation (control): the look of a button the cursor is not on.
-const CONTROL_UNSELECT: GameFn = GameFn(0x80ad_51a0);
-/// Plays the pause screen's UI sound (owner, control, suffix), picked by the control's name and the suffix.
-const UI_SOUND: GameFn = GameFn(0x8046_2940);
-/// A layout's pane by index.
-const LAYOUT_PANE: GameFn = GameFn(0x8045_b1f0);
-/// A text box given a message (pane, {text, length, -1}, 0).
-const SET_TEXT: GameFn = GameFn(0x8045_9520);
+/// A layout's part by its name (page, name) (0: this build names none, and [`available`] says the buttons are not there).
+fn part() -> GameFn {
+    GameFn(Location::menu_buttonPart.addr())
+}
 
+/// The game's allocation (size, heap, alignment) (0: this build names none, and [`available`] says the buttons are not there).
+fn alloc() -> GameFn {
+    GameFn(Location::menu_buttonAlloc.addr())
+}
+
+/// A button object's constructor (button, part) (0: this build names none, and [`available`] says the buttons are not there).
+fn button_new() -> GameFn {
+    GameFn(Location::menu_buttonNew.addr())
+}
+
+/// A button object's set-up (button, heap) (0: this build names none, and [`available`] says the buttons are not there).
+fn button_init() -> GameFn {
+    GameFn(Location::menu_buttonInit.addr())
+}
+
+/// Starts a layout animation (animation, s0 the speed, w1 a flag the game gives 1 for the cursor loop and 0 for the others) (0: this build names none, and [`available`] says the buttons are not there).
+fn anim_play() -> GameFn {
+    GameFn(Location::menu_buttonAnimPlay.addr())
+}
+
+/// Stops a layout animation (animation) (0: this build names none, and [`available`] says the buttons are not there).
+fn anim_stop() -> GameFn {
+    GameFn(Location::menu_buttonAnimStop.addr())
+}
+
+/// A button object's Decide animation, the click (button object) (0: this build names none, and [`available`] says the buttons are not there).
+fn button_decide() -> GameFn {
+    GameFn(Location::menu_buttonDecide.addr())
+}
+
+/// A button control's Select animation: the glow of a button the cursor is on (control) (0: this build names none, and [`available`] says the buttons are not there).
+fn control_select() -> GameFn {
+    GameFn(Location::menu_buttonSelect.addr())
+}
+
+/// A button control's UnSelect animation: the look of a button the cursor is not on (control) (0: this build names none, and [`available`] says the buttons are not there).
+fn control_unselect() -> GameFn {
+    GameFn(Location::menu_buttonUnselect.addr())
+}
+
+/// The pause screen's UI sound, picked by the control's name and the suffix (owner, control, suffix) (0: this build names none, and [`available`] says the buttons are not there).
+fn ui_sound() -> GameFn {
+    GameFn(Location::menu_buttonSound.addr())
+}
+
+/// A layout's pane by index (layout, index) (0: this build names none, and [`available`] says the buttons are not there).
+fn layout_pane() -> GameFn {
+    GameFn(Location::menu_buttonPane.addr())
+}
+
+/// A text box given a message (pane, {text, length, -1}, 0) (0: this build names none, and [`available`] says the buttons are not there).
+fn set_text() -> GameFn {
+    GameFn(Location::menu_buttonText.addr())
+}
+
+/// A part's layout, the row the pause map's pictures name (`map.paneRoot`): the same function, reached from a part at
+/// +0x40.
+fn part_layout() -> GameFn {
+    GameFn(Location::map_paneRoot.addr())
+}
 const BUTTON_SIZE: u64 = 0x68;
 /// The System page's layout part, in its object.
 const PAGE_PART: u64 = 0x20;
@@ -77,7 +115,7 @@ const VISIBLE: u32 = 1;
 const COPY_ROOM: usize = 0x10000;
 /// A button control's part.
 const CONTROL_PART: u64 = 0x20;
-/// A button object's `CursorLoop` animation, bound by its set-up (`BUTTON_INIT`): the pulse of the glow around the
+/// A button object's `CursorLoop` animation, bound by its set-up: the pulse of the glow around the
 /// button the cursor is on. The game starts and stops it for its own five buttons as the cursor comes and goes, and
 /// nothing does for a mod's, so [`pulse`] does.
 const CURSOR_LOOP: u64 = 72;
@@ -96,10 +134,29 @@ const SOUND_BUTTON: u64 = 72;
 const SITES: [&str; 5] =
     ["pauseButtons.layout", "pauseButtons.screen", "pauseButtons.page", "pauseButtons.state", "pauseButtons.gone"];
 
-/// Whether this game build places every one of the buttons' sites.
+/// ... and the game functions they call: every one named by the loaded build's table, or none of the buttons. The sites
+/// are placed by a function's signature, which says the game has that code; only the table says which function Longshot
+/// may call, and a button half-built by calls into functions nobody matched would leave the menu unusable.
+const FUNCTIONS: [Location; 13] = [
+    Location::map_paneRoot,
+    Location::menu_buttonPart,
+    Location::menu_buttonAlloc,
+    Location::menu_buttonNew,
+    Location::menu_buttonInit,
+    Location::menu_buttonAnimPlay,
+    Location::menu_buttonAnimStop,
+    Location::menu_buttonDecide,
+    Location::menu_buttonSelect,
+    Location::menu_buttonUnselect,
+    Location::menu_buttonSound,
+    Location::menu_buttonPane,
+    Location::menu_buttonText,
+];
+
+/// Whether this game build places every one of the buttons' sites and names every one of their functions.
 #[must_use]
 pub fn available() -> bool {
-    SITES.iter().all(|s| game_sites::placed(s))
+    SITES.iter().all(|s| game_sites::placed(s)) && FUNCTIONS.iter().all(|l| l.addr() != 0)
 }
 
 /// The states of a button control the cursor is on.
@@ -324,9 +381,9 @@ fn run(c: &mut GuestCtx<'_>, effect: Effect) -> Result<bool, GameCallError> {
             if owner == 0 || own == 0 {
                 return Ok(false);
             }
-            call1(c, BUTTON_DECIDE, "a button's Decide animation", &[object])?;
+            call1(c, button_decide(), "a button's Decide animation", &[object])?;
             let control = if control == 0 { own } else { control };
-            if let Err(e) = call1(c, UI_SOUND, "the pause screen's UI sound", &[owner, control, sound]) {
+            if let Err(e) = call1(c, ui_sound(), "the pause screen's UI sound", &[owner, control, sound]) {
                 host_sys::log::warn(&format!("pause menu: a press's sound was not played: {e}"));
             }
             Ok(true)
@@ -337,9 +394,9 @@ fn run(c: &mut GuestCtx<'_>, effect: Effect) -> Result<bool, GameCallError> {
             let control = mem::read_ptr(object, BUTTON_CONTROL).unwrap_or(0);
             if control != 0 {
                 let (f, what) = if selected {
-                    (CONTROL_SELECT, "a control's selected animation")
+                    (control_select(), "a control's selected animation")
                 } else {
-                    (CONTROL_UNSELECT, "a control's unselected animation")
+                    (control_unselect(), "a control's unselected animation")
                 };
                 call1(c, f, what, &[control])?;
             }
@@ -523,16 +580,16 @@ fn label_record(at: u64, label: &str) -> Option<u64> {
 
 /// The label given to each text box of the part (the text and its shadow).
 fn set_label(c: &mut impl Caller, part: u64, at: u64, label: &str) -> Result<(), GameCallError> {
-    let tree = call1(c, PART_LAYOUT, "a part's layout", &[part + PART_BODY])?;
+    let tree = call1(c, part_layout(), "a part's layout", &[part + PART_BODY])?;
     if tree == 0 {
         return Ok(());
     }
     let Some(record) = label_record(at, label) else { return Ok(()) };
     let panes = mem::read::<u16>(tree, LAYOUT_COUNT).unwrap_or(0).min(64);
     for i in 0..panes {
-        let pane = call1(c, LAYOUT_PANE, "a layout's pane", &[tree, u64::from(i)])?;
+        let pane = call1(c, layout_pane(), "a layout's pane", &[tree, u64::from(i)])?;
         if pane != 0 && mem::read::<u32>(pane, PANE_FLAGS).is_some_and(|f| (f >> 22) & 0xf == TEXT_BOX) {
-            call1(c, SET_TEXT, "a text box's text", &[pane, record, 0])?;
+            call1(c, set_text(), "a text box's text", &[pane, record, 0])?;
         }
     }
     Ok(())
@@ -545,7 +602,7 @@ pub(crate) fn set_tab_label(c: &mut impl Caller, pane: u64, slot: usize, label: 
     }
     let Some(base) = memory() else { return Ok(false) };
     let Some(record) = label_record(base + (SLOTS + slot) as u64 * SLOT_BYTES, label) else { return Ok(false) };
-    call1(c, SET_TEXT, "a tab's text", &[pane, record, 0])?;
+    call1(c, set_text(), "a tab's text", &[pane, record, 0])?;
     Ok(true)
 }
 
@@ -560,18 +617,18 @@ fn make(c: &mut impl Caller, system: u64, heap: u64) -> Result<(), GameCallError
     let buttons = state().buttons.clone();
     for (slot, button) in buttons.iter().enumerate() {
         let at = ours + SLOT_BYTES * slot as u64;
-        let part = call1(c, PART, "a layout's part", &[page, at + NAME_AT])?;
+        let part = call1(c, part(), "a layout's part", &[page, at + NAME_AT])?;
         if part == 0 {
             // (the layout was not edited)
             return Ok(());
         }
         let Some(button) = button else { continue };
-        let tree = call1(c, PART_LAYOUT, "a part's layout", &[page + PART_BODY])?;
-        let pane = call1(c, LAYOUT_PANE, "a layout's pane", &[tree, (layout::FIRST_PANE + slot) as u64])?;
+        let tree = call1(c, part_layout(), "a part's layout", &[page + PART_BODY])?;
+        let pane = call1(c, layout_pane(), "a layout's pane", &[tree, (layout::FIRST_PANE + slot) as u64])?;
         if pane == 0 {
             return Ok(());
         }
-        let object = call1(c, ALLOC, "the game's allocation", &[BUTTON_SIZE, heap, 8])?;
+        let object = call1(c, alloc(), "the game's allocation", &[BUTTON_SIZE, heap, 8])?;
         if object == 0 {
             return Ok(());
         }
@@ -582,8 +639,8 @@ fn make(c: &mut impl Caller, system: u64, heap: u64) -> Result<(), GameCallError
             s.page.keys[slot] = button.key;
             s.page.objects[slot] = object;
         }
-        let made = call1(c, BUTTON_NEW, "a button's constructor", &[object, part])
-            .and_then(|_| call1(c, BUTTON_INIT, "a button's set-up", &[object, heap]));
+        let made = call1(c, button_new(), "a button's constructor", &[object, part])
+            .and_then(|_| call1(c, button_init(), "a button's set-up", &[object, heap]));
         if let Err(e) = made {
             let mut s = state();
             s.page.parts[slot] = 0;
@@ -686,11 +743,11 @@ fn pulse(c: &mut GuestCtx<'_>, object: u64, on: bool) -> Result<(), GameCallErro
         // (the speed in s0, as the game passes it, and the site's own v0 put back after)
         let kept = c.vreg(0);
         c.set_vreg_f32(0, 1.0);
-        let started = call1(c, ANIM_PLAY, "an animation's start", &[animation, 1]);
+        let started = call1(c, anim_play(), "an animation's start", &[animation, 1]);
         c.set_vreg(0, kept);
         started?;
     } else {
-        call1(c, ANIM_STOP, "an animation's stop", &[animation])?;
+        call1(c, anim_stop(), "an animation's stop", &[animation])?;
     }
     Ok(())
 }
@@ -732,6 +789,16 @@ mod tests {
 
     use super::*;
 
+    /// This test build's pause-button functions, named in the table the way a game build names its own.
+    const FN_BASE: u64 = 0x8f00_0000;
+
+    /// The functions of the build under test, each at its own address.
+    fn fake_functions() {
+        for (k, l) in FUNCTIONS.iter().enumerate() {
+            crate::locations::fake::set(*l, FN_BASE + 0x40 * k as u64);
+        }
+    }
+
     /// Two buttons, keys 5 and 6, on a page's parts 0x10 and 0x20.
     fn two_on_a_page() -> std::sync::MutexGuard<'static, ()> {
         let one = crate::menus::PAUSE_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -750,6 +817,7 @@ mod tests {
 
     #[test]
     fn a_parked_system_cursor_does_not_take_a_from_the_pause_body() {
+        fake_functions();
         let _one = two_on_a_page();
         note(0x10, true);
         let s = state();
@@ -759,6 +827,7 @@ mod tests {
 
     #[test]
     fn two_slots_and_their_labels() {
+        fake_functions();
         let _one = two_on_a_page();
         assert!(!add(7, "Seven"), "both slots taken");
         assert_eq!(state().buttons[1].as_ref().unwrap().label.len(), LABEL_MAX, "cut at a whole letter");
@@ -771,6 +840,7 @@ mod tests {
 
     #[test]
     fn a_press_is_its_own_buttons_though_the_cursor_moved_on() {
+        fake_functions();
         let _one = two_on_a_page();
         assert!(frame(false).is_empty());
         assert!(!host_sys::fake::press_menu_button(), "on no button");
@@ -787,6 +857,7 @@ mod tests {
 
     #[test]
     fn a_frame_never_undoes_what_the_cursor_just_did() {
+        fake_functions();
         let _one = two_on_a_page();
         // (the cursor comes between two frames: the next one tells the host the same)
         assert!(frame(false).is_empty());
@@ -804,6 +875,7 @@ mod tests {
 
     #[test]
     fn a_hidden_button_s_pane_follows_at_once() {
+        fake_functions();
         let _one = two_on_a_page();
         host_sys::fake::map(0x80_0000, 0x100);
         host_sys::fake::write_u32(0x80_0000 + PANE_FLAGS, 0x4b);
@@ -819,6 +891,7 @@ mod tests {
 
     #[test]
     fn a_removed_button_is_not_pressed() {
+        fake_functions();
         let _one = two_on_a_page();
         note(0x10, true);
         remove(5);
@@ -830,7 +903,7 @@ mod tests {
     /// stop's flag 0 (it takes none).
     fn animation_calls() -> Rc<RefCell<Vec<(u64, u64, u64)>>> {
         let calls = Rc::new(RefCell::new(Vec::new()));
-        for f in [ANIM_PLAY, ANIM_STOP] {
+        for f in [anim_play(), anim_stop()] {
             let calls = Rc::clone(&calls);
             host_sys::fake::add_function(f.0, move |a| {
                 calls.borrow_mut().push((f.0, a[0], a.get(1).copied().unwrap_or(0)));
@@ -859,6 +932,7 @@ mod tests {
 
     #[test]
     fn the_cursor_on_a_mod_s_button_starts_its_pulse_and_leaving_stops_it() {
+        fake_functions();
         let _one = two_on_a_page();
         let calls = animation_calls();
         host_sys::fake::map(0x80_4000, 0x100);
@@ -866,17 +940,18 @@ mod tests {
         state().page.objects = [0x80_4000, 0];
         let ours = control_of(0x80_1000, 0x10);
         takes(ours, 1);
-        assert_eq!(*calls.borrow(), [(ANIM_PLAY.0, 0x80_6000, 1)], "started, looping, as the game starts its own");
+        assert_eq!(*calls.borrow(), [(anim_play().0, 0x80_6000, 1)], "started, looping, as the game starts its own");
         takes(ours, 3);
         assert_eq!(calls.borrow().len(), 1, "a second state with the cursor still on it restarts nothing");
         takes(ours, 2);
-        assert_eq!(calls.borrow()[1..], [(ANIM_STOP.0, 0x80_6000, 0)], "stopped as the cursor leaves");
+        assert_eq!(calls.borrow()[1..], [(anim_stop().0, 0x80_6000, 0)], "stopped as the cursor leaves");
         takes(ours, 0);
         assert_eq!(calls.borrow().len(), 2);
     }
 
     #[test]
     fn a_game_s_own_button_or_a_slot_without_its_object_is_left_alone() {
+        fake_functions();
         let _one = two_on_a_page();
         let calls = animation_calls();
         takes(control_of(0x80_1000, 0x10), 1);
@@ -918,6 +993,7 @@ mod tests {
 
     #[test]
     fn a_press_plays_decide_and_its_sound_and_settles_when_decide_ends() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         assert!(host_sys::fake::press_menu_button());
@@ -939,6 +1015,7 @@ mod tests {
 
     #[test]
     fn revoking_a_system_button_cancels_decide_and_input_while_suspended() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         assert!(host_sys::fake::press_menu_button());
@@ -958,6 +1035,7 @@ mod tests {
 
     #[test]
     fn a_press_over_a_slot_without_its_object_or_a_hidden_one_has_no_effects() {
+        fake_functions();
         let _one = two_on_a_page();
         state().memory = 0x90_0000;
         note(0x10, true);
@@ -974,6 +1052,7 @@ mod tests {
 
     #[test]
     fn a_press_whose_decide_cannot_be_read_is_given_at_once() {
+        fake_functions();
         let _one = two_on_a_page();
         {
             let mut s = state();
@@ -989,6 +1068,7 @@ mod tests {
 
     #[test]
     fn the_cursor_leaving_during_decide_still_waits_for_its_end() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         assert!(host_sys::fake::press_menu_button());
@@ -1007,6 +1087,7 @@ mod tests {
 
     #[test]
     fn a_press_makes_the_sound_of_the_options_button_the_game_s_own_third() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         // (the System page, its third button's object, and that object's control)
@@ -1023,6 +1104,7 @@ mod tests {
 
     #[test]
     fn a_press_before_the_pause_screen_s_update_runs_is_given_by_the_frame() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         assert!(host_sys::fake::press_menu_button());
@@ -1032,6 +1114,7 @@ mod tests {
 
     #[test]
     fn once_the_update_runs_a_frame_before_it_leaves_the_press_to_it() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         state().page.updated = true;
@@ -1046,6 +1129,7 @@ mod tests {
 
     #[test]
     fn a_second_press_while_decide_plays_changes_nothing() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         state().page.updated = true;
@@ -1063,6 +1147,7 @@ mod tests {
 
     #[test]
     fn a_press_as_decide_ends_is_a_click_of_its_own() {
+        fake_functions();
         let _one = two_on_a_page();
         a_button_to_press();
         state().page.updated = true;
@@ -1092,7 +1177,7 @@ mod tests {
     /// The game functions a click calls, stood in for.
     fn click_calls() -> Calls {
         let calls = Rc::new(RefCell::new(Vec::new()));
-        for f in [BUTTON_DECIDE, UI_SOUND, CONTROL_SELECT, CONTROL_UNSELECT] {
+        for f in [button_decide(), ui_sound(), control_select(), control_unselect()] {
             let calls = Rc::clone(&calls);
             host_sys::fake::add_function(f.0, move |a| {
                 calls.borrow_mut().push((f.0, a.to_vec()));
@@ -1111,6 +1196,7 @@ mod tests {
 
     #[test]
     fn the_menu_update_site_clicks_with_the_game_s_functions() {
+        fake_functions();
         let _one = two_on_a_page();
         let calls = click_calls();
         a_button_to_press();
@@ -1129,18 +1215,19 @@ mod tests {
         menu_update(7);
         assert_eq!(
             *calls.borrow(),
-            [(BUTTON_DECIDE.0, vec![0x80_4000]), (UI_SOUND.0, vec![0xb0_0000, 0xa2_0000, 0x90_0000 + SOUND_AT])],
+            [(button_decide().0, vec![0x80_4000]), (ui_sound().0, vec![0xb0_0000, 0xa2_0000, 0x90_0000 + SOUND_AT])],
             "Decide on the button, the sound under Options' control"
         );
         assert!(frame(false).is_empty(), "held");
         decide_ends();
         menu_update(7);
-        assert_eq!(calls.borrow()[2..], [(CONTROL_SELECT.0, vec![0xb1_0000])], "its selected look again");
+        assert_eq!(calls.borrow()[2..], [(control_select().0, vec![0xb1_0000])], "its selected look again");
         assert_eq!(frame(false), [5]);
     }
 
     #[test]
     fn a_click_whose_decide_does_not_start_gives_its_press_at_once() {
+        fake_functions();
         let _one = two_on_a_page();
         let calls = click_calls();
         a_button_to_press();

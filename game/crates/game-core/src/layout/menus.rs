@@ -276,6 +276,10 @@ pub const ITEM_LISTS: [u64; 2] = [4, 3];
 
 // ---- the game's functions ----
 
+/// The one game build the pause overlay's directional cue was read on. Its sound event has no counterpart found for
+/// another build, so its caller asks which build it is on instead of calling blind; the other functions of this section
+/// are 1.1.1's too, and are waiting for the same reading (the tracker's 113-24).
+pub const TAB_SOUND_BUILD: &str = "e0f3ccfa";
 /// The focus setter (screen, button, flag), as the game's screens call it (f_80795090).
 pub const FOCUS_SET: GameFn = GameFn(0x8088_ffc0);
 /// The item database's list (db, which).
