@@ -299,6 +299,40 @@ void List::PrimReserve(int idx, int vtx) {
     VtxBuffer.v.reserve(VtxBuffer.v.size() + (size_t)vtx);
     IdxBuffer.v.reserve(IdxBuffer.v.size() + (size_t)idx);
 }
+void List::append(const List& from) {
+    const uint32_t base = _VtxCurrentIdx;
+    const int vbase = VtxBuffer.Size, ibase = IdxBuffer.Size, gbase = Gradients.Size;
+    VtxBuffer.v.insert(VtxBuffer.v.end(), from.VtxBuffer.v.begin(), from.VtxBuffer.v.begin() + from.VtxBuffer.Size);
+    VtxBuffer.Size += from.VtxBuffer.Size, _VtxCurrentIdx += (uint32_t)from.VtxBuffer.Size;
+    IdxBuffer.v.reserve(IdxBuffer.v.size() + (size_t)from.IdxBuffer.Size);
+    for (int i = 0; i < from.IdxBuffer.Size; i++) IdxBuffer.v.push_back(from.IdxBuffer[i] + base);
+    IdxBuffer.Size += from.IdxBuffer.Size;
+    Gradients.v.insert(Gradients.v.end(), from.Gradients.v.begin(), from.Gradients.v.begin() + from.Gradients.Size);
+    Gradients.Size += from.Gradients.Size;
+    for (int i = 0; i < from.CmdBuffer.Size; i++) {
+        Cmd c = from.CmdBuffer[i];
+        if (!c.ElemCount) continue;   // (a header no primitive used: the next one's would have taken its place)
+        c.IdxOffset += (uint32_t)ibase, c.VtxOffset += vbase;
+        if (c.gradient >= 0) c.gradient += gbase;
+        Cmd& last = CmdBuffer.v.back();
+        if (last.ElemCount == 0) {   // (header()'s way: the empty one taken, and joined to the one before when the same)
+            last = c;
+            if (CmdBuffer.Size >= 2) {
+                Cmd& prev = CmdBuffer.v[(size_t)CmdBuffer.Size - 2];
+                if (same(prev.ClipRect, c.ClipRect) && prev.tex == c.tex && prev.gradient == c.gradient &&
+                    prev.IdxOffset + prev.ElemCount == c.IdxOffset)
+                    prev.ElemCount += c.ElemCount, CmdBuffer.v.pop_back(), CmdBuffer.Size--;
+            }
+            continue;
+        }
+        if (same(last.ClipRect, c.ClipRect) && last.tex == c.tex && last.gradient == c.gradient &&
+            last.IdxOffset + last.ElemCount == c.IdxOffset) {
+            last.ElemCount += c.ElemCount;
+            continue;
+        }
+        CmdBuffer.push_back(c);
+    }
+}
 
 void List::AddShadow(const Vec2* pts, int n, Vec2 centre, Vec2 half_size, const float radii[4], float sigma,
                      const float colour[4]) {

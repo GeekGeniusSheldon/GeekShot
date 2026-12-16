@@ -41,8 +41,10 @@ TEST_CASE("the draw's wiring") {
     src_lacks(ui, {"vkCmd", "VkPipeline"});
     std::string end = draw.substr(0, draw.rfind('}'));
     end.erase(end.find_last_not_of(" \n") + 1);
-    CHECK(end.size() >= 50);
-    CHECK(end.substr(end.size() - 50) == "if (ui_modal() && ui_hosted()) draw_hosted(dl, f);");   // (the game's page last)
+    // (the game's page drawn last, then the runs it did not draw let go)
+    const std::string tail = "if (ui_modal() && ui_hosted()) draw_hosted(dl, f);\n    runs.end();";
+    CHECK(end.size() >= tail.size());
+    CHECK(end.substr(end.size() - tail.size()) == tail);
     const std::string menu = renderer_text();
     const std::string record = src_block(menu, "void record_overlays(");
     CHECK(src_has(record, "!start && !ui_has && !test) {"));

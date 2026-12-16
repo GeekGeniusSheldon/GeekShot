@@ -10,7 +10,8 @@
 // (vk_paint.h: pipelines of the renderer's own, shaders/paint.vert, paint.frag and paint_gradient.frag):
 //   1. the pages the frame drops, and its images, are given back (ui::user_texture_release: destroyed once no present in
 //      flight samples them); a fresh page gets a kept texture (Alpha8 for coverage, RGBA32 for colour glyphs), its dirty rect
-//      copied in and uploaded as only that rect; a fresh image a texture of its own. An idle frame uploads nothing;
+//      copied in and uploaded as only that rect; a fresh image a texture of its own. An idle frame uploads nothing, and
+//      its groups but the World roots, the pause groups and the pop-outs are appended as last drawn (Runs);
 //   2. each batch in order, as convex polygons with a pixel's anti-aliased fringe: a shape as its rounded rect (each corner its
 //      own radius) filled inside its border's inner edge, the border a band between the two edges (each side its own width),
 //      a shadow per pixel (a Gaussian in closed form) and dithered, a radial gradient per pixel and dithered, a glyph
@@ -29,6 +30,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -117,6 +119,7 @@ bool stray_logged = false;
 std::unordered_map<uint32_t, paint::Texture*> pages, images;
 uint64_t serial_taken = 0;   // (the last frame whose textures were taken: a `same` frame changes none)
 bool took_any = false;       // (serial_taken is one: told to the host as MkwUiInput.taken, MKW_UI_IN_TAKEN)
+uint64_t textures_gen = 0;   // (take_textures' calls: a list kept from before one may hold a texture let go)
 
 void let_go(std::unordered_map<uint32_t, paint::Texture*>& in, uint32_t id) {
     const auto it = in.find(id);
@@ -128,6 +131,7 @@ void let_go(std::unordered_map<uint32_t, paint::Texture*>& in, uint32_t id) {
 /// What the frame changed of the textures taken: drops, fresh pages and images, each page's dirty rect. Inside the painter's
 /// frame (the textures are the painter's, uploaded by vk_paint.cpp's record)
 void take_textures(const MkwUiFrame& f) {
+    textures_gen++;
     for (uint32_t i = 0; i < f.ndropped_pages; i++) let_go(pages, f.dropped_pages[i]);
     for (uint32_t i = 0; i < f.ndropped_images; i++) let_go(images, f.dropped_images[i]);
     for (uint32_t i = 0; i < f.npages; i++) {
@@ -165,14 +169,21 @@ paint::Texture* texture_of(uint32_t code) {
 
 /// A linear premultiplied colour as the painter's (sRGB-encoded, straight alpha), times k
 Col col_of(const float c[4], float k = 1.0f) {
+    // (the last one asked again, bit for bit, is the last answer: a text's glyphs, a mesh's points share theirs)
+    static float last[5];
+    static Col last_col = 0;
+    static bool known = false;
+    const float in[5] = {c[0], c[1], c[2], c[3], k};
+    if (known && std::memcmp(in, last, sizeof in) == 0) return last_col;
     const float a = std::clamp(c[3] * k, 0.0f, 1.0f);
-    if (a <= 0.0f) return 0;
     auto enc = [&](float v) {
         const float s = std::clamp(v / c[3], 0.0f, 1.0f);
         const float e = s <= 0.0031308f ? s * 12.92f : 1.055f * std::pow(s, 1.0f / 2.4f) - 0.055f;
         return (int)(e * 255.0f + 0.5f);
     };
-    return paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
+    const Col col = a <= 0.0f ? 0 : paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
+    std::memcpy(last, in, sizeof in), last_col = col, known = true;
+    return col;
 }
 
 /// A linear premultiplied colour sRGB-encoded with straight alpha, in full precision (a gradient's ends)
@@ -225,14 +236,33 @@ void round_rect(const float r[4], const float radii[4], int segments, Poly& out)
     const float half = std::max(std::min(r[2] - r[0], r[3] - r[1]) * 0.5f, 0.0f);
     const float cx[4] = {r[0], r[2], r[2], r[0]}, cy[4] = {r[1], r[1], r[3], r[3]};
     const float sx[4] = {1, -1, -1, 1}, sy[4] = {1, 1, -1, -1};   // (towards the inside, from each corner)
-    const float start[4] = {3.1415927f, 4.712389f, 0.0f, 1.5707964f};
+    static constexpr float start[4] = {3.1415927f, 4.712389f, 0.0f, 1.5707964f};
+    // (each corner's point i of n segments, its angle's cos and sin: the floats the loop below made each call, made once)
+    constexpr int kMost = 32;
+    static float arc[4][kMost + 1][kMost + 1][2];
+    static const bool arcs_made = [] {
+        for (int k = 0; k < 4; k++)
+            for (int n = 0; n <= kMost; n++)
+                for (int i = 0; i <= n; i++) {
+                    const float a = start[k] + 1.5707964f * (n ? (float)i / (float)n : 0.0f);
+                    arc[k][n][i][0] = std::cos(a), arc[k][n][i][1] = std::sin(a);
+                }
+        return true;
+    }();
+    (void)arcs_made;
     for (int k = 0; k < 4; k++) {
         const float rad = std::clamp(radii[k], 0.0f, half);
         const int n = segments > 0 ? segments : arc_segments(rad);
         const float ox = cx[k] + sx[k] * rad, oy = cy[k] + sy[k] * rad;
         for (int i = 0; i <= n; i++) {
-            const float a = start[k] + 1.5707964f * (n ? (float)i / (float)n : 0.0f);
-            out.push_back(Pt{ox + std::cos(a) * rad, oy + std::sin(a) * rad, 0, 0, {}});
+            float c, s;
+            if (n <= kMost) {
+                c = arc[k][n][i][0], s = arc[k][n][i][1];
+            } else {
+                const float a = start[k] + 1.5707964f * ((float)i / (float)n);
+                c = std::cos(a), s = std::sin(a);
+            }
+            out.push_back(Pt{ox + c * rad, oy + s * rad, 0, 0, {}});
             if (!n) break;
         }
     }
@@ -983,7 +1013,7 @@ bool ui_shown() {
     return f && (f->nbatches > 0 || f->ndropped_pages > 0 || f->ndropped_images > 0 || !f->same);
 }
 
-// doc: docs/dev/reference/ui-draw-list.md#a-renderers-checklist (only what changed is uploaded; the lists again when same)
+// doc: docs/dev/reference/ui-draw-list.md#a-renderers-checklist (only what changed is uploaded; unchanged runs appended: Runs)
 void ui_shot_size(uint32_t w, uint32_t h) {
     if (w && h) shot_size[0] = w, shot_size[1] = h;
 }
@@ -1014,6 +1044,72 @@ void draw_batches(paint::List* dl, const MkwUiFrame* f, uint32_t first, uint32_t
         if (clip != UINT32_MAX) dl->PopClipRect();
     }
 }
+
+// ---- an unchanged frame's groups appended as they were drawn ----
+// A run is root groups draw_ui draws into the overlays' list one after the other with nothing of its own between them
+// (no World root, which is moved and faded each present): the ordinary groups between two World roots, or the game's
+// page (draw_hosted). Each is drawn into a list of its own and appended (List::append: as if drawn there). What a
+// group's batches draw is the frame's lists, the textures taken (texture_of) and the full-screen clip alone, so a run's
+// list is drawn again only when one of those changed or its groups did: another serial (new lists), take_textures since
+// (a texture made or let go, even for the same serial), another full-screen clip (the target's size), other groups (the
+// menu opened or closed, a debug page asked). Colours are made the target's at record (vk_paint.cpp draw), so the
+// HDR, sRGB and Colour vision paths never reach a run's list. A shot (ui_draw_capture) keeps none and uses none.
+struct Run {
+    paint::List list;
+    std::vector<uint32_t> roots;   // (the groups drawn, in order; kAllBatches: a frame without groups)
+    uint64_t serial = 0, textures = 0;
+    paint::Vec4 full{};
+    bool made = false;
+};
+constexpr uint32_t kAllBatches = UINT32_MAX;
+struct Runs {
+    std::vector<std::unique_ptr<Run>> kept;   // (the last present's, in its order: each found again by its groups)
+    std::vector<uint32_t> roots;              // (the open run's)
+    paint::List* dl = nullptr;
+    const MkwUiFrame* f = nullptr;
+    size_t next = 0;
+    bool keep = false;
+
+    void begin(paint::List* into, const MkwUiFrame* of, bool keeping) {
+        dl = into, f = of, keep = keeping, next = 0;
+        roots.clear();
+    }
+    /// Group i into the open run; false when none is kept (a shot): the caller draws it as it comes
+    bool add(uint32_t i) {
+        if (keep) roots.push_back(i);
+        return keep;
+    }
+    /// The open run drawn (or its list as last drawn) onto dl
+    void close() {
+        if (roots.empty()) return;
+        // (the kept run of the same groups, wherever a run before it that came or went left it: the game's page keeps
+        //  its own list whatever is drawn before it)
+        size_t at = next;
+        while (at < kept.size() && kept[at]->roots != roots) at++;
+        if (at == kept.size()) {
+            at = next;
+            kept.insert(kept.begin() + (std::ptrdiff_t)next, std::make_unique<Run>());
+        }
+        std::swap(kept[next], kept[at]);
+        Run& r = *kept[next++];
+        const paint::Vec4 full = dl->full();
+        const bool same_full = r.full.x == full.x && r.full.y == full.y && r.full.z == full.z && r.full.w == full.w;
+        if (!r.made || r.serial != f->serial || r.textures != textures_gen || !same_full || r.roots != roots) {
+            r.list.reset(full.z, full.w);   // (full's left and top are 0: reset's and set_full_clip's)
+            for (const uint32_t i : roots)
+                if (i == kAllBatches) draw_batches(&r.list, f, 0, f->nbatches);
+                else draw_batches(&r.list, f, f->roots[i].first, f->roots[i].count);
+            r.roots = roots, r.serial = f->serial, r.textures = textures_gen, r.full = full, r.made = true;
+        }
+        dl->append(r.list);
+        roots.clear();
+    }
+    /// After the present's runs: the kept runs it did not draw let go (their lists' memory with them)
+    void end() {
+        if (keep) kept.resize(next);
+    }
+};
+Runs runs;
 
 /// What dl got from vertex v0 and command c0 on moved: each point p to to + (p - from) * k, and its alpha times a
 void transform_since(paint::List* dl, int v0, int c0, Vec2 from, Vec2 to, Vec2 k, float a) {
@@ -1170,11 +1266,12 @@ void draw_popout(const MkwUiFrame* f, const MkwUiRoot& g) {
 
 namespace {
 /// The game's page and what goes with it (the root the game hosts, what it draws over it (its prompts, over the page that
-/// scrolls under them), its bar)
+/// scrolls under them), its bar): one run (Runs)
 void draw_hosted(paint::List* dl, const MkwUiFrame* f) {
     for (const uint32_t kind : {(uint32_t)MKW_UI_ROOT_HOSTED, (uint32_t)MKW_UI_ROOT_OVER_HOSTED, (uint32_t)MKW_UI_ROOT_HOSTED_BAR})
         for (uint32_t i = 0; f->roots && i < f->nroots; i++)
-            if (f->roots[i].kind == kind) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
+            if (f->roots[i].kind == kind && !runs.add(i)) draw_batches(dl, f, f->roots[i].first, f->roots[i].count);
+    runs.close();
 }
 
 // In a window the native game draw already contains the last published body. Headless shots have no
@@ -1281,8 +1378,10 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
              (unsigned)(key >> 32), (unsigned)key, stray_hosted, (unsigned long long)f->serial, f->same ? 1 : 0,
              (unsigned long long)serial_taken, debug ? 1 : 0, closed ? 0 : 1);
     }
+    runs.begin(dl, f, !shot);   // (the runs of groups drawn into dl, kept while the frame is unchanged: a shot's are not)
     if (!f->nroots || !f->roots) {
-        draw_batches(dl, f, 0, f->nbatches);
+        if (!runs.add(kAllBatches)) draw_batches(dl, f, 0, f->nbatches);
+        runs.close();
     } else {
         if (closed) draw_pause(dl, f, pic, shot);
         for (uint32_t i = 0; i < f->nroots; i++) {
@@ -1299,12 +1398,14 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
                 || ((g.kind == MKW_UI_ROOT_HOSTED || g.kind == MKW_UI_ROOT_OVER_HOSTED) && (!closed || !debug)))
                 continue;
             if (g.kind != MKW_UI_ROOT_WORLD) {
-                draw_batches(dl, f, g.first, g.count);
+                if (!runs.add(i)) draw_batches(dl, f, g.first, g.count);
                 continue;
             }
+            runs.close();   // (a World root is drawn each present, between the runs)
             if (scene && g.occlude == MKW_UI_OCCLUDE_DEPTH && scene_label(f, g, pic, atlas)) continue;
             draw_world(dl, f, g, pic, dt);
         }
+        runs.close();
     }
     if (scene) {
         for (auto it = scene_labels.begin(); it != scene_labels.end();)
@@ -1323,6 +1424,7 @@ static void draw_ui(paint::List* dl, const Vec4* shot) {
         }
     }
     if (ui_modal() && ui_hosted()) draw_hosted(dl, f);
+    runs.end();
 }
 
 bool ui_hosted() {
