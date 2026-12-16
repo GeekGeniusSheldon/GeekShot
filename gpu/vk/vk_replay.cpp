@@ -3093,7 +3093,7 @@ void replay(VkCommandBuffer& cmd, NvnState& s, const uint8_t* p, const TurfActor
                               [](uint64_t at, uint64_t& v) { host->gpu_read(at, &v, 8); });
             break;
         }
-        if (handoff_cmd) [[unlikely]] {   // (the operation's admission handed off: what follows goes into the new recording)
+        if (kMacPaths && handoff_cmd) [[unlikely]] {   // (the operation's admission handed off: what follows goes into the new recording)
             cmd = handoff_cmd;
             handoff_cmd = VK_NULL_HANDLE;
         }
@@ -3604,6 +3604,7 @@ VkCommandBuffer admission_handoff(size_t ub_end = SIZE_MAX) {
 }
 } // namespace
 
+#if LS_MAC_PATHS   // (elsewhere vk_internal.h's stand-ins: mac_paths.h)
 VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand* d, size_t n) {
     // (only where the replay may hand off: the replay thread's own recording; nothing is admitted in a background thread's upload)
     if (!memory_admission_on() || !n || !rec_cur) return cmd;
@@ -3613,6 +3614,7 @@ VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand* d, size_t 
 VkCommandBuffer replay_handoff_cmd(VkCommandBuffer cmd) {
     return handoff_cmd ? handoff_cmd : cmd;
 }
+#endif
 namespace {
 
 

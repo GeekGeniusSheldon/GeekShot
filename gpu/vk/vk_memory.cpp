@@ -441,8 +441,12 @@ uint64_t max_import_size = UINT64_MAX;
 int failures = 0;
 // (longshot) Alias isolation (memory_admit, vk_internal.h): no two memories over the same guest bytes within one handoff epoch,
 // where two host imports of the same bytes read stale data within a submission (memory_init: macOS). Elsewhere it stays off and
-// every path below is as it was.
+// every path below is as it was. Off Apple (mac_paths.h) a constant: never set there, so the compiler drops what it guards.
+#if LS_MAC_PATHS
 bool alias_isolation = false;
+#else
+constexpr bool alias_isolation = false;
+#endif
 uint64_t alias_epoch = 1;   // (pools_mu) bumped at each handoff: every submission before it is done (memory_admit_after_handoff)
 bool alias_dirty = false;   // (pools_mu) work that may reach the live imports (a binding, or the page table) recorded since then
 bool alias_conflict(uint64_t lo, uint64_t hi, VkDeviceMemory same = VK_NULL_HANDLE);   // (with the retirement queues, below)
@@ -8796,7 +8800,9 @@ void admit_ranges_of(const BufferDemand* d, size_t n, std::vector<AdmitRange>& o
 
 } // namespace
 
+#if LS_MAC_PATHS   // (elsewhere vk_internal.h's constant false)
 bool memory_admission_on() { return alias_isolation; }
+#endif
 
 Admit memory_admit(const BufferDemand* d, size_t n) {
     if (!alias_isolation) return Admit::Ready;
@@ -8839,7 +8845,9 @@ void memory_admission_stats(AdmissionStats* out) {
 // ---- (longshot) SegMem's consumer interface (vk_internal.h SpanRef): a view across a segment's cut, bound piece by piece ----
 SpanUnusedPieceFn span_unused_piece = nullptr;   // (SegBind's {null_storage, 0, 1}, once it lands: vk_internal.h)
 
+#if LS_MAC_PATHS   // (elsewhere vk_internal.h's constant false)
 bool gpu_span_any() { return seg_live_domains.load(std::memory_order_relaxed) != 0; }
+#endif
 
 bool gpu_span_layout(uint64_t gpu, uint64_t size, SpanLayout* out) {
     if (!size || gpu >= (1ull << 40) || size > UINT64_MAX - gpu) return false;   // (a guest address: gpu_span_bind translates)

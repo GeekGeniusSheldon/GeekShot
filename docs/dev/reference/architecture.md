@@ -540,6 +540,10 @@ shows only its default.
 5. Add the field to `gpu/vk/tests/device/device_policy.cpp` (`kBools` or `kNums`), with its value on every made-up PC (`kPcs`) and a
    case for its setting (`kSettings`).
 6. If the rule changes what a GPU gets, say which GPUs and how in the pull request.
+7. If the rule is for Metal's drivers alone (MoltenVK, KosmicKrisp) and no switch or setting turns it on elsewhere, its sites
+   in the hot paths also test `kMacPaths` ([`gpu/vk/mac_paths.h`](../../../gpu/vk/mac_paths.h)): false off Apple, so the
+   compiler leaves that code out of the Windows and Linux builds. A check that runs such a path off Apple builds with
+   `LS_MAC_PATHS=1`.
 
 Some rules are keyed on a fact that may be the wrong one, and settling each needs a run on that hardware:
 

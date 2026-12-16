@@ -5,6 +5,8 @@
 #include <vulkan/vulkan_core.h>
 #include "check.h"
 #include "source_text.h"
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: clear_depth_stencil's MeshBatch gate)
+using mkwvk::kMacPaths;
 #include "std_all.h"
 constexpr VkImageLayout UNDEF = VK_IMAGE_LAYOUT_UNDEFINED, GEN = VK_IMAGE_LAYOUT_GENERAL, ATT = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
                         RO = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, SRC = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,

@@ -169,12 +169,14 @@ int mesh_batch_members() {
 }
 /// Whether this recording thread batches now: on MoltenVK alone (KosmicKrisp and every other driver never), with RX_VK_MESH_BATCH not 0, the replay recording its own command buffers in order (no recorder
 /// thread, no parallel replay), and none of the tools that record work around a pass (dumps, probes, draw statistics, a pass a draw)
+#if LS_MAC_PATHS   // (elsewhere vk_draw_mesh_batch.h's stand-in: mac_paths.h)
 bool mesh_batch_on() {
     if (!dev.policy.mesh_batch) return false;
     if (!mesh_batch_members()) return false;
     static const bool tools = probe_on() || getenv("RX_VK_DRAW_STATS") || env_on("RX_VK_BARRIER_EVERY_DRAW");
     return !tools && !dump_on() && !rec::on();
 }
+#endif
 /// The members a batch may hold
 int mesh_batch_most() {
     const int n = mesh_batch_members();

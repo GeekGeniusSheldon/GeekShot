@@ -5,7 +5,7 @@ Run #36 (Integration 40, reports/2026-11-15-mac-startup-36-windowed.md) left out
 (ProvokingFirst), "no room for its list in the stream of the recording it was drawn in", 0.6-0.9 a frame; I39's runs with MeshBatch on
 122-174 each. The stream was never full (the most a recording held: 292 KB of 2 MB, none grown): those draws were recorded in an open
 mesh batch's segment (MeshBatch), a secondary command buffer the recording's executes, and the list's write asked for the recording's
-own command buffer. Runs tests/stream_room_test.cpp, cut out of gpu/vk/vk_draw.cpp (the recording's streams, MeshBatch's redirect and
+own command buffer. Runs tests/stream_room_test.cpp, cut out of gpu/vk/vk_draw.cpp (the recording's streams, MeshBatch's gate, redirect and
 records_into_recording, ProvokingFirst's tally, list, room and write, DrawIdDirect's record, and from draw(): the list's decision, what
 follows its admission, the direct quads and the binds) on a model of the replay and of the GPU:
 
@@ -74,6 +74,8 @@ def fixture(tree):
         "@SEGARENAREF@": block(internal, "struct SegArenaRef {"),
         "@RECORDING_RES@": block(draw, "struct RecordingRes {"),
         "@STREAM@": "\n".join(block(draw, m) for m in ["bool stream_insert(", "bool stream_next(", "bool stream_reserve(", "uint64_t stream_alloc("]),
+        # (the batch's compile-time gate, mac_paths.h; a tree from before it has no caller of it)
+        "@MESH_BP_OPEN@": block(draw, "bool mesh_bp_open() {") if "bool mesh_bp_open() {" in draw else "",
         "@MESH_BATCH_CMD@": block(draw, "VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) {"),
         "@RECORDS@": block(draw, "bool records_into_recording(VkCommandBuffer cmd) {") if "bool records_into_recording(" in draw else "",
         # (provoking_list's gate where the tree has it, the topic's #703: a device without provokingVertexLast, on macOS)

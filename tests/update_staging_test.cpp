@@ -16,6 +16,8 @@
 #include <map>
 #include <string>
 #include <vector>
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
+constexpr bool kMacPaths = true;
 
 namespace mkwvk {
 enum LogLevel : int { log_error, log_warn, log_info, log_debug, log_trace };

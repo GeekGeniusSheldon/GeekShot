@@ -29,6 +29,7 @@
 
 #include "count_draws.h"
 #include "fan_indirect.h"
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
 
 namespace Shader {
 namespace IR {

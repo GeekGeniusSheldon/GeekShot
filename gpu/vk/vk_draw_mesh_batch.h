@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include "mesh_batch.h"
+#include "mac_paths.h"
 
 namespace mkwvk {
 
@@ -16,7 +17,11 @@ struct MeshBatchTally {   // (draw_mesh_batch_report)
 extern MeshBatchTally mesh_batch_tally;
 
 int mesh_batch_members();
+#if LS_MAC_PATHS
 bool mesh_batch_on();
+#else
+inline bool mesh_batch_on() { return false; }   // (mac_paths.h: MoltenVK's alone, dev.policy.mesh_batch)
+#endif
 int mesh_batch_most();
 
 } // namespace mkwvk

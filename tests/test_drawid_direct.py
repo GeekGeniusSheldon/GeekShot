@@ -6,8 +6,8 @@ one-record vkCmdDraw(Indexed)Indirect from the recording's stream; tessellated d
 drawIndirectFirstInstance stay direct, counted. Every other driver records the direct draw as before.
 
 Runs tests/drawid_direct_test.cpp with drawid_indirect and draw_drawid_report cut out of vk_draw_quirks.cpp (CUT_DRAWID),
-records_into_recording (CUT_RECORDS) and draw()'s three direct-draw sites (CUT_SITE_*) out of vk_draw.cpp, on a model of the
-stream and of MoltenVK's draw index, against the call draw() made before.
+records_into_recording (CUT_RECORDS), the batch's gate mesh_bp_open (CUT_MESH_BP_OPEN) and draw()'s three direct-draw sites
+(CUT_SITE_*) out of vk_draw.cpp, on a model of the stream and of MoltenVK's draw index, against the call draw() made before.
 
 python -I -B tests/test_drawid_direct.py --headers <Vulkan-Headers/include> [--cxx c++]
 """
@@ -29,6 +29,19 @@ def function(source, start, what):
         raise SystemExit("%s is missing" % what)
     body = source[at:]
     return body[:body.index("\n}\n") + 3]
+
+
+def braced(source, start, what):
+    """A definition from start to its matching closing brace, on one line or several"""
+    at = source.find(start)
+    if at < 0:
+        raise SystemExit("%s is missing" % what)
+    end = source.index("{", at) + 1
+    depth = 1
+    while depth:
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
+    return source[at:end]
 
 
 def statement(body, start, call, what):
@@ -56,6 +69,7 @@ def main():
     report = function(quirks, "void draw_drawid_report(const char* when, double frames) {", "draw_drawid_report (vk_draw_quirks.cpp)")
     cut = quirks[start:quirks.index(report) + len(report)]
     records = function(draw_src, "bool records_into_recording(VkCommandBuffer cmd) {", "records_into_recording (vk_draw.cpp)")
+    mesh_open = braced(draw_src, "bool mesh_bp_open() {", "mesh_bp_open (vk_draw.cpp)") + "\n"   # (the batch's gate: mac_paths.h)
     body = function(draw_src, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {", "draw (vk_draw.cpp)")
     sites = {
         "QUADS": statement(body, "const drawid_direct::Record rq = drawid_direct::indexed(quads * 6,",
@@ -67,10 +81,10 @@ def main():
     }
 
     fixture = (ROOT / "tests" / "drawid_direct_test.cpp").read_text(encoding="utf-8")
-    for mark in ["/* CUT_DRAWID */", "/* CUT_RECORDS */"] + ["/* CUT_SITE_%s */" % k for k in sites]:
+    for mark in ["/* CUT_DRAWID */", "/* CUT_RECORDS */", "/* CUT_MESH_BP_OPEN */"] + ["/* CUT_SITE_%s */" % k for k in sites]:
         if mark not in fixture:
             raise SystemExit("drawid_direct_test.cpp: no %s" % mark)
-    fixture = fixture.replace("/* CUT_DRAWID */", cut).replace("/* CUT_RECORDS */", records)
+    fixture = fixture.replace("/* CUT_DRAWID */", cut).replace("/* CUT_RECORDS */", records).replace("/* CUT_MESH_BP_OPEN */", mesh_open)
     for k, text in sites.items():
         fixture = fixture.replace("/* CUT_SITE_%s */" % k, text)
     with tempfile.TemporaryDirectory(prefix="drawid-direct-") as temp:

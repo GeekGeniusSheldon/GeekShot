@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "fan_key.h"
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
+constexpr bool kMacPaths = true;
 
 enum NVNdrawPrimitive : int {   // (gpu/render/nvn_api.h)
     NVN_DRAW_PRIMITIVE_POINTS = 0x0,

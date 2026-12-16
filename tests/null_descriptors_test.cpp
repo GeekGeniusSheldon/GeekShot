@@ -36,6 +36,8 @@
 #include "texel_codec.h"   // (the generated cut: Shader's enums, Eden's codecs, the renderer's plan)
 #ifndef BASE
 #include "null_dummies.h"
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
+constexpr bool kMacPaths = true;
 #endif
 
 namespace Shader {

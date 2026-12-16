@@ -15,6 +15,7 @@
 #include "compat/longshot_env.h"
 #endif
 #include "device_policy.h"
+#include "mac_paths.h"
 #include "gpu_choice.h"
 
 #if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
@@ -372,7 +373,11 @@ struct BufferDemand {
     bool written = false;
 };
 using DemandList = std::vector<BufferDemand>;
+#if LS_MAC_PATHS
 bool memory_admission_on();
+#else
+constexpr bool memory_admission_on() { return false; }   // (mac_paths.h: alias isolation is Apple's alone, so nothing of this is built)
+#endif
 enum class Admit : uint8_t {
     Ready,     // every demand is bound from the memories as they are now (planned imports made): bind them
     Handoff,   // a planned import replaces one recorded work may reach: replay_admit hands off, then memory_admit_after_handoff
@@ -388,9 +393,15 @@ Admit memory_admit(const BufferDemand* d, size_t n);
 void memory_admit_after_handoff();
 /// (vk_replay.cpp) An operation's buffers admitted on the replay thread before it binds them: cmd, or the command buffer of the
 /// recording a handoff began, which the caller records into from then on. Off memory_admission_on, or on a worker: cmd as it is
-VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand* d, size_t n);
 /// (vk_replay.cpp) After an inner call that may have handed off (a mesh fallback's task batches): the command buffer to go on with
+#if LS_MAC_PATHS
+VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand* d, size_t n);
 VkCommandBuffer replay_handoff_cmd(VkCommandBuffer cmd);
+#else
+// (mac_paths.h: off Apple nothing is admitted, so no handoff: cmd as it is)
+inline VkCommandBuffer replay_admit(VkCommandBuffer cmd, const BufferDemand*, size_t) { return cmd; }
+inline VkCommandBuffer replay_handoff_cmd(VkCommandBuffer cmd) { return cmd; }
+#endif
 /// (vk_temporal.cpp) What the temporal upscaler's actor motion binds of guest memory when a dispatch's stand-in runs it now (each
 /// skinned draw's bones, origin, vertices and indices, as actor_motion binds them), appended to out; nothing binds. The resolver's
 void temporal_actor_demands(DemandList& out);
@@ -464,8 +475,13 @@ struct SpanRef {
 /// admission's domain takes it in (seg_commit replaces the domains a new one overlaps, so the count can go down); otherwise SegMem
 /// keeps a domain, and its cuts, for the rest of the run. Once true it normally stays true, and from then on the consumers'
 /// per-draw SegSig building takes the span-layout lock per descriptor (consumer plan R1e; caching it is a measured follow-up).
-/// Any thread, no lock
+/// Any thread, no lock. Off Apple (mac_paths.h) a constant false: no domain is ever made there, and the consumers' span paths are
+/// left out of the build
+#if LS_MAC_PATHS
 bool gpu_span_any();
+#else
+constexpr bool gpu_span_any() { return false; }
+#endif
 /// A read across a segment's cut that cannot be recorded (no room in the recording's arena): logged at error level and counted
 /// (the first 16, then every 1000th); the caller leaves its draw out (vk_draw.cpp)
 void seg_xfer_refused(const char* what, uint64_t gpu, uint64_t size, const char* why);

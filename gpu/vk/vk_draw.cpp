@@ -1146,6 +1146,7 @@ VkFormat supported_vertex_format(VkFormat f) {
 /// The pieces descriptor d (one of p's stages' storage buffer or texel buffer descriptors, by address) is bound as in p: its SegSig
 /// entry's (a table's: each entry's), 0 when it has none, as in every plain variant
 uint32_t seg_pieces_at(const Program& p, const void* d) {
+    if (!kMacPaths) return 0;   // (mac_paths.h: segmented variants are made only while seg_variants_on, never off Apple)
     for (const SegSig::Entry& e : p.seg.entries) {
         if (e.stage >= p.stages.size()) continue;
         const Shader::Info& info = p.stages[e.stage].info;
@@ -1169,7 +1170,7 @@ uint32_t seg_pieces_at(const Program& p, const void* d) {
 /// The descriptors descriptor d's binding holds in p's layout: its count, or bound as pieces (design 4.3) count * pieces for a table
 /// (entry k's piece j at element k * pieces + j) and pieces for a single storage buffer or a texel buffer
 uint32_t seg_layout_count(const Program& p, const void* d, uint32_t count) {
-    const uint32_t pieces = p.seg.entries.empty() ? 0 : seg_pieces_at(p, d);
+    const uint32_t pieces = !kMacPaths || p.seg.entries.empty() ? 0 : seg_pieces_at(p, d);
     return pieces ? (count > 1 ? count * pieces : pieces) : count;
 }
 
@@ -4371,12 +4372,12 @@ void census_restart(const NvnState& s, const DrawArgs& d, VkPrimitiveTopology to
 fan_key::Census fan_tally;
 /// A whole graphics pipeline built (build_graphics, gpl_link), by its handle and static topology
 void census_fan_made(VkPipeline pl, VkPrimitiveTopology topo) {
-    if (!dev.policy.driver_census) return;
+    if (!kMacPaths || !dev.policy.driver_census) return;   // (mac_paths.h: MoltenVK's census)
     fan_tally.made((uint64_t)pl, (int)topo);
 }
 /// A draw recorded (where st_draws counts it) with pl, the pipeline of entry e, in topology topo; prim: NVN's
 void census_fan_draw(PipeEntry& e, VkPipeline pl, VkPrimitiveTopology topo, int prim) {
-    if (!dev.policy.driver_census) return;
+    if (!kMacPaths || !dev.policy.driver_census) return;   // (mac_paths.h: MoltenVK's census)
     fan_tally.draw((uint64_t)pl, e.fan_drawn, (int)topo, prim == NVN_DRAW_PRIMITIVE_POLYGON);
 }
 static_assert(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN == fan_key::kTriangleFan && fan_key::triangle_class(VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) &&
@@ -6192,7 +6193,8 @@ struct DescWriter {
         unbindable_image = false;
         presence.clear(), presence_bits = 0, texel_firsts.clear();
     }
-    void present(bool real) {   // (the next element's bit)
+    void present(bool real) {   // (the next element's bit; none off Apple, where nothing reads them: push_presence, mac_paths.h)
+        if constexpr (!kMacPaths) return;
         if (presence_bits % 32 == 0) presence.push_back(0);
         if (real) presence.back() |= 1u << (presence_bits % 32);
         presence_bits++;
@@ -6617,7 +6619,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
     dump_inputs().clear();
     // (longshot) how many of each the program has: its own, the same at every build. Counted once and kept with the program
     // (desc_counts): every build walked six lists a stage only for these three numbers
-    seg_build().reset();   // (SegBind: this build's gathers, pieces and refusals)
+    if (kMacPaths) seg_build().reset();   // (SegBind: this build's gathers, pieces and refusals; mac_paths.h: none off Apple)
     size_t nbuf = 0, nimg = 0, nview = 0;
     const uint64_t kept = p.desc_counts.load(std::memory_order_relaxed);
     if (kept != ~0ull) {
@@ -7043,7 +7045,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
             for (size_t index = 0; index < list.size(); index++) {
                 const auto& d = list[index];
                 uint32_t pieces = 1;
-                if (d.count == 1 && p.seg.hash)
+                if (kMacPaths && d.count == 1 && p.seg.hash)   // (mac_paths.h: no segmented variant off Apple)
                     for (const SegSig::Entry& e : p.seg.entries)
                         if (e.stage == stage_index && e.e.kind == kind && e.e.desc == index) pieces = std::max<uint32_t>(e.e.pieces, 1);
                 uint8_t answer = null_dummies::kNoAnswer;   // (the variant's codec for it: its texel answer, desc | kTexelAnswer)
@@ -7079,7 +7081,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                     }
                     if (!real) {   // (absent: every slot the stand-in, or VK_NULL_HANDLE where none are made; never a partial array)
                         VkBufferView z = VK_NULL_HANDLE;
-                        if (dummies.made) {
+                        if (kMacPaths && dummies.made) {   // (mac_paths.h: the stand-ins are Metal's alone, null_dummies_on)
                             const VkFormat zf = null_dummies::texel_zero_format(storage, answer, declared, is_integer);
                             z = texel_zero_view(zf, storage);
                             if (!z) stand_in_missing(storage ? "storage texel" : "uniform texel", (uint32_t)zf, (uint32_t)index);
@@ -7292,7 +7294,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 VkSampler sampler = VK_NULL_HANDLE;
                 if (!real) {
                     st_dummy_textures += handle != 0;
-                    if (dummies.made) {
+                    if (kMacPaths && dummies.made) {   // (mac_paths.h: the stand-ins are Metal's alone, null_dummies_on)
                         view = dummy_sampled(d);
                         sampler = null_dummies::sampled_class(d.is_depth, d.is_integer, d.type) == null_dummies::SampledClass::Depth
                                       ? dummies.null_compare_sampler
@@ -7303,7 +7305,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 if (!sampler) {
                     // (an image of one level: no anisotropy of the row's, sampler_make)
                     sampler = sampler_for((int)(handle >> 20), d.is_depth, tex && tex->levels <= 1);
-                    if (!sampler && real && dummies.made) sampler = d.is_depth ? dummies.default_compare_sampler : dummies.default_sampler;
+                    if (!sampler && real && kMacPaths && dummies.made) sampler = d.is_depth ? dummies.default_compare_sampler : dummies.default_sampler;
                 }
                 if (depth_img) out.depth_samples.push_back({tex, out.imgs.size()});
                 const VkDescriptorImageInfo actual_img{sampler, view,
@@ -7370,7 +7372,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 // (longshot, MoltenVK: no storage writes without a format, so a typeless image takes its texture's format, and a
                 // shader's integer stores into it (the game's tiled lighting packs RGB9E5 into its R11G11B10 scene) were converted, not
                 // kept as bits: the 3D a field of noise. An integer view keeps the bits, as the formatless store does elsewhere)
-                static const bool int_typeless = dev.policy.typeless_int_view;
+                static const bool int_typeless = kMacPaths && dev.policy.typeless_int_view;   // (mac_paths.h: MoltenVK's)
                 const VkFormat want_fmt = int_typeless && d.format == Shader::ImageFormat::Typeless && d.is_integer
                                               ? VK_FORMAT_R32_UINT : image_format(d.format);
                 VkImageView view = handle ? texture_view_of(handle, vt, ViewUse::Storage, want_fmt, &tex, &level)
@@ -7395,7 +7397,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
                 if (view && tex && d.is_written && (dump_on() || probe_on())) dump_written().push_back({tex, level});
                 if (dump_on()) dump_input(d.is_written ? 'W' : 'R', (uint32_t)out.imgs.size(), handle, view ? tex : nullptr);
                 const bool real = view != VK_NULL_HANDLE;
-                if (!real && dummies.made) view = dummy_storage(d);   // (TexelDesc: the zero image of its view type and format)
+                if (!real && kMacPaths && dummies.made) view = dummy_storage(d);   // (TexelDesc: the zero image of its view type and format)
                 if (!view && !dev.null_descriptor) view = dummies.view[(int)vt];   // (#403's generic view, and where a stand-in is missing)
                 out.imgs.push_back({VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL});
                 out.present(real);
@@ -7406,7 +7408,7 @@ void build_descriptors(const NvnState& s, const Program& p) {
     }
     // (TexelDesc) the texel writes' views, now that no more are added; and a graphics build's presence words kept for its draws
     for (const auto& [wi, vi] : out.texel_firsts) out.writes[wi].pTexelBufferView = out.views.data() + vi;
-    if (!p.compute) {
+    if (kMacPaths && !p.compute) {   // (mac_paths.h: presence words are pushed only on Apple, Program::presence_words)
         GfxPresence& g = gfx_presence_built();
         g.prog = &p, g.gen++, g.words = out.presence;
     }
@@ -7660,6 +7662,7 @@ struct Index8Tally {
 };
 Index8Tally index8_tally;
 void index8_note(const DrawArgs& d) {
+    if (!kMacPaths) return;   // (mac_paths.h: dev.policy.driver_census, MoltenVK's, is the caller's gate)
     Index8Tally& t = index8_tally;
     (d.indirect ? t.indirect : t.direct).fetch_add(1, std::memory_order_relaxed);
     if (!d.indirect) t.direct_bytes.fetch_add((uint64_t)std::max(d.count, 1), std::memory_order_relaxed);   // (index_bytes, a byte each)
@@ -8534,13 +8537,15 @@ struct MeshBatchPass {
     VkCommandBufferInheritanceRenderingInfo inh{};   // (what each segment continues: those attachments' formats and samples)
 };
 TLS_OBJECT(mesh_bp, MeshBatchPass)   // (the thread's batch: vectors inside, so made on first use, as test_tls_objects asks)
+/// Whether the thread's batch is open. Off Apple a constant false (mac_paths.h): a batch opens only with mesh_batch_on, MoltenVK's alone
+bool mesh_bp_open() { return kMacPaths && mesh_bp().st.open; }
 thread_local bool mesh_batch_opens = false;   // (draw(): its fallback draw's dispatches are recorded, and its begin_pass may open a batch)
 // (a pass end the replay without batching makes at this draw, for its argument conversion or its dispatches, not made because they went
 // before the open batch's pass: made at the draw's end unless the draw joined (its segment's virtual split is that end) or the pass ended)
 thread_local bool mesh_batch_owed = false;
 struct MeshBatchOwed {   // (the draw's, on every way out of it)
     ~MeshBatchOwed() {
-        if (!mesh_batch_owed) return;
+        if (!kMacPaths || !mesh_batch_owed) return;   // (mac_paths.h: never owed off Apple)
         mesh_batch_owed = false;
         if (!mesh_bp().st.open) return;
         end_pass(mesh_bp().primary);
@@ -8551,6 +8556,7 @@ void draw_binds_carry(VkCommandBuffer to);          // (below: what the old comm
 
 /// The command buffer a draw or a clear in the open pass records into: the batch's segment where cmd is its primary
 VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) {
+    if (!mesh_bp_open()) return cmd;
     const MeshBatchPass& b = mesh_bp();
     return b.st.open && cmd == b.primary ? b.segs.back() : cmd;
 }
@@ -8560,12 +8566,14 @@ VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) {
 bool records_into_recording(VkCommandBuffer cmd) {
     if (!cur || !cmd) return false;
     if (cmd == rec_cmd) return true;
+    if (!mesh_bp_open()) return false;
     const MeshBatchPass& b = mesh_bp();
     return b.st.open && b.primary == rec_cmd && !b.segs.empty() && cmd == b.segs.back();
 }
 /// Whether a fallback draw's argument conversion may be recorded into cmd before the open batch's pass, which then stays open: cmd is its
 /// primary and no draw of the pass may write memory (the game's records the conversion reads)
 bool mesh_batch_holds(VkCommandBuffer cmd) {
+    if (!kMacPaths) return false;   // (mac_paths.h: no batch opens off Apple)
     const MeshBatchPass& b = mesh_bp();
     return b.st.holds() && cmd == b.primary;
 }
@@ -8606,7 +8614,7 @@ bool mesh_batch_segment_begin() {
 /// begin_pass: a batch opened on cmd for the fallback draw whose dispatches draw() just recorded (mesh_batch_opens), ri kept for the
 /// emission and its first segment begun. False: an ordinary pass (BC targets' block images and passes with no attachment are not batched)
 bool mesh_batch_open(VkCommandBuffer cmd, const Targets& at, const VkRenderingInfo& ri) {
-    if (!mesh_batch_opens || cmd != rec_cmd || !cur || at.has_block_images || (!at.n && !at.depth) || !mesh_batch_on() ||
+    if (!kMacPaths || !mesh_batch_opens || cmd != rec_cmd || !cur || at.has_block_images || (!at.n && !at.depth) || !mesh_batch_on() ||
         !desc_carry(VK_NULL_HANDLE, false))
         return false;
     MeshBatchPass& b = mesh_bp();
@@ -8992,6 +9000,7 @@ thread_local uint32_t fallback_draw_id = 0;
 /// leaves alone), or, when the draw reused its descriptors, the words its program last pushed. Words the build lacks are 0 (absent)
 void push_presence(VkCommandBuffer cmd, const Program& p) {
     static_assert(Shader::Backend::SPIRV::PRESENCE_PUSH_OFFSET == kPushSize, "the presence words follow the push block");
+    if (!kMacPaths) return;   // (mac_paths.h: Program::presence_words is 0 off Apple, its null emulation Metal's alone)
     const std::vector<uint32_t>* words = nullptr;
     if (p.compute) {
         if (dw().prog == &p) words = &dw().presence;
@@ -9967,7 +9976,7 @@ void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float
     begin_pass(cmd, at);
     cmd = mesh_batch_cmd(cmd);   // (MeshBatch: in the open batch's segment)
     if (!rect.extent.width || !rect.extent.height) return;
-    mesh_bp().st.draw(0, (uint16_t)(1u << index), false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
+    if (kMacPaths) mesh_bp().st.draw(0, (uint16_t)(1u << index), false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
     st_clears++, pass().clears++;
     if (mask == 0xF) {
         VkClearAttachment ca{};
@@ -10036,7 +10045,7 @@ void clear_depth_stencil(VkCommandBuffer cmd, NvnState& s, float depth, bool dep
     } else {
         begin_pass(cmd, at);
         cmd = mesh_batch_cmd(cmd);   // (MeshBatch: in the open batch's segment)
-        mesh_bp().st.draw(0, 1u << 8, false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
+        if (kMacPaths) mesh_bp().st.draw(0, 1u << 8, false);   // (MeshBatch: a write of an attachment the segments before sampled: mesh_batch.h)
         VkClearAttachment ca{};
         ca.aspectMask = aspect;
         ca.clearValue.depthStencil = val;
@@ -10524,7 +10533,7 @@ void end_pass(VkCommandBuffer cmd) {
     if (!ps.open) return;
     mesh_batch_owed = false;   // (MeshBatch: the pass end this draw owed is this one)
     // (MeshBatch: a batch's pass emitted into its primary first; then the rendering ended there, and what the segments had bound carried)
-    const bool batch = mesh_bp().st.open;
+    const bool batch = mesh_bp_open();
     if (batch) cmd = mesh_batch_emit();
     vkCmdEndRendering(cmd);
     if (batch) draw_binds_carry(cmd);
@@ -13555,8 +13564,9 @@ enum BatchTake { kNot, kTaken, kRedone };
 BatchTake fallback_batch_take(VkCommandBuffer cmd, NvnState& s, Program& p, const DrawArgs& d) {
     if (fallback_batch_records || !fallback_overlap_on() || fallback_no_batch) return kNot;
     auto& batch = fallback_batch();
-    if (mesh_bp().st.open && batch.empty()) return kNot;
-    const bool fits = !mesh_bp().st.open && fallback_compute_batchable(p) && fallback_fits_slice(p, d) &&
+    const bool mesh_open = mesh_bp_open();   // (MeshBatch's; constant false off Apple)
+    if (mesh_open && batch.empty()) return kNot;
+    const bool fits = !mesh_open && fallback_compute_batchable(p) && fallback_fits_slice(p, d) &&
                       batch.size() < fallback_overlap_draws();
     if (fits && fallback_keep(p, d, (uint32_t)batch.size())) {
         batch.push_back({s, d, fallback_draw_records, fallback_draw_offset, fallback_payload_address, fallback_records_address,
@@ -14606,6 +14616,7 @@ void seg_variant_lost(const Program& plain, const SegSig& sig) {
 /// written. None (the stream could not grow: RX_VK_STREAM_GROW_OFF, or no buffer made): logged at error level and counted as drawn as
 /// it was, which draw() then does with its own topology's pipeline; never left out
 ProvokingRoom provoking_room(VkCommandBuffer cmd, const DrawArgs& d) {
+    if (!kMacPaths) return {};   // (mac_paths.h: provoking_list makes no list off Apple, so no room is asked)
     const bool ours = records_into_recording(cmd) && cur->stream && cur->mapped;
     const uint64_t at = ours ? stream_alloc(provoking::list_bound((uint32_t)d.count) * 4, 4) : UINT64_MAX;
     if (at == UINT64_MAX) {
@@ -15396,7 +15407,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
                            (!p.fallback || dw().prog == &p) &&
                            // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
-                           !cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp());
+                           (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
     const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !early_rebind &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -15424,7 +15435,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         ub_prog_key = p.key;   // (the Grass distance row and the mods' constant hooks: uniform_range)
         build_descriptors(s, p);   // (textures first used here are uploaded by the recording's upload command buffer)
         ub_prog_key = 0;
-        if (seg_build().lost) SKIP_HERE();   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
+        if (kMacPaths && seg_build().lost) SKIP_HERE();   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
         FINE_N(FC_WRITES, (int64_t)dw().writes.size());
         static std::string last_logged;
         if (dump_on()) {
@@ -15610,7 +15621,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     bool seg_vertex = false;
     // (nothing built: no gather, and no refusal, of an earlier build or signature that was left out; its lost flag would leave this
     // draw out too)
-    if (same_desc) seg_build().reset();
+    if (kMacPaths && same_desc) seg_build().reset();   // (mac_paths.h: nothing of SegBind is built off Apple)
     if (gpu_span_any() && !(p.fallback && d.mesh)) {
         const auto gather = [&](uint64_t gpu, uint64_t bytes, const SpanRef& span, uint64_t align, const char* what) -> SegArenaRef {
             const SegArenaRef a = span ? seg_arena_take(bytes, align) : SegArenaRef{};
@@ -15660,7 +15671,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         }
         if (seg_build().lost) SKIP_HERE();
     }
-    if (!seg_build().pending.empty()) {
+    if (kMacPaths && !seg_build().pending.empty()) {
         end_pass(cmd);
         full_barrier(cmd, "barrier (before segment gathers)");
         for (const SegGather& g : seg_build().pending) seg_gather(cmd, g.src, g.dst, 0);
@@ -15729,7 +15740,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (took == kTaken && fallback_role == FallbackRole::Colour) fallback_list_hold(d.indirect, false);
         return;
     }
-    const bool joined = !batched && p.fallback && d.mesh && mesh_bp().st.open && mesh_batch_join(cmd, p, at, writes_memory(p));
+    const bool joined = !batched && p.fallback && d.mesh && mesh_bp_open() && mesh_batch_join(cmd, p, at, writes_memory(p));
     const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);
     mesh_batch_slot = nullptr;
     if (!recorded) {
@@ -15774,7 +15785,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     // (after begin_pass: a pass-start barrier may advance barrier_last_epoch() before this draw's shader writes run)
     if (fallback_narrow_barriers_on() && writes_memory(p)) shader_write_barrier_epoch = barrier_last_epoch();   // (read only there)
     cmd = mesh_batch_cmd(cmd);   // (MeshBatch: the open batch's draws go into its segment)
-    if (MeshBatchPass& b = mesh_bp(); b.st.open) {   // (MeshBatch: what it samples, writes (stencil too) and may write against the segments before: mesh_batch.h)
+    if (mesh_bp_open()) {   // (MeshBatch: what it samples, writes (stencil too) and may write against the segments before: mesh_batch.h)
+        MeshBatchPass& b = mesh_bp();
         const uint16_t stencil = at.depth && s.ds.st && has_stencil(at.depth_format) ? 1u << 8 : 0u;
         b.st.draw(attachments_sampled(at), (uint16_t)(writes | stencil), writes_memory(p));
     }
@@ -15816,8 +15828,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         cb.desc.ub = ub_gen, cb.desc.dgen = dgen, cb.desc.pgen = pgen;
         cb.desc.depth_feedback = depth_fb;
         cb.desc.fp_on = desc_fp_on;
-        cb.desc.seg_gathered = seg_build().gathered, cb.desc.seg_pieces = seg_build().pieces;   // (SegBind)
-        cb.desc.seg_stamp = seg_build().stamp;
+        if (kMacPaths)   // (SegBind; mac_paths.h: never off Apple, where same_desc does not read them)
+            cb.desc.seg_gathered = seg_build().gathered, cb.desc.seg_pieces = seg_build().pieces, cb.desc.seg_stamp = seg_build().stamp;
         if (desc_fp_on)   // (Descriptor reuse: what its handles resolved; the next such draw may keep it through other slots' churn)
             cb.desc.fp = desc_fp(), cb.desc.fp_dummy = desc_fp_dummy, cb.desc.samp = desc_samp_seen,
             cb.desc.destroy = desc_destroy_seen;
@@ -19698,7 +19710,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
     for (const auto& ds : dw().depth_samples)
         texture_transition_layout(cmd, ds.tex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
     grid_patch_want = false;
-    if (seg_build().lost) SKIP_DISPATCH(p.key, "a segment's piece array or gather was not made (SegBind)");   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
+    if (kMacPaths && seg_build().lost) SKIP_DISPATCH(p.key, "a segment's piece array or gather was not made (SegBind)");   // (SegBind: a piece array or a gather it needs could not be made: seg_lost)
     SegArenaRef seg_args;   // (SegBind: an indirect grid across a segment's cut, gathered into the arena with the uniform buffers)
     if (indirect && gpu_span_any() && gpu_span_pieces(indirect, 12) > 1 && !gpu_buffer_bind(indirect, 12, false)) {
         const SpanRef sp = gpu_span_bind(indirect, 12, false);
@@ -19709,7 +19721,7 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
         }
         seg_build().pending.push_back({sp, seg_args});
     }
-    if (!seg_build().pending.empty()) {   // (SegBind: outside any pass (end_pass above), between two full barriers)
+    if (kMacPaths && !seg_build().pending.empty()) {   // (SegBind: outside any pass (end_pass above), between two full barriers)
         full_barrier(cmd, "barrier (before segment gathers)");
         for (const SegGather& g : seg_build().pending) seg_gather(cmd, g.src, g.dst, 0);
         full_barrier(cmd, "barrier (after segment gathers)");
@@ -20519,7 +20531,7 @@ std::atomic<int64_t> st_update_unstaged{0};
 /// with the same transfer write. Every other driver records vkCmdUpdateBuffer as before; so does MoltenVK when the stream has no
 /// room or cmd is another command buffer, logged and counted
 void cmd_update_buffer(VkCommandBuffer cmd, VkBuffer dst, uint64_t offset, uint64_t n, const void* data) {
-    if (dev.policy.update_via_stream && n) {
+    if (kMacPaths && dev.policy.update_via_stream && n) {   // (mac_paths.h: MoltenVK's)
         const uint64_t at = cur && cur->stream && cur->mapped && cmd == rec_cmd ? stream_alloc(n, 16) : UINT64_MAX;
         if (at != UINT64_MAX) {
             std::memcpy(cur->mapped + at, data, n);

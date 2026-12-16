@@ -43,6 +43,8 @@
 #include "mesh_batch.h"
 #include "provoking.h"
 #include "quad_draws.h"
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
+constexpr bool kMacPaths = true;
 
 #define FINE_SCOPE(...) ((void)0)
 #define FINE_N(...) ((void)0)
@@ -193,6 +195,7 @@ struct MeshBatchPass {
 };
 MeshBatchPass batch;
 MeshBatchPass& mesh_bp() { return batch; }
+@MESH_BP_OPEN@
 @MESH_BATCH_CMD@
 @RECORDS@
 @QUIRKS_TYPES@

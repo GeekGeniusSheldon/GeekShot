@@ -24,6 +24,8 @@
 
 #include "drawid_direct.h"
 #include "mesh_batch.h"
+#define LS_MAC_PATHS 1   // (gpu/vk/mac_paths.h: the macOS paths this models, as an Apple build has them)
+constexpr bool kMacPaths = true;
 
 namespace Shader {
 namespace IR {
@@ -157,6 +159,7 @@ struct MeshBatchPass {
 };
 MeshBatchPass batch;
 MeshBatchPass& mesh_bp() { return batch; }
+/* CUT_MESH_BP_OPEN */
 /* CUT_RECORDS */
 namespace draw_glue {   // (vk_draw.cpp's, as the source has them)
 bool into_recording(VkCommandBuffer cmd) { return records_into_recording(cmd); }

@@ -173,7 +173,7 @@ def at_draw_checks(draw):
             "        widen8_before_draw(cmd, s, d, topo, seg_ib, at);")
     if d.count("widen8_before_draw(") != 1 or call not in d:
         raise SystemExit("draw: the widening at the draw is not asked for once, for the 8-bit indexed draws that bind 8-bit indices")
-    before(d, "if (!seg_build().pending.empty()) {", call, "draw: the widening at the draw after the segment gathers it may read")
+    before(d, "if (kMacPaths && !seg_build().pending.empty()) {", call, "draw: the widening at the draw after the segment gathers it may read")
     before(d, "const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);", call,
            "draw: after the mesh fallback's dispatches")
     # (Integration 39, MeshBatch: the widening at the draw, which may end the pass (a batch's too: end_pass emits it first), is asked

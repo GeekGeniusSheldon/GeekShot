@@ -6,6 +6,8 @@
 // waiting clear: target/depth_layouts.cpp)
 #include "check.h"
 #include "src_rules.h"
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: the MeshBatch gates of end_pass and the clears)
+using mkwvk::kMacPaths;
 #include <vulkan/vulkan_core.h>
 #include <algorithm>
 #include <atomic>
@@ -192,6 +194,7 @@ static void widen8_before_pass(VkCommandBuffer, uint64_t) {}
 struct MeshBatchSt { bool open = false; void draw(int, uint16_t, bool) {} void split() {} };
 struct MeshBp { std::vector<VkCommandBuffer> segs; MeshBatchSt st; };
 static MeshBp& mesh_bp() { static MeshBp b; return b; }
+static bool mesh_bp_open() { return kMacPaths && mesh_bp().st.open; }   // (vk_draw.cpp's: off Apple a constant false)
 static thread_local bool mesh_batch_owed = false;
 static VkCommandBuffer mesh_batch_cmd(VkCommandBuffer cmd) { return cmd; }
 static VkCommandBuffer mesh_batch_emit() { return VK_NULL_HANDLE; }

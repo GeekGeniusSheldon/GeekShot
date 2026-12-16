@@ -160,6 +160,7 @@ namespace mkwvk {
 // indices (which MoltenVK widens to the index pool's end) or were tessellated (MoltenVK's indirect tessellation temporaries), and
 // how many passes they broke. Devices with the feature record what they did before; they print nothing of this. On macOS only
 // (MoltenVK's empty count draws): every other system gives a count draw to the driver's vkCmdDraw*IndirectCount, as before ----
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 bool count_rewrite_on() {
 #if defined(__APPLE__)
     static const bool forced = env_on("RX_VK_COUNT_REWRITE");   // (on a device with the feature too: to compare the two there)
@@ -168,6 +169,7 @@ bool count_rewrite_on() {
     return false;   // (Windows and Linux: the driver's count draw, as before)
 #endif
 }
+#endif
 struct CountTally {
     std::atomic<int64_t> draws{0}, indexed{0}, index8{0}, tess{0}, breaks{0}, lost{0}, dispatches{0};
     std::atomic<uint64_t> max_sum{0}, max_most{0};
@@ -335,6 +337,7 @@ void drawid_kept(std::atomic<int64_t>& n, const Program& p, const char* why) {
 /// MoltenVK, when p reads the draw index, recorded as vkCmdDraw(Indexed)Indirect of that one record from the recording's stream (cmd
 /// must record into the recording: rec_cmd, or the open mesh batch's segment, records_into_recording), and true. False: the caller
 /// records the direct draw from r's words, as every other driver does
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 bool drawid_indirect(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo, const drawid_direct::Record& r) {
     if (!dev.policy.drawid_indirect) return false;
     using drawid_direct::Way;
@@ -364,6 +367,7 @@ bool drawid_indirect(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology 
     t.indirect++, t.indexed += r.indexed();
     return true;
 }
+#endif
 static_assert(sizeof(VkDrawIndirectCommand) == 16 && sizeof(VkDrawIndexedIndirectCommand) == 20 &&
                   offsetof(VkDrawIndexedIndirectCommand, vertexOffset) == 12 && offsetof(VkDrawIndirectCommand, firstInstance) == 12,
               "drawid_direct::Record is VkDrawIndirectCommand or VkDrawIndexedIndirectCommand word for word");
@@ -754,11 +758,13 @@ struct FanIndirectTally {
 };
 FanIndirectTally fan_indirect_tally;
 /// How draw() records d, of program p and topology topo (fan_indirect::choose); the program is asked only for a MoltenVK indirect fan
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 fan_indirect::Way fan_indirect_way(const Program& p, VkPrimitiveTopology topo, const DrawArgs& d) {
     const bool moltenvk = dev.policy.fan_indirect, indirect = d.indirect != 0 && !d.mesh;
     const bool fan = fan_indirect::counted(moltenvk, indirect, (int)topo);
     return fan_indirect::choose(moltenvk, indirect, (int)topo, d.max, fan && program_reads_draw_index(p));
 }
+#endif
 /// (Way::Split) An indirect fan's records [0, records(max)) of `records`, `stride` bytes apart, each drawn by a call of its own:
 /// record i from records.offset + i × stride (the stride is the draw's own, which Vulkan does not read for one record)
 void fan_indirect_split(VkCommandBuffer cmd, bool indexed, const BufferRef& records, uint32_t stride, int max) {
@@ -771,6 +777,7 @@ void fan_indirect_split(VkCommandBuffer cmd, bool indexed, const BufferRef& reco
 }
 /// An indirect draw draw() recorded (d, of program p, the way w), on MoltenVK: counted if it is a fan. rewrote: its count's records
 /// were rewritten above (count_rewrite)
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 void fan_indirect_note(fan_indirect::Way w, const Program& p, const DrawArgs& d, bool rewrote) {
     if (!dev.policy.fan_indirect) return;
     using fan_indirect::Way;
@@ -792,6 +799,7 @@ void fan_indirect_note(fan_indirect::Way w, const Program& p, const DrawArgs& d,
                 "MoltenVK: MoltenVK 1.4.2 may draw its records from each other's indices, and a call a record would give each draw "
                 "index 0 (%lld so far)", n, (unsigned long long)p.key, (long long)k);
 }
+#endif
 static_assert(fan_indirect::kTriangleFan == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, "fan_indirect.h's fan is Vulkan's");
 /// (FanIndirect) Only on MoltenVK: the indirect fan draws since the last report, a frame over `frames` frames (indexed, with a count;
 /// of more than one record with their records and the most; drawn a call a record with their calls and the count draws rewritten
@@ -835,6 +843,7 @@ ProvokingTally provoking_tally;
 /// Whether the draws that depend on the provoking vertex are counted and converted here: a device without provokingVertexLast, on
 /// macOS only (MoltenVK 1.4.2 offers it only with Metal's private API). Windows and Linux record and print as before, whatever their
 /// device says: taking the count and the lists to every device without provokingVertexLast is a change for every platform
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 bool provoking_first() {
 #if defined(__APPLE__)
     return !dev.provoking_vertex;
@@ -842,6 +851,7 @@ bool provoking_first() {
     return false;   // (Windows and Linux: NVN's last vertex asked of the device, as before)
 #endif
 }
+#endif
 static_assert((int)Shader::IR::Attribute::Generic0X == 32, "provoking::generics reads generic i at mask bits 32 + 4i");
 /// Why p's rasterized result depends on the provoking vertex (provoking::Need): its fragment stage reads a generic that is flat
 /// (Shader::Info::interpolation, the fragment program's own, PixelImap::Constant: the SPIR-V back end decorates exactly those Flat,
@@ -868,6 +878,7 @@ uint8_t provoking_need(const Program& p) {
                                                                   o.AnyComponent(Shader::IR::Attribute::ViewportMask));
 }
 /// A draw recorded: counted when the device has no provokingVertexLast and p depends on it; an adjacency draw, counted of any program
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 void provoking_note(const NvnState& s, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo) {
     if (!provoking_first()) return;
     ProvokingTally& t = provoking_tally;
@@ -896,6 +907,7 @@ void provoking_note(const NvnState& s, const Program& p, const DrawArgs& d, VkPr
         }
     }
 }
+#endif
 /// (the fix) A direct draw drawn as a triangle list with each triangle's last vertex first. provoking_list decides it before the
 /// pipeline is chosen (the list's) and reads the game's indices; provoking_room takes the list's room in the stream of the recording
 /// the draw is recorded in: after the memory admission, which may have handed the draw to a new recording (vk_replay.cpp
@@ -919,6 +931,7 @@ ProvokingList provoking_kept(const DrawArgs& d, const char* why) {
 /// (drawn as provoking_write's list) when the recording's stream has room for the list now (taken after the admission: provoking_room)
 /// and an indexed draw's indices read on the CPU as they were submitted (as draw()'s quads are). Not made (made false): another device
 /// or draw, or logged at error level and counted, the draw then drawn as it was
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo) {
     if (!provoking_first()) return {};
     if (d.mesh || d.indirect || d.prim == NVN_DRAW_PRIMITIVE_QUADS || d.count <= 0) return {};
@@ -939,6 +952,7 @@ ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawAr
     l.made = true;
     return l;
 }
+#endif
 /// The list provoking_list made for the draw d of topology topo (the game's), written into the room provoking_room took for it as the
 /// draw is recorded: its positions as the triangle list with each triangle's last vertex first (provoking::convert), from the game's
 /// indices or, for a draw without indices, the positions themselves (drawn from its first vertex as the vertex offset). Primitive
@@ -1048,6 +1062,7 @@ FallbackRotation provoking_fallback(const Program& p, const DrawArgs& d, uint64_
 /// covered fewer corners than the area holds, the area cut to it: logged at error level, counted. Only then: an area whose last
 /// words hold less than a record is not cut, provoking::fallback_area), or drawn as it was (logged at error level, counted), or
 /// neither (another device or program; Windows and Linux)
+#if LS_MAC_PATHS   // (elsewhere vk_draw_quirks.h's stand-in: mac_paths.h)
 void provoking_fallback_drawn(const Program& p, const DrawArgs& d, const FallbackRotation& r) {
     if (!provoking_first()) return;
     if (r.kept) provoking_kept(d, r.kept);
@@ -1062,6 +1077,7 @@ void provoking_fallback_drawn(const Program& p, const DrawArgs& d, const Fallbac
                 (unsigned long long)p.key, (unsigned long long)r.records, (unsigned long long)r.area, (unsigned long long)r.corners,
                 (unsigned long long)provoking::fallback_corners(r.records, p.fallback_record_words), (long long)n);
 }
+#endif
 /// (ProvokingFirst) Only on a device without provokingVertexLast: the draws depending on the provoking vertex since the last report, a
 /// frame over `frames` frames, of all the draws, by kind and topology (the cells that are not 0), the indirect and count ones among
 /// them, and the adjacency draws of any program; with the totals. Log-only

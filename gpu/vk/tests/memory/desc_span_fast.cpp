@@ -14,6 +14,7 @@
 #include "cut/ds_tex_desc_memo.inc"
 #include "gpu/vk/page_marks.h"
 #include "gpu/vk/sparse_mirror.h"
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: DescWriter::present's gate)
 namespace mkwvk {
 #define EXPECT(x) CHECK_MESSAGE((x), #x)
 static bool g_desc_span_fast = true;

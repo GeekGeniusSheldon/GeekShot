@@ -58,6 +58,7 @@ struct ProvokingList {
     ProvokingList& operator=(const ProvokingList&) = delete;
     ProvokingList(ProvokingList&& o) noexcept : made(o.made), raw(std::move(o.raw)) {}
     ~ProvokingList() {
+        if (!kMacPaths) return;   // (mac_paths.h: no list is made off Apple)
         std::vector<uint8_t>& spare = provoking_spare();
         if (raw.capacity() > spare.capacity()) raw.clear(), spare.swap(raw);
     }
@@ -69,7 +70,7 @@ struct ProvokingRoom {
     VkBuffer buffer = VK_NULL_HANDLE;
     uint64_t at = 0;
     uint8_t* mapped = nullptr;
-    explicit operator bool() const { return buffer != VK_NULL_HANDLE; }
+    explicit operator bool() const { return kMacPaths && buffer != VK_NULL_HANDLE; }   // (mac_paths.h: none is taken off Apple)
 };
 
 /// (Widen8, index8_raw) Where a direct or indirect restart-off 8-bit indexed draw binds 16-bit indices instead of its 8-bit ones from ib,
@@ -90,14 +91,23 @@ uint64_t index_extent(const DrawArgs& d);
 } // namespace draw_glue
 
 ProvokingList provoking_kept(const DrawArgs& d, const char* why);
+#if LS_MAC_PATHS
 bool count_rewrite_on();
+#else
+inline bool count_rewrite_on() { return false; }   // (mac_paths.h: Windows and Linux give a count draw to the driver, as before)
+#endif
 bool count_rewrite_records(VkCommandBuffer cmd, const BufferRef& args, uint64_t at, uint32_t stride, uint32_t max_draws,
                            const BufferRef& cnt, count_draws::Layout l, std::atomic<int64_t>& dispatches, BufferRef& out,
                            const char** why);
 bool count_rewrite(VkCommandBuffer cmd, const DrawArgs& d, const BufferRef& args, const BufferRef& cnt, VkPrimitiveTopology topo,
                    BufferRef& out);
 void draw_count_report(const char* when, double frames);
+#if LS_MAC_PATHS
 bool drawid_indirect(VkCommandBuffer cmd, const Program& p, VkPrimitiveTopology topo, const drawid_direct::Record& r);
+#else
+// (mac_paths.h: MoltenVK's alone, dev.policy.drawid_indirect; elsewhere the direct draw, as there at run time)
+inline bool drawid_indirect(VkCommandBuffer, const Program&, VkPrimitiveTopology, const drawid_direct::Record&) { return false; }
+#endif
 void draw_drawid_report(const char* when, double frames);
 bool quad_rotated();
 void quad_drawn(const Program& p, bool indirect);
@@ -106,17 +116,37 @@ uint32_t quad_draw_most();
 bool quad_rewrite(VkCommandBuffer cmd, const NvnState& s, const Program& p, const DrawArgs& d, const BufferRef& args,
                   const BufferRef& cnt, const BufferRef& ib, QuadDraw& out);
 void draw_quad_report(const char* when, double frames);
+#if LS_MAC_PATHS
 fan_indirect::Way fan_indirect_way(const Program& p, VkPrimitiveTopology topo, const DrawArgs& d);
+#else
+// (mac_paths.h: MoltenVK's alone, dev.policy.fan_indirect; elsewhere fan_indirect::choose's answer off MoltenVK)
+inline fan_indirect::Way fan_indirect_way(const Program&, VkPrimitiveTopology, const DrawArgs&) { return fan_indirect::Way::Driver; }
+#endif
 void fan_indirect_split(VkCommandBuffer cmd, bool indexed, const BufferRef& records, uint32_t stride, int max);
+#if LS_MAC_PATHS
 void fan_indirect_note(fan_indirect::Way w, const Program& p, const DrawArgs& d, bool rewrote);
+#else
+inline void fan_indirect_note(fan_indirect::Way, const Program&, const DrawArgs&, bool) {}   // (mac_paths.h: MoltenVK's census)
+#endif
 void draw_fan_indirect_report(const char* when, double frames);
+#if LS_MAC_PATHS
 bool provoking_first();
 void provoking_note(const NvnState& s, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo);
 ProvokingList provoking_list(VkCommandBuffer cmd, const Program& p, const DrawArgs& d, VkPrimitiveTopology topo);
+#else
+// (mac_paths.h: provoking_first is macOS's alone, so off Apple nothing is counted or converted, as there at run time)
+inline bool provoking_first() { return false; }
+inline void provoking_note(const NvnState&, const Program&, const DrawArgs&, VkPrimitiveTopology) {}
+inline ProvokingList provoking_list(VkCommandBuffer, const Program&, const DrawArgs&, VkPrimitiveTopology) { return {}; }
+#endif
 uint32_t provoking_write(const NvnState& s, const DrawArgs& d, VkPrimitiveTopology topo, const ProvokingList& l,
                          const ProvokingRoom& room);
 FallbackRotation provoking_fallback(const Program& p, const DrawArgs& d, uint64_t area_words);   // (FallbackBuffers::area_words)
+#if LS_MAC_PATHS
 void provoking_fallback_drawn(const Program& p, const DrawArgs& d, const FallbackRotation& r);
+#else
+inline void provoking_fallback_drawn(const Program&, const DrawArgs&, const FallbackRotation&) {}   // (mac_paths.h: provoking_first's)
+#endif
 void draw_provoking_report(const char* when, double frames);
 
 } // namespace mkwvk

@@ -6,7 +6,9 @@
 #include "std_all.h"
 #include <initializer_list>
 #include "draw_overhead_lean.h"   // (RX_VK_DRAW_OVERHEAD_LEAN: build_descriptors marks the images bind_descriptors refuses)
+#include "gpu/vk/mac_paths.h"   // (kMacPaths: the stand-ins' gate the cut reads beside dummies.made)
 namespace draw_overhead_lean = mkwvk::draw_overhead_lean;
+using mkwvk::kMacPaths;
 typedef struct VmaAllocation_T* VmaAllocation;
 struct { VkDevice device = (VkDevice)1; bool null_descriptor = false; VkPhysicalDevice physical = (VkPhysicalDevice)1; VkPhysicalDeviceFeatures features{}; } dev;
 struct Texture { bool gpu_written = false; int levels = 1; bool depth = false; };

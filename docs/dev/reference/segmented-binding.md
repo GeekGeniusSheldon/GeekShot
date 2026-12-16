@@ -72,7 +72,9 @@ commits (one program cache rebuild).
 
 All of it is in `gpu/vk/vk_draw.cpp`. Off Apple nothing runs: `gpu_span_any()` is
 false, every program's `seg` is empty and `presence_words` is 0, so writes,
-layouts, push ranges and recorded commands are byte for byte as before.
+layouts, push ranges and recorded commands are byte for byte as before. There
+`gpu_span_any()` and `memory_admission_on()` are constants (`gpu/vk/mac_paths.h`),
+so the Windows and Linux builds leave these paths out.
 
 **Variant selection.** After the admission seam, `draw()` and `dispatch()` build
 `seg_sig_of`: each storage buffer whose bytes, as `build_descriptors` binds them,

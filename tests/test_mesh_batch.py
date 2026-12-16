@@ -76,7 +76,7 @@ def source_checks():
     # draw(): the order of the decisions the model makes
     d = block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {")
     in_order(d, ["MeshBatchOwed mesh_owed;", "mesh_indirect_convert(cmd, d);", "writes = draw_hazards(cmd, p, s, at, samples);",
-                 "const bool joined = !batched && p.fallback && d.mesh && mesh_bp().st.open && mesh_batch_join(cmd, p, at, writes_memory(p));",
+                 "const bool joined = !batched && p.fallback && d.mesh && mesh_bp_open() && mesh_batch_join(cmd, p, at, writes_memory(p));",
                  "const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);", "mesh_batch_slot = nullptr;",
                  "if (joined) mesh_batch_member(cmd);",
                  "mesh_batch_opens = p.fallback && d.mesh && !joined && !batched && mesh_batch_on() && !writes_memory(p);", "begin_pass(cmd, at);",
@@ -129,7 +129,7 @@ def source_checks():
                     "vkCmdExecuteCommands(cmd, (uint32_t)(to - from), b.segs.data() + from);", "b.st.close(), b.segs.clear();"],
              "mesh_batch_emit")
     ep = block(draw, "void end_pass(VkCommandBuffer cmd) {")
-    in_order(ep, ["if (!ps.open) return;", "mesh_batch_owed = false;", "const bool batch = mesh_bp().st.open;", "if (batch) cmd = mesh_batch_emit();",
+    in_order(ep, ["if (!ps.open) return;", "mesh_batch_owed = false;", "const bool batch = mesh_bp_open();", "if (batch) cmd = mesh_batch_emit();",
                   "vkCmdEndRendering(cmd);", "if (batch) draw_binds_carry(cmd);", "ps.open = false;"], "end_pass")
     cc = block(draw, "void clear_color_target(VkCommandBuffer cmd, NvnState& s, int index, const float rgba[4], uint32_t mask) {")
     in_order(cc, ["clear_after_draws(cmd);", "begin_pass(cmd, at);\n    cmd = mesh_batch_cmd(cmd);",
@@ -140,7 +140,7 @@ def source_checks():
     in_order(cd, ["clear_after_draws(cmd);", "begin_pass(cmd, at, aspect, val);", "begin_pass(cmd, at);", "\n        cmd = mesh_batch_cmd(cmd);",
                   "mesh_bp().st.draw(0, 1u << 8, false);", "vkCmdClearAttachments(cmd"], "clear_depth_stencil")
     owed = block(draw, "struct MeshBatchOwed {")
-    in_order(owed, ["if (!mesh_batch_owed) return;", "mesh_batch_owed = false;", "if (!mesh_bp().st.open) return;", "end_pass(mesh_bp().primary);"],
+    in_order(owed, ["if (!kMacPaths || !mesh_batch_owed) return;", "mesh_batch_owed = false;", "if (!mesh_bp().st.open) return;", "end_pass(mesh_bp().primary);"],
              "MeshBatchOwed")
     carry = block(draw, "void draw_binds_carry(VkCommandBuffer to) {")
     in_order(carry, ["CmdBound& cb = bound();", "cb.dyn_valid = false, cb.vb_valid = false, cb.pipeline = VK_NULL_HANDLE;",
